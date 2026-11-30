@@ -2,6 +2,17 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.22.1
+
+Only the Mac app changes. The server and the CLI are the same as 0.22.0, so updating them is optional.
+
+**Mac app**
+
+- A wrong Keystead password works as the Mac's login window and password prompts do: the field shakes and clears, with no error message, and VoiceOver says "Wrong password". The password dialog (for exporting, your Recovery Kit and so on) shakes and stays open until the password is right or you cancel it.
+- The lock screen's password field looks like the login window's: one rounded field with its arrow button inside, and a spinner in the arrow's place while the password is checked.
+- A Mac that switched to a Keystead password, or changed it, while Keystead was locked kept its old sign-in key, so macOS went on asking for the Mac password whenever Keystead signed in. Now the next unlock with the Keystead password swaps in the new key, and tries again at each unlock if the server is out of reach or older than 0.22.0.
+- Folders start collapsed in the sidebar, as Finder's do, so an import's or a new Mac's many folders don't fill it. What you open stays open after relaunching; what you collapsed before is forgotten once. Showing a folder, such as one just made inside another, opens the folders above it.
+
 ## 0.22.0
 
 Update the server first, then the apps. The server only adds what a Mac needs to stop asking for the Mac password when it unlocks with a Keystead password; older apps work with it as before.
