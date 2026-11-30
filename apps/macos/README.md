@@ -177,10 +177,11 @@ account back on a new Mac with a Recovery Kit.
   account to a new device, signing out and the other approvals ask the same way, in a
   dialog. The first time, the Mac also gets a new sign-in key, which a random secret
   wrapped next to the account secret opens, so signing in never asks for the Mac
-  password; the server swaps it in, signed by the account. That needs a 0.22.0 server:
-  with an older one the old sign-in key stays, macOS asks for Touch ID or the Mac password
-  each time Keystead signs in, and a note says to update the server, then change the
-  password. Per Mac; Use Mac Password Instead… goes back, keeping the new sign-in key.
+  password; the server swaps it in, signed by the account. That needs a 0.22.0 server and
+  Keystead unlocked: until then the old sign-in key stays, and macOS asks for Touch ID or
+  the Mac password each time Keystead signs in. Keystead tries again after each unlock,
+  wrapping the new key's secret before the server hears of it, so it never ends up with a
+  key this Mac can't open. Per Mac; Use Mac Password Instead… goes back, keeping the new sign-in key.
   Forgot it? Touch ID still unlocks; without it, the Recovery Kit.
 - **Shared client:** the `keystead-client` library does sign-in, sync, sharing and
   signature checks. The account keys stay inside Rust and never reach Swift.

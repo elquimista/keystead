@@ -66,6 +66,16 @@ struct SecureEnclaveDeviceKey {
         return SecureEnclaveDeviceKey(privateKey: key)
     }
 
+    /// The public half of a key, from its handle, asking nothing: only the private half
+    /// needs Touch ID or a password.
+    static func publicKey(of handle: Data) throws -> P256.KeyAgreement.PublicKey {
+        let quiet = LAContext()
+        quiet.interactionNotAllowed = true
+        return try SecureEnclave.P256.KeyAgreement.PrivateKey(
+            dataRepresentation: handle, authenticationContext: quiet
+        ).publicKey
+    }
+
     /// Restores the key from its handle. Pass an already authenticated `context` so that
     /// using the key doesn't prompt a second time.
     static func restore(from handle: Data, context: LAContext) throws -> SecureEnclaveDeviceKey {

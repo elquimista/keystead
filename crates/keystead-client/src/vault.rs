@@ -1753,8 +1753,12 @@ impl Vault {
             Err(error) => return Err(error.into()),
         }
         self.connection.signer = signer;
-        // Signed in with the new key at once, so the next sign-in isn't the first.
-        self.connection.sign_in()
+        // Signed in with the new key at once, so the next sign-in isn't the first. The
+        // server has the new key whether or not this works (it's out of reach, say), so it
+        // doesn't fail the swap: the caller must keep the new key either way, and the next
+        // request signs in again.
+        let _ = self.connection.sign_in();
+        Ok(())
     }
 
     pub fn sign_out(&mut self) -> Result<Option<String>> {

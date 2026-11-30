@@ -1008,9 +1008,44 @@ final class AppModel {
         readUnlockSetting()
     }
 
+    /// With a Keystead password, a sign-in key from before (Touch ID or the Mac password
+    /// open it) is swapped for one the unlock opens, so macOS stops asking for the Mac
+    /// password: after unlocking, quietly, once the server can (0.22.0). The new key's
+    /// secret is wrapped to the unlock keys before the server hears of it, so it never
+    /// holds a key this Mac couldn't open. A server before 0.22.0, or one out of reach,
+    /// leaves it for the next unlock.
+    private func upgradeSignInKey() async {
+        guard vault != nil, var device = try? store.load(), var unlock = device.passwordUnlock,
+            unlock.passwordSigningSecret == nil
+        else { return }
+        do {
+            let secret = SymmetricKey(size: .bits256)
+            let credential = secret.withUnsafeBytes { Data($0) }
+            let key = try SecureEnclaveSigningKey.create(credential: credential)
+            let wrap = { (handle: Data) in
+                try AccountSecretWrap.wrap(
+                    secret, to: try SecureEnclaveDeviceKey.publicKey(of: handle),
+                    info: AccountSecretWrap.signInKeyInfo)
+            }
+            unlock.passwordSigningSecret = try wrap(unlock.passwordKey)
+            unlock.touchIDSigningSecret = try unlock.touchIDKey.map(wrap)
+            let newSigner = SecureEnclaveSigner(
+                key: key, context: DeviceAuthentication.context(credential: credential))
+            try await perform { try $0.replaceDeviceKey(signer: newSigner) }
+            device.signingKey = key.dataRepresentation
+            device.passwordUnlock = unlock
+            try store.save(device)
+            signer = newSigner
+            readUnlockSetting()
+        } catch {
+            // Tried again at the next unlock.
+        }
+    }
+
     /// The secret that opens this Mac's sign-in key: the one it has, or, for a key from
     /// before, a new key with a new secret, swapped in on the server while unlocked. Nil
-    /// when the old key stays, with a note on why: a server before 0.22.0, or locked.
+    /// when the old key stays: with a note, for a server before 0.22.0; while locked,
+    /// quietly, as the next unlock swaps it (`upgradeSignInKey`).
     private func signingSecret(
         given: SymmetricKey?, device: inout DeviceStore.Device
     ) async throws -> SymmetricKey? {
@@ -1146,6 +1181,7 @@ final class AppModel {
         phase = .unlocked
         startAutoSync()
         await refresh()
+        await upgradeSignInKey()
         // Signed in, while the approval from unlocking still holds. Later uses of the key
         // lock Keystead instead of asking; see `lockToSignInAgain`.
         signer.stopAsking()

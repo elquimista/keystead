@@ -169,9 +169,10 @@ extension SettingsView {
                     : "the \(appName) password does. Set up Touch ID, then change the password, "
                         + "to use Touch ID too.")
                 + (model.signInAsksForMacPassword
-                    ? " Your server is older than 0.22.0, so macOS still asks for the Mac "
-                        + "password when \(appName) signs in to it, which opens nothing on its "
-                        + "own. Update the server, then change the password to stop that."
+                    ? " For now macOS still asks for the Mac password when \(appName) signs in "
+                        + "to your team's server, which opens nothing on its own. The next time "
+                        + "\(appName) is unlocked, it gives this Mac a sign-in key that stops "
+                        + "that, once your server is on 0.22.0 or later."
                     : "")
         }
     }
