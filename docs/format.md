@@ -103,7 +103,12 @@ pass for another group's or another generation's.
 **The account secret on a Mac** is wrapped for the device's Secure Enclave key with
 `hpke-p256-sha256-aes256gcm`, `info = "keystead/account-secret/v1"` and no associated
 data. It stays on that Mac, next to the Secure Enclave key's handle; the handle only works
-in that Mac's Secure Enclave, after Touch ID or the Mac password.
+in that Mac's Secure Enclave, after Touch ID or the Mac password. A Mac set to unlock with
+a Keystead password instead (0.22.0 and later) wraps it the same way twice: to a key only
+Touch ID opens, and to one only that password opens, Apple's application password, which
+the Secure Enclave checks; the key the Mac password opened is forgotten. Next to it, each
+key wraps the random secret that opens the Mac's sign-in key, with
+`info = "keystead/sign-in-key-secret/v1"` (see A new sign-in key).
 
 ### Recovery kit
 
@@ -143,6 +148,17 @@ to 24 hours after the device signed in with its key, so a copied token can't be 
 alive for good; after that the server answers 403, and the device uses the session until
 it ends, then signs in with its key. Older servers answer 404, and the device signs in
 each time instead.
+
+**A new sign-in key** (0.22.0 and later): a device signed in can register another key in
+place of its own with `PUT /v1/devices/key`, `{"device_key", "signature"}`, where the
+signature is the account signing key's over
+`transcript("keystead/device-key/v1", user id (8 bytes), device id, scheme, key)`. A session
+token alone, which whoever holds it could use, can't swap in a key of its own; the account
+can. The server answers 403 for a signature that doesn't match, and keeps the device's
+sessions. The Mac app does this when it starts unlocking with a Keystead password: its new
+Secure Enclave key opens only with a random secret wrapped next to the account secret, so
+whatever unlocks the Mac opens the sign-in key too, and signing in never asks for the Mac
+password.
 
 A device has at most eight sessions at a time, and four challenges waiting; one more ends
 or drops its oldest (0.16.0 and later). An app has two sessions while it renews, and each
@@ -695,6 +711,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `POST /v1/recover` | `RecoverRequest` | `Enrolled` | A device with the account secret |
 | `GET /v1/devices` | | `DeviceList` | Members |
 | `DELETE /v1/devices/{id}` | | 204 | The device's own account, from another device |
+| `PUT /v1/devices/key` | `ReplaceDeviceKeyRequest` | 204 | The device signed in, with its account's signature (0.22.0 and later) |
 | `POST /v1/sign-out` | | 204 | The device itself, which is then forgotten |
 | `POST /v1/users/{id}/approval` | `ApprovalRequest` | 204 | Owner |
 | `GET /v1/directory` | | `Directory` | Members |

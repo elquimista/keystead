@@ -705,6 +705,32 @@ pub struct DevicePublicKey {
 }
 
 impl DevicePublicKey {
+    /// Whether the key is a valid one of its scheme.
+    pub fn check(&self) -> Result<(), Error> {
+        match self.scheme {
+            DeviceKeyScheme::Ed25519 => {
+                let key: [u8; 32] = self
+                    .key
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Error::InvalidKey)?;
+                VerifyingKey::from_bytes(&key).map_err(|_| Error::InvalidKey)?;
+            }
+            DeviceKeyScheme::EcdsaP256Sha256 => {
+                p256::ecdsa::VerifyingKey::from_sec1_bytes(self.key.as_slice())
+                    .map_err(|_| Error::InvalidKey)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn scheme_name(&self) -> &'static [u8] {
+        match self.scheme {
+            DeviceKeyScheme::Ed25519 => b"ed25519",
+            DeviceKeyScheme::EcdsaP256Sha256 => b"ecdsa-p256-sha256",
+        }
+    }
+
     pub fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), Error> {
         match self.scheme {
             DeviceKeyScheme::Ed25519 => {
@@ -755,6 +781,25 @@ pub fn recovery_message(
             challenge,
             device_id.as_bytes(),
             scheme,
+            device_key.key.as_slice(),
+        ],
+    )
+}
+
+/// The bytes an account signs to give one of its devices a new sign-in key: the account,
+/// the device and the new key, so the signature can't move any other device to any
+/// other key.
+pub fn device_key_message(
+    user: UserId,
+    device_id: DeviceId,
+    device_key: &DevicePublicKey,
+) -> Vec<u8> {
+    transcript(
+        "keystead/device-key/v1",
+        &[
+            &user.0.to_be_bytes(),
+            device_id.as_bytes(),
+            device_key.scheme_name(),
             device_key.key.as_slice(),
         ],
     )

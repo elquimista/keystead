@@ -56,14 +56,21 @@ enum AccountSecretWrap {
     static let scheme = "hpke-p256-sha256-aes256gcm"
     static let ciphersuite = HPKE.Ciphersuite.P256_SHA256_AES_GCM_256
     static let info = Data("keystead/account-secret/v1".utf8)
+    /// For the random secret that opens this Mac's sign-in key, wrapped next to the account
+    /// secret: its own label, so neither can pass for the other.
+    static let signInKeyInfo = Data("keystead/sign-in-key-secret/v1".utf8)
 
-    static func wrap(_ secret: SymmetricKey, to publicKey: P256.KeyAgreement.PublicKey) throws -> WrappedKey {
+    static func wrap(
+        _ secret: SymmetricKey, to publicKey: P256.KeyAgreement.PublicKey, info: Data = info
+    ) throws -> WrappedKey {
         var sender = try HPKE.Sender(recipientKey: publicKey, ciphersuite: ciphersuite, info: info)
         let ciphertext = try secret.withUnsafeBytes { try sender.seal($0) }
         return WrappedKey(scheme: scheme, encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
     }
 
-    static func unwrap<Key: HPKEDiffieHellmanPrivateKey>(_ wrapped: WrappedKey, with key: Key) throws -> SymmetricKey {
+    static func unwrap<Key: HPKEDiffieHellmanPrivateKey>(
+        _ wrapped: WrappedKey, with key: Key, info: Data = info
+    ) throws -> SymmetricKey {
         guard wrapped.scheme == scheme else {
             throw AccountSecretWrapError.unsupportedScheme(wrapped.scheme)
         }

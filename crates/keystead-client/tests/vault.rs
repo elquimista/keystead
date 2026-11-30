@@ -1150,6 +1150,50 @@ fn custom_fields_are_kept_with_a_login_and_shared_with_it() {
     assert_eq!(alice.too_new(), 0);
 }
 
+/// A key that claims one public key and signs with another.
+struct Mismatched(SoftwareDeviceKey, SoftwareDeviceKey);
+
+impl DeviceSigner for Mismatched {
+    fn public_key(&self) -> keystead_core::keys::DevicePublicKey {
+        self.0.public()
+    }
+
+    fn sign(&self, message: &[u8]) -> anyhow::Result<keystead_core::encoding::Bytes> {
+        Ok(self.1.sign(message))
+    }
+}
+
+#[test]
+fn a_device_gets_a_new_sign_in_key_its_account_signs() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+
+    // A key that doesn't sign as it claims is refused before the server hears of it.
+    let broken: Arc<dyn DeviceSigner> = Arc::new(Mismatched(
+        SoftwareDeviceKey::generate(),
+        SoftwareDeviceKey::generate(),
+    ));
+    assert!(alice.replace_device_key(broken).is_err());
+    alice.sync().unwrap();
+
+    let new_key: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
+    alice.replace_device_key(new_key.clone()).unwrap();
+    alice.sync().unwrap();
+    drop(alice);
+
+    // Opened again: with the old key it can't sign in, with the new one it can.
+    let path = fixture.profile("alice");
+    let mut old = Vault::open(&path, &alice_secret, alice_signer).unwrap();
+    assert!(old.sync().is_err());
+    let mut new = Vault::open(&path, &alice_secret, new_key).unwrap();
+    new.sync().unwrap();
+}
+
 #[test]
 fn a_description_is_listed_searched_and_kept_in_format_5() {
     let fixture = Fixture::start();

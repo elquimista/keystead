@@ -16,8 +16,8 @@ use keystead_core::api::{
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
     ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members, PendingInvite,
     PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
-    RekeyRequest, Removal, RemoveUserRequest, Role, RoleRequest, SavedItems,
-    SendAccountSecretRequest, SetupRequest, SyncEntry, SyncPage, UpdateGroupRequest,
+    RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest,
+    SavedItems, SendAccountSecretRequest, SetupRequest, SyncEntry, SyncPage, UpdateGroupRequest,
 };
 use keystead_core::directory::DirectoryEntry;
 use keystead_core::encoding::Bytes;
@@ -31,7 +31,7 @@ use keystead_core::items::{
 };
 use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
-    TransferKey, normalize_fingerprint, recovery_message, transfer_code,
+    TransferKey, device_key_message, normalize_fingerprint, recovery_message, transfer_code,
 };
 use keystead_core::otp::{self, OneTimeCode};
 use rand::Rng;
@@ -63,6 +63,9 @@ const NEEDS_0_4: &str = "the server is older than Keystead 0.4.0 and doesn't hav
 /// One-time codes came with 0.6.0 (item format 4); an older server can't store them.
 const NEEDS_0_6: &str = "the server is older than Keystead 0.6.0 and can't store one-time \
                          codes; update it to 0.6.0 or later";
+/// Replacing a device's sign-in key came with 0.22.0.
+const NEEDS_0_22_DEVICE_KEY: &str = "the server is older than Keystead 0.22.0 and can't give \
+                                     this device a new sign-in key; update it to 0.22.0 or later";
 /// Custom fields and descriptions came with 0.21.0 (item format 5); an older server can't
 /// store them.
 const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
@@ -1725,6 +1728,35 @@ impl Vault {
     /// too; then the server still lists the device until it's removed from another one.
     /// Returns why the server couldn't be told, if it couldn't. Don't use the vault
     /// afterwards.
+    /// Gives this device the sign-in key `signer` holds, in place of the one it signs in
+    /// with now (0.22.0 and later), as when the Mac app puts it behind the same password as
+    /// the account. The account signs the new key, so a session alone couldn't. The new
+    /// key signs once here first, so a key that can't sign is never registered; afterwards
+    /// this device signs in with it.
+    pub fn replace_device_key(&mut self, signer: Arc<dyn DeviceSigner>) -> Result<()> {
+        let device_key = signer.public_key();
+        let probe = b"keystead/device-key-check";
+        device_key
+            .verify(probe, signer.sign(probe)?.as_slice())
+            .context("the new sign-in key didn't sign as it should")?;
+        let message =
+            device_key_message(self.profile.user_id, self.connection.device_id, &device_key);
+        let request = ReplaceDeviceKeyRequest {
+            device_key,
+            signature: self.keys.sign(&message),
+        };
+        match self.call(|client| client.put::<_, ()>("/v1/devices/key", &request))? {
+            Ok(()) => {}
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) => bail!(NEEDS_0_22_DEVICE_KEY),
+            Err(error) => return Err(error.into()),
+        }
+        self.connection.signer = signer;
+        // Signed in with the new key at once, so the next sign-in isn't the first.
+        self.connection.sign_in()
+    }
+
     pub fn sign_out(&mut self) -> Result<Option<String>> {
         let not_told = match self.call(|client| client.post_empty::<()>("/v1/sign-out")) {
             Ok(Ok(())) => None,

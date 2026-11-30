@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     /// The sheets the Account tab opens, in the Settings window itself.
     enum AccountSheet: String, Identifiable {
-        case recoveryKit, signOut
+        case recoveryKit, signOut, keysteadPassword
         var id: String { rawValue }
     }
 
@@ -24,6 +24,8 @@ struct SettingsView: View {
     /// macOS refused the chosen shortcut, usually because another app has it.
     @State private var shortcutTaken = false
     @State private var sheet: AccountSheet?
+    @State private var confirmingMacPassword = false
+    @State private var unlockProblem: String?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -53,6 +55,39 @@ struct SettingsView: View {
             .tag(Tab.general)
 
             Form {
+                Section {
+                    LabeledContent("Unlock with") {
+                        Text(unlockLabel)
+                    }
+                    HStack {
+                        Spacer()
+                        if model.unlockSetting == .macPassword {
+                            Button("Use a \(appName) Password…") { sheet = .keysteadPassword }
+                        } else {
+                            Button("Use Mac Password Instead…") { confirmingMacPassword = true }
+                            Button("Change Password…") { sheet = .keysteadPassword }
+                        }
+                    }
+                } footer: {
+                    SettingsFooter(unlockProblem ?? unlockFooter, color: unlockProblem == nil ? nil : .orange)
+                }
+                .confirmationDialog(
+                    "Unlock with your Mac password again?", isPresented: $confirmingMacPassword
+                ) {
+                    Button("Use Mac Password") {
+                        Task {
+                            do {
+                                unlockProblem = nil
+                                try await model.useMacPassword()
+                            } catch {
+                                unlockProblem = describe(error)
+                            }
+                        }
+                    }
+                } message: {
+                    Text("Remote-access apps that can type your Mac password could unlock \(appName) "
+                        + "with it again.")
+                }
                 Section {
                     Picker("Lock after not using \(appName) for", selection: $autoLockMinutes) {
                         ForEach(AutoLock.choices, id: \.self) { minutes in
@@ -89,6 +124,8 @@ struct SettingsView: View {
                     RecoveryKitSheet(model: model, afterSetup: false)
                 case .signOut:
                     SignOutSheet(model: model) { self.sheet = .recoveryKit }
+                case .keysteadPassword:
+                    KeysteadPasswordSheet(model: model)
                 }
             }
             .windowFollowsHeight()
@@ -102,6 +139,41 @@ struct SettingsView: View {
             NSApp.activate()
         }
         .onAppear { NSApp.activate() }
+        #if DEBUG
+        .onChange(of: model.demoSettingsSheet) { sheet = model.demoSettingsSheet }
+        #endif
+    }
+}
+
+extension SettingsView {
+    private var unlockLabel: String {
+        switch model.unlockSetting {
+        case .macPassword: "Touch ID or your Mac password"
+        case .keysteadPassword(touchID: true): "Touch ID or your \(appName) password"
+        case .keysteadPassword(touchID: false): "Your \(appName) password"
+        }
+    }
+
+    private var unlockFooter: String {
+        switch model.unlockSetting {
+        case .macPassword:
+            "Over a remote connection, the remote-access app can type your Mac password for "
+                + "you, so anyone in control of the computer you connect from could unlock "
+                + "\(appName). A \(appName) password only you know unlocks it instead."
+        case .keysteadPassword(let touchID):
+            "Your Mac password doesn't unlock \(appName), or export, show your Recovery Kit or "
+                + "sign out: "
+                + (touchID
+                    ? "Touch ID does at the Mac, and the \(appName) password over a remote "
+                        + "connection."
+                    : "the \(appName) password does. Set up Touch ID, then change the password, "
+                        + "to use Touch ID too.")
+                + (model.signInAsksForMacPassword
+                    ? " Your server is older than 0.22.0, so macOS still asks for the Mac "
+                        + "password when \(appName) signs in to it, which opens nothing on its "
+                        + "own. Update the server, then change the password to stop that."
+                    : "")
+        }
     }
 }
 

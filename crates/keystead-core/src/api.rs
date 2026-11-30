@@ -118,6 +118,14 @@ pub struct SignInRequest {
     pub signature: Bytes,
 }
 
+/// `PUT /v1/devices/key` (0.22.0 and later): a new sign-in key for the device signed in,
+/// with the account's signature over `keys::device_key_message(user, device, key)`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReplaceDeviceKeyRequest {
+    pub device_key: DevicePublicKey,
+    pub signature: Bytes,
+}
+
 /// A short-lived session, sent as `Authorization: Bearer <token>`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {

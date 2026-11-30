@@ -187,7 +187,7 @@ final class AppModel {
     /// `passphrase` that only you can read, after Touch ID and a sync. Returns how many
     /// logins went in, and how many were left out.
     func exportLogins(to url: URL, passphrase: String) async throws -> (logins: UInt32, leftOut: UInt32) {
-        _ = try await DeviceAuthentication.authenticate(reason: "export your logins")
+        _ = try await approve(reason: "export your logins")
         await refresh()
         let exported = try await perform { try $0.exportLogins(passphrase: passphrase) }
         // Only you can read it from the start. The Save panel already asked to replace a file
@@ -270,10 +270,41 @@ final class AppModel {
     private(set) var isDemo = false
     /// The demo's Delete Folder sheet starts with the folders inside ticked, for snapshots.
     @ObservationIgnored var demoDeletesInside = false
+    /// A sheet for the demo's Settings window to open, for snapshots.
+    var demoSettingsSheet: SettingsView.AccountSheet?
+
+    /// Shows the demo as if this Mac unlocked as `setting` says.
+    func showDemoUnlockSetting(_ setting: UnlockSetting) {
+        unlockSetting = setting
+    }
     #endif
 
     init() {
         phase = store.isEnrolled ? .locked : .welcome
+        readUnlockSetting()
+    }
+
+    /// How this Mac unlocks: Touch ID or the Mac password, or Touch ID or a Keystead
+    /// password (Settings › Security), for Macs used over remote connections, whose apps
+    /// can type the Mac password for you.
+    enum UnlockSetting: Equatable {
+        case macPassword
+        /// `touchID`: Touch ID was set up when the password was, so it opens Keystead too.
+        case keysteadPassword(touchID: Bool)
+    }
+
+    private(set) var unlockSetting = UnlockSetting.macPassword
+    /// With a Keystead password, this Mac's sign-in key is still one from before, which
+    /// Touch ID or the Mac password opens: its server couldn't swap in a new one.
+    private(set) var signInAsksForMacPassword = false
+
+    private func readUnlockSetting() {
+        #if DEBUG
+        if isDemo { return }
+        #endif
+        let unlock = (try? store.load())?.passwordUnlock
+        unlockSetting = unlock.map { .keysteadPassword(touchID: $0.touchIDKey != nil) } ?? .macPassword
+        signInAsksForMacPassword = unlock.map { $0.passwordSigningSecret == nil } ?? false
     }
 
     var isOwner: Bool { identity?.isOwner ?? false }
@@ -704,7 +735,7 @@ final class AppModel {
         if isDemo { return "keystead recover-with-help https://keys.example.com 3Fq…x9 --owner 1a2b-3c4d-5e6f-7a8b-9c0d" }
         #endif
         if signOutDevices {
-            _ = try await DeviceAuthentication.authenticate(
+            _ = try await approve(
                 reason: "sign out \(user.name)'s devices")
         }
         let id = user.userId
@@ -729,7 +760,7 @@ final class AppModel {
 
     func approveRecovery(for user: User, fingerprint: String) async throws -> RecoveryApproval {
         // It gives someone this person's account: only the owner, at this Mac, may.
-        _ = try await DeviceAuthentication.authenticate(reason: "approve new keys for \(user.name)")
+        _ = try await approve(reason: "approve new keys for \(user.name)")
         let id = user.userId
         let approval = try await perform { try $0.approveRecovery(userId: id, fingerprint: fingerprint) }
         await refresh()
@@ -755,7 +786,7 @@ final class AppModel {
     /// Lets the owner recover your own logins and folders if you lose everything, or stops it.
     func setEscrow(_ on: Bool) async throws {
         if on {
-            _ = try await DeviceAuthentication.authenticate(
+            _ = try await approve(
                 reason: "let the owner recover your own logins and folders")
         }
         try await perform { try $0.setEscrow(on: on) }
@@ -811,8 +842,13 @@ final class AppModel {
 
     // MARK: - Locking
 
-    func unlock() async {
+    /// Unlocks: with Touch ID or the Mac password, or with a Keystead password, Touch ID or
+    /// `password`, typed on the lock screen. Without one, it's asked for in a dialog, unless
+    /// `askForPassword` is off: then without Touch ID it stays locked for the password to be
+    /// typed on the lock screen.
+    func unlock(password: String? = nil, askForPassword: Bool = true) async {
         message = nil
+        let note = lockNote
         lockNote = nil
         phase = .working("Unlocking…")
         unlocking = true
@@ -821,13 +857,18 @@ final class AppModel {
         do {
             // Before asking: nothing to unlock on a Mac that isn't set up.
             _ = try store.load()
-            let context = try await DeviceAuthentication.authenticate(reason: "unlock Keystead")
-            let (vault, signer) = try await openVault(with: context)
+            let approval = try await approve(
+                reason: "unlock Keystead", password: password, askForPassword: askForPassword)
+            let (vault, signer) = try await openVault(with: approval)
             try await finishUnlocking(vault, signer: signer)
             if awayWhileUnlocking {
                 lockBecauseAway()
             }
+        } catch is PasswordNeeded {
+            lockNote = note
+            phase = .locked
         } catch {
+            lockNote = note
             phase = .locked
             message = describe(error)
         }
@@ -838,16 +879,185 @@ final class AppModel {
     @ObservationIgnored private var unlocking = false
     @ObservationIgnored private var awayWhileUnlocking = false
 
-    /// Opens this Mac's vault with an approval just given. Doesn't touch the network.
-    private func openVault(with context: LAContext) async throws -> (Vault, SecureEnclaveSigner) {
+    /// This Mac's approval, just given: the account secret it opened, and the context this
+    /// Mac's sign-in key signs with.
+    struct Approval {
+        /// What was approved with, for a sign-in key from before (Touch ID or the Mac
+        /// password open it).
+        let context: LAContext
+        let secret: SymmetricKey
+        /// The random secret that opens a sign-in key made since; nil for one from before.
+        let signingSecret: SymmetricKey?
+
+        /// What the sign-in key signs with: its secret, if it has one, so signing in never
+        /// asks; else the approval, which asks again once it has run out.
+        var signingContext: LAContext {
+            signingSecret.map { DeviceAuthentication.context(credential: $0.withUnsafeBytes { Data($0) }) }
+                ?? context
+        }
+    }
+
+    /// The Keystead password is needed, and wasn't to be asked for in a dialog: the lock
+    /// screen has a field for it.
+    struct PasswordNeeded: Error {}
+
+    /// Asks for this Mac's approval as it's set to unlock, and opens the account secret
+    /// with it: Touch ID or the Mac password; or, with a Keystead password, Touch ID or that
+    /// password, never the Mac password. `password` is one typed already, on the lock
+    /// screen; without one, it's asked for in a dialog (unless `askForPassword` is off),
+    /// when Touch ID isn't available or "Use Keystead Password" is chosen instead.
+    func approve(
+        reason: String, password: String? = nil, askForPassword: Bool = true
+    ) async throws -> Approval {
         let device = try store.load()
-        let agreementKey = try SecureEnclaveDeviceKey.restore(
-            from: device.agreementKey, context: context)
-        let secret = try AccountSecretWrap.unwrap(device.accountSecret, with: agreementKey.privateKey)
+        /// What `key` opens: the account secret, and the sign-in key's secret if wrapped.
+        func open(
+            _ key: SecureEnclaveDeviceKey, _ secret: WrappedKey, _ signing: WrappedKey?, _ context: LAContext
+        ) throws -> Approval {
+            Approval(
+                context: context,
+                secret: try AccountSecretWrap.unwrap(secret, with: key.privateKey),
+                signingSecret: try signing.map {
+                    try AccountSecretWrap.unwrap($0, with: key.privateKey, info: AccountSecretWrap.signInKeyInfo)
+                })
+        }
+        guard let unlock = device.passwordUnlock else {
+            let context = try await DeviceAuthentication.authenticate(reason: reason)
+            guard let handle = device.agreementKey, let wrapped = device.accountSecret else {
+                throw AppError("This Mac's key is missing. Sign out and recover your account with "
+                    + "your Recovery Kit.")
+            }
+            let key = try SecureEnclaveDeviceKey.restore(from: handle, context: context)
+            return try open(key, wrapped, device.signingSecret, context)
+        }
+        if password == nil, let handle = unlock.touchIDKey, let wrapped = unlock.touchIDSecret,
+            DeviceAuthentication.touchIDAvailable
+        {
+            do {
+                let context = try await DeviceAuthentication.authenticateWithTouchID(reason: reason)
+                let key = try SecureEnclaveDeviceKey.restore(from: handle, context: context)
+                return try open(key, wrapped, unlock.touchIDSigningSecret, context)
+            } catch let error as LAError
+                where [.userFallback, .biometryLockout, .biometryNotAvailable, .biometryNotEnrolled]
+                    .contains(error.code)
+            {
+                // The Keystead password instead.
+            }
+        }
+        let typed: String
+        if let password {
+            typed = password
+        } else if askForPassword {
+            guard let asked = PasswordPrompt.ask(reason: reason) else { throw LAError(.userCancel) }
+            typed = asked
+        } else {
+            throw PasswordNeeded()
+        }
+        do {
+            let key = try SecureEnclaveDeviceKey.restore(
+                from: unlock.passwordKey, context: DeviceAuthentication.context(password: typed))
+            // Without a secret of its own, the sign-in key asks for Touch ID or the Mac
+            // password when signing in afresh.
+            return try open(key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext())
+        } catch where DeviceAuthentication.isWrongPassword(error) {
+            throw AppError("That isn't your \(appName) password.")
+        }
+    }
+
+    /// Unlocks with a Keystead password from now on: the account secret is wrapped to a key
+    /// only that password opens, and to one only Touch ID opens if Touch ID is set up now,
+    /// and the key that the Mac password opened is forgotten. Also changes the password.
+    ///
+    /// The first time, this Mac also gets a new sign-in key, opened by a random secret
+    /// wrapped the same way, so signing in to the server never asks for the Mac password:
+    /// the server swaps it in, signed by the account (0.22.0). An older server keeps the
+    /// old key, and a note says to update it.
+    func useKeysteadPassword(_ password: String) async throws {
+        let approval = try await approve(reason: unlockSetting == .macPassword
+            ? "unlock with a \(appName) password from now on" : "change your \(appName) password")
+        var device = try store.load()
+        let passwordKey = try SecureEnclaveDeviceKey.create(password: password)
+        let passwordSecret = try AccountSecretWrap.wrap(approval.secret, to: passwordKey.publicKey)
+        // The key the Mac password opened is forgotten next, so the new one must open the
+        // account first: this asks nothing. (The Touch ID key would ask; the password is
+        // there if it ever failed.)
+        let check = try SecureEnclaveDeviceKey.restore(
+            from: passwordKey.dataRepresentation, context: DeviceAuthentication.context(password: password))
+        let opened = try AccountSecretWrap.unwrap(passwordSecret, with: check.privateKey)
+        guard opened.withUnsafeBytes({ Data($0) }) == approval.secret.withUnsafeBytes({ Data($0) }) else {
+            throw AppError("This Mac's new key didn't open your account, so nothing was changed.")
+        }
+        let signingSecret = try await signingSecret(given: approval.signingSecret, device: &device)
+        let touchIDKey = SecureEnclaveDeviceKey.createForTouchID()
+        let wrapSigning = { (key: SecureEnclaveDeviceKey) in
+            try signingSecret.map {
+                try AccountSecretWrap.wrap($0, to: key.publicKey, info: AccountSecretWrap.signInKeyInfo)
+            }
+        }
+        device.passwordUnlock = DeviceStore.PasswordUnlock(
+            touchIDKey: touchIDKey?.dataRepresentation,
+            touchIDSecret: try touchIDKey.map { try AccountSecretWrap.wrap(approval.secret, to: $0.publicKey) },
+            passwordKey: passwordKey.dataRepresentation,
+            passwordSecret: passwordSecret,
+            touchIDSigningSecret: try touchIDKey.flatMap(wrapSigning),
+            passwordSigningSecret: try wrapSigning(passwordKey))
+        device.agreementKey = nil
+        device.accountSecret = nil
+        device.signingSecret = nil
+        try store.save(device)
+        readUnlockSetting()
+    }
+
+    /// The secret that opens this Mac's sign-in key: the one it has, or, for a key from
+    /// before, a new key with a new secret, swapped in on the server while unlocked. Nil
+    /// when the old key stays, with a note on why: a server before 0.22.0, or locked.
+    private func signingSecret(
+        given: SymmetricKey?, device: inout DeviceStore.Device
+    ) async throws -> SymmetricKey? {
+        if let given { return given }
+        guard vault != nil else { return nil }
+        let secret = SymmetricKey(size: .bits256)
+        let credential = secret.withUnsafeBytes { Data($0) }
+        let key = try SecureEnclaveSigningKey.create(credential: credential)
+        let newSigner = SecureEnclaveSigner(
+            key: key, context: DeviceAuthentication.context(credential: credential))
+        do {
+            try await perform { try $0.replaceDeviceKey(signer: newSigner) }
+        } catch let error where describe(error).contains("older than Keystead 0.22.0") {
+            message = "Your server is older than Keystead 0.22.0, so macOS still asks for the "
+                + "Mac password when \(appName) signs in to it. Update the server, then change "
+                + "your \(appName) password to stop that."
+            return nil
+        }
+        device.signingKey = key.dataRepresentation
+        signer = newSigner
+        return secret
+    }
+
+    /// Unlocks with Touch ID or the Mac password again, as at first. The sign-in key stays,
+    /// its secret wrapped to the new key.
+    func useMacPassword() async throws {
+        let approval = try await approve(reason: "unlock with your Mac password from now on")
+        var device = try store.load()
+        let agreementKey = try SecureEnclaveDeviceKey.create()
+        device.agreementKey = agreementKey.dataRepresentation
+        device.accountSecret = try AccountSecretWrap.wrap(approval.secret, to: agreementKey.publicKey)
+        device.signingSecret = try approval.signingSecret.map {
+            try AccountSecretWrap.wrap($0, to: agreementKey.publicKey, info: AccountSecretWrap.signInKeyInfo)
+        }
+        device.passwordUnlock = nil
+        try store.save(device)
+        readUnlockSetting()
+    }
+
+    /// Opens this Mac's vault with an approval just given. Doesn't touch the network.
+    private func openVault(with approval: Approval) async throws -> (Vault, SecureEnclaveSigner) {
+        let device = try store.load()
+        let context = approval.signingContext
         let signer = SecureEnclaveSigner(
             key: try SecureEnclaveSigningKey.restore(from: device.signingKey, context: context),
             context: context)
-        let secretBytes = secret.withUnsafeBytes { Data($0) }
+        let secretBytes = approval.secret.withUnsafeBytes { Data($0) }
         let profilePath = store.profileURL.path
         let vault = try await Task.detached {
             try Vault.open(profilePath: profilePath, accountSecret: secretBytes, signer: signer)
@@ -1732,10 +1942,7 @@ final class AppModel {
                 words: try recoveryWords(accountSecret: Data(count: 32)), identity: identity)
         }
         #endif
-        let device = try store.load()
-        let context = try await DeviceAuthentication.authenticate(reason: "show your recovery kit")
-        let agreementKey = try SecureEnclaveDeviceKey.restore(from: device.agreementKey, context: context)
-        secret = try AccountSecretWrap.unwrap(device.accountSecret, with: agreementKey.privateKey)
+        secret = try await approve(reason: "show your recovery kit").secret
             .withUnsafeBytes { Data($0) }
         return RecoveryKit(words: try recoveryWords(accountSecret: secret), identity: identity)
     }
@@ -1766,10 +1973,7 @@ final class AppModel {
     /// Sends this account to the new device, sealed for it, if `code` is the one it shows.
     /// Takes Touch ID, as it unwraps the account secret. Returns the device's name.
     func sendAccount(toNewDevice code: String) async throws -> String {
-        let device = try store.load()
-        let context = try await DeviceAuthentication.authenticate(reason: "send your account to your new device")
-        let agreementKey = try SecureEnclaveDeviceKey.restore(from: device.agreementKey, context: context)
-        let secret = try AccountSecretWrap.unwrap(device.accountSecret, with: agreementKey.privateKey)
+        let secret = try await approve(reason: "send your account to your new device").secret
             .withUnsafeBytes { Data($0) }
         return try await perform { try $0.sendAccountToNewDevice(code: code, accountSecret: secret) }
     }
@@ -1809,7 +2013,8 @@ final class AppModel {
             return
         }
         #endif
-        let context = try await DeviceAuthentication.authenticate(reason: "sign out of this Mac")
+        let approval = try await approve(reason: "sign out of this Mac")
+        let context = approval.signingContext
         var notTold: String?
         do {
             if vault != nil, let signer {
@@ -1820,7 +2025,7 @@ final class AppModel {
                     context: context)
                 notTold = try await perform { try $0.signOut() }
             } else {
-                let (vault, _) = try await openVault(with: context)
+                let (vault, _) = try await openVault(with: approval)
                 notTold = try await Task.detached { try vault.signOut() }.value
             }
         } catch {

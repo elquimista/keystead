@@ -485,6 +485,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/recover/challenge", post(accounts::recovery_challenge))
         .route("/v1/recover", post(accounts::recover))
         .route("/v1/devices", get(accounts::devices))
+        .route("/v1/devices/key", put(accounts::replace_device_key))
         .route("/v1/devices/{device_id}", delete(accounts::remove_device))
         .route("/v1/sign-out", post(accounts::sign_out))
         .route("/v1/users/{user_id}/approval", post(accounts::approve))

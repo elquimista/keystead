@@ -530,6 +530,9 @@ private struct WaitingCard: View {
 
 struct LockedView: View {
     let model: AppModel
+    /// The Keystead password, when this Mac unlocks with one; it empties on each try.
+    @State private var password = ""
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         VStack(spacing: 14) {
@@ -554,15 +557,41 @@ struct LockedView: View {
                     .frame(maxWidth: 380)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button {
-                Task { await model.unlock() }
-            } label: {
-                Label("Unlock with Touch ID", systemImage: "touchid")
+            if case .keysteadPassword(let touchID) = model.unlockSetting {
+                // Over a remote connection, the password, never the Mac's: remote apps can
+                // type that for you.
+                HStack(spacing: 8) {
+                    SecureField("\(appName) password", text: $password)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                        .focused($passwordFocused)
+                        .onSubmit { unlockWithPassword() }
+                    Button("Unlock") { unlockWithPassword() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(password.isEmpty)
+                }
+                .controlSize(.large)
+                .padding(.top, 4)
+                .onAppear { passwordFocused = true }
+                if touchID {
+                    Button {
+                        Task { await model.unlock(askForPassword: false) }
+                    } label: {
+                        Label("Use Touch ID", systemImage: "touchid")
+                    }
+                    .buttonStyle(.link)
+                }
+            } else {
+                Button {
+                    Task { await model.unlock() }
+                } label: {
+                    Label("Unlock with Touch ID", systemImage: "touchid")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 4)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-            .padding(.top, 4)
             // Not when it locked itself: the message is then what that stopped, like a sync.
             if model.lockNote == nil, let message = model.message {
                 Text(message)
@@ -572,6 +601,16 @@ struct LockedView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func unlockWithPassword() {
+        guard !password.isEmpty else { return }
+        let typed = password
+        password = ""
+        Task {
+            await model.unlock(password: typed)
+            passwordFocused = true
+        }
     }
 }
 

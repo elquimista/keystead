@@ -12,8 +12,8 @@ use keystead_core::api::{
     CreateGroupRequest, DeviceList, Directory, Enrolled, FolderRole, GroupFolderKey,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole, Member,
     MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
-    RecoveryChallengeRequest, RekeyRequest, Role, RoleRequest, Session, SetupRequest,
-    SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
+    RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
+    SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
 };
 use keystead_core::api::{
     DeletedItems, FolderEntryRequest, Health, Invites, PutItemsRequest, Removal, RemoveUserRequest,
@@ -29,7 +29,7 @@ use keystead_core::items::{
 };
 use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
-    SoftwareDeviceKey, recovery_message, sign_in_message,
+    SoftwareDeviceKey, device_key_message, recovery_message, sign_in_message,
 };
 use keystead_server::{AppState, router};
 use serde::Serialize;
@@ -2202,6 +2202,90 @@ async fn groups_share_folders_and_logins_and_lose_access_when_someone_leaves() {
     assert_eq!((latest.name.as_str(), latest.generation), ("Operations", 2));
     assert_eq!(info.members, [alice.user_id, carol.user_id]);
     assert!(!info.needs_rekey);
+}
+
+#[tokio::test]
+async fn a_device_replaces_its_key_only_with_its_accounts_signature() {
+    let server = Server::new().await;
+    let mut alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    let new_key = SoftwareDeviceKey::generate();
+    let request = |signature| {
+        json(&ReplaceDeviceKeyRequest {
+            device_key: new_key.public(),
+            signature,
+        })
+    };
+    let message = device_key_message(alice.user_id, alice.device_id, &new_key.public());
+
+    // Signed by another account, or for another key, it's refused: a session alone can't.
+    for signature in [
+        bob.keys.sign(&message),
+        alice.keys.sign(&device_key_message(
+            alice.user_id,
+            alice.device_id,
+            &alice.device.public(),
+        )),
+    ] {
+        let (status, body) = alice
+            .call(&server, Method::PUT, "/v1/devices/key", request(signature))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (status, _) = server
+        .call(
+            Method::PUT,
+            "/v1/devices/key",
+            None,
+            request(alice.keys.sign(&message)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Signed by Alice's account: her session goes on, and the device signs in with the new
+    // key only.
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::PUT,
+            "/v1/devices/key",
+            request(alice.keys.sign(&message)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = devices(&server, &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = server
+        .call(
+            Method::POST,
+            "/v1/sign-in/challenge",
+            None,
+            json(&ChallengeRequest {
+                device_id: alice.device_id,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let challenge: Challenge = decode(body);
+    let old = alice.device.sign(&sign_in_message(
+        alice.device_id,
+        challenge.challenge.as_slice(),
+    ));
+    let (status, _) = server
+        .call(
+            Method::POST,
+            "/v1/sign-in",
+            None,
+            json(&SignInRequest {
+                device_id: alice.device_id,
+                challenge: challenge.challenge,
+                signature: old,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    alice.device = new_key;
+    alice.sign_in(&server).await;
 }
 
 #[tokio::test]

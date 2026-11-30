@@ -13,11 +13,31 @@ import Foundation
 struct DeviceStore {
     struct Device: Codable {
         var deviceId: String
-        /// Handle of the key that unwraps the account secret.
-        var agreementKey: Data
+        /// Handle of the key that unwraps the account secret with Touch ID or the Mac
+        /// password; none while a Keystead password unlocks it instead.
+        var agreementKey: Data?
         /// Handle of the key that signs in to the server.
         var signingKey: Data
-        var accountSecret: WrappedKey
+        /// The account secret wrapped to `agreementKey`.
+        var accountSecret: WrappedKey?
+        /// The random secret that opens `signingKey`, wrapped to `agreementKey`; none for a
+        /// sign-in key from before, which Touch ID or the Mac password opens.
+        var signingSecret: WrappedKey?
+        /// With a Keystead password (Settings › Security), the account secret wrapped to
+        /// keys that Touch ID or that password opens, never the Mac password.
+        var passwordUnlock: PasswordUnlock?
+    }
+
+    /// The account secret, wrapped twice: to a key only Touch ID opens, if Touch ID was set
+    /// up, and to one only the Keystead password opens.
+    struct PasswordUnlock: Codable {
+        var touchIDKey: Data?
+        var touchIDSecret: WrappedKey?
+        var passwordKey: Data
+        var passwordSecret: WrappedKey
+        /// The random secret that opens the sign-in key, wrapped to each key as well.
+        var touchIDSigningSecret: WrappedKey?
+        var passwordSigningSecret: WrappedKey?
     }
 
     private let directory = URL.applicationSupportDirectory

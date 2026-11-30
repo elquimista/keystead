@@ -934,6 +934,14 @@ impl Vault {
             .collect())
     }
 
+    /// Gives this Mac the sign-in key `signer` holds, in place of the one it signs in with
+    /// now, signed by the account (0.22.0 and later servers). Later sign-ins use it.
+    pub fn replace_device_key(&self, signer: Arc<dyn DeviceSigner>) -> Result<(), CoreError> {
+        self.vault()?
+            .replace_device_key(Arc::new(SignerAdapter(signer)))?;
+        Ok(())
+    }
+
     /// Removes another of the account's devices, such as a lost Mac.
     /// Signs this device out: the server forgets it and the profile is deleted. Delete the
     /// device's own keys afterwards, and drop this vault. Returns why the server couldn't be

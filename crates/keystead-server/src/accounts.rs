@@ -16,7 +16,8 @@ use keystead_core::api::{
     ClaimRecoveryRequest, DeviceInfo, DeviceList, Directory, Enrolled, EscrowRequest, Invite,
     InviteRequest, Invites, ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge,
     RecoveryChallengeRequest, RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState,
-    RecoveryTokenRequest, Removal, RemoveUserRequest, Role, Session, SetupRequest, SignInRequest,
+    RecoveryTokenRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session,
+    SetupRequest, SignInRequest,
 };
 use keystead_core::directory::{DirectoryEntry, SignedBefore, verify_escrow_consent};
 use keystead_core::encoding::Bytes;
@@ -25,7 +26,9 @@ use keystead_core::groups::GroupEntry;
 use keystead_core::ids::{DeviceId, FolderId, UserId};
 use keystead_core::invites::{NONCE_LEN, PROOF_LEN};
 use keystead_core::items::EncryptedItem;
-use keystead_core::keys::{AccountPublicKeys, DevicePublicKey, recovery_message, sign_in_message};
+use keystead_core::keys::{
+    AccountPublicKeys, DevicePublicKey, device_key_message, recovery_message, sign_in_message,
+};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::Deserialize;
@@ -731,6 +734,52 @@ pub(crate) async fn sign_out(
         .lock()
         .expect("session lock poisoned")
         .retain(|_, session| session.device_id != auth.device_id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /v1/devices/key` (0.22.0 and later): the device signed in gets a new sign-in key,
+/// as when the Mac app puts it behind the same password as the account. The account signs
+/// the new key, so a session token, which anyone holding it could use, can't swap in a key
+/// of its own and keep signing in. Sessions already open go on.
+pub(crate) async fn replace_device_key(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(request): Json<ReplaceDeviceKeyRequest>,
+) -> Result<StatusCode, ApiError> {
+    request
+        .device_key
+        .check()
+        .map_err(|_| ApiError::BadRequest("that isn't a valid device key".into()))?;
+    let message = device_key_message(auth.user_id, auth.device_id, &request.device_key);
+    let entry = {
+        let mut conn = state.readers.acquire().await?;
+        user_entry(&mut conn, auth.user_id).await?
+    }
+    .filter(|entry| !entry.removed)
+    .ok_or(ApiError::Unauthorized)?;
+    entry
+        .keys
+        .verify(&message, request.signature.as_slice())
+        .map_err(|_| {
+            ApiError::Forbidden("the account's signature doesn't cover this key".into())
+        })?;
+    let mut tx = state.writer.begin().await?;
+    // Given new keys in a recovery since: the signature is from keys it no longer has.
+    match user_entry(&mut tx, auth.user_id).await? {
+        Some(now) if !now.removed && now.keys == entry.keys => {}
+        _ => return Err(ApiError::Unauthorized),
+    }
+    let replaced = sqlx::query("UPDATE devices SET public_key = ? WHERE id = ? AND user_id = ?")
+        .bind(serde_json::to_string(&request.device_key)?)
+        .bind(auth.device_id.to_string())
+        .bind(auth.user_id.0)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if replaced == 0 {
+        return Err(ApiError::NotFound);
+    }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

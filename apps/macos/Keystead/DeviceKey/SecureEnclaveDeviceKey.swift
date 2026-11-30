@@ -8,21 +8,25 @@ enum DeviceKeyError: Error {
     case authenticationFailed
 }
 
-/// Every use of a device key needs Touch ID or the Mac's login password, and the key
-/// works only on this Mac while it's unlocked.
-private func userPresenceAccessControl() throws -> SecAccessControl {
+/// A key that works only on this Mac while it's unlocked, and only after `flags`.
+private func accessControl(_ flags: SecAccessControlCreateFlags) throws -> SecAccessControl {
     var error: Unmanaged<CFError>?
     guard
         let accessControl = SecAccessControlCreateWithFlags(
             kCFAllocatorDefault,
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            [.privateKeyUsage, .userPresence],
+            flags.union(.privateKeyUsage),
             &error)
     else {
         if let error { throw error.takeRetainedValue() }
         throw DeviceKeyError.accessControlUnavailable
     }
     return accessControl
+}
+
+/// Every use of a device key needs Touch ID or the Mac's login password.
+private func userPresenceAccessControl() throws -> SecAccessControl {
+    try accessControl(.userPresence)
 }
 
 /// The Secure Enclave key that unwraps the account secret. The private key never leaves
@@ -38,6 +42,27 @@ struct SecureEnclaveDeviceKey {
     static func create() throws -> SecureEnclaveDeviceKey {
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
             compactRepresentable: false, accessControl: userPresenceAccessControl())
+        return SecureEnclaveDeviceKey(privateKey: key)
+    }
+
+    /// A key only Touch ID opens, with any finger enrolled now or later: not the Mac
+    /// password, which remote-access apps can type for you. Nil if Touch ID isn't set up on
+    /// this Mac now, as with a Touch ID keyboard that isn't paired.
+    static func createForTouchID() -> SecureEnclaveDeviceKey? {
+        guard
+            let control = try? accessControl(.biometryAny),
+            let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(
+                compactRepresentable: false, accessControl: control)
+        else { return nil }
+        return SecureEnclaveDeviceKey(privateKey: key)
+    }
+
+    /// A key only a Keystead password opens: Apple's application password, which the
+    /// Secure Enclave itself checks. Neither Touch ID nor the Mac password opens it.
+    static func create(password: String) throws -> SecureEnclaveDeviceKey {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+            compactRepresentable: false, accessControl: accessControl(.applicationPassword),
+            authenticationContext: DeviceAuthentication.context(password: password))
         return SecureEnclaveDeviceKey(privateKey: key)
     }
 
@@ -59,6 +84,16 @@ struct SecureEnclaveSigningKey {
     static func create() throws -> SecureEnclaveSigningKey {
         let key = try SecureEnclave.P256.Signing.PrivateKey(
             compactRepresentable: false, accessControl: userPresenceAccessControl())
+        return SecureEnclaveSigningKey(privateKey: key)
+    }
+
+    /// A sign-in key only `credential` opens: a random secret kept wrapped next to the
+    /// account secret, so whatever unlocks Keystead opens this key too, and macOS never asks
+    /// for the Mac password to sign in.
+    static func create(credential: Data) throws -> SecureEnclaveSigningKey {
+        let key = try SecureEnclave.P256.Signing.PrivateKey(
+            compactRepresentable: false, accessControl: accessControl(.applicationPassword),
+            authenticationContext: DeviceAuthentication.context(credential: credential))
         return SecureEnclaveSigningKey(privateKey: key)
     }
 
@@ -120,6 +155,53 @@ final class SecureEnclaveSigner: DeviceSigner, @unchecked Sendable {
 }
 
 enum DeviceAuthentication {
+    /// A context that opens a key made with `SecureEnclaveDeviceKey.create(password:)`, if
+    /// `password` is the one it was made with. It never asks: a key it can't open fails.
+    static func context(password: String) -> LAContext {
+        context(credential: Data(password.utf8))
+    }
+
+    /// The same, for a key made with a random secret rather than a password.
+    static func context(credential: Data) -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        _ = context.setCredential(credential, type: .applicationPassword)
+        return context
+    }
+
+    /// Whether `error` is the Secure Enclave turning down a Keystead password.
+    static func isWrongPassword(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "CryptoTokenKit" && (error.code == -3 || error.code == -5)
+    }
+
+    /// Whether Touch ID can be asked for now. Not over most remote connections, or with a
+    /// Touch ID keyboard that isn't paired.
+    static var touchIDAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
+    /// Asks for Touch ID only, offering the Keystead password instead: choosing that throws
+    /// `LAError.userFallback`. The context it returns also lets this Mac's sign-in key sign
+    /// right after, as Touch ID satisfies it.
+    @MainActor
+    static func authenticateWithTouchID(reason: String) async throws -> LAContext {
+        let context = LAContext()
+        context.localizedFallbackTitle = "Use Keystead Password"
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) {
+                success, error in
+                if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: error ?? DeviceKeyError.authenticationFailed)
+                }
+            }
+        }
+        context.localizedReason = "sign in to your team's server again"
+        return context
+    }
+
     /// Asks for Touch ID, or the Mac password as a fallback, and returns the
     /// authenticated context. Its approval covers using both keys right after, but not for
     /// as long as Keystead stays unlocked: macOS would ask again for a use minutes later,

@@ -167,6 +167,21 @@ account back on a new Mac with a Recovery Kit.
 - **Keys:** two Secure Enclave keys per Mac. One signs in to the server
   (`ecdsa-p256-sha256`), one unwraps the account secret. One Touch ID approval covers
   both.
+- **Unlocking with a Keystead password:** Settings › Security › Use a Keystead
+  Password… for a Mac used over remote connections, whose apps can type the Mac password
+  for you. The Mac password then opens nothing: the account secret is wrapped instead to
+  a Secure Enclave key only Touch ID opens (any enrolled finger; made only if Touch ID is
+  set up then) and one only the Keystead password opens (Apple's application password,
+  checked by the Secure Enclave), and the old key is forgotten. The lock screen asks for
+  the password, with Use Touch ID beside it; exporting, the Recovery Kit, sending your
+  account to a new device, signing out and the other approvals ask the same way, in a
+  dialog. The first time, the Mac also gets a new sign-in key, which a random secret
+  wrapped next to the account secret opens, so signing in never asks for the Mac
+  password; the server swaps it in, signed by the account. That needs a 0.22.0 server:
+  with an older one the old sign-in key stays, macOS asks for Touch ID or the Mac password
+  each time Keystead signs in, and a note says to update the server, then change the
+  password. Per Mac; Use Mac Password Instead… goes back, keeping the new sign-in key.
+  Forgot it? Touch ID still unlocks; without it, the Recovery Kit.
 - **Shared client:** the `keystead-client` library does sign-in, sync, sharing and
   signature checks. The account keys stay inside Rust and never reach Swift.
 - **Copying passwords:** copied passwords stay on this Mac (no Universal Clipboard), are
@@ -290,7 +305,8 @@ the company as the developer and needs a D-U-N-S number.
   would each need signing and notarizing.
 - **No Keychain entitlement yet.** The device key handle and the wrapped account secret
   live in the app's sandbox container. Neither is secret on its own: the handle works only
-  in this Mac's Secure Enclave after Touch ID or the Mac password. Keychain access groups
+  in this Mac's Secure Enclave after Touch ID or the Mac password (or, with a Keystead
+  password, after Touch ID or that password). Keychain access groups
   would need a provisioning profile, so they're left out until they're needed.
 - **Bundle identifier:** `io.github.elquimista.Keystead`, set in `Config/Signing.xcconfig`.
   Choose the permanent one before the first public release; it ties together the app's

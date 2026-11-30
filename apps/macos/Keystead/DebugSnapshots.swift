@@ -212,6 +212,15 @@ enum DebugSnapshots {
                 ("w8-waiting-for-owner", { model.showDemoWaitingForOwner() }),
                 ("w9-locked", { model.showDemoPhase(.locked) }),
                 ("w9b-locked-to-sign-in", { model.showDemoLockedToSignIn() }),
+                // Unlocking with a Keystead password: Touch ID too, then the password alone.
+                ("w9c-locked-keystead-password", {
+                    model.showDemoUnlockSetting(.keysteadPassword(touchID: true))
+                    model.showDemoPhase(.locked)
+                }),
+                ("w9d-locked-password-only", {
+                    model.showDemoUnlockSetting(.keysteadPassword(touchID: false))
+                }),
+                ("w9e-mac-password-again", { model.showDemoUnlockSetting(.macPassword) }),
                 ("w10-working", { model.showDemoPhase(.working("Unlocking…")) }),
                 ("w11-back", { model.showDemoPhase(.unlocked) }),
             ]
@@ -296,6 +305,23 @@ enum DebugSnapshots {
             report += "settings-\(tab.rawValue): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             save(window, to: directory.appending(path: "s-settings-\(tab.rawValue).png"))
         }
+        // Security with a Keystead password, and the sheet that sets or changes it.
+        model.showDemoUnlockSetting(.keysteadPassword(touchID: true))
+        UserDefaults.standard.set(SettingsView.Tab.security.rawValue, forKey: SettingsView.tabKey)
+        if settingsWindow() == nil { menu.performActionForItem(at: index) }
+        try? await Task.sleep(for: .seconds(1.5))
+        if let window = settingsWindow() {
+            save(window, to: directory.appending(path: "s-settings-security-password.png"))
+            model.demoSettingsSheet = .keysteadPassword
+            try? await Task.sleep(for: .seconds(1.5))
+            if let sheet = window.attachedSheet {
+                save(sheet, to: directory.appending(path: "s-settings-security-password-sheet.png"))
+            }
+            model.demoSettingsSheet = nil
+            window.attachedSheet.map { window.endSheet($0) }
+            try? await Task.sleep(for: .seconds(0.5))
+        }
+        model.showDemoUnlockSetting(.macPassword)
         // The Updates tab, still showing, in each state a check can leave it in.
         let hadUpdate = model.updates.available != nil
         let states: [(String, Updates.DemoState)] = [

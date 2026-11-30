@@ -2773,6 +2773,56 @@ private struct ApproveSheet: View {
 }
 
 /// Asks before signing out, and says what it costs: coming back takes the Recovery Kit.
+/// Sets the Keystead password this Mac unlocks with instead of the Mac password, or
+/// changes it. Saving asks for this Mac's approval as it's set to unlock now.
+struct KeysteadPasswordSheet: View {
+    let model: AppModel
+    @State private var password = ""
+    @State private var again = ""
+
+    private static let minimum = 8
+    private var changing: Bool { model.unlockSetting != .macPassword }
+    private var long: Bool { password.count >= Self.minimum }
+    private var matches: Bool { password == again }
+
+    var body: some View {
+        SheetScaffold(
+            title: changing ? "Change \(appName) Password" : "Unlock with a \(appName) Password",
+            actionTitle: changing ? "Change Password" : "Use Password",
+            canAct: long && matches
+        ) {
+            try await model.useKeysteadPassword(password)
+            password = ""
+            again = ""
+            return true
+        } content: {
+            Text(changing
+                ? "\(appName) asks for this one when Touch ID isn't at hand, as over a remote "
+                    + "connection."
+                : "\(appName) asks for this one instead of your Mac password, which "
+                    + "remote-access apps can type for you. Touch ID still unlocks it at the Mac.")
+                .fixedSize(horizontal: false, vertical: true)
+            Form {
+                Section {
+                    SecureField("Password", text: $password, prompt: Text("At least \(Self.minimum) characters"))
+                    SecureField("Again", text: $again, prompt: Text("The same password"))
+                } footer: {
+                    FormFooter(!again.isEmpty && !matches
+                        ? "The passwords don't match."
+                        : DeviceAuthentication.touchIDAvailable
+                            ? "Forgot it? Touch ID still unlocks \(appName), and your Recovery Kit "
+                                + "brings your account back."
+                            : "Touch ID isn't set up on this Mac now, so only this password will "
+                                + "unlock \(appName). Forgot it? Your Recovery Kit brings your "
+                                + "account back.",
+                        color: !again.isEmpty && !matches ? .orange : nil)
+                }
+            }
+            .sheetForm()
+        }
+    }
+}
+
 struct SignOutSheet: View {
     let model: AppModel
     /// Shows the Recovery Kit instead, wherever this sheet was opened.
