@@ -439,6 +439,10 @@ descriptions are a new item format (5), which only a 0.21.0 server stores; apps 
 0.21.0 leave out logins that have them, so update everyone's apps before people start
 using them.
 
+**Updating to 0.22.0.** Update the server first, then the apps. A Mac that unlocks with a
+Keystead password gets a new sign-in key, which only a 0.22.0 server can swap in; until
+then, macOS asks for the Mac password whenever Keystead signs in. Nothing else changes.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

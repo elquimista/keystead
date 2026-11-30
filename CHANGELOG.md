@@ -2,6 +2,19 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.22.0
+
+Update the server first, then the apps. The server only adds what a Mac needs to stop asking for the Mac password when it unlocks with a Keystead password; older apps work with it as before.
+
+**Mac app**
+
+- Unlock with a Keystead password instead of the Mac password: Settings › Security › Use a Keystead Password…. Remote-access apps can type the Mac password for you, so anyone in control of the computer you connect from could unlock Keystead with it. With a Keystead password, the Mac password opens nothing: Touch ID unlocks at the Mac, and the Keystead password over a remote connection or on a Mac without Touch ID. Exporting, your Recovery Kit, sending your account to a new device and signing out ask the same way. The account secret is wrapped to Secure Enclave keys that only Touch ID or the password opens (Apple's application password, which the Secure Enclave itself checks). Nothing about your account changes, and your Recovery Kit stays valid. It's per Mac, and Use Mac Password Instead… goes back.
+- The first time, the Mac also gets a new sign-in key that the same unlock opens, so signing in to your team's server never asks for the Mac password. The server swaps it in only with your account's signature. With a server before 0.22.0, the old key stays and macOS asks for the Mac password whenever Keystead signs in: update the server, then change the Keystead password.
+
+**Server**
+
+- `PUT /v1/devices/key`: a device that's signed in registers a new sign-in key, with its account's signature over the device and the key, so a session token alone can't.
+
 ## 0.21.1
 
 Only the apps and the CLI change. The server is the same as 0.21.0, so updating it is optional.
