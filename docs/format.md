@@ -321,9 +321,10 @@ An item version has two encrypted parts:
 
 - **Overview** (decrypted at unlock, searchable): `{"name", "username", "url", "tags"}`,
   plus `"one_time_code": true` when the details hold a one-time code setup, so lists can
-  offer the code without opening every item.
+  offer the code without opening every item, and `"fields"`, the names of its custom
+  fields in order, so apps can show a row for each (format 5).
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
-  one-time codes (format 4).
+  one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
 **One-time codes** (0.6.0 and later) are time-based codes (TOTP, RFC 6238) for sites that
 ask for a second factor. `otp` holds their setup as the `otpauth://totp/…` link a site's
@@ -331,6 +332,14 @@ QR code carries (algorithm SHA1, SHA256 or SHA512, 6 to 8 digits, any period); a
 typed in instead becomes `otpauth://totp/?secret=<base32>`. Counter-based codes (HOTP)
 aren't supported. Clients make the codes from the link and the clock, with the `totp-rs`
 crate, and never store them.
+
+**Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
+recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
+used once in the login. Every value is as secret as the password, so apps hide it until
+asked, copy it the way they copy passwords, and leave it out of search; only the names are
+also in the overview. Imports turn a
+KeePass entry's other fields into custom fields, and exports write them back as protected
+KeePass fields.
 
 Each part is its JSON encoding, encrypted with **XChaCha20-Poly1305** under the item's
 own key, with a fresh random 24-byte nonce and associated data:
@@ -372,6 +381,12 @@ It's laid out and signed exactly like format 3 (the format number is the first s
 part); only its details differ. The new number is what protects the code: apps from before
 0.6.0 can't open format 4, where they would otherwise open the item, save it without the
 `otp` they don't know, and lose it. Removing the code takes the item back to format 3 or 2.
+
+An item whose details hold custom fields is **format 5**, with or without a one-time code
+or group copies, laid out and signed like format 4, for the same reason: apps from before
+0.21.0 can't open it, where they would otherwise save it without the `fields` they don't
+know. Removing the last field takes it back to format 4, 3 or 2.
+
 Clients that meet a format newer than theirs leave the item out and say how many there are,
 rather than failing.
 
@@ -726,8 +741,9 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 
 `Health` is `{"status", "version", "item_format"}`. `item_format` is the newest item
 format the server stores; servers older than 0.2.0 leave it out and store only format 1,
-so clients check it before saving. Servers with groups (0.4.0 and later) say 3, and with
-one-time codes (0.6.0 and later) 4. Later servers add `membership` (see Signed members and
+so clients check it before saving. Servers with groups (0.4.0 and later) say 3, with
+one-time codes (0.6.0 and later) 4, and with custom fields (0.21.0 and later) 5. Later
+servers add `membership` (see Signed members and
 Signed roles), `escrow` (see Escrow) and `invite_keys` (see Approving with an invite's
 key); a field left out means the server doesn't do that.
 

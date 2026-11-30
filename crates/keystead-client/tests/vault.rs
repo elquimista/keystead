@@ -166,6 +166,7 @@ fn a_secure_enclave_style_device_joins_and_syncs() {
                 password: "s3cret".into(),
                 notes: String::new(),
                 otp: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -250,6 +251,7 @@ fn a_recovery_kit_brings_an_account_back_on_a_new_device() {
                 password: "s3cret".into(),
                 notes: String::new(),
                 otp: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -387,6 +389,7 @@ fn login(name: &str, password: &str) -> (Overview, Details) {
             password: password.into(),
             notes: String::new(),
             otp: String::new(),
+            fields: Vec::new(),
         },
     )
 }
@@ -1086,6 +1089,68 @@ fn one_time_codes_are_kept_with_a_login_and_shared_with_it() {
 }
 
 #[test]
+fn custom_fields_are_kept_with_a_login_and_shared_with_it() {
+    use keystead_core::items::CustomField;
+    let field = |name: &str, value: &str| CustomField {
+        name: name.into(),
+        value: value.into(),
+    };
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+
+    // Names are trimmed and an empty row is left out; the login becomes format 5.
+    let (overview, mut details) = login("Bank", "s3cret");
+    details.fields = vec![
+        field(" PIN ", "4321"),
+        field("", ""),
+        field("Recovery code", "abcd-efgh"),
+    ];
+    let bank = alice.add(None, overview, details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 5);
+    let (overview, mut details) = alice.open_item(bank).unwrap();
+    assert_eq!(
+        details.fields,
+        vec![field("PIN", "4321"), field("Recovery code", "abcd-efgh")]
+    );
+
+    // Whoever it's shared with gets them; saving other changes keeps them.
+    alice.share_item(bank, bob_id, Role::Edit).unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(bank).unwrap().1.fields.len(), 2);
+    bob.edit(bank, "rotated").unwrap();
+    alice.sync().unwrap();
+    assert_eq!(alice.open_item(bank).unwrap().1.fields.len(), 2);
+    assert_eq!(alice.history(bank).unwrap()[0].changes, vec!["password"]);
+
+    // A value without a name, or two fields with one name, is refused, without saving
+    // anything, and the error doesn't repeat the name: it's decrypted data.
+    details.fields = vec![field("", "orphan")];
+    let error = alice.update(bank, &overview, &details).unwrap_err();
+    assert!(format!("{error:#}").contains("needs a name"), "{error:#}");
+    details.fields = vec![field("PIN", "1"), field("pin", "2")];
+    let error = format!("{:#}", alice.update(bank, &overview, &details).unwrap_err());
+    assert!(
+        error.contains("same name") && !error.contains("PIN"),
+        "{error}"
+    );
+
+    // Removed, the login goes back to format 2: no code, and no group copies.
+    let (overview, mut details) = alice.open_item(bank).unwrap();
+    details.fields.clear();
+    alice.update(bank, &overview, &details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 2);
+    assert!(alice.open_item(bank).unwrap().1.fields.is_empty());
+    assert_eq!(
+        alice.history(bank).unwrap()[0].changes,
+        vec!["custom fields"]
+    );
+    assert_eq!(alice.too_new(), 0);
+}
+
+#[test]
 fn a_logins_history_shows_what_changed_and_brings_back_old_versions() {
     let fixture = Fixture::start();
     let Team {
@@ -1423,7 +1488,16 @@ fn an_export_from_passbolt_or_keepass_imports_into_folders() {
         .find(|login| login.overview.name == "AWS root")
         .unwrap();
     assert_eq!(aws.folder.as_deref(), Some("Production"));
-    assert_eq!(aws.details.notes, "Break glass only\nAccount ID: 1234");
+    // Fields of its own come as custom fields, not into the notes.
+    assert_eq!(aws.details.notes, "Break glass only");
+    assert_eq!(aws.details.fields.len(), 1);
+    assert_eq!(
+        (
+            aws.details.fields[0].name.as_str(),
+            aws.details.fields[0].value.as_str()
+        ),
+        ("Account ID", "1234")
+    );
     assert!(aws.details.otp.starts_with("otpauth://totp/AWS:root"));
     let postgres = logins
         .iter()
@@ -1774,6 +1848,10 @@ fn an_export_opens_in_keepass_and_imports_back() {
     overview.tags = vec!["db".into()];
     details.notes = "Primary\nsecond line".into();
     details.otp = "otpauth://totp/DB:admin?secret=JBSWY3DPEHPK3PXP&issuer=DB".into();
+    details.fields = vec![keystead_core::items::CustomField {
+        name: "Port".into(),
+        value: "5432".into(),
+    }];
     alice
         .add(Some("Production / Databases"), overview, details)
         .unwrap();
@@ -1806,6 +1884,12 @@ fn an_export_opens_in_keepass_and_imports_back() {
         database.config.kdf_config,
         KdfConfig::Argon2id { memory, .. } if memory == 128 * 1024 * 1024
     ));
+    // A custom field is a protected KeePass field, like the password.
+    let root = database.root();
+    let production = root.groups().find(|g| g.name == "Production").unwrap();
+    let databases = production.groups().next().unwrap();
+    let entry = databases.entries().next().unwrap();
+    assert!(entry.fields["Port"].is_protected());
 
     let mut logins = read_kdbx(&export.file, "correct horse battery").unwrap();
     logins.sort_by(|a, b| a.overview.name.cmp(&b.overview.name));
@@ -1828,7 +1912,7 @@ fn an_export_opens_in_keepass_and_imports_back() {
     assert_eq!(logins[1].overview.tags, overview.tags);
     assert_eq!(
         logins[1].details, details,
-        "password, notes and one-time code"
+        "password, notes, one-time code and custom fields"
     );
 
     // Bob imports it: Wiki is already his, the rest is new.

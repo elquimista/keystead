@@ -198,6 +198,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 password: "s3cret".into(),
                 notes: String::new(),
                 one_time_code: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -236,6 +237,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 password: "own".into(),
                 notes: "PIN 1234".into(),
                 one_time_code: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -279,6 +281,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 password: "new".into(),
                 notes: "PIN 5678".into(),
                 one_time_code: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -345,6 +348,7 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 password: "s3cret".into(),
                 notes: String::new(),
                 one_time_code: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();
@@ -416,6 +420,7 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 password: "s3cret".into(),
                 notes: String::new(),
                 one_time_code: String::new(),
+                fields: Vec::new(),
             },
         )
         .unwrap();

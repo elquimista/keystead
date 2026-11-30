@@ -11,6 +11,7 @@ use keepass::db::GroupId;
 use keepass::{Database, DatabaseKey};
 use keystead_core::items::{Details, Overview};
 
+use crate::import::{KEEPASS_OTP, KEEPASSXC_OTP, STANDARD};
 use crate::vault::FOLDER_SEPARATOR;
 
 /// The shortest passphrase an export takes: the file holds every password in it, and
@@ -85,6 +86,23 @@ impl KdbxWriter {
         entry.set_protected("Notes", details.notes.as_str());
         if !details.otp.is_empty() {
             entry.set_protected("otp", details.otp.as_str());
+        }
+        // Custom fields as protected fields, renamed where a name is KeePass's own or
+        // one-time codes', so it isn't read back as that.
+        for field in &details.fields {
+            let taken = |name: &str| {
+                STANDARD.contains(&name)
+                    || name == KEEPASSXC_OTP
+                    || KEEPASS_OTP.contains(&name)
+                    || entry.get(name).is_some()
+            };
+            let mut name = field.name.clone();
+            let mut number = 2;
+            while taken(&name) {
+                name = format!("{} ({number})", field.name);
+                number += 1;
+            }
+            entry.set_protected(&name, field.value.as_str());
         }
         entry.tags.clone_from(&overview.tags);
         self.logins += 1;

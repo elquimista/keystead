@@ -1117,6 +1117,26 @@ final class AppModel {
         }
     }
 
+    /// One of a login's custom fields, decrypted for copying it.
+    func fieldValue(_ name: String, of item: ItemSummary) async throws -> String {
+        #if DEBUG
+        if isDemo { return Self.demoFieldValue(name) }
+        #endif
+        let id = item.id
+        return try await perform { try $0.fieldValue(itemId: id, name: name) }
+    }
+
+    /// Copies a custom field's value the way passwords are copied: to this Mac's clipboard
+    /// only, cleared after 30 seconds.
+    func copyField(_ name: String, of item: ItemSummary) async {
+        do {
+            clipboard.copy(try await fieldValue(name, of: item))
+            noteCopied(name, of: item)
+        } catch {
+            message = describe(error)
+        }
+    }
+
     /// A login's current one-time code, if it has one-time codes.
     func oneTimeCode(of item: ItemSummary) async throws -> OneTimeCode? {
         #if DEBUG
@@ -1199,7 +1219,8 @@ final class AppModel {
             return LoginDetails(
                 password: "correct-horse-battery", notes: "Recovery codes are in the safe.",
                 oneTimeCode: item.hasOneTimeCode
-                    ? "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS" : "")
+                    ? "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS" : "",
+                fields: item.fields.map { LoginField(name: $0, value: Self.demoFieldValue($0)) })
         }
         #endif
         return try await perform { try $0.details(itemId: item.id) }
@@ -1888,22 +1909,22 @@ extension AppModel {
                     id: "00000000-0000-4000-8000-000000000001", folder: "Production",
                     name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
-                    role: .manage, hasOneTimeCode: true),
+                    role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial"]),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
-                    role: .view, hasOneTimeCode: false),
+                    role: .view, hasOneTimeCode: false, fields: []),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
-                    role: .manage, hasOneTimeCode: false),
+                    role: .manage, hasOneTimeCode: false, fields: ["PIN"]),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
-                    role: .edit, hasOneTimeCode: false),
+                    role: .edit, hasOneTimeCode: false, fields: []),
             ]
             model.groups = [
                 GroupSummary(
@@ -1956,7 +1977,7 @@ extension AppModel {
                     folder: folders[index % folders.count], name: "Login \(index)",
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
-                    sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0)
+                    sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [])
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(
@@ -2010,6 +2031,17 @@ extension AppModel {
     /// The file the demo's import shows the logins of; another asks for its passphrase.
     static let demoImportFile = URL(fileURLWithPath: "/Users/Shared/passbolt-export.kdbx")
 
+    #if DEBUG
+    /// A demo login's custom field.
+    static func demoFieldValue(_ name: String) -> String {
+        switch name {
+        case "Account ID": "1234-5678-9012"
+        case "PIN": "4321"
+        default: "GA-7Q2K-91XZ"
+        }
+    }
+    #endif
+
     /// What importing a Passbolt export would do, for the demo.
     static let demoImportPreview = ImportPreview(
         folders: [
@@ -2019,7 +2051,7 @@ extension AppModel {
         ],
         own: 5, duplicates: 2,
         viewOnly: [ImportFolderSummary(name: "Staging", new: false, logins: 4)],
-        oneTimeCodes: 9)
+        oneTimeCodes: 9, customFields: 14, fieldsIntoNotes: false)
 
     /// AWS root's history.
     static let demoHistory = [

@@ -373,6 +373,7 @@ private struct AddLoginSheet: View {
     @State private var password = ""
     @State private var notes = ""
     @State private var oneTimeCode = ""
+    @State private var fields: [EditedField] = []
 
     var body: some View {
         SheetScaffold(
@@ -383,7 +384,8 @@ private struct AddLoginSheet: View {
                 folder: folder,
                 LoginFields(
                     name: name.trimmed, username: username.trimmed, url: url.trimmed,
-                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed))
+                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
+                    fields: fields.map(\.loginField)))
             return true
         } content: {
             Form {
@@ -412,9 +414,85 @@ private struct AddLoginSheet: View {
                     PasswordField(title: "Password", password: $password)
                     OneTimeCodeField(setup: $oneTimeCode)
                 }
+                CustomFieldsEditor(fields: $fields)
                 NotesField(notes: $notes)
             }
             .sheetForm()
+        }
+    }
+}
+
+/// A custom field as the sheets edit it.
+private struct EditedField: Identifiable, Equatable {
+    let id = UUID()
+    var name = ""
+    var value = ""
+
+    init() {}
+
+    init(_ field: LoginField) {
+        name = field.name
+        value = field.value
+    }
+
+    var loginField: LoginField { LoginField(name: name.trimmed, value: value) }
+}
+
+/// A login's custom fields: a name and a value each, the value always hidden like the
+/// password, and a way to add more.
+private struct CustomFieldsEditor: View {
+    @Binding var fields: [EditedField]
+
+    var body: some View {
+        Section {
+            ForEach($fields) { $field in
+                CustomFieldRow(field: $field) {
+                    fields.removeAll { $0.id == field.id }
+                }
+            }
+            Button("Add Field") { fields.append(EditedField()) }
+        } header: {
+            Text("Custom Fields")
+        } footer: {
+            FormFooter("Each one, such as a PIN or a recovery code, is hidden like the password.")
+        }
+    }
+}
+
+private struct CustomFieldRow: View {
+    @Binding var field: EditedField
+    let remove: () -> Void
+    @State private var visible = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Name", text: $field.name, prompt: Text("Name"))
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+                .frame(width: 130)
+            // On the right, next to its buttons, like the password's.
+            Group {
+                if visible {
+                    TextField("Value", text: $field.value, prompt: Text("Value"))
+                        .font(.system(.body, design: .monospaced))
+                } else {
+                    SecureField("Value", text: $field.value, prompt: Text("Value"))
+                }
+            }
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            Button {
+                visible.toggle()
+            } label: {
+                Image(systemName: visible ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .help(visible ? "Hide the value" : "Show the value")
+            Button(action: remove) {
+                Image(systemName: "minus.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove this field")
         }
     }
 }
@@ -530,8 +608,9 @@ private struct EditLoginSheet: View {
     @State private var password = ""
     @State private var notes = ""
     @State private var oneTimeCode = ""
-    /// The password, notes and one-time code setup as they were, once decrypted; until then
-    /// there's nothing to edit or save.
+    @State private var fields: [EditedField] = []
+    /// The password, notes, one-time code setup and custom fields as they were, once
+    /// decrypted; until then there's nothing to edit or save.
     @State private var original: LoginDetails?
     @State private var loadError: String?
     /// Set when someone else changed it first; the sheet then only offers to close.
@@ -549,6 +628,7 @@ private struct EditLoginSheet: View {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
+            || fields.map(\.loginField) != original?.fields
     }
 
     var body: some View {
@@ -564,7 +644,8 @@ private struct EditLoginSheet: View {
                 item,
                 LoginFields(
                     name: name.trimmed, username: username.trimmed, url: url.trimmed,
-                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed))
+                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
+                    fields: fields.map(\.loginField)))
             return conflict == nil
         } content: {
             if let conflict {
@@ -595,6 +676,7 @@ private struct EditLoginSheet: View {
                                 .multilineTextAlignment(.leading)
                         }
                     }
+                    CustomFieldsEditor(fields: $fields)
                     NotesField(notes: $notes)
                 }
                 .sheetForm()
@@ -606,6 +688,7 @@ private struct EditLoginSheet: View {
                 password = details.password
                 notes = details.notes
                 oneTimeCode = details.oneTimeCode
+                fields = details.fields.map(EditedField.init)
                 original = details
             } catch {
                 loadError = describe(error)
@@ -1025,6 +1108,12 @@ private struct ImportSheet: View {
         }
         if preview.oneTimeCodes > 0 {
             notes.append("\(preview.oneTimeCodes) come with one-time codes.")
+        }
+        if preview.customFields > 0 {
+            notes.append(preview.fieldsIntoNotes
+                ? "\(preview.customFields) have fields of their own, which go into their notes: "
+                    + "the server is older than 0.21.0 and can't keep them as custom fields."
+                : "\(preview.customFields) come with custom fields.")
         }
         return notes
     }

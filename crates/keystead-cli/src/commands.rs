@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use keystead_client::{
     ApprovedRecovery, DeviceSetupLine, FolderDeletion, ImportPlan, ImportSummary, ImportedLogin,
     JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth, RecoveryClaim, RecoveryLine,
@@ -18,7 +18,7 @@ pub use keystead_client::{
 };
 pub use keystead_core::api::{PendingInvite, Role};
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_core::otp::OneTimeCode;
 
@@ -560,6 +560,11 @@ pub struct Changes {
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
     pub otp: Option<String>,
+    /// Custom fields to set: one with the same name, in any case, gets the new value, else
+    /// it's added.
+    pub set_fields: Vec<CustomField>,
+    /// Custom fields to remove, by name, in any case.
+    pub remove_fields: Vec<String>,
 }
 
 /// Changes some of a login's fields and keeps the rest.
@@ -591,7 +596,33 @@ pub fn update(
     if let Some(otp) = changes.otp {
         details.otp = otp;
     }
+    for name in &changes.remove_fields {
+        let at = field_at(&details, name)?;
+        details.fields.remove(at);
+    }
+    for field in changes.set_fields {
+        match field_at(&details, &field.name) {
+            Ok(at) => details.fields[at].value.clone_from(&field.value),
+            Err(_) => details.fields.push(field),
+        }
+    }
     vault.update(item_id, &overview, &details)
+}
+
+/// The value of a login's custom field, by name, in any case.
+pub fn custom_field<'a>(details: &'a Details, name: &str) -> Result<&'a str> {
+    Ok(&details.fields[field_at(details, name)?].value)
+}
+
+/// Where a login's custom field is, by name, in any case. The error doesn't repeat the
+/// name, as for names that come decrypted.
+fn field_at(details: &Details, name: &str) -> Result<usize> {
+    let name = name.trim().to_lowercase();
+    details
+        .fields
+        .iter()
+        .position(|field| field.name.trim().to_lowercase() == name)
+        .ok_or_else(|| anyhow!("it has no custom field by that name; `show --fields` lists them"))
 }
 
 /// Every login you can open, after a sync, in a KeePass file encrypted with `passphrase`,

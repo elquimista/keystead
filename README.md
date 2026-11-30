@@ -101,8 +101,9 @@ keystead mv "AWS root" --to Staging  # move to another folder; --own takes it ou
 
 To move from Passbolt, export from it in the KDBX format (with a passphrase), then import
 the file; a KeePass or KeePassXC file works the same way. Passbolt folders become folders
-(nested ones named like "Engineering / Databases"), one-time codes come along, and extra
-fields go into the notes. It shows what it would do and asks first; logins already here
+(nested ones named like "Engineering / Databases"), one-time codes come along, and other
+fields, such as Passbolt's custom fields, become custom fields (into the notes with a
+server older than 0.21.0). It shows what it would do and asks first; logins already here
 are left out, so importing twice adds nothing:
 
 ```sh
@@ -115,8 +116,8 @@ share the folders with your groups afterwards.
 
 To keep a copy of your own, export every login you can open to a KeePass file, encrypted
 with a passphrase of at least 12 characters (Argon2id over 128 MiB per guess). Folders
-become groups and one-time codes come along; KeePassXC and KeePass open it, and `import`
-reads it back. Only you can read the new file, and it never overwrites one:
+become groups, and one-time codes and custom fields come along; KeePassXC and KeePass open
+it, and `import` reads it back. Only you can read the new file, and it never overwrites one:
 
 ```sh
 keystead export keystead-backup.kdbx   # asks for a passphrase, twice
@@ -137,6 +138,16 @@ server).
 ```sh
 keystead edit GitHub --otp -    # asks for the setup key or otpauth:// link; --no-otp removes it
 keystead otp GitHub                               # the current code
+```
+
+A login can also keep fields of its own, such as a PIN or a recovery code, each as hidden
+as the password (needs a 0.21.0 server):
+
+```sh
+keystead edit Bank --field PIN       # asks for the value, hidden; give --field again for more
+keystead show Bank --fields          # their names
+keystead show Bank --field PIN       # one's value
+keystead edit Bank --remove-field PIN
 ```
 
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its

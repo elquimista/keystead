@@ -77,6 +77,7 @@ fn main() -> anyhow::Result<()> {
             password: format!("password-{index}"),
             notes: String::new(),
             otp: String::new(),
+            fields: Vec::new(),
         };
         let at = ItemVersion {
             id,

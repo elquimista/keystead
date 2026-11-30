@@ -70,12 +70,72 @@ fn login(name: &str, password: &str) -> (Overview, Details) {
             password: password.into(),
             notes: String::new(),
             otp: String::new(),
+            fields: Vec::new(),
         },
     )
 }
 
 fn show_password(home: &Path, name: &str) -> String {
     commands::show(home, name, None).unwrap().1.password.clone()
+}
+
+#[test]
+fn custom_fields_are_set_shown_and_removed() {
+    use keystead_core::items::CustomField;
+    let field = |name: &str, value: &str| CustomField {
+        name: name.into(),
+        value: value.into(),
+    };
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (overview, mut details) = login("Bank", "bank-pw");
+    details.fields = vec![field("PIN", "4321")];
+    commands::add(&alice, None, overview, details).unwrap();
+
+    // `edit --field pin` gives PIN a new value, in any case; a new name is added.
+    commands::update(
+        &alice,
+        "Bank",
+        None,
+        commands::Changes {
+            set_fields: vec![field("pin", "1234"), field("Card", "4111")],
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (_, details) = commands::show(&alice, "Bank", None).unwrap();
+    assert_eq!(
+        details.fields,
+        vec![field("PIN", "1234"), field("Card", "4111")]
+    );
+    assert_eq!(commands::custom_field(&details, "card").unwrap(), "4111");
+    assert_eq!(details.password, "bank-pw", "other fields stay");
+
+    // `--remove-field`; one that isn't there is an error, and nothing is saved.
+    let missing = commands::update(
+        &alice,
+        "Bank",
+        None,
+        commands::Changes {
+            remove_fields: vec!["Card".into(), "Nope".into()],
+            ..commands::Changes::default()
+        },
+    );
+    assert!(missing.is_err());
+    commands::update(
+        &alice,
+        "Bank",
+        None,
+        commands::Changes {
+            remove_fields: vec!["Card".into()],
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (_, details) = commands::show(&alice, "Bank", None).unwrap();
+    assert_eq!(details.fields, vec![field("PIN", "1234")]);
+    assert!(commands::custom_field(&details, "Card").is_err());
 }
 
 #[test]

@@ -65,6 +65,11 @@ account back on a new Mac with a Recovery Kit.
   used for other logins too, or unchanged for over a year (old ones need a 0.13.0
   server). It's worked out on your Mac when you open it, and nothing about the passwords
   is kept.
+- **Custom fields:** a login can keep fields of its own, such as a PIN or a recovery
+  code (Edit, then Add Field). Each value is hidden like the password: its row has the
+  same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
+  Needs a 0.21.0 server; an older app skips logins with them, saying a newer Keystead
+  saved them.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   paste the setup key or otpauth:// link, or the QR code button to read it from a screenshot).
   Its details then show the current code with the seconds it has left; copying it works
@@ -77,8 +82,9 @@ account back on a new Mac with a Recovery Kit.
 - **Importing:** File › Import from Passbolt or KeePass… reads a Passbolt export (KDBX,
   with its passphrase), or a KeePass or KeePassXC file, shows which folders the logins go
   into (new ones are yours alone until shared), what's already here and left out, and
-  imports only once you confirm. One-time codes come along; extra fields go into notes.
-  Nothing decrypted is written to disk.
+  imports only once you confirm. One-time codes come along, and other fields, such as
+  Passbolt's custom fields, become custom fields (into notes with a server older than
+  0.21.0). Nothing decrypted is written to disk.
 - **Recovering with the owner's help:** someone who lost every device and their Recovery
   Kit gets back in with new keys. The owner chooses Help Recover… on their page and sends
   the line it shows; on a new Mac they choose "Recover your account", then "Recover with

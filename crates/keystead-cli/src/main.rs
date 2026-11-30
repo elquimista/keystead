@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use keystead_cli::commands::{self, EditOutcome};
 use keystead_cli::default_home;
 use keystead_core::ids::UserId;
-use keystead_core::items::{Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview};
 use zeroize::Zeroizing;
 
 /// Team password manager, from the terminal.
@@ -144,6 +144,10 @@ enum Command {
         /// `ps` and your shell's history
         #[arg(long, value_name = "LINK_OR_KEY", allow_hyphen_values = true)]
         otp: Option<String>,
+        /// A custom field, such as a PIN: its value is asked for, hidden like the password.
+        /// Give it again for more
+        #[arg(long = "field", value_name = "NAME")]
+        fields: Vec<String>,
     },
     /// Share one login with an approved user or a group, without the rest of its folder
     Share {
@@ -178,7 +182,7 @@ enum Command {
     },
     /// List logins
     Ls,
-    /// Print a login's password, or its notes
+    /// Print a login's password, or its notes or a custom field
     Show {
         name: String,
         #[arg(long)]
@@ -186,6 +190,12 @@ enum Command {
         /// Print the notes instead of the password
         #[arg(long)]
         notes: bool,
+        /// Print this custom field's value instead of the password
+        #[arg(long, value_name = "NAME", conflicts_with = "notes")]
+        field: Option<String>,
+        /// List the names of its custom fields
+        #[arg(long, conflicts_with_all = ["notes", "field"])]
+        fields: bool,
     },
     /// Change a login: its password by default, or the fields given
     Edit {
@@ -220,6 +230,13 @@ enum Command {
         /// Stop keeping one-time codes for it
         #[arg(long)]
         no_otp: bool,
+        /// Set a custom field, adding it if it's new: its value is asked for, hidden like
+        /// the password. Give it again for more
+        #[arg(long = "field", value_name = "NAME")]
+        fields: Vec<String>,
+        /// Remove a custom field. Give it again for more
+        #[arg(long = "remove-field", value_name = "NAME")]
+        remove_fields: Vec<String>,
     },
     /// List a login's earlier versions and what each changed (editors and managers), or
     /// print one version's password
@@ -1124,11 +1141,15 @@ fn run(cli: Cli) -> Result<()> {
             url,
             generate,
             otp,
+            fields,
         } => {
+            let password = password(generate)?;
+            let otp = one_time_code(otp)?.unwrap_or_default();
             let details = Details {
-                password: password(generate)?,
+                password,
                 notes: String::new(),
-                otp: one_time_code(otp)?.unwrap_or_default(),
+                otp,
+                fields: field_values(fields)?,
             };
             let overview = Overview {
                 name: name.clone(),
@@ -1233,16 +1254,21 @@ fn run(cli: Cli) -> Result<()> {
             name,
             folder,
             notes,
+            field,
+            fields,
         } => {
             let (_, details) = commands::show(&home, &name, folder.as_deref())?;
-            println!(
-                "{}",
-                if notes {
-                    &details.notes
-                } else {
-                    &details.password
+            if fields {
+                for field in &details.fields {
+                    println!("{}", field.name);
                 }
-            );
+            } else if let Some(field) = field {
+                println!("{}", commands::custom_field(&details, &field)?);
+            } else if notes {
+                println!("{}", details.notes);
+            } else {
+                println!("{}", details.password);
+            }
         }
         Command::Edit {
             name,
@@ -1255,29 +1281,38 @@ fn run(cli: Cli) -> Result<()> {
             generate,
             otp,
             no_otp,
+            fields,
+            remove_fields,
         } => {
+            let other_fields = rename.is_some()
+                || username.is_some()
+                || url.is_some()
+                || notes.is_some()
+                || otp.is_some()
+                || no_otp
+                || !fields.is_empty()
+                || !remove_fields.is_empty();
+            // Without other fields, edit changes the password, as it always has. Asked for
+            // first, then the code, then the custom fields, as piped lines come.
+            let password = if new_password || generate || !other_fields {
+                Some(password(generate)?)
+            } else {
+                None
+            };
             let otp = if no_otp {
                 Some(String::new())
             } else {
                 one_time_code(otp)?
             };
-            let other_fields = rename.is_some()
-                || username.is_some()
-                || url.is_some()
-                || notes.is_some()
-                || otp.is_some();
             let changes = commands::Changes {
                 name: rename,
                 username,
                 url,
                 notes,
                 otp,
-                // Without other fields, edit changes the password, as it always has.
-                password: if new_password || generate || !other_fields {
-                    Some(password(generate)?)
-                } else {
-                    None
-                },
+                password,
+                set_fields: field_values(fields)?,
+                remove_fields,
             };
             match commands::update(&home, &name, folder.as_deref(), changes)? {
                 EditOutcome::Saved { version } => println!("Saved {name} (version {version})."),
@@ -1612,6 +1647,18 @@ fn secret_line(prompt: &str) -> Result<String> {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// The custom fields named with `--field`, each value asked for hidden, like the password
+/// (piped, a line each, after the password and a one-time code setup).
+fn field_values(names: Vec<String>) -> Result<Vec<CustomField>> {
+    names
+        .into_iter()
+        .map(|name| {
+            let value = secret_line(&format!("{} (hidden): ", name.trim()))?;
+            Ok(CustomField { name, value })
+        })
+        .collect()
 }
 
 /// The one-time code setup given with `--otp`: asked for with `-` (piped, the line after

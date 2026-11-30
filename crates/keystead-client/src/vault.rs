@@ -63,6 +63,9 @@ const NEEDS_0_4: &str = "the server is older than Keystead 0.4.0 and doesn't hav
 /// One-time codes came with 0.6.0 (item format 4); an older server can't store them.
 const NEEDS_0_6: &str = "the server is older than Keystead 0.6.0 and can't store one-time \
                          codes; update it to 0.6.0 or later";
+/// Custom fields came with 0.21.0 (item format 5); an older server can't store them.
+const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
+                          fields; update it to 0.21.0 or later";
 /// Recently deleted came with 0.9.0; an older server forgets a deleted login at once.
 const NEEDS_0_9: &str = "the server is older than Keystead 0.9.0 and keeps nothing of deleted \
                          logins; update it to 0.9.0 or later";
@@ -504,6 +507,8 @@ pub struct ItemRow {
     pub role: Role,
     /// It has one-time codes ([`Vault::one_time_code`]).
     pub has_one_time_code: bool,
+    /// The names of its custom fields, in order; their values are in its details.
+    pub fields: Vec<String>,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -533,6 +538,11 @@ pub struct ImportPlan {
     pub view_only: Vec<(String, usize)>,
     /// Logins that bring a one-time code.
     pub one_time_codes: usize,
+    /// Logins that bring custom fields: the KeePass fields other than the standard ones.
+    pub custom_fields: usize,
+    /// The server is older than 0.21.0, so those fields go into each login's notes, as
+    /// "Name: value" lines, instead.
+    pub fields_into_notes: bool,
 }
 
 #[derive(Debug)]
@@ -584,7 +594,7 @@ pub struct HistoryRow {
     /// not a version from before the login was shared with them directly).
     pub readable: bool,
     /// What this version changed from the one before: "name", "username", "website",
-    /// "password", "notes" and "one-time code", or "created". Empty if none of those did,
+    /// "password", "notes", "one-time code" and "custom fields", or "created". Empty if none of those did,
     /// for example when only who has it changed, or if the version before isn't known.
     pub changes: Vec<String>,
 }
@@ -2773,6 +2783,7 @@ impl Vault {
                 shared_with_me: folder.is_none() && item.owner != Some(me),
                 role: roles.item_role(item),
                 has_one_time_code: overview.one_time_code,
+                fields: overview.fields.clone(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -2976,7 +2987,7 @@ impl Vault {
             .context("that login isn't in Recently Deleted; look at it again")?;
         let (overview, details) = self.open_version(&last)?;
         self.check_server_takes_items()?;
-        let details = self.with_one_time_code(details)?;
+        let details = self.prepare_details(details)?;
         self.sync()?;
         let current = self
             .profile
@@ -3022,7 +3033,7 @@ impl Vault {
     pub fn restore(&mut self, item_id: ItemId, version: u64) -> Result<EditOutcome> {
         let (overview, details) = self.history_version(item_id, version)?;
         self.check_server_takes_items()?;
-        let details = self.with_one_time_code(details)?;
+        let details = self.prepare_details(details)?;
         self.sync()?;
         let current = self.live_item(item_id)?.clone();
         if current.version == version {
@@ -3226,7 +3237,7 @@ impl Vault {
         details: Details,
     ) -> Result<ItemId> {
         self.check_server_takes_items()?;
-        let details = self.with_one_time_code(details)?;
+        let details = self.prepare_details(details)?;
         self.sync()?;
         let folder_id = folder
             .map(|folder| self.profile.find_folder(&self.keys, &self.groups, folder))
@@ -3415,6 +3426,7 @@ impl Vault {
         }
         self.sync()?;
         let (plan, destinations) = self.plan(logins, unfiled)?;
+        let fields_into_notes = plan.fields_into_notes;
         let mut summary = ImportSummary {
             duplicates: plan.duplicates,
             left_out: plan.view_only.iter().map(|(_, count)| count).sum(),
@@ -3443,7 +3455,12 @@ impl Vault {
             if overview.name.trim().is_empty() {
                 overview.name = "Untitled".to_owned();
             }
-            let request = self.new_version(folder_id, &overview, &login.details)?;
+            let request = if fields_into_notes && !login.details.fields.is_empty() {
+                let details = crate::import::fields_into_notes(&login.details);
+                self.new_version(folder_id, &overview, &details)?
+            } else {
+                self.new_version(folder_id, &overview, &login.details)?
+            };
             let bytes = serde_json::to_vec(&request)?.len();
             if !batch.is_empty()
                 && (batch.len() == BATCH_LOGINS || batch_bytes + bytes > BATCH_BYTES)
@@ -3542,7 +3559,13 @@ impl Vault {
             if !matches!(destination, Destination::LeftOut) && !login.details.otp.is_empty() {
                 plan.one_time_codes += 1;
             }
+            if !matches!(destination, Destination::LeftOut) && !login.details.fields.is_empty() {
+                plan.custom_fields += 1;
+            }
             destinations.push(destination);
+        }
+        if plan.custom_fields > 0 {
+            plan.fields_into_notes = self.server_health()?.item_format < 5;
         }
         counts.sort();
         plan.folders = counts
@@ -3566,7 +3589,7 @@ impl Vault {
             bail!("a login needs a name");
         }
         self.check_server_takes_items()?;
-        let details = self.with_one_time_code(details.clone())?;
+        let details = self.prepare_details(details.clone())?;
         self.sync()?;
         let current = self.live_item(item_id)?.clone();
         let outcome = self.save_version(&current, overview, &details, People::Same)?;
@@ -4133,6 +4156,36 @@ impl Vault {
         Ok(())
     }
 
+    /// `details` as it's kept: its one-time code checked, and its custom fields named.
+    fn prepare_details(&mut self, details: Details) -> Result<Details> {
+        let details = self.with_one_time_code(details)?;
+        self.with_custom_fields(details)
+    }
+
+    /// `details` with its custom fields as they're kept: names trimmed, rows with neither
+    /// name nor value left out, each name once. Servers before 0.21.0 can't store them.
+    /// The errors don't repeat a name: it's decrypted data.
+    fn with_custom_fields(&self, mut details: Details) -> Result<Details> {
+        details
+            .fields
+            .retain(|field| !field.name.trim().is_empty() || !field.value.is_empty());
+        let mut names = HashSet::new();
+        for field in &mut details.fields {
+            let name = field.name.trim();
+            if name.is_empty() {
+                bail!("a custom field needs a name");
+            }
+            if !names.insert(name.to_lowercase()) {
+                bail!("two custom fields have the same name; give each its own");
+            }
+            field.name = name.to_owned();
+        }
+        if !details.fields.is_empty() && self.server_health()?.item_format < 5 {
+            bail!(NEEDS_0_21);
+        }
+        Ok(details)
+    }
+
     /// `details` with its one-time code setup, if any, in the form it's kept: a checked
     /// otpauth:// link. Servers before 0.6.0 can't store one.
     fn with_one_time_code(&mut self, mut details: Details) -> Result<Details> {
@@ -4465,6 +4518,10 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
         ),
         ("notes", before_details.notes != after_details.notes),
         ("one-time code", before_details.otp != after_details.otp),
+        (
+            "custom fields",
+            before_details.fields != after_details.fields,
+        ),
     ]
     .into_iter()
     .filter(|(_, changed)| *changed)

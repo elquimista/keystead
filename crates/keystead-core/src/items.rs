@@ -116,9 +116,9 @@ fn escrow_aad(folder: FolderId, generation: u32, me: UserId) -> Vec<u8> {
     )
 }
 
-/// The newest item format this build writes: 4 for items with a one-time code, 3 for
-/// items shared with a group, 2 for the rest.
-pub const ITEM_FORMAT: u8 = 4;
+/// The newest item format this build writes: 5 for items with custom fields, 4 for items
+/// with a one-time code, 3 for items shared with a group, 2 for the rest.
+pub const ITEM_FORMAT: u8 = 5;
 
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +134,11 @@ pub struct Overview {
     /// opening every login. [`EncryptedItem::seal`] keeps it in step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_time_code: bool,
+    /// The names of the custom fields in the details, in order, so apps can show a row
+    /// for each without opening the details; the values stay there (format 5).
+    /// [`EncryptedItem::seal`] keeps it in step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 /// The sensitive fields of an item. Wiped from memory when dropped.
@@ -146,6 +151,23 @@ pub struct Details {
     /// [`crate::otp`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub otp: String,
+    /// Fields of the login's own, such as a PIN or a recovery code, in order (format 5).
+    /// Every value is as secret as the password: apps hide it until asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<CustomField>,
+}
+
+/// A login's field of its own: a name, unique within the login, and a secret value.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct CustomField {
+    pub name: String,
+    pub value: String,
+}
+
+impl fmt::Debug for CustomField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CustomField(redacted)")
+    }
 }
 
 impl fmt::Debug for Details {
@@ -260,7 +282,8 @@ impl EncryptedItem {
     /// key's copies: for its folder or owner, and for anyone it's shared with.
     ///
     /// An item with a one-time code is format 4, which apps from before 0.6.0 can't open:
-    /// they would otherwise drop the code when saving the login.
+    /// they would otherwise drop the code when saving the login. One with custom fields is
+    /// format 5, for the same reason with apps from before 0.21.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -270,9 +293,20 @@ impl EncryptedItem {
         details: &Details,
     ) -> Result<Self, Error> {
         let has_code = !details.otp.is_empty();
-        let format = if has_code { 4 } else { keys.format() };
+        let format = if !details.fields.is_empty() {
+            5
+        } else if has_code {
+            4
+        } else {
+            keys.format()
+        };
         let overview = Overview {
             one_time_code: has_code,
+            fields: details
+                .fields
+                .iter()
+                .map(|field| field.name.clone())
+                .collect(),
             ..overview.clone()
         };
         Self::seal_format(format, at, key, keys, author_keys, &overview, details)
@@ -372,7 +406,8 @@ impl EncryptedItem {
             }
             2..=ITEM_FORMAT => {
                 let keys = &self.keys;
-                // Format 4 (a one-time code in the details) may have group copies or not.
+                // Formats 4 and 5 (a one-time code or custom fields in the details) may
+                // have group copies or not.
                 if self.format < 4 && (self.format == 3) == keys.groups.is_empty() {
                     return Err("format 3 items, and only they, have copies for groups");
                 }
@@ -428,7 +463,7 @@ impl EncryptedItem {
             1 => folder_key
                 .map(FolderKey::format_1_item_key)
                 .ok_or(Error::Decrypt),
-            2..=4 => {
+            2..=ITEM_FORMAT => {
                 if let (Some(folder_id), Some(sealed), Some(folder_key)) =
                     (self.folder_id, &self.keys.folder, folder_key)
                 {
@@ -467,11 +502,11 @@ impl EncryptedItem {
     pub fn unlock_in_folder(&self, folder_key: &FolderKey) -> Result<ItemKey, Error> {
         match (self.format, self.folder_id, &self.keys.folder) {
             (1, _, _) => Ok(folder_key.format_1_item_key()),
-            (2..=4, Some(folder_id), Some(sealed)) => {
+            (2..=ITEM_FORMAT, Some(folder_id), Some(sealed)) => {
                 let aad = folder_copy_aad(self.id, folder_id);
                 open_key(&folder_key.cipher(), &aad, sealed)
             }
-            (2..=4, _, _) => Err(Error::Decrypt),
+            (2..=ITEM_FORMAT, _, _) => Err(Error::Decrypt),
             (other, _, _) => Err(Error::UnsupportedFormat(other)),
         }
     }
@@ -480,7 +515,7 @@ impl EncryptedItem {
     /// personal key, brought back after a recovery.
     pub fn unlock_as_owner(&self, personal: &PersonalKey, me: UserId) -> Result<ItemKey, Error> {
         match (&self.keys.owner, self.owner == Some(me), self.format) {
-            (Some(sealed), true, 2..=4) => {
+            (Some(sealed), true, 2..=ITEM_FORMAT) => {
                 open_key(&personal.cipher(), &owner_copy_aad(self.id, me), sealed)
             }
             _ => Err(Error::Decrypt),
@@ -744,11 +779,13 @@ mod tests {
                 url: "https://github.com".into(),
                 tags: vec!["engineering".into()],
                 one_time_code: false,
+                fields: Vec::new(),
             },
             details: Details {
                 password: "correct horse battery staple".into(),
                 notes: String::new(),
                 otp: String::new(),
+                fields: Vec::new(),
             },
         }
     }
@@ -1079,6 +1116,75 @@ mod tests {
     }
 
     #[test]
+    fn custom_fields_make_format_5() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let mut details = plain.open_details(&key).unwrap();
+        details.otp = "otpauth://totp/?secret=JBSWY3DPEHPK3PXP".into();
+        details.fields = vec![
+            CustomField {
+                name: "PIN".into(),
+                value: "4321".into(),
+            },
+            CustomField {
+                name: "Recovery code".into(),
+                value: "abcd-efgh".into(),
+            },
+        ];
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &f.overview,
+            &details,
+        )
+        .unwrap();
+        // With a one-time code too, the fields decide: format 5.
+        assert_eq!(item.format, 5);
+        item.verify(&f.alice.public()).unwrap();
+        assert_eq!(item.open_details(&key).unwrap(), details);
+        // The overview names them, whatever the caller passed, so apps can show their rows.
+        assert_eq!(
+            item.open_overview(&key).unwrap().fields,
+            ["PIN", "Recovery code"]
+        );
+        assert_eq!(
+            format!("{:?}", details.fields[0]),
+            "CustomField(redacted)",
+            "values never show in logs"
+        );
+        // The format is signed: calling it 4, so an app from before custom fields would
+        // open and save it without them, breaks the signature.
+        let mut relabeled = item.clone();
+        relabeled.format = 4;
+        assert!(relabeled.verify(&f.alice.public()).is_err());
+
+        // Without fields it goes back to format 4, for its code.
+        details.fields.clear();
+        let at = ItemVersion { version: 3, ..at };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &f.overview,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 4);
+        assert!(item.open_overview(&key).unwrap().fields.is_empty());
+    }
+
+    #[test]
     fn tombstones_are_signed() {
         let f = fixture();
         let (item, _) = seal(&f, false, true);
@@ -1200,6 +1306,7 @@ mod tests {
             password: "pw".into(),
             notes: String::new(),
             otp: String::new(),
+            fields: Vec::new(),
         };
         let mut item =
             EncryptedItem::seal(at, &key, item_keys, &keys, &overview, &details).unwrap();

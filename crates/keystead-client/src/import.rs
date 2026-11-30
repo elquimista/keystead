@@ -8,7 +8,7 @@
 use anyhow::{Result, anyhow, bail};
 use keepass::db::{DatabaseOpenError, GroupRef};
 use keepass::{Database, DatabaseKey};
-use keystead_core::items::{Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::otp;
 
 /// A login read from an export, not saved yet.
@@ -20,12 +20,12 @@ pub struct ImportedLogin {
 }
 
 /// The standard KeePass fields, which map onto a login's own.
-const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
+pub(crate) const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
 /// How Passbolt's "kdbx (keepassXC & others)" export stores a one-time code: an
 /// otpauth:// link.
-const KEEPASSXC_OTP: &str = "otp";
+pub(crate) const KEEPASSXC_OTP: &str = "otp";
 /// How its "kdbx (keepass)" export, and KeePass 2, store one: these fields.
-const KEEPASS_OTP: [&str; 4] = [
+pub(crate) const KEEPASS_OTP: [&str; 4] = [
     "TimeOtp-Secret-Base32",
     "TimeOtp-Period",
     "TimeOtp-Length",
@@ -99,7 +99,7 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
         entry.get("Password").unwrap_or_default().to_owned(),
         field("URL"),
     );
-    let mut notes = entry.get("Notes").unwrap_or_default().trim_end().to_owned();
+    let notes = entry.get("Notes").unwrap_or_default().trim_end().to_owned();
     if title.is_empty() && username.is_empty() && password.is_empty() && url.is_empty() {
         return None;
     }
@@ -111,21 +111,20 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
         Some(Ok(link)) => link,
         _ => String::new(),
     };
-    let mut extra: Vec<(&String, &str)> = entry
+    // Every other field becomes a custom field, such as Passbolt's: hidden like the
+    // password, whether the file protected it or not.
+    let mut fields: Vec<CustomField> = entry
         .fields
         .iter()
         .filter(|(key, _)| !STANDARD.contains(&key.as_str()))
         .filter(|(key, _)| otp.is_empty() || !code_fields.contains(&key.as_str()))
-        .map(|(key, value)| (key, value.get().as_str()))
-        .filter(|(_, value)| !value.trim().is_empty())
+        .filter(|(key, value)| !key.trim().is_empty() && !value.get().trim().is_empty())
+        .map(|(key, value)| CustomField {
+            name: key.trim().to_owned(),
+            value: value.get().trim().to_owned(),
+        })
         .collect();
-    extra.sort();
-    for (key, value) in extra {
-        if !notes.is_empty() {
-            notes.push('\n');
-        }
-        notes.push_str(&format!("{key}: {}", value.trim()));
-    }
+    fields.sort_by(|a, b| a.name.cmp(&b.name));
 
     let name = [&title, &url, &username]
         .into_iter()
@@ -145,8 +144,27 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
             password,
             notes,
             otp,
+            fields,
         },
     })
+}
+
+/// `details` with its custom fields moved into the notes as "Name: value" lines, for a
+/// server older than 0.21.0, which can't store them: what imports did before.
+pub(crate) fn fields_into_notes(details: &Details) -> Details {
+    let mut notes = details.notes.clone();
+    for field in &details.fields {
+        if !notes.is_empty() {
+            notes.push('\n');
+        }
+        notes.push_str(&format!("{}: {}", field.name, field.value));
+    }
+    Details {
+        password: details.password.clone(),
+        notes,
+        otp: details.otp.clone(),
+        fields: Vec::new(),
+    }
 }
 
 /// An entry's one-time code as an otpauth:// link, if it has one, and the fields it came
@@ -352,6 +370,31 @@ fn kdf_parameters(data: &[u8]) -> Option<KdfCost> {
 mod tests {
     use super::*;
     use crate::export::KdbxWriter;
+
+    /// For a server older than 0.21.0: as imports were before custom fields.
+    #[test]
+    fn fields_go_into_notes_for_an_older_server() {
+        let field = |name: &str, value: &str| CustomField {
+            name: name.into(),
+            value: value.into(),
+        };
+        let details = Details {
+            password: "pw".into(),
+            notes: "Break glass only".into(),
+            otp: String::new(),
+            fields: vec![field("Account ID", "1234"), field("PIN", "4321")],
+        };
+        let moved = fields_into_notes(&details);
+        assert_eq!(moved.notes, "Break glass only\nAccount ID: 1234\nPIN: 4321");
+        assert!(moved.fields.is_empty());
+        assert_eq!(moved.password, "pw");
+        let mut without_notes = details.clone();
+        without_notes.notes.clear();
+        assert_eq!(
+            fields_into_notes(&without_notes).notes,
+            "Account ID: 1234\nPIN: 4321"
+        );
+    }
 
     /// Where a KDBX 4 file's named UInt64 KDF setting is, in its outer header.
     fn setting(file: &[u8], name: u8) -> usize {

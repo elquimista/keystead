@@ -574,6 +574,8 @@ private struct LoginDetail: View {
     @State private var details: LoginDetails?
     @State private var showsPassword = false
     @State private var showsNotes = false
+    /// Custom fields shown, by name.
+    @State private var shownFields: Set<String> = []
     @State private var hiding: Task<Void, Never>?
     @State private var error: String?
 
@@ -601,6 +603,19 @@ private struct LoginDetail: View {
                 }
                 if item.hasOneTimeCode {
                     OneTimeCodeRow(model: model, item: item)
+                }
+                // Each as hidden as the password, shown and copied the same way.
+                ForEach(item.fields, id: \.self) { name in
+                    FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
+                        Task { await model.copyField(name, of: item) }
+                    } value: {
+                        Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
+                            .font(.system(.body, design: .monospaced))
+                    } accessory: { hovering in
+                        RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
+                            await reveal(field: name)
+                        }
+                    }
                 }
                 if !item.url.isEmpty {
                     FieldRow("Website", copyHelp: "Copy website address", valueCopies: false) {
@@ -692,6 +707,7 @@ private struct LoginDetail: View {
             details = nil
             showsPassword = false
             showsNotes = false
+            shownFields = []
         }
     }
 
@@ -699,6 +715,29 @@ private struct LoginDetail: View {
     private var sharedWith: String {
         ListFormatter.localizedString(
             byJoining: item.sharedWith + item.sharedWithGroups.map { "\($0) (group)" })
+    }
+
+    /// A custom field's value, once decrypted.
+    private func value(of name: String) -> String {
+        details?.fields.first { $0.name == name }?.value ?? ""
+    }
+
+    /// Shows or hides a custom field, decrypting the details the first time.
+    private func reveal(field name: String) async {
+        if shownFields.contains(name) {
+            shownFields.remove(name)
+            return
+        }
+        do {
+            if details == nil {
+                details = try await model.details(of: item)
+            }
+            shownFields.insert(name)
+            error = nil
+            hideLater()
+        } catch let failure {
+            error = describe(failure)
+        }
     }
 
     /// Shows or hides the password or the notes, decrypting both the first time.
@@ -728,6 +767,7 @@ private struct LoginDetail: View {
             guard !Task.isCancelled else { return }
             showsPassword = false
             showsNotes = false
+            shownFields = []
             details = nil
         }
     }

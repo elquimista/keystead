@@ -15,7 +15,7 @@ use keystead_client::{EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAcco
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, DeviceKeyScheme, DevicePublicKey};
 
 uniffi::setup_scaffolding!();
@@ -348,6 +348,36 @@ pub struct LoginDetails {
     pub notes: String,
     /// The otpauth:// link one-time codes come from, or empty.
     pub one_time_code: String,
+    /// Its custom fields, in order.
+    pub fields: Vec<LoginField>,
+}
+
+/// A login's custom field. The value is as secret as the password: hidden until asked
+/// for, and copied the same way.
+#[derive(uniffi::Record)]
+pub struct LoginField {
+    pub name: String,
+    pub value: String,
+}
+
+fn login_fields(fields: &[CustomField]) -> Vec<LoginField> {
+    fields
+        .iter()
+        .map(|field| LoginField {
+            name: field.name.clone(),
+            value: field.value.clone(),
+        })
+        .collect()
+}
+
+fn custom_fields(fields: Vec<LoginField>) -> Vec<CustomField> {
+    fields
+        .into_iter()
+        .map(|field| CustomField {
+            name: field.name,
+            value: field.value,
+        })
+        .collect()
 }
 
 /// The fields of a login the app edits, for adding or saving one.
@@ -360,6 +390,8 @@ pub struct LoginFields {
     pub notes: String,
     /// An otpauth:// link or a site's setup key for one-time codes, or empty for none.
     pub one_time_code: String,
+    /// Custom fields, in order; rows with neither name nor value are left out.
+    pub fields: Vec<LoginField>,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -454,6 +486,10 @@ pub struct ImportPreview {
     /// Folders you can only view, whose logins are left out.
     pub view_only: Vec<ImportFolderSummary>,
     pub one_time_codes: u32,
+    /// Logins that bring custom fields.
+    pub custom_fields: u32,
+    /// The server is older than 0.21.0: those fields go into each login's notes instead.
+    pub fields_into_notes: bool,
 }
 
 /// What an import did.
@@ -527,6 +563,8 @@ pub struct ItemSummary {
     pub role: Role,
     /// It has one-time codes.
     pub has_one_time_code: bool,
+    /// The names of its custom fields, in order; `field_value` decrypts one.
+    pub fields: Vec<String>,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -927,6 +965,7 @@ impl Vault {
                 shared_with_me: row.shared_with_me,
                 role: row.role.into(),
                 has_one_time_code: row.has_one_time_code,
+                fields: row.fields,
             })
             .collect())
     }
@@ -955,6 +994,19 @@ impl Vault {
         Ok(details.password.clone())
     }
 
+    /// Decrypts one of a login's custom fields, by its name, for copying it.
+    pub fn field_value(&self, item_id: String, name: String) -> Result<String, CoreError> {
+        let (_, details) = self.vault()?.open_item(item_id_from(&item_id)?)?;
+        details
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(|field| field.value.clone())
+            .ok_or_else(|| CoreError::Failed {
+                message: "this login has no such custom field now".into(),
+            })
+    }
+
     /// Saves a new password for a login, on top of the latest version this device has.
     pub fn change_password(
         &self,
@@ -974,6 +1026,7 @@ impl Vault {
             password: details.password.clone(),
             notes: details.notes.clone(),
             one_time_code: details.otp.clone(),
+            fields: login_fields(&details.fields),
         })
     }
 
@@ -994,6 +1047,7 @@ impl Vault {
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
+        details.fields = custom_fields(fields.fields);
         Ok(vault.update(item_id, &overview, &details)?.into())
     }
 
@@ -1062,6 +1116,8 @@ impl Vault {
                 })
                 .collect(),
             one_time_codes: count(plan.one_time_codes),
+            custom_fields: count(plan.custom_fields),
+            fields_into_notes: plan.fields_into_notes,
         })
     }
 
@@ -1373,6 +1429,7 @@ impl Vault {
             password: fields.password,
             notes: fields.notes,
             otp: fields.one_time_code,
+            fields: custom_fields(fields.fields),
         };
         self.vault()?.add(folder.as_deref(), overview, details)?;
         Ok(())
