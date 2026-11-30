@@ -434,6 +434,11 @@ waiting to try again then. Fingerprints are longer (eight groups); the first fiv
 ones earlier versions show, and those still work, on Recovery Kits printed before too.
 Invite lines made by a 0.20.0 app need 0.20.0 to join.
 
+**Updating to 0.21.0.** Update the server first, then the apps. Custom fields and
+descriptions are a new item format (5), which only a 0.21.0 server stores; apps before
+0.21.0 leave out logins that have them, so update everyone's apps before people start
+using them.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

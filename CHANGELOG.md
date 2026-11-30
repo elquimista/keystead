@@ -2,6 +2,26 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.21.0
+
+Update the server first, then the apps. Custom fields and descriptions need a 0.21.0 server: until yours is, a 0.21.0 app says so when saving one, and imports put them into the notes as before. Apps before 0.21.0 leave out logins that have them, saying a newer Keystead saved them, so update everyone's apps before people start using them.
+
+**Logins**
+
+- Custom fields: a login can keep fields of its own, such as a PIN or a recovery code. Each value is hidden like the password, with the same buttons to show it and to copy it, cleared from the clipboard after 30 seconds. Imports bring Passbolt's custom fields, and other KeePass fields, in as custom fields instead of into the notes, and exports write them back as protected KeePass fields. In the CLI, `add` and `edit` take `--field NAME`, which asks for the value hidden, `edit` takes `--remove-field NAME`, and `show` takes `--field NAME` and `--fields`.
+- A description: what a login is for, in a few words, as in Passbolt. It shows without asking and search finds it, like the name, so secrets belong in the notes, which stay hidden. `--description` in the CLI. A Passbolt export can't bring descriptions in: its one notes field holds the encrypted Note when there is one, so it still goes into the notes.
+- Several logins can be deleted at once. In the Mac app, select them with ⌘-click, ⇧-click or ⌘A, then press Delete, or use the right-click menu, Login › Delete N Logins… or the button in the details; logins you can only view stay. In the CLI, `rm` takes several names. With a 0.19.0 server they're deleted a batch at a time.
+- Logins with custom fields or a description are item format 5.
+
+**Mac app**
+
+- Folders you collapse in the sidebar stay collapsed after relaunching, including levels that only hold folders, as imports make. Keystead keeps folder IDs for this, never their names, which are encrypted.
+- No Folder, after your folders, lists your logins that aren't in one.
+
+**Server setup**
+
+- The deploy guide's optional Authenticated Origin Pulls uses Cloudflare's per-hostname option now, and says how to move a zone-level setup over.
+
 ## 0.20.3
 
 Only the apps and the CLI change. The server is the same as 0.20.2, so updating it is optional.
