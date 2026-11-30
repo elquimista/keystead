@@ -170,7 +170,6 @@ struct WelcomeView: View {
                 Divider()
                 FieldRow("Setup code") {
                     TextField("Setup code", text: $setupCode, prompt: Text("From the server's log"))
-                        .font(.system(.body, design: .monospaced))
                 }
                 Divider()
                 FieldRow("Your name") {
@@ -219,7 +218,7 @@ struct WelcomeView: View {
                 }
                 Divider()
                 FieldRow("Owner's fingerprint") {
-                    TextField("Owner's fingerprint", text: $ownerFingerprint, prompt: Text("From your Recovery Kit"))
+                    TextField("Owner's fingerprint", text: $ownerFingerprint, prompt: Text("1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d"))
                         .font(.system(.body, design: .monospaced))
                         .autocorrectionDisabled()
                 }
@@ -228,7 +227,8 @@ struct WelcomeView: View {
                 Footnote(serverProblem)
                     .foregroundStyle(.orange)
             }
-            Footnote("Leave the fingerprint empty if you're your team's owner.")
+            Footnote("The owner's fingerprint is on your Recovery Kit. Leave it empty if you're "
+                + "your team's owner.")
             HStack {
                 Text("The 24 words")
                     .font(.headline)

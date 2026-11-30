@@ -918,7 +918,7 @@ private struct OneTimeCodeRow: View {
             HStack(spacing: 8) {
                 if let code {
                     Text(grouped(code.code))
-                        .font(.system(.body, design: .monospaced))
+                        .monospacedDigit()
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let left = max(0, Int(expires.timeIntervalSince(context.date).rounded(.up)))
                         Text("\(left)s")

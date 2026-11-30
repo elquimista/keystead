@@ -219,7 +219,6 @@ struct RecoveryWordsInput: View {
             }
         }
         .textFieldStyle(.roundedBorder)
-        .font(.system(.body, design: .monospaced))
         .focused($focused, equals: index)
         .accessibilityLabel("Word \(index + 1)")
     }
