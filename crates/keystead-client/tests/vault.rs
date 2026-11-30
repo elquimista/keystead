@@ -1858,6 +1858,68 @@ fn renaming_a_folder_renames_the_folders_inside_it_for_everyone() {
 }
 
 #[test]
+fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+
+    // Tree, Tree / A and Tree / A / Deep are Alice's; Tree / Bob is Bob's, which she can
+    // only view, so it can't go with them.
+    alice.create_folder("Tree").unwrap();
+    alice.create_folder_inside("Tree", "A", false).unwrap();
+    alice
+        .create_folder_inside("Tree / A", "Deep", false)
+        .unwrap();
+    for (folder, name) in [
+        ("Tree / A", "One"),
+        ("Tree / A / Deep", "Two"),
+        ("Tree / A / Deep", "Three"),
+    ] {
+        let (overview, details) = login(name, "pw");
+        alice.add(Some(folder), overview, details).unwrap();
+    }
+    bob.create_folder("Tree / Bob").unwrap();
+    bob.share_folder("Tree / Bob", alice_id, Role::View)
+        .unwrap();
+
+    let plan = alice.folder_deletion("Tree").unwrap();
+    let inside: Vec<(&str, usize, bool)> = plan
+        .inside
+        .iter()
+        .map(|folder| (folder.name.as_str(), folder.logins, folder.manage))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            ("Tree / A", 1, true),
+            ("Tree / A / Deep", 2, true),
+            ("Tree / Bob", 0, false)
+        ]
+    );
+
+    // A count that's changed stops it, after what went before: Deep goes first.
+    let wrong = [
+        ("Tree / A".to_owned(), 5),
+        ("Tree / A / Deep".to_owned(), 2),
+    ];
+    let error = format!("{:#}", alice.delete_folders(&wrong).unwrap_err());
+    assert!(error.contains("deleted 1 of the 2 folders"), "{error}");
+    assert!(
+        !alice
+            .folders()
+            .unwrap()
+            .contains(&"Tree / A / Deep".to_owned())
+    );
+
+    let chosen = [("Tree".to_owned(), 0), ("Tree / A".to_owned(), 1)];
+    alice.delete_folders(&chosen).unwrap();
+    assert_eq!(alice.folders().unwrap(), ["Tree / Bob"]);
+    assert!(alice.list().unwrap().is_empty());
+}
+
+#[test]
 fn deleting_a_folder_deletes_its_logins_for_everyone() {
     let fixture = Fixture::start();
     let Team {
@@ -1890,7 +1952,18 @@ fn deleting_a_folder_deletes_its_logins_for_everyone() {
     let plan = alice.folder_deletion("Old").unwrap();
     assert_eq!(
         (plan.logins, plan.to_change, plan.inside.as_slice()),
-        (2, 1, ["Old / Keep".to_owned()].as_slice())
+        (
+            2,
+            1,
+            [keystead_client::InsideFolder {
+                name: "Old / Keep".into(),
+                logins: 0,
+                unreadable: 0,
+                to_change: 0,
+                manage: true
+            }]
+            .as_slice()
+        )
     );
     bob.sync().unwrap();
     assert!(bob.delete_folder("Old", 2).is_err(), "Bob only views it");
@@ -1900,21 +1973,38 @@ fn deleting_a_folder_deletes_its_logins_for_everyone() {
     );
     assert!(alice.folders().unwrap().contains(&"Old".to_owned()));
 
+    assert_eq!(plan.unreadable, 0);
     alice.delete_folder("Old", plan.logins).unwrap();
     assert_eq!(alice.folders().unwrap(), ["Old / Keep"]);
     assert!(alice.list().unwrap().is_empty());
     assert!(alice.to_change().unwrap().is_empty());
-    assert!(
-        alice.deleted().unwrap().unwrap().is_empty(),
-        "gone for good"
-    );
 
-    // Bob loses the folder, and Carol the login she had without it.
+    // Bob loses the folder, and Carol the login she had without it; nothing goes on their
+    // passwords to change.
     bob.sync().unwrap();
     assert!(bob.folders().unwrap().is_empty());
     assert!(bob.list().unwrap().is_empty());
+    assert!(bob.to_change().unwrap().is_empty());
     carol.sync().unwrap();
     assert!(carol.list().unwrap().is_empty());
+    assert!(carol.to_change().unwrap().is_empty());
+
+    // The logins went to Alice's Recently Deleted, and one comes back as hers alone.
+    let deleted = alice.deleted().unwrap().unwrap();
+    assert_eq!(deleted.len(), 2);
+    alice.undelete(router).unwrap();
+    let rows = alice.list().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].name.as_str(), rows[0].folder.as_deref()),
+        ("Router", None)
+    );
+    assert_eq!(alice.open_item(router).unwrap().1.password, "router-pw");
+    carol.sync().unwrap();
+    assert!(
+        carol.list().unwrap().is_empty(),
+        "not back for those who had it"
+    );
 }
 
 #[test]

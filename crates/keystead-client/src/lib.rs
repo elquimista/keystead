@@ -19,10 +19,10 @@ pub use import::{ImportedLogin, read_kdbx};
 pub use vault::{
     ApprovedRecovery, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine, EditOutcome,
     FOLDER_SEPARATOR, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow, HealthCheck,
-    HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InviteInfo, ItemRow,
-    JoiningDevice, KdbxExport, MemberRow, NewAccount, NewFolder, OLD_AFTER_SECONDS, PasswordHealth,
-    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SyncFetch,
-    SyncSummary, ToChangeRow, UserRow, Vault, Whoami, claim_recovery, finish_recovery,
+    HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InsideFolder, InviteInfo,
+    ItemRow, JoiningDevice, KdbxExport, MemberRow, NewAccount, NewFolder, OLD_AFTER_SECONDS,
+    PasswordHealth, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder,
+    SyncFetch, SyncSummary, ToChangeRow, UserRow, Vault, Whoami, claim_recovery, finish_recovery,
     generate_password, join, recover, recovery_approved, recovery_progress, setup,
 };
 

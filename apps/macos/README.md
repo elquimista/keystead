@@ -30,8 +30,10 @@ account back on a new Mac with a Recovery Kit.
 - **Renaming and deleting folders:** a folder's managers rename it or delete it from its
   right-click menu. Renaming renames the folders inside it they manage too, and everyone
   sees the new name; any server works. Deleting asks first, saying how many logins go
-  with it, for everyone and for good, and which folders inside it stay. Deleting needs
-  a 0.13.0 server.
+  with it, for everyone: each goes to your Recently Deleted, and brought back it's yours
+  alone (one this Mac can't open goes for good). It lists the folders inside it, which
+  stay unless you tick the box to delete them too: those you manage, the deepest first,
+  with their logins. Deleting needs a 0.13.0 server.
 - **Folders inside folders:** folders named like "Production / Databases" show nested in
   the sidebar. New Folder Inside… (a folder's right-click menu) makes one that starts out
   shared like its parent, or private. After that each folder has its own access: sharing

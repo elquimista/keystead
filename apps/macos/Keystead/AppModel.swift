@@ -268,6 +268,8 @@ final class AppModel {
     #if DEBUG
     /// Demo mode: made-up data, no vault and no Touch ID.
     private(set) var isDemo = false
+    /// The demo's Delete Folder sheet starts with the folders inside ticked, for snapshots.
+    @ObservationIgnored var demoDeletesInside = false
     #endif
 
     init() {
@@ -1419,20 +1421,27 @@ final class AppModel {
     /// What deleting a folder would delete, fetched fresh.
     func deletion(of folder: String) async throws -> FolderDeletion {
         #if DEBUG
-        if isDemo {
-            return FolderDeletion(
-                logins: 3, toChange: 1, inside: folders.filter { $0.hasPrefix(folder + " / ") })
-        }
+        if isDemo { return Self.demoDeletion(of: folder, folders: folders) }
         #endif
         return try await perform { try $0.folderDeletion(folder: folder) }
     }
 
-    /// Deletes a folder and its logins for everyone, for good; `logins` is how many were
-    /// agreed to.
-    func delete(folder: String, logins: UInt64) async throws {
-        let result = try await perform { try $0.deleteFolder(folder: folder, logins: logins) }
-        if case .folder(let shown) = section, shown == folder { section = .allLogins }
-        if let id = selectedItemID, items.first(where: { $0.id == id })?.folder == folder {
+    /// Deletes folders for everyone: a folder and those inside it, the deepest first, each
+    /// with how many logins were agreed to. Their logins go to Recently Deleted, as yours.
+    func delete(folders chosen: [FolderToDelete]) async throws {
+        let result: SyncResult
+        do {
+            result = try await perform { try $0.deleteFolders(folders: chosen) }
+        } catch {
+            // Some may have gone before it stopped.
+            await refresh()
+            throw error
+        }
+        let names = Set(chosen.map(\.name))
+        if case .folder(let shown) = section, names.contains(shown) { section = .allLogins }
+        if let id = selectedItemID, let folder = items.first(where: { $0.id == id })?.folder,
+            names.contains(folder)
+        {
             selectedItemID = nil
         }
         await refresh()
@@ -2094,6 +2103,29 @@ extension AppModel {
         case "PIN": "4321"
         default: "GA-7Q2K-91XZ"
         }
+    }
+    #endif
+
+    #if DEBUG
+    /// What deleting a demo folder would do. Production has many folders inside, as an
+    /// imported tree would, one of them Mo's.
+    static func demoDeletion(of folder: String, folders: [String]) -> FolderDeletion {
+        var inside = folders.filter { $0.hasPrefix(folder + " / ") }.map {
+            InsideFolder(name: $0, logins: 4, unreadable: 0, toChange: 0, manage: true)
+        }
+        if folder == "Production" {
+            let more: [(String, UInt64, Bool)] = [
+                ("Payments", 12, true), ("Payments / Stripe", 3, true), ("Payments / Adyen", 2, true),
+                ("Monitoring", 6, true), ("Monitoring / Grafana", 1, true), ("Kubernetes", 9, false),
+                ("Kubernetes / Staging cluster with a long name", 5, true),
+            ]
+            inside += more.map {
+                InsideFolder(
+                    name: "Production / \($0.0)", logins: $0.1, unreadable: 0, toChange: 0, manage: $0.2)
+            }
+            inside.sort { $0.name < $1.name }
+        }
+        return FolderDeletion(logins: 3, unreadable: 0, toChange: 1, inside: inside)
     }
     #endif
 

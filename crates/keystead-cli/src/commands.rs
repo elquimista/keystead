@@ -341,6 +341,11 @@ pub fn delete_folder(home: &Path, folder: &str, logins: usize) -> Result<SyncSum
     open(home)?.delete_folder(folder, logins)
 }
 
+/// Deletes folders, each with the number of logins agreed for it, the deepest first.
+pub fn delete_folders(home: &Path, folders: &[(String, usize)]) -> Result<SyncSummary> {
+    open(home)?.delete_folders(folders)
+}
+
 pub fn share_folder(home: &Path, folder: &str, user: UserId, role: Role) -> Result<String> {
     open(home)?.share_folder(folder, user, role)
 }

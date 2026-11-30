@@ -173,7 +173,15 @@ enum DebugSnapshots {
                 }),
                 ("6e13-rename-folder", { model.sheet = .renameFolder("Production") }),
                 ("6e14-delete-folder", { model.sheet = .deleteFolder("Production") }),
-                ("6e15-closed", { model.sheet = nil }),
+                ("6e14a-closed", { model.sheet = nil }),
+                ("6e14b-delete-folder-with-inside", {
+                    model.demoDeletesInside = true
+                    model.sheet = .deleteFolder("Production")
+                }),
+                ("6e15-closed", {
+                    model.sheet = nil
+                    model.demoDeletesInside = false
+                }),
                 ("6e9-to-change", {
                     model.section = .toChange
                     model.selectedItemID = model.items[0].id

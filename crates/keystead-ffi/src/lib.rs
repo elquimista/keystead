@@ -460,12 +460,34 @@ pub struct FolderRenamed {
 /// What deleting a folder deletes, to ask about first.
 #[derive(uniffi::Record)]
 pub struct FolderDeletion {
-    /// Logins in it, deleted with it for good.
+    /// Logins in it, deleted with it: to Recently Deleted as yours, or for good if this
+    /// app can't open them.
     pub logins: u64,
+    /// Of those, the ones this app can't open, which go for good.
+    pub unreadable: u64,
     /// How many of their passwords are on To Change, which deleting forgets.
     pub to_change: u64,
-    /// Folders inside it, which stay.
-    pub inside: Vec<String>,
+    /// Folders inside it, which stay unless deleted with it (`delete_folders`).
+    pub inside: Vec<InsideFolder>,
+}
+
+/// A folder inside one about to be deleted.
+#[derive(uniffi::Record)]
+pub struct InsideFolder {
+    pub name: String,
+    pub logins: u64,
+    /// Of those, the ones this app can't open, which go for good.
+    pub unreadable: u64,
+    pub to_change: u64,
+    /// You manage it, so it can be deleted with the folder it's in.
+    pub manage: bool,
+}
+
+/// A folder to delete, with the number of its logins that was agreed to.
+#[derive(uniffi::Record)]
+pub struct FolderToDelete {
+    pub name: String,
+    pub logins: u64,
 }
 
 /// A folder an import puts logins into, or leaves out.
@@ -1293,13 +1315,40 @@ impl Vault {
         let plan = self.vault()?.folder_deletion(&folder)?;
         Ok(FolderDeletion {
             logins: plan.logins as u64,
+            unreadable: plan.unreadable as u64,
             to_change: plan.to_change as u64,
-            inside: plan.inside,
+            inside: plan
+                .inside
+                .into_iter()
+                .map(|folder| InsideFolder {
+                    name: folder.name,
+                    logins: folder.logins as u64,
+                    unreadable: folder.unreadable as u64,
+                    to_change: folder.to_change as u64,
+                    manage: folder.manage,
+                })
+                .collect(),
         })
     }
 
-    /// Deletes a folder and its logins for everyone, for good (managers); `logins` is the
-    /// number from `folder_deletion` that was agreed to.
+    /// Deletes a folder and folders inside it for everyone, the deepest first, each with
+    /// the number of logins from `folder_deletion` that was agreed to.
+    pub fn delete_folders(&self, folders: Vec<FolderToDelete>) -> Result<SyncResult, CoreError> {
+        let folders: Vec<(String, usize)> = folders
+            .into_iter()
+            .map(|folder| {
+                (
+                    folder.name,
+                    usize::try_from(folder.logins).unwrap_or(usize::MAX),
+                )
+            })
+            .collect();
+        Ok(self.vault()?.delete_folders(&folders)?.into())
+    }
+
+    /// Deletes a folder for everyone (managers): its logins go to your Recently Deleted,
+    /// or for good if this app can't open them. `logins` is the number from
+    /// `folder_deletion` that was agreed to.
     pub fn delete_folder(&self, folder: String, logins: u64) -> Result<SyncResult, CoreError> {
         let logins = usize::try_from(logins).unwrap_or(usize::MAX);
         Ok(self.vault()?.delete_folder(&folder, logins)?.into())

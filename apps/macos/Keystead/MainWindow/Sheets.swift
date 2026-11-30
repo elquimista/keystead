@@ -1527,8 +1527,18 @@ private struct DeleteFolderSheet: View {
     let folder: String
     @Environment(\.dismiss) private var dismiss
     @State private var plan: FolderDeletion?
+    /// Delete the folders inside it too: those you manage.
+    @State private var withInside = false
     @State private var busy = false
     @State private var error: String?
+
+    /// A row of the list of folders inside. Past six, six and a half show, so it's clear
+    /// the list scrolls.
+    private static let rowHeight: CGFloat = 26
+
+    private static func listHeight(_ rows: Int) -> CGFloat {
+        rowHeight * (rows > 6 ? 6.5 : CGFloat(rows)) + 8
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1538,6 +1548,9 @@ private struct DeleteFolderSheet: View {
                 ForEach(consequence(plan), id: \.self) { paragraph in
                     Text(paragraph)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if !plan.inside.isEmpty {
+                    inside(plan)
                 }
             } else if error == nil {
                 ProgressView().controlSize(.small)
@@ -1569,42 +1582,140 @@ private struct DeleteFolderSheet: View {
         .task { await load() }
     }
 
-    private var actionTitle: String {
-        switch plan?.logins ?? 0 {
-        case 0: "Delete Folder"
-        case 1: "Delete Folder and 1 Login"
-        case let count: "Delete Folder and \(count) Logins"
+    /// The folders inside: a checkbox to delete them too, and a list that scrolls past a few,
+    /// so the sheet keeps its size however many there are.
+    @ViewBuilder
+    private func inside(_ plan: FolderDeletion) -> some View {
+        let managed = plan.inside.filter(\.manage)
+        VStack(alignment: .leading, spacing: 8) {
+            if managed.isEmpty {
+                Text("\(folders(plan.inside.count)) inside it stay, with their logins: you "
+                    + "don't manage \(plan.inside.count == 1 ? "it" : "them").")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle(isOn: $withInside) {
+                    Text("Also delete the \(folders(managed.count)) inside it, with their "
+                        + logins(managed.reduce(0) { $0 + $1.logins }))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(.checkbox)
+                if !withInside {
+                    Text("Otherwise \(plan.inside.count == 1 ? "it stays" : "they stay"), with "
+                        + "\(plan.inside.count == 1 ? "its" : "their") logins.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(plan.inside, id: \.name) { inside in
+                        row(inside)
+                    }
+                }
+            }
+            .frame(height: Self.listHeight(plan.inside.count))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
         }
     }
 
-    /// What goes and what stays, a paragraph each.
+    /// A folder inside, by its name under the one being deleted, with what happens to it.
+    private func row(_ inside: InsideFolder) -> some View {
+        let goes = withInside && inside.manage
+        return HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .foregroundStyle(.secondary)
+            Text(String(inside.name.dropFirst(folder.count + FolderNode.separator.count)))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Group {
+                if withInside && !inside.manage {
+                    Text("Stays: you don't manage it")
+                } else {
+                    Text(logins(inside.logins))
+                        .monospacedDigit()
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(goes || !withInside ? .primary : .secondary)
+        .padding(.horizontal, 8)
+        .frame(height: Self.rowHeight)
+    }
+
+    /// The folders deleted, with the logins agreed for each: this one, and with the
+    /// checkbox, those inside it you manage.
+    private func chosen(_ plan: FolderDeletion) -> [FolderToDelete] {
+        var chosen = [FolderToDelete(name: folder, logins: plan.logins)]
+        if withInside {
+            chosen += plan.inside.filter(\.manage).map {
+                FolderToDelete(name: $0.name, logins: $0.logins)
+            }
+        }
+        return chosen
+    }
+
+    private var totals: (folders: Int, logins: UInt64, unreadable: UInt64, toChange: UInt64) {
+        guard let plan else { return (1, 0, 0, 0) }
+        let inside = withInside ? plan.inside.filter(\.manage) : []
+        return (
+            1 + inside.count,
+            plan.logins + inside.reduce(0) { $0 + $1.logins },
+            plan.unreadable + inside.reduce(0) { $0 + $1.unreadable },
+            plan.toChange + inside.reduce(0) { $0 + $1.toChange })
+    }
+
+    private var actionTitle: String {
+        let (folders, logins, _, _) = totals
+        let what = folders == 1 ? "Folder" : "\(folders) Folders"
+        switch logins {
+        case 0: return "Delete \(what)"
+        case 1: return "Delete \(what) and 1 Login"
+        default: return "Delete \(what) and \(logins) Logins"
+        }
+    }
+
+    private func folders(_ count: Int) -> String {
+        count == 1 ? "1 folder" : "\(count) folders"
+    }
+
+    private func logins(_ count: UInt64) -> String {
+        count == 1 ? "1 login" : "\(count) logins"
+    }
+
+    /// What goes, and where to, a paragraph each.
     private func consequence(_ plan: FolderDeletion) -> [String] {
+        let (folders, logins, unreadable, toChange) = totals
+        let it = folders == 1 ? "it" : "them"
         var parts: [String]
-        switch plan.logins {
+        switch logins {
         case 0:
-            parts = ["Everyone in it loses it. It has no logins."]
+            parts = ["Everyone in \(it) loses \(it). \(folders == 1 ? "It has" : "They have") no logins."]
         case 1:
-            parts = ["Everyone in it loses it. Its login is deleted with it for everyone, "
-                + "including anyone it's shared with directly. It doesn't go to Recently "
-                + "Deleted, so it can't be brought back. To keep it, move it to another folder "
-                + "first."]
+            parts = ["Everyone in \(it) loses \(it). The login in \(it) is deleted for everyone, "
+                + "including anyone it's shared with directly. Recently Deleted keeps it for 30 "
+                + "days; brought back, it's yours alone, without the folder or the people who "
+                + "had it."]
         default:
-            parts = ["Everyone in it loses it. Its \(plan.logins) logins are deleted with it for "
-                + "everyone, including anyone they're shared with directly. They don't go to "
-                + "Recently Deleted, so they can't be brought back. To keep some, move them to "
-                + "another folder first."]
+            parts = ["Everyone in \(it) loses \(it). The \(logins) logins in \(it) are deleted for "
+                + "everyone, including anyone they're shared with directly. Recently Deleted "
+                + "keeps them for 30 days; brought back, each is yours alone, without the folder "
+                + "or the people who had it."]
         }
-        if plan.toChange == 1 {
-            parts.append("One of its passwords is on To Change, which deleting forgets: if the "
+        if unreadable > 0 {
+            parts.append((unreadable == 1
+                ? "One of them, saved by a newer Keystead, can't be opened here, so it goes "
+                : "\(unreadable) of them, saved by a newer Keystead, can't be opened here, so "
+                    + "they go ")
+                + "for good.")
+        }
+        if toChange == 1 {
+            parts.append("One of their passwords is on To Change, which deleting forgets: if the "
                 + "account stays, change that password at its website first.")
-        } else if plan.toChange > 1 {
-            parts.append("\(plan.toChange) of its passwords are on To Change, which deleting "
+        } else if toChange > 1 {
+            parts.append("\(toChange) of their passwords are on To Change, which deleting "
                 + "forgets: if those accounts stay, change their passwords first.")
-        }
-        if !plan.inside.isEmpty {
-            parts.append("Folders inside it stay: "
-                + ListFormatter.localizedString(byJoining: plan.inside.map { "\u{201C}\($0)\u{201D}" })
-                + ".")
         }
         return parts
     }
@@ -1612,6 +1723,9 @@ private struct DeleteFolderSheet: View {
     private func load() async {
         do {
             plan = try await model.deletion(of: folder)
+            #if DEBUG
+            if model.isDemo { withInside = model.demoDeletesInside }
+            #endif
         } catch let failure {
             error = describe(failure)
         }
@@ -1621,11 +1735,12 @@ private struct DeleteFolderSheet: View {
         guard let plan else { return }
         busy = true
         do {
-            try await model.delete(folder: folder, logins: plan.logins)
+            try await model.delete(folders: chosen(plan))
             dismiss()
         } catch let failure {
             error = describe(failure)
-            // Someone may have added or deleted a login meanwhile: show the folder as it is.
+            // Someone may have added or deleted a login meanwhile, or some went before it
+            // stopped: show what's there now.
             self.plan = try? await model.deletion(of: folder)
         }
         busy = false

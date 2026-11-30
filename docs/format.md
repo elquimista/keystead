@@ -462,8 +462,12 @@ folder renames the folders inside it that the renamer manages; the rest keep the
 
 **Deleting a folder** (0.13.0 and later; `DELETE /v1/folders/{id}?logins=N`, managers)
 deletes it for everyone with the items in it, their history and their passwords to
-change, for good: they don't go to Recently Deleted. `logins` is how many live items the
-manager agreed to delete; if the folder has another number, the server refuses. Everyone
+change, for good: no one could open them without the folder's key. So clients first save
+each item they can open as the manager's own, with a new key and no other copies, and then
+delete it as any item is deleted; it goes to their Recently Deleted, and brought back, it's
+theirs alone (apps before 0.21.1 didn't, and their folders' items went for good). `logins`
+is how many live items the manager agreed to delete; if the folder has another number, the
+server refuses. Everyone
 who could open the folder gets `left`, and then `left_item` for any of its items they had
 without it, as when they're removed. Folders inside it by name stay.
 

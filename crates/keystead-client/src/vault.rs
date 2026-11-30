@@ -632,12 +632,30 @@ pub struct RenamedFolder {
 /// What deleting a folder deletes, to ask about first.
 #[derive(Debug)]
 pub struct FolderDeletion {
-    /// Logins in it, including any this app can't open; they're deleted with it.
+    /// Logins in it, including any this app can't open; they're deleted with it. Those it
+    /// can open go to Recently Deleted, as yours.
     pub logins: usize,
+    /// Of those, the ones this app can't open, which go for good.
+    pub unreadable: usize,
     /// How many of their passwords are on the list to change; deleting forgets that.
     pub to_change: usize,
-    /// Folders inside it, which stay.
-    pub inside: Vec<String>,
+    /// Folders inside it, by name, which stay unless deleted with it
+    /// ([`delete_folders`](Vault::delete_folders)).
+    pub inside: Vec<InsideFolder>,
+}
+
+/// A folder inside one about to be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsideFolder {
+    pub name: String,
+    /// Logins in it, including any this app can't open.
+    pub logins: usize,
+    /// Of those, the ones this app can't open, which go for good.
+    pub unreadable: usize,
+    /// How many of their passwords are on the list to change.
+    pub to_change: usize,
+    /// You manage it, so it can be deleted with the folder it's in.
+    pub manage: bool,
 }
 
 /// A password to change: someone lost access to a login while its password stayed the
@@ -1868,17 +1886,47 @@ impl Vault {
         Ok(renamed)
     }
 
-    /// What deleting a folder would delete, fetched fresh, to ask about first.
+    /// What deleting a folder would delete, fetched fresh, to ask about first: its own
+    /// logins, and each folder inside it with its own.
     pub fn folder_deletion(&mut self, folder: &str) -> Result<FolderDeletion> {
         self.sync()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
-        let logins: HashSet<ItemId> = self
+        let (logins, unreadable, to_change) = self.folder_contents(folder_id);
+        let prefix = format!("{folder}{FOLDER_SEPARATOR}");
+        let mut inside = Vec::new();
+        for &id in self.profile.folders.keys() {
+            let name = self.profile.folder_name(&self.keys, &self.groups, id)?;
+            if name.starts_with(&prefix) {
+                let (logins, unreadable, to_change) = self.folder_contents(id);
+                inside.push(InsideFolder {
+                    name,
+                    logins,
+                    unreadable,
+                    to_change,
+                    manage: self.profile.folder_role(id) == Role::Manage,
+                });
+            }
+        }
+        inside.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(FolderDeletion {
+            logins,
+            unreadable,
+            to_change,
+            inside,
+        })
+    }
+
+    /// How many live logins a folder has, how many of them this app can't open, and how
+    /// many of their passwords are on the list to change.
+    fn folder_contents(&self, folder_id: FolderId) -> (usize, usize, usize) {
+        let live: Vec<&EncryptedItem> = self
             .profile
             .items
             .values()
             .filter(|item| item.folder_id == Some(folder_id) && !item.deleted)
-            .map(|item| item.id)
             .collect();
+        let unreadable = live.iter().filter(|item| !self.can_open(item)).count();
+        let logins: HashSet<ItemId> = live.iter().map(|item| item.id).collect();
         let to_change: HashSet<ItemId> = self
             .profile
             .exposures
@@ -1886,16 +1934,12 @@ impl Vault {
             .map(|exposure| exposure.item_id)
             .filter(|item_id| logins.contains(item_id))
             .collect();
-        let prefix = format!("{folder}{FOLDER_SEPARATOR}");
-        Ok(FolderDeletion {
-            logins: logins.len(),
-            to_change: to_change.len(),
-            inside: self
-                .folders()?
-                .into_iter()
-                .filter(|name| name.starts_with(&prefix))
-                .collect(),
-        })
+        (logins.len(), unreadable, to_change.len())
+    }
+
+    /// Whether this app can open an item: a format it knows, with a key it holds.
+    fn can_open(&self, item: &EncryptedItem) -> bool {
+        item.format <= ITEM_FORMAT && self.item_key(item).is_ok()
     }
 
     /// Deletes a folder for everyone, with its logins and their history, for good
@@ -1903,19 +1947,111 @@ impl Vault {
     /// [`folder_deletion`](Self::folder_deletion); if that's changed, nothing is deleted.
     /// Folders inside it stay.
     pub fn delete_folder(&mut self, folder: &str, logins: usize) -> Result<SyncSummary> {
+        self.delete_one_folder(folder, logins)?;
+        self.sync()
+    }
+
+    /// Deletes several folders for everyone, each as [`delete_folder`](Self::delete_folder)
+    /// does, with the number of logins agreed for each: a folder and those inside it, say.
+    /// The deepest go first, so one that can't be deleted stops it with the folders around
+    /// it still there; the error says how many went before.
+    pub fn delete_folders(&mut self, folders: &[(String, usize)]) -> Result<SyncSummary> {
+        let mut ordered: Vec<&(String, usize)> = folders.iter().collect();
+        ordered.sort_by_key(|(name, _)| std::cmp::Reverse(name.matches(FOLDER_SEPARATOR).count()));
+        for (done, (folder, logins)) in ordered.iter().enumerate() {
+            if let Err(error) = self.delete_one_folder(folder, *logins) {
+                self.sync()?;
+                if done == 0 {
+                    return Err(error);
+                }
+                return Err(error.context(format!(
+                    "deleted {done} of the {} folders, then stopped",
+                    ordered.len()
+                )));
+            }
+        }
+        self.sync()
+    }
+
+    /// Deletes a folder on the server, without syncing after. Each login in it this app
+    /// can open goes to Recently Deleted first, as the caller's own: saved as theirs, then
+    /// deleted as any login is, so they can bring it back for 30 days. The server deletes
+    /// the rest with the folder, for good: no one there could open them after.
+    fn delete_one_folder(&mut self, folder: &str, logins: usize) -> Result<()> {
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to delete {folder:?}");
         }
+        if self.server_version()? < (0, 13) {
+            bail!(NEEDS_0_13);
+        }
+        let live: Vec<EncryptedItem> = self
+            .profile
+            .items
+            .values()
+            .filter(|item| item.folder_id == Some(folder_id) && !item.deleted)
+            .cloned()
+            .collect();
+        if live.len() != logins {
+            bail!(
+                "the folder has another number of logins now than when you were asked; look again"
+            );
+        }
+
+        // Each as the caller's own, with a new key: the folder's goes with it.
+        let me = self.profile.user_id;
+        let mut own = Vec::new();
+        for current in live.iter().filter(|item| self.can_open(item)) {
+            let old_key = self.item_key(current)?;
+            let overview = current.open_overview(&old_key)?;
+            let details = current.open_details(&old_key)?;
+            let key = ItemKey::generate();
+            let keys = ItemKeys {
+                owner: Some(key.seal_for_owner(current.id, me, &self.keys)),
+                ..ItemKeys::default()
+            };
+            let at = ItemVersion {
+                id: current.id,
+                folder_id: None,
+                owner: Some(me),
+                version: current.version + 1,
+                author: me,
+            };
+            own.push(PutItemRequest {
+                base_version: Some(current.version),
+                item: EncryptedItem::seal(at, &key, keys, &self.keys, &overview, &details)?,
+                roles: Vec::new(),
+                group_roles: Vec::new(),
+                password_changed: false,
+            });
+        }
+        let moved: Vec<ItemId> = own.iter().map(|request| request.item.id).collect();
+        self.put_batches(own)?;
+        // Then deleted, as any login is: into Recently Deleted.
+        let mut tombstones = Vec::new();
+        for item_id in &moved {
+            let current = self.live_item(*item_id)?.clone();
+            let (_, keys) = self.next_keys(&current)?;
+            tombstones.push(PutItemRequest {
+                base_version: Some(current.version),
+                item: EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys),
+                roles: Vec::new(),
+                group_roles: Vec::new(),
+                password_changed: false,
+            });
+        }
+        self.put_batches(tombstones)?;
+        self.save()?;
+
+        let logins = live.len() - moved.len();
         let path = format!("/v1/folders/{folder_id}?logins={logins}");
         match self.call(|client| client.delete::<()>(&path))? {
-            Ok(()) => {}
+            Ok(()) => Ok(()),
             Err(Failure::Status {
                 code: 404 | 405, ..
             }) if self.server_version()? < (0, 13) => bail!(NEEDS_0_13),
-            Err(error) => return Err(error.into()),
+            Err(error) => Err(error.into()),
         }
-        self.sync()
     }
 
     /// Shares a folder with an approved user by wrapping its current key for them.
@@ -3330,6 +3466,24 @@ impl Vault {
     /// Saves new logins' first versions: in one request to a server that takes several
     /// (0.19.0 and later). Otherwise, or if that doesn't work out, one at a time as
     /// before, so the first that can't be saved says why, and those before it stay saved.
+    /// Saves versions a batch at a time, under the size a request can be behind nginx.
+    fn put_batches(&mut self, requests: Vec<PutItemRequest>) -> Result<()> {
+        let mut batch = Vec::new();
+        let mut batch_bytes = 0;
+        for request in requests {
+            let bytes = serde_json::to_vec(&request)?.len();
+            if !batch.is_empty()
+                && (batch.len() == BATCH_LOGINS || batch_bytes + bytes > BATCH_BYTES)
+            {
+                self.put_batch(std::mem::take(&mut batch))?;
+                batch_bytes = 0;
+            }
+            batch.push(request);
+            batch_bytes += bytes;
+        }
+        self.put_batch(batch)
+    }
+
     fn put_batch(&mut self, requests: Vec<PutItemRequest>) -> Result<()> {
         if requests.len() < 2 || self.server_takes_batches == Some(false) {
             return self.put_each(requests);
