@@ -131,9 +131,12 @@ curl https://keys.example.com/v1/health
 The firewall lets in every Cloudflare customer, not only you. Step 3's configuration
 already refuses their domains; only Cloudflare's Enterprise plan could make Cloudflare
 send yours instead. **Authenticated Origin Pulls** closes that too: Cloudflare shows a
-client certificate of your own on every connection, and nginx turns away connections
-without it. Don't use Cloudflare's own certificate for this: every Cloudflare customer
-shares it.
+client certificate of your own on every connection to Keystead's hostname, and nginx turns
+away connections without it. Use Cloudflare's **Per-hostname** option for it, with a
+certificate you make: it applies to `keys.example.com` alone, so the rest of your zone
+keeps its own settings, and it takes precedence over zone-level ones. Don't use
+Cloudflare's own certificate (global Authenticated Origin Pulls): every Cloudflare
+customer shares it.
 
 1. Make a certificate authority and, signed by it, the client certificate Cloudflare will
    show (replace `keys.example.com`):
@@ -150,24 +153,39 @@ shares it.
        -CAcreateserial -days 3650 -extfile origin-pull.ext -out origin-pull.pem
    ```
 
-2. In Cloudflare, **SSL/TLS > Origin Server > Authenticated Origin Pulls**, under
-   **Zone-level**, choose **Upload certificate** and paste `origin-pull.pem` and
-   `origin-pull.key`. Leave the switch off for now.
-3. In `/etc/nginx/sites-available/keystead`, uncomment the two `ssl_client_certificate`
-   and `ssl_verify_client` lines, with `optional` in place of `on`, and reload nginx.
-4. Turn on **Zone-level** in Cloudflare, and check Keystead still syncs.
-5. Change `optional` to `on` and reload nginx. Keystead should still sync, and a request
+2. In `/etc/nginx/sites-available/keystead`, uncomment the two `ssl_client_certificate`
+   and `ssl_verify_client` lines, with `optional` in place of `on`, and reload nginx. Do
+   this first: Cloudflare shows the certificate as soon as the next step associates it
+   with your hostname, and with `optional` nginx lets connections in either way.
+3. In Cloudflare, **SSL/TLS > Origin Server > Authenticated Origin Pulls**, in the
+   **Per-hostname** section, choose **Upload certificate**. Paste `origin-pull.pem` and
+   `origin-pull.key` (the client certificate, not the authority's: Cloudflare refuses a
+   CA certificate here) and choose **Continue**, then **Continue** again. On **Associate
+   Hostnames**, enter `keys.example.com`, choose **Add**, then **Save**. That turns it on
+   for this hostname; check Keystead still syncs.
+4. Change `optional` to `on` and reload nginx. Keystead should still sync, and a request
    without the certificate should be refused, from the server:
 
    ```sh
    curl -sk -o /dev/null -w '%{http_code}\n' --resolve keys.example.com:443:127.0.0.1 https://keys.example.com/v1/health   # 400
    ```
 
-6. Cloudflare has the client key now: delete `origin-pull.key`, `origin-pull.csr` and
+5. Cloudflare has the client key now: delete `origin-pull.key`, `origin-pull.csr` and
    `origin-pull.ext`, and move `origin-pull-ca.key` off the server. You need it only to make
    a new client certificate in ten years; without it, make a new authority then.
+6. Optionally, in Cloudflare's **Notifications**, add the **Hostname-level Authenticated
+   Origin Pulls Certificate Expiration Alert**, to hear 30 and 14 days before the
+   certificate runs out.
 
-To undo it, turn **Zone-level** off in Cloudflare after commenting the two lines out again.
+To undo it, comment the two lines out again and reload nginx: Keystead then works whether
+Cloudflare shows the certificate or not. To stop Cloudflare showing it too, follow
+[Cloudflare's rollback steps](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/set-up/rollback/).
+
+Set this up under **Zone-level** before? It keeps working. To move to **Per-hostname**,
+make a new client certificate with your authority's key (the last three commands of step
+1, in a folder with `origin-pull-ca.pem` and `origin-pull-ca.key`), upload it as step 3
+says, turn **Zone-level** off, and delete the new key as step 5 does; nginx needs no
+change.
 
 ## 5. Claim the server, right away
 
