@@ -22,7 +22,11 @@ hkdf = "0.12"
 hmac = "0.12"
 # Only the suite Keystead uses: X25519, HKDF-SHA256 and ChaCha20-Poly1305.
 hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
-keepass = "0.17"
+# keepass 0.18.2 plus two fixes from our fork (branch ignore-unreadable-colors) for
+# Passbolt's exports: a color it can't read, such as `#00000000`, is left out instead of
+# refusing the whole file, as KeePassXC does, and an empty time, such as `<ExpiryTime/>`,
+# reads as missing instead of crashing. Back to the crates.io release once one has them.
+keepass = { git = "https://github.com/elquimista/keepass-rs", rev = "3325912c44837aa830c9b8556a33a906863ee28c" }
 p256 = { version = "0.14", features = ["ecdsa"] }
 rand = "0.8"
 rpassword = "7"

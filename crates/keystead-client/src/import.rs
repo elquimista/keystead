@@ -37,7 +37,18 @@ const KEEPASS_OTP: [&str; 4] = [
 pub fn read_kdbx(file: &[u8], passphrase: &str) -> Result<Vec<ImportedLogin>> {
     check_kdf(file)?;
     let key = DatabaseKey::new().with_password(passphrase);
-    let database = Database::open(&mut &file[..], key).map_err(|error| match error {
+    // The file comes from elsewhere, and keepass has panicked on files it didn't expect
+    // (an empty `<ExpiryTime/>`); say so instead of passing on its panic message.
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Database::open(&mut &file[..], key)
+    }))
+    .map_err(|_| {
+        anyhow!(
+            "couldn't read the KeePass file: it has something Keystead's KeePass reader \
+             doesn't handle. Opening it in KeePassXC and saving it again may help."
+        )
+    })?;
+    let database = opened.map_err(|error| match error {
         DatabaseOpenError::Key(_) => {
             anyhow!("couldn't open the file: the passphrase is wrong, or it isn't a KeePass file")
         }

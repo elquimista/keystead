@@ -1350,6 +1350,22 @@ fn deleting_a_group_takes_away_what_only_it_gave() {
     );
 }
 
+/// Passbolt's exports give the database and its entries the color `#00000000`, and a login
+/// that doesn't expire an empty `<ExpiryTime/>`. The keepass crate refused the first and
+/// panicked on the second. The file comes from a copy of keepass changed to write both
+/// that way.
+#[test]
+fn an_export_with_colors_and_times_as_passbolt_writes_them_imports() {
+    use keystead_client::read_kdbx;
+
+    let file = include_bytes!("fixtures/passbolt-export.kdbx");
+    let logins = read_kdbx(file, "export-pass").unwrap();
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0].overview.name, "Wiki");
+    assert_eq!(logins[0].overview.username, "alice");
+    assert_eq!(logins[0].details.password, "wiki-pw");
+}
+
 #[test]
 fn an_export_from_passbolt_or_keepass_imports_into_folders() {
     use keepass::{Database, DatabaseKey};
