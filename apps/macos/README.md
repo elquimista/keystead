@@ -101,6 +101,10 @@ account back on a new Mac with a Recovery Kit.
   (.kdbx), encrypted with a passphrase you choose, after Touch ID. Folders become groups
   and one-time codes come along; KeePassXC and KeePass open it, and Import reads it back.
   The file is encrypted before it's written, and only you can read it.
+- **Deleting several logins:** select them in the list with ⌘-click, ⇧-click or ⌘A (in
+  a folder, ⌘A selects all its logins), then press Delete, or right-click, or use Delete N
+  Logins… in the pane. Logins you can only view stay; the rest go to Recently Deleted as
+  if deleted one by one, a batch at a time with a 0.19.0 server.
 - **Recently Deleted:** a deleted login stays in Recently Deleted (in the sidebar) for 30
   days, for everyone who could edit it, with who deleted it and when. Bring Back returns it
   to everyone who had it; Delete Now… deletes it for good, and Delete All… everything

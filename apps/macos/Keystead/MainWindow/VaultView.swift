@@ -36,7 +36,7 @@ struct VaultView: View {
                 case .recentlyDeleted:
                     DeletedList(model: model, selection: $model.selectedDeletedID)
                 case let section:
-                    LoginList(model: model, section: section, search: $search, selection: $model.selectedItemID)
+                    LoginList(model: model, section: section, search: $search, selection: $model.selectedItemIDs)
                 }
             }
             // Room for a folder's name and its two buttons, so they stay on the list's side
@@ -81,6 +81,21 @@ struct VaultView: View {
             } else if let item = model.items.first(where: { $0.id == model.selectedItemID }) {
                 LoginDetail(model: model, item: item)
                     .id(item.id)
+            } else if !model.selectedItems.isEmpty {
+                let several = model.selectedItems
+                NothingSelected {
+                    ContentUnavailableView {
+                        Label("\(several.count) Logins Selected", systemImage: "key.horizontal")
+                    } description: {
+                        Text("Pick one to see it, or delete them all at once.")
+                    } actions: {
+                        Button(AppModel.deleteLoginsTitle(several)) {
+                            model.sheet = .deleteLogins(several)
+                        }
+                        .disabled(several.allSatisfy { $0.role == .view })
+                    }
+                }
+                .toolbar { LoginActions(model: model, item: nil) }
             } else {
                 NothingSelected {
                     ContentUnavailableView {
@@ -125,14 +140,15 @@ extension VaultView {
     /// so the details never show a login the list doesn't. One that drops out of a list
     /// while you're on it, because you just changed it, stays.
     fileprivate func keepSelectionIfListed() {
-        guard let id = model.selectedItemID else { return }
+        guard !model.selectedItemIDs.isEmpty else { return }
         let section = model.section ?? .allLogins
         switch section {
         case .people, .groups, .recentlyDeleted: return
         default: break
         }
-        if !model.items(matching: search, in: section).contains(where: { $0.id == id }) {
-            model.selectedItemID = nil
+        let listed = Set(model.items(matching: search, in: section).map(\.id))
+        if !model.selectedItemIDs.isSubset(of: listed) {
+            model.selectedItemIDs.formIntersection(listed)
         }
     }
 }
@@ -350,7 +366,7 @@ private struct LoginList: View {
     let model: AppModel
     let section: AppModel.Section
     @Binding var search: String
-    @Binding var selection: ItemSummary.ID?
+    @Binding var selection: Set<ItemSummary.ID>
 
     private var folder: String? {
         if case .folder(let folder) = section { return folder }
@@ -380,7 +396,13 @@ private struct LoginList: View {
             rows(items)
         }
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
-            if let item = items.first(where: { ids.contains($0.id) }) {
+            if ids.count > 1 {
+                let chosen = items.filter { ids.contains($0.id) }
+                Button(AppModel.deleteLoginsTitle(chosen), role: .destructive) {
+                    model.sheet = .deleteLogins(chosen)
+                }
+                .disabled(chosen.allSatisfy { $0.role == .view })
+            } else if let item = items.first(where: { ids.contains($0.id) }) {
                 Button("Copy Password") { Task { await model.copyPassword(of: item) } }
                 Button("Copy Username") { model.copy(item.username) }
                     .disabled(item.username.isEmpty)
@@ -401,7 +423,7 @@ private struct LoginList: View {
             }
         } primaryAction: { ids in
             // Double-click or Return copies the password.
-            if let item = items.first(where: { ids.contains($0.id) }) {
+            if ids.count == 1, let item = items.first(where: { ids.contains($0.id) }) {
                 Task { await model.copyPassword(of: item) }
             }
         }
@@ -412,7 +434,12 @@ private struct LoginList: View {
             }
         }
         .onDeleteCommand {
-            if let item = model.selectedItem, item.role != .view {
+            let several = model.selectedItems
+            if several.count > 1 {
+                if several.contains(where: { $0.role != .view }) {
+                    model.sheet = .deleteLogins(several)
+                }
+            } else if let item = model.selectedItem, item.role != .view {
                 model.sheet = .deleteLogin(item)
             }
         }

@@ -1151,6 +1151,62 @@ fn custom_fields_are_kept_with_a_login_and_shared_with_it() {
 }
 
 #[test]
+fn several_logins_are_deleted_at_once_leaving_those_you_can_only_view() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+    let bob_id = bob.whoami().user_id;
+
+    // Three of Alice's, one shared with Bob, and Bob's Wiki, which she can only view.
+    let mut mine = Vec::new();
+    for name in ["Bank", "Mail", "VPN"] {
+        let (overview, details) = login(name, "pw");
+        mine.push(alice.add(None, overview, details).unwrap());
+    }
+    alice.share_item(mine[1], bob_id, Role::Edit).unwrap();
+    let (overview, details) = login("Wiki", "wiki-pw");
+    let wiki = bob.add(None, overview, details).unwrap();
+    bob.share_item(wiki, alice_id, Role::View).unwrap();
+    alice.sync().unwrap();
+
+    let mut chosen = mine.clone();
+    chosen.push(wiki);
+    let summary = alice.delete_many(&chosen).unwrap();
+    assert_eq!(
+        summary,
+        keystead_client::DeletedMany {
+            deleted: 3,
+            changed_first: 0,
+            view_only: 1
+        }
+    );
+    let left: Vec<String> = alice
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(left, ["Wiki"]);
+    assert_eq!(
+        alice.deleted().unwrap().unwrap().len(),
+        3,
+        "kept for 30 days"
+    );
+
+    // For everyone who had them: Bob loses Mail, keeps his Wiki.
+    bob.sync().unwrap();
+    let left: Vec<String> = bob
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(left, ["Wiki"]);
+}
+
+#[test]
 fn a_logins_history_shows_what_changed_and_brings_back_old_versions() {
     let fixture = Fixture::start();
     let Team {

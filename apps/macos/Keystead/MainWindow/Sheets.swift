@@ -17,6 +17,8 @@ struct SheetContent: View {
             HistorySheet(model: model, item: item)
         case .moveLogin(let item):
             MoveLoginSheet(model: model, item: item)
+        case .deleteLogins(let items):
+            DeleteLoginsSheet(model: model, items: items)
         case .deleteLogin(let item):
             DeleteLoginSheet(model: model, item: item)
         case .shareLogin(let item):
@@ -1681,6 +1683,89 @@ private struct DeleteLoginSheet: View {
         busy = true
         do {
             note = try await model.delete(item)
+            if note == nil { dismiss() }
+        } catch {
+            note = describe(error)
+        }
+        busy = false
+    }
+}
+
+/// Deletes several selected logins at once, for everyone who can open each, as Delete
+/// does one. Ones you can only view stay.
+private struct DeleteLoginsSheet: View {
+    let model: AppModel
+    let items: [ItemSummary]
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var note: String?
+
+    private var deletable: [ItemSummary] { items.filter { $0.role != .view } }
+
+    /// Who loses them, whether they can come back, and which stay.
+    private var consequence: String {
+        if deletable.isEmpty {
+            return "You can only view these logins, so you can't delete them."
+        }
+        let shared = deletable.contains {
+            $0.folder != nil || $0.sharedWithMe || !$0.sharedWithAll.isEmpty
+        }
+        var text = shared
+            ? "They're deleted for everyone who can open them, not just for you."
+            : "Only you have them."
+        text += model.keepsDeleted == true
+            ? " Recently Deleted can bring each back for 30 days."
+            : " Once deleted, they can't be brought back."
+        let viewed = items.filter { $0.role == .view }
+        if viewed.count == 1 {
+            text += " \u{201C}\(viewed[0].name)\u{201D} stays: you can only view it."
+        } else if viewed.count > 1 {
+            text += " The \(viewed.count) you can only view stay."
+        }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(AppModel.deleteLoginsTitle(items, ending: "?"))
+                .font(.title3.weight(.semibold))
+            if let note {
+                Text(note)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Close") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text(consequence)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    }
+                    // Return cancels; deleting takes a deliberate click.
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                    Button(role: .destructive) {
+                        Task { await delete() }
+                    } label: {
+                        Text("Delete")
+                            .foregroundStyle(.red)
+                    }
+                    .disabled(busy || deletable.isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func delete() async {
+        busy = true
+        do {
+            note = try await model.delete(items)
             if note == nil { dismiss() }
         } catch {
             note = describe(error)

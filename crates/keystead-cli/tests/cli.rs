@@ -139,6 +139,34 @@ fn custom_fields_are_set_shown_and_removed() {
 }
 
 #[test]
+fn rm_deletes_several_logins_and_none_if_one_isnt_found() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    for name in ["Bank", "Mail", "VPN"] {
+        let (overview, details) = login(name, "pw");
+        commands::add(&alice, None, overview, details).unwrap();
+    }
+    let names = |list: &[&str]| {
+        list.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert!(commands::remove_many(&alice, &names(&["Bank", "Nope"]), None).is_err());
+    assert_eq!(commands::list(&alice).unwrap().len(), 3, "nothing deleted");
+
+    let summary = commands::remove_many(&alice, &names(&["Bank", "Mail"]), None).unwrap();
+    assert_eq!((summary.deleted, summary.view_only), (2, 0));
+    let left: Vec<String> = commands::list(&alice)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(left, ["VPN"]);
+}
+
+#[test]
 fn alice_and_bob_share_a_password() {
     let fixture = Fixture::start();
     let alice = fixture.home("alice");

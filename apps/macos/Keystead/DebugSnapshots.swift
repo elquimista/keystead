@@ -89,7 +89,16 @@ enum DebugSnapshots {
                 ("6c5-delete-own", { model.sheet = .deleteLogin(model.items[2]) }),
                 ("6c6-closed", { model.sheet = nil }),
                 ("6c7-delete-shared", { model.sheet = .deleteLogin(model.items[3]) }),
-                ("6c8-closed", { model.sheet = nil }),
+                ("6c7b-closed", { model.sheet = nil }),
+                // Several at once: AWS root, Database (view only) and Bank.
+                ("6c7c-several-selected", {
+                    model.selectedItemIDs = Set(model.items.prefix(3).map(\.id))
+                }),
+                ("6c7d-delete-several", { model.sheet = .deleteLogins(model.selectedItems) }),
+                ("6c8-closed", {
+                    model.sheet = nil
+                    model.selectedItemID = model.items[2].id
+                }),
                 // Roles: sharing AWS root (Olivia manages it), Production's members, a
                 // login Olivia may only view, and Mo's login she may edit but not share.
                 ("6c9-share-aws", { model.sheet = .shareLogin(model.items[0]) }),

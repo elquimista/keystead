@@ -96,6 +96,7 @@ keystead ls
 keystead show "AWS root"             # the password; --notes for the notes
 keystead edit "AWS root"             # new password; or --rename, --username, --url, --notes
 keystead rm Bank                     # delete for everyone who can open it (asks first)
+keystead rm Bank Mail VPN            # several at once
 keystead mv "AWS root" --to Staging  # move to another folder; --own takes it out of folders
 ```
 

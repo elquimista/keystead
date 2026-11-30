@@ -687,6 +687,17 @@ pub struct GroupShareRow {
     pub mine: bool,
 }
 
+/// What deleting several logins did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DeletedMany {
+    pub deleted: usize,
+    /// Someone saved a newer version first, so they weren't deleted; the local copy has
+    /// their version, to look at first.
+    pub changed_first: usize,
+    /// Logins you can only view, which you can't delete, left as they are.
+    pub view_only: usize,
+}
+
 #[derive(Debug)]
 pub enum EditOutcome {
     Saved {
@@ -3609,6 +3620,78 @@ impl Vault {
         let outcome = self.put_version(&current, tombstone, Vec::new(), Vec::new(), false)?;
         self.save()?;
         Ok(outcome)
+    }
+
+    /// Deletes several logins for everyone who can open them, as [`delete`](Self::delete)
+    /// does each, after one sync, and a batch at a time with a 0.19.0 server. A batch is
+    /// saved whole or not at all, so one with a login someone changed first is deleted one
+    /// by one, leaving that login as they saved it. Logins you can only view are left out.
+    pub fn delete_many(&mut self, item_ids: &[ItemId]) -> Result<DeletedMany> {
+        self.check_server_takes_items()?;
+        self.sync()?;
+        let mut summary = DeletedMany::default();
+        let mut deletable = Vec::new();
+        {
+            let roles = self.profile.role_lookup();
+            for &item_id in item_ids {
+                let current = self.live_item(item_id)?;
+                if roles.item_role(current) == Role::View {
+                    summary.view_only += 1;
+                } else {
+                    deletable.push(current.clone());
+                }
+            }
+        }
+        let mut versions = Vec::new();
+        for current in deletable {
+            let (_, keys) = self.next_keys(&current)?;
+            let tombstone = EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys);
+            versions.push((current, tombstone));
+        }
+        for chunk in versions.chunks(BATCH_LOGINS) {
+            if chunk.len() > 1 && self.server_takes_batches != Some(false) {
+                let batch = PutItemsRequest {
+                    items: chunk
+                        .iter()
+                        .map(|(current, tombstone)| PutItemRequest {
+                            base_version: Some(current.version),
+                            item: tombstone.clone(),
+                            roles: Vec::new(),
+                            group_roles: Vec::new(),
+                            password_changed: false,
+                        })
+                        .collect(),
+                };
+                match self.call(|client| client.post::<_, SavedItems>("/v1/items", &batch))? {
+                    Ok(saved) if saved.items.len() == batch.items.len() => {
+                        for (request, saved) in batch.items.iter().zip(saved.items) {
+                            let saved = kept(&request.item, saved)?;
+                            // The server forgets who could have seen the password too.
+                            self.profile
+                                .exposures
+                                .retain(|exposure| exposure.item_id != saved.id);
+                            self.profile.items.insert(saved.id, saved);
+                        }
+                        summary.deleted += chunk.len();
+                        self.server_takes_batches = Some(true);
+                        continue;
+                    }
+                    Err(Failure::Status {
+                        code: 404 | 405, ..
+                    }) => self.server_takes_batches = Some(false),
+                    // Not saved, such as for a login someone changed first: one by one.
+                    _ => {}
+                }
+            }
+            for (current, tombstone) in chunk {
+                match self.put_version(current, tombstone.clone(), Vec::new(), Vec::new(), false)? {
+                    EditOutcome::Saved { .. } => summary.deleted += 1,
+                    EditOutcome::Conflict { .. } => summary.changed_first += 1,
+                }
+            }
+        }
+        self.save()?;
+        Ok(summary)
     }
 
     /// Saves a new password on top of the latest version this device has seen.

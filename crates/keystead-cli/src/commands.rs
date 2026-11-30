@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use keystead_client::{
-    ApprovedRecovery, DeviceSetupLine, FolderDeletion, ImportPlan, ImportSummary, ImportedLogin,
-    JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth, RecoveryClaim, RecoveryLine,
-    RecoveryProgress, RecoveryRequest, RenamedFolder, Vault, claim_recovery, finish_recovery,
-    read_kdbx, recovery_progress,
+    ApprovedRecovery, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan, ImportSummary,
+    ImportedLogin, JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth, RecoveryClaim,
+    RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, Vault, claim_recovery,
+    finish_recovery, read_kdbx, recovery_progress,
 };
 pub use keystead_client::{
     DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HistoryRow, InviteInfo, ItemRow,
@@ -772,6 +772,18 @@ pub fn remove(home: &Path, name: &str, folder: Option<&str>) -> Result<EditOutco
     vault.sync()?;
     let item_id = vault.find_item(name, folder)?;
     vault.delete(item_id)
+}
+
+/// Deletes several logins at once, by name; one that isn't found stops it before anything
+/// is deleted.
+pub fn remove_many(home: &Path, names: &[String], folder: Option<&str>) -> Result<DeletedMany> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let ids = names
+        .iter()
+        .map(|name| vault.find_item(name, folder))
+        .collect::<Result<Vec<_>>>()?;
+    vault.delete_many(&ids)
 }
 
 pub fn sync(home: &Path) -> Result<SyncSummary> {

@@ -475,6 +475,16 @@ pub struct ImportFolderSummary {
     pub logins: u32,
 }
 
+/// What deleting several logins did.
+#[derive(uniffi::Record)]
+pub struct DeletedLogins {
+    pub deleted: u32,
+    /// Someone saved a newer version first; this Mac now has theirs.
+    pub changed_first: u32,
+    /// Ones you can only view, which you can't delete.
+    pub view_only: u32,
+}
+
 /// What an import would do.
 #[derive(uniffi::Record)]
 pub struct ImportPreview {
@@ -1182,6 +1192,21 @@ impl Vault {
     /// Deletes a login for everyone who can open it.
     pub fn delete_login(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
         Ok(self.vault()?.delete(item_id_from(&item_id)?)?.into())
+    }
+
+    /// Deletes several logins at once, for everyone who can open them. Ones you can only
+    /// view, and ones someone changed first, stay; the summary says how many.
+    pub fn delete_logins(&self, item_ids: Vec<String>) -> Result<DeletedLogins, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let summary = self.vault()?.delete_many(&ids)?;
+        Ok(DeletedLogins {
+            deleted: count(summary.deleted),
+            changed_first: count(summary.changed_first),
+            view_only: count(summary.view_only),
+        })
     }
 
     /// Everyone on the server, fetched fresh.

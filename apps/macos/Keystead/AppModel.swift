@@ -68,6 +68,8 @@ final class AppModel {
         case history(ItemSummary)
         case moveLogin(ItemSummary)
         case deleteLogin(ItemSummary)
+        /// Several selected logins, deleted at once.
+        case deleteLogins([ItemSummary])
         case shareLogin(ItemSummary)
         /// A new folder, or one inside another.
         case newFolder(inside: String?)
@@ -110,6 +112,7 @@ final class AppModel {
             case .moveLogin(let item): "move-\(item.id)"
             case .editLogin(let item): "edit-\(item.id)"
             case .deleteLogin(let item): "delete-\(item.id)"
+            case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
             case .shareLogin(let item): "share-login-\(item.id)"
             case .newFolder(let parent): "new-folder-\(parent ?? "")"
             case .renameFolder(let folder): "rename-folder-\(folder)"
@@ -237,8 +240,14 @@ final class AppModel {
     private(set) var localRevision = 0
     var sheet: Sheet?
     var section: Section? = .allLogins
-    /// The login or person selected in the main window's list.
-    var selectedItemID: ItemSummary.ID?
+    /// The logins selected in the main window's list: usually one, or several to delete
+    /// at once (⌘-click, ⇧-click or ⌘A).
+    var selectedItemIDs: Set<ItemSummary.ID> = []
+    /// The login selected in the main window's list, when it's just one.
+    var selectedItemID: ItemSummary.ID? {
+        get { selectedItemIDs.count == 1 ? selectedItemIDs.first : nil }
+        set { selectedItemIDs = newValue.map { [$0] } ?? [] }
+    }
     var selectedUserID: User.ID?
     /// An invite selected under People instead of a person.
     var selectedInviteID: PendingInvitation.ID?
@@ -359,6 +368,16 @@ final class AppModel {
         case .allLogins, .sharedWithMe, .folder, .noFolder, .toChange, .health: break
         }
         return items.first { $0.id == id }
+    }
+
+    /// The logins selected, when there are several.
+    var selectedItems: [ItemSummary] {
+        guard phase == .unlocked, selectedItemIDs.count > 1 else { return [] }
+        switch section ?? .allLogins {
+        case .people, .groups, .recentlyDeleted: return []
+        case .allLogins, .sharedWithMe, .folder, .noFolder, .toChange, .health: break
+        }
+        return items.filter { selectedItemIDs.contains($0.id) }
     }
 
     /// How many logins are on the To Change list.
@@ -1304,6 +1323,38 @@ final class AppModel {
         }
         await reloadLocal()
         return conflictNote(outcome, doing: "it wasn't deleted")
+    }
+
+    /// Deletes several logins at once. Returns a note if some stayed: ones you can only
+    /// view, or that someone changed first.
+    func delete(_ items: [ItemSummary]) async throws -> String? {
+        let ids = items.map(\.id)
+        let result = try await perform { try $0.deleteLogins(itemIds: ids) }
+        selectedItemIDs = []
+        await reloadLocal()
+        var stayed: [String] = []
+        if result.viewOnly > 0 {
+            stayed.append(result.viewOnly == 1
+                ? "The one you can only view stayed."
+                : "The \(result.viewOnly) you can only view stayed.")
+        }
+        if result.changedFirst > 0 {
+            stayed.append("\(result.changedFirst) stayed because someone saved a newer version "
+                + "first; check \(result.changedFirst == 1 ? "it" : "them"), then delete again.")
+        }
+        guard !stayed.isEmpty else { return nil }
+        return "Deleted \(Self.logins(result.deleted)). " + stayed.joined(separator: " ")
+    }
+
+    /// "1 login", "3 logins".
+    static func logins(_ count: some BinaryInteger) -> String {
+        count == 1 ? "1 login" : "\(count) logins"
+    }
+
+    /// For buttons, menus and titles: "Delete 3 Logins…".
+    static func deleteLoginsTitle(_ items: [ItemSummary], ending: String = "…") -> String {
+        let count = items.filter { $0.role != .view }.count
+        return (count == 1 ? "Delete 1 Login" : "Delete \(count) Logins") + ending
     }
 
     private func conflictNote(_ outcome: SaveOutcome, doing: String) -> String? {

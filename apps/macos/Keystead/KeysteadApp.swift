@@ -183,10 +183,18 @@ private struct AppCommands: Commands {
             }
             .disabled(item.map { !model.canMove($0) } ?? true)
             Divider()
-            Button("Delete…") {
-                if let item { model.sheet = .deleteLogin(item) }
+            if model.selectedItems.count > 1 {
+                let several = model.selectedItems
+                Button(AppModel.deleteLoginsTitle(several)) {
+                    model.sheet = .deleteLogins(several)
+                }
+                .disabled(several.allSatisfy { $0.role == .view })
+            } else {
+                Button("Delete…") {
+                    if let item { model.sheet = .deleteLogin(item) }
+                }
+                .disabled(item == nil || item?.role == .view)
             }
-            .disabled(item == nil || item?.role == .view)
         }
         CommandMenu("Vault") {
             Button("Sync") { Task { await model.refresh() } }

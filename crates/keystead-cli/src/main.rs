@@ -261,9 +261,11 @@ enum Command {
         #[arg(long)]
         folder: Option<String>,
     },
-    /// Delete a login for everyone who can open it
+    /// Delete logins for everyone who can open them: one, or several named at once
     Rm {
-        name: String,
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+        /// Where the logins are, if a name is in more than one place
         #[arg(long)]
         folder: Option<String>,
         /// Don't ask for confirmation
@@ -1374,12 +1376,23 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("Good for {} more second(s).", code.remaining);
             }
         }
-        Command::Rm { name, folder, yes } => {
+        Command::Rm {
+            mut names,
+            folder,
+            yes,
+        } => {
             if !yes {
                 if !std::io::stdin().is_terminal() {
                     anyhow::bail!("add --yes to delete without being asked");
                 }
-                print!("Delete {name} for everyone who can open it? [y/N] ");
+                if names.len() == 1 {
+                    print!("Delete {} for everyone who can open it? [y/N] ", names[0]);
+                } else {
+                    print!(
+                        "Delete these {} logins for everyone who can open them? [y/N] ",
+                        names.len()
+                    );
+                }
                 std::io::Write::flush(&mut std::io::stdout())?;
                 let mut answer = String::new();
                 std::io::stdin().lock().read_line(&mut answer)?;
@@ -1388,6 +1401,26 @@ fn run(cli: Cli) -> Result<()> {
                     return Ok(());
                 }
             }
+            if names.len() > 1 {
+                let summary = commands::remove_many(&home, &names, folder.as_deref())?;
+                println!(
+                    "Deleted {} logins. `keystead deleted` lists them, and `undelete` brings one \
+                     back for 30 days.",
+                    summary.deleted
+                );
+                if summary.view_only > 0 {
+                    println!("{} you can only view weren't deleted.", summary.view_only);
+                }
+                if summary.changed_first > 0 {
+                    println!(
+                        "{} weren't deleted: someone saved a newer version first. Your copy now \
+                         has theirs; check them, then run rm again.",
+                        summary.changed_first
+                    );
+                }
+                return Ok(());
+            }
+            let name = names.remove(0);
             match commands::remove(&home, &name, folder.as_deref())? {
                 EditOutcome::Saved { .. } => {
                     println!(
