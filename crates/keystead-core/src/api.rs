@@ -679,6 +679,14 @@ pub struct DeletedItems {
     pub items: Vec<DeletedItem>,
 }
 
+/// `POST /v1/deleted/purge` (0.23.0 and later): deleted items to forget at once, each as
+/// with `DELETE /v1/deleted/{id}`, all of them or none. Servers before 0.23.0 answer 405
+/// (404 before 0.9.0).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PurgeItemsRequest {
+    pub item_ids: Vec<ItemId>,
+}
+
 /// One version of an item as the server keeps it, with when it was saved.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedVersion {

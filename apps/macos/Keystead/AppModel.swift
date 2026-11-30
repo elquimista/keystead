@@ -104,6 +104,8 @@ final class AppModel {
         case renameGroup(GroupSummary)
         /// The owner helps someone who lost every device and their Recovery Kit.
         case helpRecover(User)
+        /// Everything in Recently Deleted being deleted for good: how far, and Stop.
+        case purgingDeleted
 
         var id: String {
             switch self {
@@ -134,6 +136,7 @@ final class AppModel {
             case .addToGroup(let group): "add-to-group-\(group.id)"
             case .renameGroup(let group): "rename-group-\(group.id)"
             case .helpRecover(let user): "help-recover-\(user.userId)"
+            case .purgingDeleted: "purging-deleted"
             }
         }
     }
@@ -283,6 +286,10 @@ final class AppModel {
 
     func showDemoCheckingPassword(_ checking: Bool) {
         checkingPassword = checking
+    }
+
+    func showDemoDeleteProgress(_ progress: DeleteProgress?) {
+        deleteProgress = progress
     }
     #endif
 
@@ -1376,23 +1383,52 @@ final class AppModel {
         await reloadDeleted()
     }
 
-    /// Deletes everything in Recently Deleted for good, one login at a time. The server
-    /// lists only logins you can change, so each is yours to delete. Stops at the first
-    /// one that fails and says why; the ones before it are gone.
+    /// Deletes everything in Recently Deleted for good: a hundred to a request with a
+    /// 0.23.0 server, one at a time with an older one. The server lists only logins you can
+    /// change, so each is yours to delete. As Finder's Empty Trash does, a sheet shows how
+    /// far it's got, logins leave the list as they go, and Stop stops it after the request
+    /// under way. Stops at the first that fails and says why; the ones before it are gone.
     func purgeAll() async {
         let ids = recentlyDeleted.map(\.itemId)
+        guard !ids.isEmpty else { return }
         message = nil
-        for (done, id) in ids.enumerated() {
-            do {
-                try await perform { try $0.purgeLogin(itemId: id) }
-            } catch {
-                message = done == 0
-                    ? describe(error)
-                    : "Deleted \(done) of \(ids.count) for good, then: \(describe(error))"
-                break
-            }
+        deleteProgress = DeleteProgress(done: 0, total: ids.count)
+        sheet = .purgingDeleted
+        let relay = ProgressRelay { [weak self] done, total in
+            // Not after it's over: the last report can arrive late.
+            guard let self, self.deleteProgress != nil else { return }
+            self.deleteProgress = DeleteProgress(done: done, total: total)
+            let gone = Set(ids.prefix(done))
+            self.recentlyDeleted.removeAll { gone.contains($0.itemId) }
+        }
+        purging = relay
+        defer {
+            purging = nil
+            deleteProgress = nil
+            if case .purgingDeleted? = sheet { sheet = nil }
+        }
+        do {
+            _ = try await perform { try $0.purgeLogins(itemIds: ids, progress: relay) }
+        } catch {
+            message = describe(error)
         }
         await reloadDeleted()
+    }
+
+    /// Stops deleting everything in Recently Deleted, after the request under way.
+    func stopPurgingAll() {
+        purging?.stop()
+    }
+
+    /// How far a long delete has got, for its progress bar: folders with their logins, or
+    /// everything in Recently Deleted. Nil while none is running.
+    private(set) var deleteProgress: DeleteProgress?
+    @ObservationIgnored private var purging: ProgressRelay?
+
+    struct DeleteProgress: Equatable {
+        /// Logins deleted so far.
+        var done: Int
+        var total: Int
     }
 
     /// Loads the owner's unused invites on its own, like Recently Deleted. A server older
@@ -1726,9 +1762,16 @@ final class AppModel {
     /// Deletes folders for everyone: a folder and those inside it, the deepest first, each
     /// with how many logins were agreed to. Their logins go to Recently Deleted, as yours.
     func delete(folders chosen: [FolderToDelete]) async throws {
+        deleteProgress = DeleteProgress(done: 0, total: Int(chosen.reduce(0) { $0 + $1.logins }))
+        defer { deleteProgress = nil }
+        let relay = ProgressRelay { [weak self] done, total in
+            // Not after it's over: the last report can arrive late.
+            guard let self, self.deleteProgress != nil else { return }
+            self.deleteProgress = DeleteProgress(done: done, total: total)
+        }
         let result: SyncResult
         do {
-            result = try await perform { try $0.deleteFolders(folders: chosen) }
+            result = try await perform { try $0.deleteFolders(folders: chosen, progress: relay) }
         } catch {
             // Some may have gone before it stopped.
             await refresh()
@@ -2627,4 +2670,29 @@ func describe(_ error: Error) -> String {
         return "Cancelled."
     }
     return error.localizedDescription
+}
+
+/// Hands a long job's progress from the core's thread to the main actor, in order, and
+/// asks a job that can stop part way to stop.
+final class ProgressRelay: JobProgress, @unchecked Sendable {
+    private let report: @MainActor (Int, Int) -> Void
+    private let lock = NSLock()
+    private var stopped = false
+
+    init(_ report: @escaping @MainActor (Int, Int) -> Void) {
+        self.report = report
+    }
+
+    /// Stops the job at its next step, if it can stop part way.
+    func stop() {
+        lock.withLock { stopped = true }
+    }
+
+    func advanced(done: UInt64, total: UInt64) -> Bool {
+        let report = self.report
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { report(Int(done), Int(total)) }
+        }
+        return lock.withLock { !stopped }
+    }
 }

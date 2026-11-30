@@ -15,9 +15,10 @@ use keystead_core::api::{
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
     ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members, PendingInvite,
-    PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
-    RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest,
-    SavedItems, SendAccountSecretRequest, SetupRequest, SyncEntry, SyncPage, UpdateGroupRequest,
+    PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge,
+    RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest,
+    Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest, SyncEntry, SyncPage,
+    UpdateGroupRequest,
 };
 use keystead_core::directory::DirectoryEntry;
 use keystead_core::encoding::Bytes;
@@ -94,6 +95,12 @@ const PAGE_SIZE: i64 = 500;
 /// The most logins an import saves in one request, and about the most bytes.
 const BATCH_LOGINS: usize = 200;
 const BATCH_BYTES: usize = 1_000_000;
+/// Logins a folder being deleted sends to Recently Deleted at a time, so the progress of a
+/// big one moves.
+const DELETE_STEP_LOGINS: usize = 50;
+/// Deleted logins forgotten in one request when deleting them for good, so a progress bar
+/// moves and Stop is heard between requests. The server takes up to 500.
+const PURGE_STEP_LOGINS: usize = 100;
 /// How long what the server says it can do is taken as still true.
 const HEALTH_KEPT: Duration = Duration::from_secs(5 * 60);
 /// Sign in again this long before the server's session would expire.
@@ -1134,6 +1141,9 @@ pub struct Vault {
     /// Whether the server saves several logins in one request (0.19.0 and later), once
     /// an import has asked.
     server_takes_batches: Option<bool>,
+    /// Whether the server deletes several logins for good in one request (0.23.0 and
+    /// later), once asked.
+    server_purges_batches: Option<bool>,
     /// Password Health's verdict on each login's password, weak or not, for the version
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
@@ -1226,6 +1236,7 @@ impl Vault {
             keys,
             server_takes_items: false,
             server_takes_batches: None,
+            server_purges_batches: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1260,6 +1271,7 @@ impl Vault {
             keys,
             server_takes_items: false,
             server_takes_batches: None,
+            server_purges_batches: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1983,7 +1995,7 @@ impl Vault {
     /// [`folder_deletion`](Self::folder_deletion); if that's changed, nothing is deleted.
     /// Folders inside it stay.
     pub fn delete_folder(&mut self, folder: &str, logins: usize) -> Result<SyncSummary> {
-        self.delete_one_folder(folder, logins)?;
+        self.delete_one_folder(folder, logins, &mut |_| {})?;
         self.sync()
     }
 
@@ -1992,10 +2004,29 @@ impl Vault {
     /// The deepest go first, so one that can't be deleted stops it with the folders around
     /// it still there; the error says how many went before.
     pub fn delete_folders(&mut self, folders: &[(String, usize)]) -> Result<SyncSummary> {
+        self.delete_folders_reporting(folders, &mut |_, _| {})
+    }
+
+    /// [`delete_folders`](Self::delete_folders), telling `progress` how many of the agreed
+    /// logins have gone, of how many, at the start and after each step, for a progress bar.
+    /// A login has gone once it's in Recently Deleted, or, if this app can't open it, once
+    /// its folder is deleted.
+    pub fn delete_folders_reporting(
+        &mut self,
+        folders: &[(String, usize)],
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<SyncSummary> {
         let mut ordered: Vec<&(String, usize)> = folders.iter().collect();
         ordered.sort_by_key(|(name, _)| std::cmp::Reverse(name.matches(FOLDER_SEPARATOR).count()));
+        let total = folders.iter().map(|(_, logins)| logins).sum();
+        let mut gone = 0;
+        progress(gone, total);
         for (done, (folder, logins)) in ordered.iter().enumerate() {
-            if let Err(error) = self.delete_one_folder(folder, *logins) {
+            let step = &mut |more| {
+                gone += more;
+                progress(gone, total);
+            };
+            if let Err(error) = self.delete_one_folder(folder, *logins, step) {
                 self.sync()?;
                 if done == 0 {
                     return Err(error);
@@ -2012,8 +2043,14 @@ impl Vault {
     /// Deletes a folder on the server, without syncing after. Each login in it this app
     /// can open goes to Recently Deleted first, as the caller's own: saved as theirs, then
     /// deleted as any login is, so they can bring it back for 30 days. The server deletes
-    /// the rest with the folder, for good: no one there could open them after.
-    fn delete_one_folder(&mut self, folder: &str, logins: usize) -> Result<()> {
+    /// the rest with the folder, for good: no one there could open them after. `gone` hears
+    /// how many more logins have gone after each step.
+    fn delete_one_folder(
+        &mut self,
+        folder: &str,
+        logins: usize,
+        gone: &mut dyn FnMut(usize),
+    ) -> Result<()> {
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to delete {folder:?}");
@@ -2034,55 +2071,62 @@ impl Vault {
             );
         }
 
-        // Each as the caller's own, with a new key: the folder's goes with it.
+        // Each as the caller's own, with a new key: the folder's goes with it. A few at a
+        // time, each saved, then deleted as any login is: into Recently Deleted.
         let me = self.profile.user_id;
-        let mut own = Vec::new();
-        for current in live.iter().filter(|item| self.can_open(item)) {
-            let old_key = self.item_key(current)?;
-            let overview = current.open_overview(&old_key)?;
-            let details = current.open_details(&old_key)?;
-            let key = ItemKey::generate();
-            let keys = ItemKeys {
-                owner: Some(key.seal_for_owner(current.id, me, &self.keys)),
-                ..ItemKeys::default()
-            };
-            let at = ItemVersion {
-                id: current.id,
-                folder_id: None,
-                owner: Some(me),
-                version: current.version + 1,
-                author: me,
-            };
-            own.push(PutItemRequest {
-                base_version: Some(current.version),
-                item: EncryptedItem::seal(at, &key, keys, &self.keys, &overview, &details)?,
-                roles: Vec::new(),
-                group_roles: Vec::new(),
-                password_changed: false,
-            });
+        let readable: Vec<&EncryptedItem> =
+            live.iter().filter(|item| self.can_open(item)).collect();
+        for step in readable.chunks(DELETE_STEP_LOGINS) {
+            let mut own = Vec::new();
+            for current in step {
+                let old_key = self.item_key(current)?;
+                let overview = current.open_overview(&old_key)?;
+                let details = current.open_details(&old_key)?;
+                let key = ItemKey::generate();
+                let keys = ItemKeys {
+                    owner: Some(key.seal_for_owner(current.id, me, &self.keys)),
+                    ..ItemKeys::default()
+                };
+                let at = ItemVersion {
+                    id: current.id,
+                    folder_id: None,
+                    owner: Some(me),
+                    version: current.version + 1,
+                    author: me,
+                };
+                own.push(PutItemRequest {
+                    base_version: Some(current.version),
+                    item: EncryptedItem::seal(at, &key, keys, &self.keys, &overview, &details)?,
+                    roles: Vec::new(),
+                    group_roles: Vec::new(),
+                    password_changed: false,
+                });
+            }
+            self.put_batches(own)?;
+            let mut tombstones = Vec::new();
+            for moved in step {
+                let current = self.live_item(moved.id)?.clone();
+                let (_, keys) = self.next_keys(&current)?;
+                tombstones.push(PutItemRequest {
+                    base_version: Some(current.version),
+                    item: EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys),
+                    roles: Vec::new(),
+                    group_roles: Vec::new(),
+                    password_changed: false,
+                });
+            }
+            self.put_batches(tombstones)?;
+            gone(step.len());
         }
-        let moved: Vec<ItemId> = own.iter().map(|request| request.item.id).collect();
-        self.put_batches(own)?;
-        // Then deleted, as any login is: into Recently Deleted.
-        let mut tombstones = Vec::new();
-        for item_id in &moved {
-            let current = self.live_item(*item_id)?.clone();
-            let (_, keys) = self.next_keys(&current)?;
-            tombstones.push(PutItemRequest {
-                base_version: Some(current.version),
-                item: EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys),
-                roles: Vec::new(),
-                group_roles: Vec::new(),
-                password_changed: false,
-            });
-        }
-        self.put_batches(tombstones)?;
         self.save()?;
 
-        let logins = live.len() - moved.len();
+        let logins = live.len() - readable.len();
         let path = format!("/v1/folders/{folder_id}?logins={logins}");
         match self.call(|client| client.delete::<()>(&path))? {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                gone(logins);
+                Ok(())
+            }
             Err(Failure::Status {
                 code: 404 | 405, ..
             }) if self.server_version()? < (0, 13) => bail!(NEEDS_0_13),
@@ -3203,6 +3247,70 @@ impl Vault {
         }
         self.deleted.remove(&item_id);
         Ok(())
+    }
+
+    /// Deletes logins in Recently Deleted for good, each as [`purge`](Self::purge) does:
+    /// many to a request with a 0.23.0 server, one at a time with an older one. `progress`
+    /// hears how many have gone, of how many, at the start and after each request, and says
+    /// whether to go on: false stops it there. Returns how many went. One that can't go
+    /// stops it with an error saying how many went before.
+    pub fn purge_many(
+        &mut self,
+        item_ids: &[ItemId],
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<usize> {
+        let total = item_ids.len();
+        let mut done = 0;
+        let mut go_on = progress(done, total);
+        while go_on && done < total {
+            let step = match self.server_purges_batches {
+                Some(false) => 1,
+                _ => PURGE_STEP_LOGINS,
+            };
+            let now = &item_ids[done..total.min(done + step)];
+            match self.purge_step(now) {
+                Ok(true) => {}
+                // An older server: one at a time from here.
+                Ok(false) => continue,
+                Err(error) if done == 0 => return Err(error),
+                Err(error) => {
+                    return Err(
+                        error.context(format!("deleted {done} of {total} for good, then stopped"))
+                    );
+                }
+            }
+            done += now.len();
+            go_on = progress(done, total);
+        }
+        Ok(done)
+    }
+
+    /// Deletes some logins for good in one request, or one alone as `purge` does. False if
+    /// the server can't take several, and none went.
+    fn purge_step(&mut self, item_ids: &[ItemId]) -> Result<bool> {
+        if let [item_id] = item_ids {
+            self.purge(*item_id)?;
+            return Ok(true);
+        }
+        let request = PurgeItemsRequest {
+            item_ids: item_ids.to_vec(),
+        };
+        match self.call(|client| client.post::<_, ()>("/v1/deleted/purge", &request))? {
+            Ok(()) => {}
+            // 405 from a server before 0.23.0, 404 before 0.9.0: never an unknown login.
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) => {
+                self.server_purges_batches = Some(false);
+                return Ok(false);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        self.server_purges_batches = Some(true);
+        for item_id in item_ids {
+            self.deleted.remove(item_id);
+        }
+        Ok(true)
     }
 
     /// One version from the history last fetched with [`history`](Self::history), decrypted.

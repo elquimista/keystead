@@ -760,6 +760,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `GET /v1/items/{id}/history` | | `ItemHistory` | Editors and managers of the item |
 | `GET /v1/deleted` | | `DeletedItems` | Members; only items they can change |
 | `DELETE /v1/deleted/{id}` | | 204 | Editors and managers of the deleted item |
+| `POST /v1/deleted/purge` | `PurgeItemsRequest` | 204, or the first one's error | As `DELETE` for each; at most 500, all or none (0.23.0 and later) |
 | `PUT /v1/items/{id}/people/{user}` | `RoleRequest` | 204 | Managers of the item |
 | `PUT /v1/items/{id}/groups/{group}` | `RoleRequest` | 204 | Managers of the item |
 | `DELETE /v1/items/{id}/exposures/{user}` | | 204 | Editors and managers of the item |
@@ -926,8 +927,11 @@ marker, its last version before it, and when it was deleted. Clients verify both
 decrypt the last version to show it. Saving a live version on top of a deletion marker
 brings the item back (to everyone with a key copy, as for any version); clients save the
 last version's overview and details, which doesn't count as a new password.
-`DELETE /v1/deleted/{id}` forgets a deleted item's history at once. Items deleted on
-servers before 0.9.0 lost their history when deleted, so they can't come back.
+`DELETE /v1/deleted/{id}` forgets a deleted item's history at once, and
+`POST /v1/deleted/purge` several items' (0.23.0 and later; older servers answer 405, or
+404 before 0.9.0, so clients forget them one at a time). An item the server doesn't have
+is a 400 there, never a 404. Items deleted on servers before 0.9.0 lost their history when
+deleted, so they can't come back.
 
 **Passwords to change** (0.5.0 and later). New keys protect what's saved afterwards, but
 passwords someone already saw can't be taken back. So whenever someone loses access to an

@@ -80,6 +80,15 @@ impl keystead_client::DeviceSigner for SignerAdapter {
     }
 }
 
+/// Hears how far a long job has got, such as deleting folders, for a progress bar: `done`
+/// of `total`. Called on the thread doing the job. Returns whether to go on: a job that
+/// can stop part way, such as deleting logins for good, stops there; one that can't,
+/// such as deleting folders, goes on either way.
+#[uniffi::export(with_foreign)]
+pub trait JobProgress: Send + Sync {
+    fn advanced(&self, done: u64, total: u64) -> bool;
+}
+
 #[derive(uniffi::Record)]
 pub struct Identity {
     pub name: String,
@@ -1212,6 +1221,23 @@ impl Vault {
         Ok(self.vault()?.purge(item_id_from(&item_id)?)?)
     }
 
+    /// Deletes logins in Recently Deleted for good: many to a request with a 0.23.0
+    /// server, one at a time with an older one. `progress` hears how many have gone, and
+    /// can stop it between requests. Returns how many went.
+    pub fn purge_logins(
+        &self,
+        item_ids: Vec<String>,
+        progress: Arc<dyn JobProgress>,
+    ) -> Result<u64, CoreError> {
+        let item_ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut report = |done: usize, total: usize| progress.advanced(done as u64, total as u64);
+        let went = self.vault()?.purge_many(&item_ids, &mut report)?;
+        Ok(went as u64)
+    }
+
     /// Moves a login to another folder, or out of folders as yours (`None`). Who had it
     /// only through its old folder loses it.
     pub fn move_login(
@@ -1340,8 +1366,13 @@ impl Vault {
     }
 
     /// Deletes a folder and folders inside it for everyone, the deepest first, each with
-    /// the number of logins from `folder_deletion` that was agreed to.
-    pub fn delete_folders(&self, folders: Vec<FolderToDelete>) -> Result<SyncResult, CoreError> {
+    /// the number of logins from `folder_deletion` that was agreed to. `progress` hears how
+    /// many of those logins have gone.
+    pub fn delete_folders(
+        &self,
+        folders: Vec<FolderToDelete>,
+        progress: Arc<dyn JobProgress>,
+    ) -> Result<SyncResult, CoreError> {
         let folders: Vec<(String, usize)> = folders
             .into_iter()
             .map(|folder| {
@@ -1351,7 +1382,13 @@ impl Vault {
                 )
             })
             .collect();
-        Ok(self.vault()?.delete_folders(&folders)?.into())
+        let mut report = |done: usize, total: usize| {
+            progress.advanced(done as u64, total as u64);
+        };
+        Ok(self
+            .vault()?
+            .delete_folders_reporting(&folders, &mut report)?
+            .into())
     }
 
     /// Deletes a folder for everyone (managers): its logins go to your Recently Deleted,

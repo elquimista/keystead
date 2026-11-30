@@ -33,7 +33,8 @@ account back on a new Mac with a Recovery Kit.
   with it, for everyone: each goes to your Recently Deleted, and brought back it's yours
   alone (one this Mac can't open goes for good). It lists the folders inside it, which
   stay unless you tick the box to delete them too: those you manage, the deepest first,
-  with their logins. Deleting needs a 0.13.0 server.
+  with their logins. While it deletes, a bar in the sheet shows how many logins have
+  gone. Deleting needs a 0.13.0 server.
 - **Folders inside folders:** folders named like "Production / Databases" show nested in
   the sidebar. New Folder Inside… (a folder's right-click menu) makes one that starts out
   shared like its parent, or private. After that each folder has its own access: sharing
@@ -117,7 +118,9 @@ account back on a new Mac with a Recovery Kit.
 - **Recently Deleted:** a deleted login stays in Recently Deleted (in the sidebar) for 30
   days, for everyone who could edit it, with who deleted it and when. Bring Back returns it
   to everyone who had it; Delete Now… deletes it for good, and Delete All… everything
-  there. Needs a 0.9.0 server; with an older one, it says so.
+  there, a hundred to a request with a 0.23.0 server and one at a time with an older one.
+  As Finder's Empty Trash does, a sheet shows how far it's got and Stop stops it, and
+  logins leave the list as they go. Needs a 0.9.0 server; with an older one, it says so.
 - **Quick search:** ⇧⌘Space (Settings › General: ⌥⌘K, ⌃⌥⌘K or off) opens a Spotlight-style
   box over any app. Type, pick with the arrows, and Return copies the password (Shift-Return
   the username, Option-Return the one-time code) and closes it, so the app you were in is

@@ -1964,6 +1964,83 @@ fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
 }
 
 #[test]
+fn many_deleted_logins_go_for_good_a_hundred_at_a_time_until_stopped() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let mut ids = Vec::new();
+    for index in 0..250 {
+        let (overview, details) = login(&format!("Login {index}"), "pw");
+        ids.push(alice.add(None, overview, details).unwrap());
+    }
+    alice.delete_many(&ids).unwrap();
+    let deleted: Vec<_> = alice
+        .deleted()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|row| row.item_id)
+        .collect();
+    assert_eq!(deleted.len(), 250);
+
+    // Stopped after the first hundred: those are gone, the rest stay.
+    let mut heard = Vec::new();
+    let went = alice
+        .purge_many(&deleted, &mut |done, total| {
+            heard.push((done, total));
+            done < 100
+        })
+        .unwrap();
+    assert_eq!((went, heard), (100, vec![(0, 250), (100, 250)]));
+    let left: Vec<_> = alice
+        .deleted()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|row| row.item_id)
+        .collect();
+    assert_eq!(left, deleted[100..]);
+    assert!(alice.undelete(deleted[0]).is_err());
+
+    // Then the rest, to the end.
+    let mut heard = Vec::new();
+    let went = alice
+        .purge_many(&left, &mut |done, _| {
+            heard.push(done);
+            true
+        })
+        .unwrap();
+    assert_eq!((went, heard), (150, vec![0, 100, 150]));
+    assert!(alice.deleted().unwrap().unwrap().is_empty());
+}
+
+#[test]
+fn deleting_folders_says_how_many_logins_have_gone() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+
+    // Big has 120 logins, Big / Inner 3: Inner goes first, then Big's 50 at a time.
+    alice.create_folder("Big").unwrap();
+    alice.create_folder_inside("Big", "Inner", false).unwrap();
+    for index in 0..123 {
+        let folder = if index < 3 { "Big / Inner" } else { "Big" };
+        let (overview, details) = login(&format!("Login {index}"), "pw");
+        alice.add(Some(folder), overview, details).unwrap();
+    }
+
+    let mut heard = Vec::new();
+    let chosen = [("Big".to_owned(), 120), ("Big / Inner".to_owned(), 3)];
+    alice
+        .delete_folders_reporting(&chosen, &mut |done, total| heard.push((done, total)))
+        .unwrap();
+    assert!(heard.iter().all(|&(_, total)| total == 123), "{heard:?}");
+    let mut done: Vec<usize> = heard.iter().map(|&(done, _)| done).collect();
+    done.dedup();
+    assert_eq!(done, [0, 3, 53, 103, 123]);
+    assert!(alice.folders().unwrap().is_empty());
+    assert_eq!(alice.deleted().unwrap().unwrap().len(), 123);
+}
+
+#[test]
 fn deleting_a_folder_deletes_its_logins_for_everyone() {
     let fixture = Fixture::start();
     let Team {

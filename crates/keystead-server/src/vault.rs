@@ -21,9 +21,9 @@ use keystead_core::api::{
     AddFolderGroupRequest, AddMemberRequest, CreateFolderRequest, DeletedItem, DeletedItems,
     EscrowedFolder, Exposure, Exposures, FolderEntryRequest, FolderEscrowRequest, FolderMember,
     FolderRole, GroupMember, GroupShare, ItemHistory, ItemRole, KeyLink, Member, Members,
-    PasswordAge, PasswordAges, PutItemRequest, PutItemsRequest, RekeyRequest, Restore,
-    RestoreFolderKeyRequest, Role, RoleRequest, Roles, SavedItems, SavedVersion, SyncEntry,
-    SyncPage, ViaGroup,
+    PasswordAge, PasswordAges, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RekeyRequest,
+    Restore, RestoreFolderKeyRequest, Role, RoleRequest, Roles, SavedItems, SavedVersion,
+    SyncEntry, SyncPage, ViaGroup,
 };
 use keystead_core::folders::{FolderEntry, verify_folder_step};
 use keystead_core::ids::{FolderId, GroupId, ItemId, UserId};
@@ -1442,13 +1442,56 @@ pub(crate) async fn purge_item(
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.writer.begin().await?;
     let item = stored_item(&mut tx, item_id).await?;
+    purge_one(&mut tx, auth.user_id, &item).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /v1/deleted/purge` (0.23.0 and later): forgets several deleted items' history in
+/// one transaction, each as `DELETE /v1/deleted/{item_id}` would, and all of them or none:
+/// the first that can't be stops the lot. For Delete All, which otherwise takes a request
+/// per login. An item the server doesn't have is a 400, so a 404 only ever means a server
+/// without this.
+pub(crate) async fn purge_items(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(request): Json<PurgeItemsRequest>,
+) -> Result<StatusCode, ApiError> {
+    if request.item_ids.len() > MAX_BATCH {
+        return Err(ApiError::BadRequest(format!(
+            "delete at most {MAX_BATCH} logins for good at once"
+        )));
+    }
+    let mut tx = state.writer.begin().await?;
+    for item_id in request.item_ids {
+        let item = match stored_item(&mut tx, item_id).await {
+            Err(ApiError::NotFound) => {
+                return Err(ApiError::BadRequest(format!(
+                    "there's no login {item_id} to delete for good"
+                )));
+            }
+            found => found?,
+        };
+        purge_one(&mut tx, auth.user_id, &item).await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Forgets a deleted item's history for `caller`, within a transaction the caller commits,
+/// if they can change it.
+async fn purge_one(
+    tx: &mut SqliteConnection,
+    caller: UserId,
+    item: &EncryptedItem,
+) -> Result<(), ApiError> {
     if !item.deleted {
         return Err(ApiError::BadRequest(
             "only a deleted login can be deleted for good".into(),
         ));
     }
     require(
-        item_role(&mut tx, auth.user_id, &item).await?,
+        item_role(&mut *tx, caller, item).await?,
         Role::Edit,
         "delete this for good",
     )?;
@@ -1456,12 +1499,11 @@ pub(crate) async fn purge_item(
         sqlx::query(AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE item_id = ?"
         )))
-        .bind(item_id.to_string())
+        .bind(item.id.to_string())
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// `GET /v1/items/{item_id}/history`: the item's current version and the earlier ones the

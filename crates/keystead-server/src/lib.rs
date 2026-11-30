@@ -603,6 +603,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/password-ages", get(vault::password_ages))
         .route("/v1/deleted", get(vault::deleted_items))
+        .route("/v1/deleted/purge", post(vault::purge_items))
         .route("/v1/deleted/{item_id}", delete(vault::purge_item))
         .route("/v1/sync", get(vault::sync))
         .with_state(state)

@@ -63,6 +63,8 @@ struct SheetContent: View {
             RenameFolderSheet(model: model, folder: folder)
         case .deleteFolder(let folder):
             DeleteFolderSheet(model: model, folder: folder)
+        case .purgingDeleted:
+            PurgeProgressSheet(model: model)
         }
     }
 }
@@ -1532,6 +1534,8 @@ private struct DeleteFolderSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    private var deleting: Bool { busy || model.deleteProgress != nil }
+
     /// A row of the list of folders inside. Past six, six and a half show, so it's clear
     /// the list scrolls.
     private static let rowHeight: CGFloat = 26
@@ -1560,21 +1564,23 @@ private struct DeleteFolderSheet: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let progress = model.deleteProgress {
+                DeleteProgressBar(progress: progress)
+            }
             HStack {
                 Spacer()
-                if busy {
-                    ProgressView().controlSize(.small)
-                }
-                // Return cancels; deleting takes a deliberate click.
+                // Return cancels; deleting takes a deliberate click. Once it's started, it
+                // can't be: the sheet closes when it's done.
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(deleting)
                 Button(role: .destructive) {
                     Task { await delete() }
                 } label: {
                     Text(actionTitle)
                         .foregroundStyle(.red)
                 }
-                .disabled(plan == nil || busy)
+                .disabled(plan == nil || deleting)
             }
         }
         .padding(20)
@@ -1744,6 +1750,59 @@ private struct DeleteFolderSheet: View {
             self.plan = try? await model.deletion(of: folder)
         }
         busy = false
+    }
+}
+
+/// How far deleting has got: a bar, and how many logins have gone, as Finder's progress
+/// shows for files.
+private struct DeleteProgressBar: View {
+    let progress: AppModel.DeleteProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if progress.total == 0 {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                Text("Deleting\u{2026}")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView(value: Double(progress.done), total: Double(progress.total))
+                Text("Deleted \(progress.done) of \(progress.total) \(progress.total == 1 ? "login" : "logins")")
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Everything in Recently Deleted being deleted for good: how far it's got, and Stop, as
+/// Finder shows while emptying the Trash. It closes itself when done.
+private struct PurgeProgressSheet: View {
+    let model: AppModel
+    @State private var stopping = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Deleting Logins for Good")
+                .font(.title3.weight(.semibold))
+            if let progress = model.deleteProgress {
+                DeleteProgressBar(progress: progress)
+            }
+            HStack {
+                Spacer()
+                Button(stopping ? "Stopping\u{2026}" : "Stop") {
+                    stopping = true
+                    model.stopPurgingAll()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(stopping)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .interactiveDismissDisabled()
     }
 }
 

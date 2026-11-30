@@ -1104,7 +1104,7 @@ private struct DeletedList: View {
                     Label("Delete All\u{2026}", systemImage: "xmark.bin")
                 }
                 .help("Delete everything here for good now")
-                .disabled(busy || model.recentlyDeleted.isEmpty)
+                .disabled(busy || model.deleteProgress != nil || model.recentlyDeleted.isEmpty)
             }
         }
         .confirmationDialog(purgeAllQuestion, isPresented: $confirmingPurgeAll) {

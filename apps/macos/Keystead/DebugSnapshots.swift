@@ -148,6 +148,15 @@ enum DebugSnapshots {
                     model.selectedDeletedID = model.recentlyDeleted.first?.id
                 }),
                 ("6e10b-recently-deleted-none-selected", { model.selectedDeletedID = nil }),
+                // Delete All, part way.
+                ("6e10c-deleting-all", {
+                    model.showDemoDeleteProgress(.init(done: 37, total: 200))
+                    model.sheet = .purgingDeleted
+                }),
+                ("6e10d-closed", {
+                    model.sheet = nil
+                    model.showDemoDeleteProgress(nil)
+                }),
                 ("6e11-new-folder-inside", { model.sheet = .newFolder(inside: "Production") }),
                 ("6e12-subfolder", {
                     model.sheet = nil
@@ -178,9 +187,14 @@ enum DebugSnapshots {
                     model.demoDeletesInside = true
                     model.sheet = .deleteFolder("Production")
                 }),
+                // Deleting them, part way.
+                ("6e14c-deleting-folders", {
+                    model.showDemoDeleteProgress(.init(done: 18, total: 36))
+                }),
                 ("6e15-closed", {
                     model.sheet = nil
                     model.demoDeletesInside = false
+                    model.showDemoDeleteProgress(nil)
                 }),
                 ("6e9-to-change", {
                     model.section = .toChange

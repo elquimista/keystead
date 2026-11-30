@@ -16,8 +16,8 @@ use keystead_core::api::{
     SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
 };
 use keystead_core::api::{
-    DeletedItems, FolderEntryRequest, Health, Invites, PutItemsRequest, Removal, RemoveUserRequest,
-    SavedItems,
+    DeletedItems, FolderEntryRequest, Health, Invites, PurgeItemsRequest, PutItemsRequest, Removal,
+    RemoveUserRequest, SavedItems,
 };
 use keystead_core::directory::{DirectoryEntry, InviteProof};
 use keystead_core::encoding::Bytes;
@@ -3777,6 +3777,85 @@ async fn deleted_logins_are_listed_for_30_days_then_their_history_goes() {
     assert_eq!(listed().await, vec![recent]);
     let marker = format!("SELECT version FROM items WHERE id = '{old}'");
     assert_eq!(server.number(&marker).await, 2);
+}
+
+/// `POST /v1/deleted/purge` forgets several deleted logins' history in one go, each as
+/// `DELETE /v1/deleted/{id}` would, and none of them if one can't be: a login that isn't
+/// deleted, one the server doesn't have (a 400, never a 404), or one the caller can't
+/// change.
+#[tokio::test]
+async fn several_deleted_logins_are_forgotten_in_one_go_or_not_at_all() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    approve(&server, &alice, &bob).await;
+    let (folder_id, key) = create_folder(&server, &alice, "Production").await;
+    let mut deleted = Vec::new();
+    for name in ["One", "Two", "Three"] {
+        let item = new_item(&alice, folder_id, &key, name);
+        let (status, body) = alice.put(&server, &item, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let at = ItemVersion {
+            id: item.id,
+            folder_id: Some(folder_id),
+            owner: None,
+            version: 2,
+            author: alice.user_id,
+        };
+        let tombstone = EncryptedItem::tombstone(at, item.keys.clone(), &alice.keys);
+        let (status, body) = alice.put(&server, &tombstone, Some(1)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        deleted.push(item.id);
+    }
+    let live = new_item(&alice, folder_id, &key, "Live");
+    let (status, body) = alice.put(&server, &live, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let purge = |ids: &[ItemId]| {
+        json(&PurgeItemsRequest {
+            item_ids: ids.to_vec(),
+        })
+    };
+    let history = |id: ItemId| format!("SELECT COUNT(*) FROM item_history WHERE item_id = '{id}'");
+    let kept = async || {
+        let mut kept = 0;
+        for id in &deleted {
+            kept += server.number(&history(*id)).await;
+        }
+        kept
+    };
+
+    for (ids, status) in [
+        (vec![deleted[0], live.id], StatusCode::BAD_REQUEST),
+        (vec![deleted[0], ItemId::random()], StatusCode::BAD_REQUEST),
+    ] {
+        let (got, body) = alice
+            .call(&server, Method::POST, "/v1/deleted/purge", purge(&ids))
+            .await;
+        assert_eq!(got, status, "{body}");
+        assert_eq!(kept().await, 3);
+    }
+    // Bob isn't in Production, so he can't change them.
+    let (status, _) = bob
+        .call(&server, Method::POST, "/v1/deleted/purge", purge(&deleted))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(kept().await, 3);
+
+    let (status, body) = alice
+        .call(&server, Method::POST, "/v1/deleted/purge", purge(&deleted))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(kept().await, 0);
+    let (status, body) = alice.call(&server, Method::GET, "/v1/deleted", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(decode::<DeletedItems>(body).items.is_empty());
+
+    // At most 500 at once.
+    let many: Vec<ItemId> = (0..501).map(|_| ItemId::random()).collect();
+    let (status, _) = alice
+        .call(&server, Method::POST, "/v1/deleted/purge", purge(&many))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 /// The lists apps fetch on every sync carry a tag, and a client that sends it back gets
