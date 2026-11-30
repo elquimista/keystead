@@ -131,7 +131,9 @@ private struct AppCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model.phase != .unlocked)
             Divider()
-            Button("Import from Passbolt or KeePass…") { model.sheet = .importLogins }
+            Button("Import from Passbolt or KeePass…") {
+                if let file = chooseFileToImport() { model.sheet = .importLogins(file) }
+            }
                 .disabled(model.phase != .unlocked)
             Button("Export Logins…") { model.sheet = .exportLogins }
                 .disabled(model.phase != .unlocked)

@@ -33,8 +33,8 @@ struct SheetContent: View {
             RemoveUserSheet(model: model, user: user)
         case .addDevice:
             AddDeviceSheet(model: model)
-        case .importLogins:
-            ImportSheet(model: model)
+        case .importLogins(let file):
+            ImportSheet(model: model, file: file)
         case .invite:
             InviteSheet(model: model)
         case .approve(let user):
@@ -868,10 +868,22 @@ private struct AddDeviceSheet: View {
 
 /// Imports logins from a Passbolt export, or a KeePass or KeePassXC file: choose the file,
 /// open it with its passphrase, look at what would happen, then import.
+/// The Open panel that starts an import, as Mac apps' Import commands do; the sheet then asks
+/// for the file's passphrase.
+@MainActor
+func chooseFileToImport() -> URL? {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
+    panel.message = "Choose a Passbolt export, or a KeePass or KeePassXC file. In Passbolt, "
+        + "choose Export and the KDBX format."
+    return panel.runModal() == .OK ? panel.url : nil
+}
+
 private struct ImportSheet: View {
     let model: AppModel
-    @State private var file: URL?
+    let file: URL
     @State private var passphrase = ""
+    @FocusState private var passphraseFocused: Bool
     @State private var export: LoginExport?
     @State private var preview: ImportPreview?
     /// Where logins in no folder go: nowhere (they stay yours), or this folder.
@@ -886,20 +898,27 @@ private struct ImportSheet: View {
             width: 500, title: "Import Logins",
             actionTitle: result != nil ? "Done" : preview != nil ? "Import \(toImport) Logins" : "Open",
             canAct: result != nil || (preview != nil && toImport > 0)
-                || (preview == nil && file != nil && !passphrase.isEmpty),
+                || (preview == nil && !passphrase.isEmpty),
             showsCancel: result == nil
         ) {
             if result != nil { return true }
             if let export {
                 result = try await model.runImport(export, unfiled: unfiled)
-                passphrase = ""
                 return false
             }
-            guard let file else { return false }
-            let data = try Data(contentsOf: file)
-            let export = try await model.readExport(data, passphrase: passphrase)
-            preview = try await model.planImport(export, unfiled: unfiled)
-            self.export = export
+            // The field empties at once, as Mac password prompts do: after a wrong one it's
+            // ready to type again, and the passphrase isn't kept once used.
+            let typed = passphrase
+            passphrase = ""
+            do {
+                let data = try Data(contentsOf: file)
+                let export = try await model.readExport(data, passphrase: typed)
+                preview = try await model.planImport(export, unfiled: unfiled)
+                self.export = export
+            } catch {
+                passphraseFocused = true
+                throw error
+            }
             return false
         } content: {
             if let result {
@@ -917,7 +936,7 @@ private struct ImportSheet: View {
                             countRow("In no folder", symbol: "person.fill", count: preview.own, new: false)
                         }
                     } header: {
-                        Text("\(file?.lastPathComponent ?? "The file") has these logins")
+                        Text("\(file.lastPathComponent) has these logins")
                     } footer: {
                         if !notes(preview).isEmpty {
                             FormFooter(notes(preview).joined(separator: "\n"))
@@ -939,34 +958,35 @@ private struct ImportSheet: View {
                 }
                 .sheetForm(height: preview.folders.count > 8 ? 520 : nil)
             } else {
-                Text("In Passbolt, choose Export and the KDBX format (KeePass or KeePassXC both "
-                    + "work), then choose the file here. A KeePass or KeePassXC file works too.")
-                    .fixedSize(horizontal: false, vertical: true)
                 Form {
                     Section {
                         LabeledContent("File") {
-                            HStack(spacing: 8) {
-                                Text(file?.lastPathComponent ?? "None")
-                                    .foregroundStyle(file == nil ? .secondary : .primary)
+                            HStack(spacing: 6) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: file.path))
+                                    .resizable()
+                                    .frame(width: 16, height: 16)
+                                Text(file.lastPathComponent)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                Button("Choose\u{2026}") { chooseFile() }
                             }
                         }
                         SecureField("Passphrase", text: $passphrase, prompt: Text("The one it was exported with"))
+                            .focused($passphraseFocused)
                     } footer: {
                         FormFooter("Nothing is saved until you've seen what would be imported.")
                     }
                 }
                 .sheetForm()
+                .onAppear { passphraseFocused = true }
             }
         }
         .onChange(of: intoFolder) { Task { await replan() } }
         .onChange(of: unfiledFolder) { Task { await replan() } }
         #if DEBUG
         .task {
-            if model.isDemo {
-                file = URL(fileURLWithPath: "/passbolt-export.kdbx")
+            // In the demo, passbolt-export.kdbx shows its logins at once; another file asks
+            // for its passphrase.
+            if model.isDemo && file.lastPathComponent == AppModel.demoImportFile.lastPathComponent {
                 preview = AppModel.demoImportPreview
             }
         }
@@ -1012,15 +1032,6 @@ private struct ImportSheet: View {
     private func replan() async {
         guard let export, result == nil else { return }
         preview = try? await model.planImport(export, unfiled: unfiled)
-    }
-
-    private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
-        panel.message = "Choose a Passbolt export, or a KeePass or KeePassXC file (.kdbx)."
-        if panel.runModal() == .OK {
-            file = panel.url
-        }
     }
 }
 

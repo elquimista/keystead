@@ -91,8 +91,9 @@ final class AppModel {
         case recoveryKit(afterSetup: Bool)
         case signOut
         case newGroup
-        /// Importing logins from a Passbolt export, or a KeePass or KeePassXC file.
-        case importLogins
+        /// Importing logins from a Passbolt export, or a KeePass or KeePassXC file, already
+        /// chosen in the Open panel (`chooseFileToImport`).
+        case importLogins(URL)
         /// Exporting every login you can open to an encrypted KeePass file.
         case exportLogins
         case addToGroup(GroupSummary)
@@ -1945,6 +1946,9 @@ extension AppModel {
                     role: .view, isMine: false)])
         }
     }
+
+    /// The file the demo's import shows the logins of; another asks for its passphrase.
+    static let demoImportFile = URL(fileURLWithPath: "/Users/Shared/passbolt-export.kdbx")
 
     /// What importing a Passbolt export would do, for the demo.
     static let demoImportPreview = ImportPreview(

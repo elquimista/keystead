@@ -73,7 +73,11 @@ enum DebugSnapshots {
                 ("6c2a-edit-with-code", { model.sheet = .editLogin(model.items[0]) }),
                 ("6c2b-closed", { model.sheet = nil }),
                 ("6c2c-history", { model.sheet = .history(model.items[0]) }),
-                ("6c2c1-import", { model.sheet = .importLogins }),
+                ("6c2c0-import-passphrase", {
+                    model.sheet = .importLogins(URL(fileURLWithPath: "/Users/Shared/Team export.kdbx"))
+                }),
+                ("6c2c0b-closed", { model.sheet = nil }),
+                ("6c2c1-import", { model.sheet = .importLogins(AppModel.demoImportFile) }),
                 ("6c2c1b-export", { model.sheet = .exportLogins }),
                 ("6c2c2-move", { model.sheet = .moveLogin(model.items[0]) }),
                 ("6c2d-closed", { model.sheet = nil }),
@@ -308,7 +312,7 @@ enum DebugSnapshots {
             ("folder access", .manageFolder("Production")),
             ("history", .history(model.items[0])),
             ("add device", .addDevice),
-            ("import", .importLogins),
+            ("import", .importLogins(AppModel.demoImportFile)),
             ("help recover", model.users.first { !$0.isOwner && $0.approved }.map { .helpRecover($0) }),
         ]
         var report = ""
