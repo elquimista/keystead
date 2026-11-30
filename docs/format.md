@@ -321,8 +321,8 @@ An item version has two encrypted parts:
 
 - **Overview** (decrypted at unlock, searchable): `{"name", "username", "url", "tags"}`,
   plus `"one_time_code": true` when the details hold a one-time code setup, so lists can
-  offer the code without opening every item, and `"fields"`, the names of its custom
-  fields in order, so apps can show a row for each (format 5).
+  offer the code without opening every item, `"fields"`, the names of its custom fields
+  in order, so apps can show a row for each, and `"description"` (both format 5).
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -332,6 +332,12 @@ QR code carries (algorithm SHA1, SHA256 or SHA512, 6 to 8 digits, any period); a
 typed in instead becomes `otpauth://totp/?secret=<base32>`. Counter-based codes (HOTP)
 aren't supported. Clients make the codes from the link and the clock, with the `totp-rs`
 crate, and never store them.
+
+**A description** (0.21.0 and later) says in a few words what a login is for, as
+Passbolt's descriptions do. It's in the overview, so apps show it without asking and
+search it like the name, unlike the notes, which stay in the details: secrets belong in
+the notes. Exports write it as an unprotected KeePass field named `Description`, and
+imports read one back; a protected field of that name stays a custom field.
 
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
@@ -382,10 +388,11 @@ part); only its details differ. The new number is what protects the code: apps f
 0.6.0 can't open format 4, where they would otherwise open the item, save it without the
 `otp` they don't know, and lose it. Removing the code takes the item back to format 3 or 2.
 
-An item whose details hold custom fields is **format 5**, with or without a one-time code
-or group copies, laid out and signed like format 4, for the same reason: apps from before
-0.21.0 can't open it, where they would otherwise save it without the `fields` they don't
-know. Removing the last field takes it back to format 4, 3 or 2.
+An item whose details hold custom fields, or whose overview has a description, is
+**format 5**, with or without a one-time code or group copies, laid out and signed like
+format 4, for the same reason: apps from before 0.21.0 can't open it, where they would
+otherwise save it without the `fields` or `description` they don't know. Removing the
+last field and the description takes it back to format 4, 3 or 2.
 
 Clients that meet a format newer than theirs leave the item out and say how many there are,
 rather than failing.

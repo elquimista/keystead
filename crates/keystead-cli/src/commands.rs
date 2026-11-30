@@ -556,6 +556,8 @@ pub struct Changes {
     pub name: Option<String>,
     pub username: Option<String>,
     pub url: Option<String>,
+    /// Empty to remove it.
+    pub description: Option<String>,
     pub notes: Option<String>,
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
@@ -586,6 +588,9 @@ pub fn update(
     }
     if let Some(url) = changes.url {
         overview.url = url;
+    }
+    if let Some(description) = changes.description {
+        overview.description = description;
     }
     if let Some(notes) = changes.notes {
         details.notes = notes;

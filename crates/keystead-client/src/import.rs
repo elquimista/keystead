@@ -24,6 +24,9 @@ pub(crate) const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", 
 /// How Passbolt's "kdbx (keepassXC & others)" export stores a one-time code: an
 /// otpauth:// link.
 pub(crate) const KEEPASSXC_OTP: &str = "otp";
+/// Keystead's description, as an unprotected KeePass field; a protected one of that name is
+/// a secret, kept as a custom field.
+pub(crate) const DESCRIPTION: &str = "Description";
 /// How its "kdbx (keepass)" export, and KeePass 2, store one: these fields.
 pub(crate) const KEEPASS_OTP: [&str; 4] = [
     "TimeOtp-Secret-Base32",
@@ -111,12 +114,19 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
         Some(Ok(link)) => link,
         _ => String::new(),
     };
+    let description = entry
+        .fields
+        .get(DESCRIPTION)
+        .filter(|value| !value.is_protected())
+        .map(|value| value.get().trim().to_owned())
+        .unwrap_or_default();
     // Every other field becomes a custom field, such as Passbolt's: hidden like the
     // password, whether the file protected it or not.
     let mut fields: Vec<CustomField> = entry
         .fields
         .iter()
         .filter(|(key, _)| !STANDARD.contains(&key.as_str()))
+        .filter(|(key, _)| description.is_empty() || key.as_str() != DESCRIPTION)
         .filter(|(key, _)| otp.is_empty() || !code_fields.contains(&key.as_str()))
         .filter(|(key, value)| !key.trim().is_empty() && !value.get().trim().is_empty())
         .map(|(key, value)| CustomField {
@@ -138,6 +148,7 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
             username,
             url,
             tags: entry.tags.clone(),
+            description,
             ..Overview::default()
         },
         details: Details {
@@ -149,11 +160,16 @@ fn login(entry: &keepass::db::Entry, folder: Option<String>) -> Option<ImportedL
     })
 }
 
-/// `details` with its custom fields moved into the notes as "Name: value" lines, for a
-/// server older than 0.21.0, which can't store them: what imports did before.
-pub(crate) fn fields_into_notes(details: &Details) -> Details {
+/// `details` with its custom fields, and the description, moved into the notes as
+/// "Name: value" lines, for a server older than 0.21.0, which can't store them: what
+/// imports did before.
+pub(crate) fn fields_into_notes(overview: &Overview, details: &Details) -> Details {
     let mut notes = details.notes.clone();
-    for field in &details.fields {
+    let description = (!overview.description.is_empty()).then(|| CustomField {
+        name: DESCRIPTION.to_owned(),
+        value: overview.description.clone(),
+    });
+    for field in description.iter().chain(&details.fields) {
         if !notes.is_empty() {
             notes.push('\n');
         }
@@ -384,15 +400,24 @@ mod tests {
             otp: String::new(),
             fields: vec![field("Account ID", "1234"), field("PIN", "4321")],
         };
-        let moved = fields_into_notes(&details);
+        let moved = fields_into_notes(&Overview::default(), &details);
         assert_eq!(moved.notes, "Break glass only\nAccount ID: 1234\nPIN: 4321");
         assert!(moved.fields.is_empty());
         assert_eq!(moved.password, "pw");
         let mut without_notes = details.clone();
         without_notes.notes.clear();
         assert_eq!(
-            fields_into_notes(&without_notes).notes,
+            fields_into_notes(&Overview::default(), &without_notes).notes,
             "Account ID: 1234\nPIN: 4321"
+        );
+        // The description first.
+        let described = Overview {
+            description: "Online banking".into(),
+            ..Overview::default()
+        };
+        assert_eq!(
+            fields_into_notes(&described, &without_notes).notes,
+            "Description: Online banking\nAccount ID: 1234\nPIN: 4321"
         );
     }
 

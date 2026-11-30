@@ -63,9 +63,10 @@ const NEEDS_0_4: &str = "the server is older than Keystead 0.4.0 and doesn't hav
 /// One-time codes came with 0.6.0 (item format 4); an older server can't store them.
 const NEEDS_0_6: &str = "the server is older than Keystead 0.6.0 and can't store one-time \
                          codes; update it to 0.6.0 or later";
-/// Custom fields came with 0.21.0 (item format 5); an older server can't store them.
+/// Custom fields and descriptions came with 0.21.0 (item format 5); an older server can't
+/// store them.
 const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
-                          fields; update it to 0.21.0 or later";
+                          fields or descriptions; update it to 0.21.0 or later";
 /// Recently deleted came with 0.9.0; an older server forgets a deleted login at once.
 const NEEDS_0_9: &str = "the server is older than Keystead 0.9.0 and keeps nothing of deleted \
                          logins; update it to 0.9.0 or later";
@@ -509,6 +510,8 @@ pub struct ItemRow {
     pub has_one_time_code: bool,
     /// The names of its custom fields, in order; their values are in its details.
     pub fields: Vec<String>,
+    /// What it's for, searched like the name.
+    pub description: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -540,8 +543,8 @@ pub struct ImportPlan {
     pub one_time_codes: usize,
     /// Logins that bring custom fields: the KeePass fields other than the standard ones.
     pub custom_fields: usize,
-    /// The server is older than 0.21.0, so those fields go into each login's notes, as
-    /// "Name: value" lines, instead.
+    /// The server is older than 0.21.0, so those fields, and descriptions, go into each
+    /// login's notes, as "Name: value" lines, instead.
     pub fields_into_notes: bool,
 }
 
@@ -594,7 +597,8 @@ pub struct HistoryRow {
     /// not a version from before the login was shared with them directly).
     pub readable: bool,
     /// What this version changed from the one before: "name", "username", "website",
-    /// "password", "notes", "one-time code" and "custom fields", or "created". Empty if none of those did,
+    /// "description", "password", "notes", "one-time code" and "custom fields", or
+    /// "created". Empty if none of those did,
     /// for example when only who has it changed, or if the version before isn't known.
     pub changes: Vec<String>,
 }
@@ -2795,6 +2799,7 @@ impl Vault {
                 role: roles.item_role(item),
                 has_one_time_code: overview.one_time_code,
                 fields: overview.fields.clone(),
+                description: overview.description.clone(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -3248,6 +3253,7 @@ impl Vault {
         details: Details,
     ) -> Result<ItemId> {
         self.check_server_takes_items()?;
+        let overview = self.prepare_overview(&overview)?;
         let details = self.prepare_details(details)?;
         self.sync()?;
         let folder_id = folder
@@ -3466,8 +3472,10 @@ impl Vault {
             if overview.name.trim().is_empty() {
                 overview.name = "Untitled".to_owned();
             }
-            let request = if fields_into_notes && !login.details.fields.is_empty() {
-                let details = crate::import::fields_into_notes(&login.details);
+            let older = !login.details.fields.is_empty() || !overview.description.is_empty();
+            let request = if fields_into_notes && older {
+                let details = crate::import::fields_into_notes(&overview, &login.details);
+                overview.description.clear();
                 self.new_version(folder_id, &overview, &details)?
             } else {
                 self.new_version(folder_id, &overview, &login.details)?
@@ -3575,7 +3583,10 @@ impl Vault {
             }
             destinations.push(destination);
         }
-        if plan.custom_fields > 0 {
+        let described = logins
+            .iter()
+            .any(|login| !login.overview.description.is_empty());
+        if plan.custom_fields > 0 || described {
             plan.fields_into_notes = self.server_health()?.item_format < 5;
         }
         counts.sort();
@@ -3600,10 +3611,11 @@ impl Vault {
             bail!("a login needs a name");
         }
         self.check_server_takes_items()?;
+        let overview = self.prepare_overview(overview)?;
         let details = self.prepare_details(details.clone())?;
         self.sync()?;
         let current = self.live_item(item_id)?.clone();
-        let outcome = self.save_version(&current, overview, &details, People::Same)?;
+        let outcome = self.save_version(&current, &overview, &details, People::Same)?;
         self.save()?;
         Ok(outcome)
     }
@@ -4239,6 +4251,17 @@ impl Vault {
         Ok(())
     }
 
+    /// `overview` as it's kept: its description trimmed. Servers before 0.21.0 can't store
+    /// one.
+    fn prepare_overview(&self, overview: &Overview) -> Result<Overview> {
+        let mut overview = overview.clone();
+        overview.description = overview.description.trim().to_owned();
+        if !overview.description.is_empty() && self.server_health()?.item_format < 5 {
+            bail!(NEEDS_0_21);
+        }
+        Ok(overview)
+    }
+
     /// `details` as it's kept: its one-time code checked, and its custom fields named.
     fn prepare_details(&mut self, details: Details) -> Result<Details> {
         let details = self.with_one_time_code(details)?;
@@ -4595,6 +4618,10 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
             before_overview.username != after_overview.username,
         ),
         ("website", before_overview.url != after_overview.url),
+        (
+            "description",
+            before_overview.description != after_overview.description,
+        ),
         (
             "password",
             before_details.password != after_details.password,

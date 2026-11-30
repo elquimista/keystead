@@ -136,6 +136,22 @@ fn custom_fields_are_set_shown_and_removed() {
     let (_, details) = commands::show(&alice, "Bank", None).unwrap();
     assert_eq!(details.fields, vec![field("PIN", "1234")]);
     assert!(commands::custom_field(&details, "Card").is_err());
+
+    // `edit --description` sets it, and an empty one removes it.
+    for description in ["Company account", ""] {
+        commands::update(
+            &alice,
+            "Bank",
+            None,
+            commands::Changes {
+                description: Some(description.into()),
+                ..commands::Changes::default()
+            },
+        )
+        .unwrap();
+        let (overview, _) = commands::show(&alice, "Bank", None).unwrap();
+        assert_eq!(overview.description, description);
+    }
 }
 
 #[test]

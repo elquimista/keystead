@@ -376,6 +376,7 @@ private struct AddLoginSheet: View {
     @State private var notes = ""
     @State private var oneTimeCode = ""
     @State private var fields: [EditedField] = []
+    @State private var description = ""
 
     var body: some View {
         SheetScaffold(
@@ -387,7 +388,7 @@ private struct AddLoginSheet: View {
                 LoginFields(
                     name: name.trimmed, username: username.trimmed, url: url.trimmed,
                     password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-                    fields: fields.map(\.loginField)))
+                    fields: fields.map(\.loginField), description: description.trimmed))
             return true
         } content: {
             Form {
@@ -412,6 +413,7 @@ private struct AddLoginSheet: View {
                     TextField("Username", text: $username, prompt: Text("Optional"))
                     TextField("Website", text: $url, prompt: Text("Optional"))
                 }
+                DescriptionField(description: $description)
                 Section {
                     PasswordField(title: "Password", password: $password)
                     OneTimeCodeField(setup: $oneTimeCode)
@@ -420,6 +422,24 @@ private struct AddLoginSheet: View {
                 NotesField(notes: $notes)
             }
             .sheetForm()
+        }
+    }
+}
+
+/// What a login is for: shown and searched like its name, so not for secrets.
+private struct DescriptionField: View {
+    @Binding var description: String
+
+    var body: some View {
+        Section {
+            TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
+                .labelsHidden()
+                .lineLimit(1...4)
+        } header: {
+            Text("Description")
+        } footer: {
+            FormFooter("Shown and searched like the name. Keep secrets in the notes or custom "
+                + "fields.")
         }
     }
 }
@@ -592,10 +612,14 @@ private struct NotesField: View {
     @Binding var notes: String
 
     var body: some View {
-        Section("Notes") {
+        Section {
             TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
                 .labelsHidden()
                 .lineLimit(3...8)
+        } header: {
+            Text("Notes")
+        } footer: {
+            FormFooter("Hidden until shown, like the password, and not searched.")
         }
     }
 }
@@ -611,6 +635,7 @@ private struct EditLoginSheet: View {
     @State private var notes = ""
     @State private var oneTimeCode = ""
     @State private var fields: [EditedField] = []
+    @State private var description: String
     /// The password, notes, one-time code setup and custom fields as they were, once
     /// decrypted; until then there's nothing to edit or save.
     @State private var original: LoginDetails?
@@ -624,10 +649,12 @@ private struct EditLoginSheet: View {
         _name = State(initialValue: item.name)
         _username = State(initialValue: item.username)
         _url = State(initialValue: item.url)
+        _description = State(initialValue: item.description)
     }
 
     private var changed: Bool {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
+            || description.trimmed != item.description
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -647,7 +674,7 @@ private struct EditLoginSheet: View {
                 LoginFields(
                     name: name.trimmed, username: username.trimmed, url: url.trimmed,
                     password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-                    fields: fields.map(\.loginField)))
+                    fields: fields.map(\.loginField), description: description.trimmed))
             return conflict == nil
         } content: {
             if let conflict {
@@ -666,6 +693,7 @@ private struct EditLoginSheet: View {
                         TextField("Username", text: $username, prompt: Text("Optional"))
                         TextField("Website", text: $url, prompt: Text("Optional, https://…"))
                     }
+                    DescriptionField(description: $description)
                     Section {
                         PasswordField(title: "Password", password: $password)
                         OneTimeCodeField(setup: $oneTimeCode)

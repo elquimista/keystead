@@ -199,6 +199,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 notes: String::new(),
                 one_time_code: String::new(),
                 fields: Vec::new(),
+                description: String::new(),
             },
         )
         .unwrap();
@@ -238,6 +239,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 notes: "PIN 1234".into(),
                 one_time_code: String::new(),
                 fields: Vec::new(),
+                description: String::new(),
             },
         )
         .unwrap();
@@ -282,6 +284,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 notes: "PIN 5678".into(),
                 one_time_code: String::new(),
                 fields: Vec::new(),
+                description: String::new(),
             },
         )
         .unwrap();
@@ -349,6 +352,7 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 notes: String::new(),
                 one_time_code: String::new(),
                 fields: Vec::new(),
+                description: String::new(),
             },
         )
         .unwrap();
@@ -421,6 +425,7 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 notes: String::new(),
                 one_time_code: String::new(),
                 fields: Vec::new(),
+                description: String::new(),
             },
         )
         .unwrap();

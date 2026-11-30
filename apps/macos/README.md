@@ -65,6 +65,11 @@ account back on a new Mac with a Recovery Kit.
   used for other logins too, or unchanged for over a year (old ones need a 0.13.0
   server). It's worked out on your Mac when you open it, and nothing about the passwords
   is kept.
+- **Description:** what a login is for, in a few words, as in Passbolt. It shows in the
+  login's details without asking and search finds it, like the name, so secrets belong in
+  the notes, which stay hidden. Needs a 0.21.0 server. A Passbolt export can't bring
+  descriptions in: its one notes field holds the encrypted Note when there is one, so
+  imports keep it in the notes.
 - **Custom fields:** a login can keep fields of its own, such as a PIN or a recovery
   code (Edit, then Add Field). Each value is hidden like the password: its row has the
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.

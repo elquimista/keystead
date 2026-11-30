@@ -136,6 +136,9 @@ enum Command {
         username: Option<String>,
         #[arg(long)]
         url: Option<String>,
+        /// What it's for: shown and searched like the name. Keep secrets in custom fields
+        #[arg(long)]
+        description: Option<String>,
         /// Generate a random password instead of asking for one
         #[arg(long)]
         generate: bool,
@@ -190,11 +193,14 @@ enum Command {
         /// Print the notes instead of the password
         #[arg(long)]
         notes: bool,
+        /// Print the description instead of the password
+        #[arg(long, conflicts_with = "notes")]
+        description: bool,
         /// Print this custom field's value instead of the password
-        #[arg(long, value_name = "NAME", conflicts_with = "notes")]
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["notes", "description"])]
         field: Option<String>,
         /// List the names of its custom fields
-        #[arg(long, conflicts_with_all = ["notes", "field"])]
+        #[arg(long, conflicts_with_all = ["notes", "description", "field"])]
         fields: bool,
     },
     /// Change a login: its password by default, or the fields given
@@ -209,6 +215,9 @@ enum Command {
         username: Option<String>,
         #[arg(long)]
         url: Option<String>,
+        /// What it's for: shown and searched like the name; empty to remove it
+        #[arg(long)]
+        description: Option<String>,
         #[arg(long)]
         notes: Option<String>,
         /// Also ask for a new password when changing other fields
@@ -1141,6 +1150,7 @@ fn run(cli: Cli) -> Result<()> {
             folder,
             username,
             url,
+            description,
             generate,
             otp,
             fields,
@@ -1157,6 +1167,7 @@ fn run(cli: Cli) -> Result<()> {
                 name: name.clone(),
                 username: username.unwrap_or_default(),
                 url: url.unwrap_or_default(),
+                description: description.unwrap_or_default(),
                 ..Overview::default()
             };
             commands::add(&home, folder.as_deref(), overview, details)?;
@@ -1256,11 +1267,14 @@ fn run(cli: Cli) -> Result<()> {
             name,
             folder,
             notes,
+            description,
             field,
             fields,
         } => {
-            let (_, details) = commands::show(&home, &name, folder.as_deref())?;
-            if fields {
+            let (overview, details) = commands::show(&home, &name, folder.as_deref())?;
+            if description {
+                println!("{}", overview.description);
+            } else if fields {
                 for field in &details.fields {
                     println!("{}", field.name);
                 }
@@ -1278,6 +1292,7 @@ fn run(cli: Cli) -> Result<()> {
             rename,
             username,
             url,
+            description,
             notes,
             password: new_password,
             generate,
@@ -1289,6 +1304,7 @@ fn run(cli: Cli) -> Result<()> {
             let other_fields = rename.is_some()
                 || username.is_some()
                 || url.is_some()
+                || description.is_some()
                 || notes.is_some()
                 || otp.is_some()
                 || no_otp
@@ -1310,6 +1326,7 @@ fn run(cli: Cli) -> Result<()> {
                 name: rename,
                 username,
                 url,
+                description,
                 notes,
                 otp,
                 password,

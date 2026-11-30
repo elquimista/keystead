@@ -276,8 +276,8 @@ final class AppModel {
 
     var isOwner: Bool { identity?.isOwner ?? false }
 
-    /// Logins in `section` matching every word of `query` in name, username, URL, folder or
-    /// who shared them.
+    /// Logins in `section` matching every word of `query` in name, username, URL,
+    /// description, folder or who shared them.
     func items(matching query: String, in section: Section = .allLogins) -> [ItemSummary] {
         if section == .recentlyDeleted { return [] }
         // Each word as bytes, compared byte for byte: both sides are lowercased and composed
@@ -344,7 +344,8 @@ final class AppModel {
 
     private static func searchText(_ item: ItemSummary) -> String {
         normalized(
-            "\(item.name) \(item.username) \(item.url) \(item.folder ?? "") \(item.owner ?? "")")
+            "\(item.name) \(item.username) \(item.url) \(item.folder ?? "") \(item.owner ?? "") "
+                + item.description)
     }
 
     /// Lowercased, with accents composed, so the same text always has the same bytes.
@@ -1960,22 +1961,24 @@ extension AppModel {
                     id: "00000000-0000-4000-8000-000000000001", folder: "Production",
                     name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
-                    role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial"]),
+                    role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial"],
+                    description: "Root of the company's AWS organization. Use only to fix IAM."),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
-                    role: .view, hasOneTimeCode: false, fields: []),
+                    role: .view, hasOneTimeCode: false, fields: [], description: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
-                    role: .manage, hasOneTimeCode: false, fields: ["PIN"]),
+                    role: .manage, hasOneTimeCode: false, fields: ["PIN"],
+                    description: "The company's current account."),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
-                    role: .edit, hasOneTimeCode: false, fields: []),
+                    role: .edit, hasOneTimeCode: false, fields: [], description: ""),
             ]
             model.groups = [
                 GroupSummary(
@@ -2028,7 +2031,8 @@ extension AppModel {
                     folder: folders[index % folders.count], name: "Login \(index)",
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
-                    sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [])
+                    sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
+                    description: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(

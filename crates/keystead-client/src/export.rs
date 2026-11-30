@@ -11,7 +11,7 @@ use keepass::db::GroupId;
 use keepass::{Database, DatabaseKey};
 use keystead_core::items::{Details, Overview};
 
-use crate::import::{KEEPASS_OTP, KEEPASSXC_OTP, STANDARD};
+use crate::import::{DESCRIPTION, KEEPASS_OTP, KEEPASSXC_OTP, STANDARD};
 use crate::vault::FOLDER_SEPARATOR;
 
 /// The shortest passphrase an export takes: the file holds every password in it, and
@@ -83,6 +83,9 @@ impl KdbxWriter {
         entry.set_unprotected("UserName", overview.username.as_str());
         entry.set_protected("Password", details.password.as_str());
         entry.set_unprotected("URL", overview.url.as_str());
+        if !overview.description.is_empty() {
+            entry.set_unprotected(DESCRIPTION, overview.description.as_str());
+        }
         entry.set_protected("Notes", details.notes.as_str());
         if !details.otp.is_empty() {
             entry.set_protected("otp", details.otp.as_str());

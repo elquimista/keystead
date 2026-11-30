@@ -656,6 +656,14 @@ private struct LoginDetail: View {
                         }
                     }
                 }
+                // Shown without asking, like the name: secrets go in the notes.
+                if !item.description.isEmpty {
+                    FieldRow("Description", copy: nil) {
+                        Text(item.description)
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
                 FieldRow("Notes", copy: nil) {
                     if showsNotes {
                         let notes = details?.notes ?? ""

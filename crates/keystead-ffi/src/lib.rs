@@ -392,6 +392,8 @@ pub struct LoginFields {
     pub one_time_code: String,
     /// Custom fields, in order; rows with neither name nor value are left out.
     pub fields: Vec<LoginField>,
+    /// What it's for, searchable; secrets belong in the notes.
+    pub description: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -575,6 +577,8 @@ pub struct ItemSummary {
     pub has_one_time_code: bool,
     /// The names of its custom fields, in order; `field_value` decrypts one.
     pub fields: Vec<String>,
+    /// What it's for: shown without asking, and searched like the name.
+    pub description: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -976,6 +980,7 @@ impl Vault {
                 role: row.role.into(),
                 has_one_time_code: row.has_one_time_code,
                 fields: row.fields,
+                description: row.description,
             })
             .collect())
     }
@@ -1054,6 +1059,7 @@ impl Vault {
         overview.name = fields.name;
         overview.username = fields.username;
         overview.url = fields.url;
+        overview.description = fields.description;
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -1448,6 +1454,7 @@ impl Vault {
             name: fields.name,
             username: fields.username,
             url: fields.url,
+            description: fields.description,
             ..Overview::default()
         };
         let details = Details {

@@ -1151,6 +1151,29 @@ fn custom_fields_are_kept_with_a_login_and_shared_with_it() {
 }
 
 #[test]
+fn a_description_is_listed_searched_and_kept_in_format_5() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+
+    let (mut overview, details) = login("Bank", "pw");
+    overview.description = "  Online banking for the company account  ".into();
+    let bank = alice.add(None, overview, details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 5);
+    let rows = alice.list().unwrap();
+    assert_eq!(
+        rows[0].description,
+        "Online banking for the company account"
+    );
+
+    // Cleared, the login goes back to format 2, and history says what changed.
+    let (mut overview, details) = alice.open_item(bank).unwrap();
+    overview.description.clear();
+    alice.update(bank, &overview, &details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 2);
+    assert_eq!(alice.history(bank).unwrap()[0].changes, vec!["description"]);
+}
+
+#[test]
 fn several_logins_are_deleted_at_once_leaving_those_you_can_only_view() {
     let fixture = Fixture::start();
     let Team {
@@ -1503,6 +1526,7 @@ fn an_export_from_passbolt_or_keepass_imports_into_folders() {
             wiki.set_unprotected("UserName", "alice");
             wiki.set_protected("Password", "wiki-pw");
             wiki.set_unprotected("URL", "https://wiki.example.com");
+            wiki.set_unprotected("Description", "The team wiki");
             wiki.tags = vec!["docs".into()];
         }
         root.add_entry(); // empty: left out
@@ -1519,6 +1543,8 @@ fn an_export_from_passbolt_or_keepass_imports_into_folders() {
                 "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS",
             );
             aws.set_unprotected("Account ID", "1234");
+            // Protected, so a secret: a custom field, not the searchable description.
+            aws.set_protected("Description", "the break-glass procedure");
         }
         let mut databases = production.add_group();
         databases.name = "Databases".into();
@@ -1546,14 +1572,26 @@ fn an_export_from_passbolt_or_keepass_imports_into_folders() {
     assert_eq!(aws.folder.as_deref(), Some("Production"));
     // Fields of its own come as custom fields, not into the notes.
     assert_eq!(aws.details.notes, "Break glass only");
-    assert_eq!(aws.details.fields.len(), 1);
+    let fields: Vec<(&str, &str)> = aws
+        .details
+        .fields
+        .iter()
+        .map(|field| (field.name.as_str(), field.value.as_str()))
+        .collect();
     assert_eq!(
-        (
-            aws.details.fields[0].name.as_str(),
-            aws.details.fields[0].value.as_str()
-        ),
-        ("Account ID", "1234")
+        fields,
+        [
+            ("Account ID", "1234"),
+            ("Description", "the break-glass procedure")
+        ]
     );
+    assert!(aws.overview.description.is_empty());
+    let wiki = logins
+        .iter()
+        .find(|login| login.overview.name == "Wiki")
+        .unwrap();
+    assert_eq!(wiki.overview.description, "The team wiki");
+    assert!(wiki.details.fields.is_empty());
     assert!(aws.details.otp.starts_with("otpauth://totp/AWS:root"));
     let postgres = logins
         .iter()
@@ -1902,6 +1940,7 @@ fn an_export_opens_in_keepass_and_imports_back() {
     overview.username = "admin".into();
     overview.url = "https://db.example.com".into();
     overview.tags = vec!["db".into()];
+    overview.description = "The main database".into();
     details.notes = "Primary\nsecond line".into();
     details.otp = "otpauth://totp/DB:admin?secret=JBSWY3DPEHPK3PXP&issuer=DB".into();
     details.fields = vec![keystead_core::items::CustomField {
@@ -1940,12 +1979,14 @@ fn an_export_opens_in_keepass_and_imports_back() {
         database.config.kdf_config,
         KdfConfig::Argon2id { memory, .. } if memory == 128 * 1024 * 1024
     ));
-    // A custom field is a protected KeePass field, like the password.
+    // A custom field is a protected KeePass field, like the password; the description
+    // isn't, like the name.
     let root = database.root();
     let production = root.groups().find(|g| g.name == "Production").unwrap();
     let databases = production.groups().next().unwrap();
     let entry = databases.entries().next().unwrap();
     assert!(entry.fields["Port"].is_protected());
+    assert!(!entry.fields["Description"].is_protected());
 
     let mut logins = read_kdbx(&export.file, "correct horse battery").unwrap();
     logins.sort_by(|a, b| a.overview.name.cmp(&b.overview.name));
@@ -1966,6 +2007,7 @@ fn an_export_opens_in_keepass_and_imports_back() {
     assert_eq!(logins[1].overview.username, overview.username);
     assert_eq!(logins[1].overview.url, overview.url);
     assert_eq!(logins[1].overview.tags, overview.tags);
+    assert_eq!(logins[1].overview.description, "The main database");
     assert_eq!(
         logins[1].details, details,
         "password, notes, one-time code and custom fields"

@@ -116,8 +116,9 @@ fn escrow_aad(folder: FolderId, generation: u32, me: UserId) -> Vec<u8> {
     )
 }
 
-/// The newest item format this build writes: 5 for items with custom fields, 4 for items
-/// with a one-time code, 3 for items shared with a group, 2 for the rest.
+/// The newest item format this build writes: 5 for items with custom fields or a
+/// description, 4 for items with a one-time code, 3 for items shared with a group, 2 for
+/// the rest.
 pub const ITEM_FORMAT: u8 = 5;
 
 /// The searchable fields of an item.
@@ -130,6 +131,10 @@ pub struct Overview {
     pub url: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// What the login is for, in a few words: shown and searched like the name, unlike
+    /// the notes, which stay in the details (format 5).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     /// The details hold a one-time code setup, so lists can offer the code without
     /// opening every login. [`EncryptedItem::seal`] keeps it in step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -282,8 +287,8 @@ impl EncryptedItem {
     /// key's copies: for its folder or owner, and for anyone it's shared with.
     ///
     /// An item with a one-time code is format 4, which apps from before 0.6.0 can't open:
-    /// they would otherwise drop the code when saving the login. One with custom fields is
-    /// format 5, for the same reason with apps from before 0.21.0.
+    /// they would otherwise drop the code when saving the login. One with custom fields or
+    /// a description is format 5, for the same reason with apps from before 0.21.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -293,7 +298,7 @@ impl EncryptedItem {
         details: &Details,
     ) -> Result<Self, Error> {
         let has_code = !details.otp.is_empty();
-        let format = if !details.fields.is_empty() {
+        let format = if !details.fields.is_empty() || !overview.description.is_empty() {
             5
         } else if has_code {
             4
@@ -778,6 +783,7 @@ mod tests {
                 username: "alice@example.com".into(),
                 url: "https://github.com".into(),
                 tags: vec!["engineering".into()],
+                description: String::new(),
                 one_time_code: false,
                 fields: Vec::new(),
             },
@@ -1182,6 +1188,22 @@ mod tests {
         .unwrap();
         assert_eq!(item.format, 4);
         assert!(item.open_overview(&key).unwrap().fields.is_empty());
+
+        // A description alone makes format 5 too, and is in the overview, signed with it.
+        let described = Overview {
+            description: "The team's AWS root account".into(),
+            ..f.overview.clone()
+        };
+        let at = ItemVersion { version: 4, ..at };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &described, &details)
+                .unwrap();
+        assert_eq!(item.format, 5);
+        item.verify(&f.alice.public()).unwrap();
+        assert_eq!(
+            item.open_overview(&key).unwrap().description,
+            "The team's AWS root account"
+        );
     }
 
     #[test]
