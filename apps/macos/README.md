@@ -37,9 +37,11 @@ account back on a new Mac with a Recovery Kit.
 - **Folders inside folders:** folders named like "Production / Databases" show nested in
   the sidebar. New Folder Inside… (a folder's right-click menu) makes one that starts out
   shared like its parent, or private. After that each folder has its own access: sharing
-  one never shares another, and the Access sheet says so. What you collapse in the
-  sidebar stays collapsed after relaunching, including a level that only holds folders,
+  one never shares another, and the Access sheet says so. Folders start collapsed in the
+  sidebar, as Finder's do, so a new team's or an import's many folders don't fill it;
+  what you open stays open after relaunching, including a level that only holds folders,
   as imports make: Keystead keeps folder IDs for it, never names, which are encrypted.
+  Showing a folder, such as one just made inside another, opens the folders above it.
   No Folder, after the folders, lists your logins in none.
 - **Invites:** an invite works once, for seven days. Until someone has used theirs, the
   owner sees them under People as invited, and can revoke the invite there: its line

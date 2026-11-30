@@ -559,18 +559,14 @@ struct LockedView: View {
             }
             if case .keysteadPassword(let touchID) = model.unlockSetting {
                 // Over a remote connection, the password, never the Mac's: remote apps can
-                // type that for you.
-                HStack(spacing: 8) {
-                    SecureField("\(appName) password", text: $password)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 220)
-                        .focused($passwordFocused)
-                        .onSubmit { unlockWithPassword() }
-                    Button("Unlock") { unlockWithPassword() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(password.isEmpty)
-                }
-                .controlSize(.large)
+                // type that for you. Laid out as the login window's: one field, its arrow
+                // inside, shaking for a wrong password.
+                PasswordField(
+                    password: $password, checking: model.checkingPassword,
+                    focused: $passwordFocused, submit: unlockWithPassword
+                )
+                .modifier(Shake(times: CGFloat(model.wrongPasswords)))
+                .animation(.linear(duration: 0.4), value: model.wrongPasswords)
                 .padding(.top, 4)
                 .onAppear { passwordFocused = true }
                 if touchID {
@@ -604,13 +600,72 @@ struct LockedView: View {
     }
 
     private func unlockWithPassword() {
-        guard !password.isEmpty else { return }
+        guard !password.isEmpty, !model.checkingPassword else { return }
         let typed = password
         password = ""
         Task {
             await model.unlock(password: typed)
             passwordFocused = true
         }
+    }
+}
+
+/// The lock screen's password field, as the login window has it: a rounded field with its
+/// arrow button inside, which a spinner takes the place of while the password is checked.
+private struct PasswordField: View {
+    @Binding var password: String
+    let checking: Bool
+    var focused: FocusState<Bool>.Binding
+    let submit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            SecureField("\(appName) password", text: $password, prompt: Text("Enter \(appName) Password"))
+                .textFieldStyle(.plain)
+                // The capsule is the field; a focus ring around the text inside it would
+                // show at its ends.
+                .focusEffectDisabled()
+                .focused(focused)
+                .onSubmit(submit)
+                .disabled(checking)
+            Group {
+                if checking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.system(size: 18))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(password.isEmpty ? .tertiary : .secondary)
+                    .disabled(password.isEmpty)
+                    .help("Unlock")
+                    .accessibilityLabel("Unlock")
+                }
+            }
+            .frame(width: 20, height: 20)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 5)
+        .frame(width: 260, height: 30)
+        .background(.quaternary.opacity(0.6), in: Capsule())
+        .overlay(Capsule().strokeBorder(.separator))
+        .clipShape(Capsule())
+    }
+}
+
+/// A side-to-side shake, once for each step `times` goes up, as macOS gives a wrong
+/// password.
+private struct Shake: GeometryEffect {
+    var times: CGFloat
+    var animatableData: CGFloat {
+        get { times }
+        set { times = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(times * .pi * 6), y: 0))
     }
 }
 

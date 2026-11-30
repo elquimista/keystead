@@ -239,7 +239,10 @@ final class AppModel {
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
     var sheet: Sheet?
-    var section: Section? = .allLogins
+    var section: Section? = .allLogins {
+        // A folder shown, such as one just made inside another, is shown in the sidebar too.
+        didSet { if case .folder(let name) = section { reveal(folder: name) } }
+    }
     /// The logins selected in the main window's list: usually one, or several to delete
     /// at once (⌘-click, ⇧-click or ⌘A).
     var selectedItemIDs: Set<ItemSummary.ID> = []
@@ -276,6 +279,10 @@ final class AppModel {
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
         unlockSetting = setting
+    }
+
+    func showDemoCheckingPassword(_ checking: Bool) {
+        checkingPassword = checking
     }
     #endif
 
@@ -849,16 +856,28 @@ final class AppModel {
     func unlock(password: String? = nil, askForPassword: Bool = true) async {
         message = nil
         let note = lockNote
-        lockNote = nil
-        phase = .working("Unlocking…")
         unlocking = true
         awayWhileUnlocking = false
-        defer { unlocking = false }
+        defer {
+            unlocking = false
+            checkingPassword = false
+        }
         do {
             // Before asking: nothing to unlock on a Mac that isn't set up.
             _ = try store.load()
+            // A typed password is checked on the lock screen, which shakes if it's wrong;
+            // Touch ID and the Mac password ask over the working screen, as before.
+            if password == nil {
+                lockNote = nil
+                phase = .working("Unlocking…")
+            } else {
+                checkingPassword = true
+            }
             let approval = try await approve(
                 reason: "unlock Keystead", password: password, askForPassword: askForPassword)
+            checkingPassword = false
+            lockNote = nil
+            phase = .working("Unlocking…")
             let (vault, signer) = try await openVault(with: approval)
             try await finishUnlocking(vault, signer: signer)
             if awayWhileUnlocking {
@@ -867,12 +886,26 @@ final class AppModel {
         } catch is PasswordNeeded {
             lockNote = note
             phase = .locked
+        } catch is WrongPassword {
+            // As the login window does: a shake, no message. VoiceOver hears it.
+            lockNote = note
+            phase = .locked
+            wrongPasswords += 1
+            NSAccessibility.post(
+                element: NSApp as Any, notification: .announcementRequested,
+                userInfo: [.announcement: "Wrong password", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         } catch {
             lockNote = note
             phase = .locked
             message = describe(error)
         }
     }
+
+    /// A Keystead password typed on the lock screen is being checked.
+    private(set) var checkingPassword = false
+    /// How many times a wrong Keystead password was typed on the lock screen: each one
+    /// shakes the field.
+    private(set) var wrongPasswords = 0
 
     /// Unlocking is under way; and whether the screen locked or the Mac slept meanwhile,
     /// which locks again as soon as it's done.
@@ -944,25 +977,43 @@ final class AppModel {
                 // The Keystead password instead.
             }
         }
-        let typed: String
+        /// What the Keystead password opens; nil if `typed` isn't it.
+        func open(password typed: String) throws -> Approval? {
+            do {
+                let key = try SecureEnclaveDeviceKey.restore(
+                    from: unlock.passwordKey, context: DeviceAuthentication.context(password: typed))
+                // Without a secret of its own, the sign-in key asks for Touch ID or the Mac
+                // password when signing in afresh.
+                return try open(key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext())
+            } catch where DeviceAuthentication.isWrongPassword(error) {
+                return nil
+            }
+        }
         if let password {
-            typed = password
-        } else if askForPassword {
-            guard let asked = PasswordPrompt.ask(reason: reason) else { throw LAError(.userCancel) }
-            typed = asked
-        } else {
-            throw PasswordNeeded()
+            guard let approval = try open(password: password) else { throw WrongPassword() }
+            return approval
         }
-        do {
-            let key = try SecureEnclaveDeviceKey.restore(
-                from: unlock.passwordKey, context: DeviceAuthentication.context(password: typed))
-            // Without a secret of its own, the sign-in key asks for Touch ID or the Mac
-            // password when signing in afresh.
-            return try open(key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext())
-        } catch where DeviceAuthentication.isWrongPassword(error) {
-            throw AppError("That isn't your \(appName) password.")
+        guard askForPassword else { throw PasswordNeeded() }
+        // A dialog that stays up, and shakes, until the password is right or it's cancelled,
+        // as macOS's own password prompts do.
+        var approval: Approval?
+        var failure: Error?
+        let given = PasswordPrompt.ask(reason: reason) { typed in
+            do {
+                approval = try open(password: typed)
+                return approval != nil
+            } catch {
+                failure = error
+                return true
+            }
         }
+        if let failure { throw failure }
+        guard given, let approval else { throw LAError(.userCancel) }
+        return approval
     }
+
+    /// The Keystead password typed on the lock screen isn't the one: the field shakes.
+    struct WrongPassword: Error {}
 
     /// Unlocks with a Keystead password from now on: the account secret is wrapped to a key
     /// only that password opens, and to one only Touch ID opens if Touch ID is set up now,
@@ -1112,8 +1163,8 @@ final class AppModel {
         folderRoles = [:]
         folderIDs = [:]
         // Names, which locking forgets; the IDs on disk bring them back on unlocking.
-        collapsedFolders = []
-        restoredCollapsedFolders = false
+        expandedFolders = []
+        restoredExpandedFolders = false
         users = []
         groups = []
         toChange = []
@@ -1650,7 +1701,7 @@ final class AppModel {
         if case .folder(let shown) = section, let new = moved(shown), folders.contains(new) {
             section = .folder(new)
         }
-        collapsedFolders = Set(collapsedFolders.map { moved($0) ?? $0 })
+        expandedFolders = Set(expandedFolders.map { moved($0) ?? $0 })
         var notes: [String] = []
         if !renamed.kept.isEmpty {
             let one = renamed.kept.count == 1
@@ -1694,50 +1745,71 @@ final class AppModel {
         note(result)
     }
 
-    /// The sidebar's folders and levels shown collapsed, by name ("Clients / Acme"); the rest
-    /// are open. Kept across launches under `collapsedFolderIDsKey`, by folder ID, never by
-    /// name: names are encrypted.
-    private(set) var collapsedFolders: Set<String> = []
-    @ObservationIgnored private var restoredCollapsedFolders = false
-    static let collapsedFolderIDsKey = "collapsedFolderIDs"
+    /// The sidebar's folders and levels shown open, by name ("Clients / Acme"); the rest
+    /// start collapsed, as Finder's sidebar and outlines do, so a new team's or an import's
+    /// many folders don't fill it. Kept across launches under `expandedFolderIDsKey`, by
+    /// folder ID, never by name: names are encrypted.
+    private(set) var expandedFolders: Set<String> = []
+    @ObservationIgnored private var restoredExpandedFolders = false
+    static let expandedFolderIDsKey = "expandedFolderIDs"
+    /// Where 0.22 and before kept the folders collapsed, which no longer counts.
+    private static let oldCollapsedFolderIDsKey = "collapsedFolderIDs"
 
-    /// Collapses or opens a folder or level in the sidebar, and remembers it.
-    func setFolder(_ name: String, collapsed: Bool) {
-        if collapsed {
-            collapsedFolders.insert(name)
+    /// Opens or collapses a folder or level in the sidebar, and remembers it.
+    func setFolder(_ name: String, expanded: Bool) {
+        if expanded {
+            expandedFolders.insert(name)
         } else {
-            collapsedFolders.remove(name)
+            expandedFolders.remove(name)
         }
+        saveExpandedFolders()
+    }
+
+    /// Opens the levels a folder is inside, so its row shows.
+    private func reveal(folder name: String) {
+        let path = name.components(separatedBy: FolderNode.separator)
+        let above = (1..<max(path.count, 1)).map { path.prefix($0).joined(separator: FolderNode.separator) }
+        guard !Set(above).isSubset(of: expandedFolders) else { return }
+        expandedFolders.formUnion(above)
+        saveExpandedFolders()
+    }
+
+    private func saveExpandedFolders() {
         #if DEBUG
         if isDemo { return }
         #endif
-        let kept = collapsedFolders.compactMap(collapsedKey).sorted()
-        UserDefaults.standard.set(kept, forKey: Self.collapsedFolderIDsKey)
+        // Not before those kept are known, which would forget them.
+        guard restoredExpandedFolders else { return }
+        let kept = expandedFolders.compactMap(expandedKey).sorted()
+        UserDefaults.standard.set(kept, forKey: Self.expandedFolderIDsKey)
     }
 
-    /// How a collapsed row is kept: "<folder ID>#<depth>", the ID of the folder itself or,
-    /// for a level that's no folder, only holds folders (imports make these), of one inside
-    /// it. Either follows renames, since IDs don't change.
-    private func collapsedKey(_ name: String) -> String? {
+    /// How an open row is kept: "<folder ID>#<depth>", the ID of the folder itself or, for
+    /// a level that's no folder, only holds folders (imports make these), of one inside it.
+    /// Either follows renames, since IDs don't change.
+    private func expandedKey(_ name: String) -> String? {
         let depth = name.components(separatedBy: FolderNode.separator).count
         let id = folderIDs[name]
             ?? folderIDs.filter { $0.key.hasPrefix(name + FolderNode.separator) }.values.min()
         return id.map { "\($0)#\(depth)" }
     }
 
-    /// Collapses the rows kept collapsed, once the folders' names are known after unlocking.
-    private func restoreCollapsedFolders() {
-        guard !restoredCollapsedFolders, !folderIDs.isEmpty else { return }
-        restoredCollapsedFolders = true
+    /// Opens the rows kept open, once the folders' names are known after unlocking.
+    private func restoreExpandedFolders() {
+        guard !restoredExpandedFolders, !folderIDs.isEmpty else { return }
+        restoredExpandedFolders = true
+        UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
         let names = Dictionary(folderIDs.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        for kept in UserDefaults.standard.stringArray(forKey: Self.collapsedFolderIDsKey) ?? [] {
+        for kept in UserDefaults.standard.stringArray(forKey: Self.expandedFolderIDsKey) ?? [] {
             let parts = kept.split(separator: "#", maxSplits: 1).map(String.init)
             guard let name = names[parts[0]] else { continue }
             let path = name.components(separatedBy: FolderNode.separator)
             let depth = parts.count == 2 ? Int(parts[1]) ?? path.count : path.count
             guard depth >= 1 && depth <= path.count else { continue }
-            collapsedFolders.insert(path.prefix(depth).joined(separator: FolderNode.separator))
+            expandedFolders.insert(path.prefix(depth).joined(separator: FolderNode.separator))
         }
+        // Those opened before now, such as to show a folder, are kept too.
+        saveExpandedFolders()
     }
     func share(folder: String, with user: User, role: Role) async throws {
         _ = try await perform {
@@ -2077,7 +2149,8 @@ final class AppModel {
 
     private func forgetAccount(note: String?) {
         lock()
-        UserDefaults.standard.removeObject(forKey: Self.collapsedFolderIDsKey)
+        UserDefaults.standard.removeObject(forKey: Self.expandedFolderIDsKey)
+        UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
         identity = nil
         message = note
         phase = .welcome
@@ -2116,7 +2189,7 @@ final class AppModel {
             update(
                 \.folderIDs,
                 to: Dictionary(summaries.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a }))
-            restoreCollapsedFolders()
+            restoreExpandedFolders()
             update(\.folders, to: summaries.map(\.name).sorted())
             update(
                 \.folderRoles,
@@ -2202,6 +2275,8 @@ extension AppModel {
             model.folders = ["Production", "Production / Databases", "Staging"]
             model.folderIDs = Dictionary(
                 uniqueKeysWithValues: model.folders.enumerated().map { ($1, "demo-folder-\($0)") })
+            // Opened by Olivia; Staging stays collapsed, as every folder starts.
+            model.expandedFolders = ["Production"]
             // Mo's Staging folder, shared with Olivia to view.
             model.folderRoles = [
                 "Production": .manage, "Production / Databases": .manage, "Staging": .view,

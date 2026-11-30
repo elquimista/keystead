@@ -300,7 +300,7 @@ struct FolderNode: Identifiable {
     }
 }
 
-/// Folders in the sidebar, nested, open unless collapsed.
+/// Folders in the sidebar, nested, collapsed unless opened.
 private struct FolderTree: View {
     let model: AppModel
     let nodes: [FolderNode]
@@ -311,8 +311,8 @@ private struct FolderTree: View {
                 FolderRow(model: model, node: node)
             } else {
                 DisclosureGroup(isExpanded: Binding(
-                    get: { !model.collapsedFolders.contains(node.id) },
-                    set: { model.setFolder(node.id, collapsed: !$0) }
+                    get: { model.expandedFolders.contains(node.id) },
+                    set: { model.setFolder(node.id, expanded: $0) }
                 )) {
                     FolderTree(model: model, nodes: node.children)
                 } label: {

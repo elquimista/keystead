@@ -118,9 +118,9 @@ enum DebugSnapshots {
                 ("6e-a-no-folder", {
                     model.section = .noFolder
                     model.selectedItemID = model.items[2].id
-                    model.setFolder("Production", collapsed: true)
+                    model.setFolder("Production", expanded: false)
                 }),
-                ("6e-b-folder-open", { model.setFolder("Production", collapsed: false) }),
+                ("6e-b-folder-open", { model.setFolder("Production", expanded: true) }),
                 // Groups: Olivia manages Engineering and is in it; On-call she can manage as
                 // the owner but isn't in. Bank is shared with On-call.
                 // No group chosen yet: the group buttons stay, greyed out.
@@ -220,6 +220,9 @@ enum DebugSnapshots {
                 ("w9d-locked-password-only", {
                     model.showDemoUnlockSetting(.keysteadPassword(touchID: false))
                 }),
+                // The password being checked: a spinner where the arrow was.
+                ("w9d2-checking-password", { model.showDemoCheckingPassword(true) }),
+                ("w9d3-checked", { model.showDemoCheckingPassword(false) }),
                 ("w9e-mac-password-again", { model.showDemoUnlockSetting(.macPassword) }),
                 ("w10-working", { model.showDemoPhase(.working("Unlocking…")) }),
                 ("w11-back", { model.showDemoPhase(.unlocked) }),
