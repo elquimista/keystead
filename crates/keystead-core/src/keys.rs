@@ -766,7 +766,9 @@ pub struct SoftwareDeviceKey(SigningKey);
 
 impl SoftwareDeviceKey {
     pub fn generate() -> Self {
-        Self(SigningKey::generate(&mut OsRng))
+        let mut seed = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(&mut *seed);
+        Self(SigningKey::from_bytes(&seed))
     }
 
     pub fn from_bytes(bytes: &[u8; 32]) -> Self {

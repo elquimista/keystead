@@ -123,7 +123,9 @@ impl Vault {
     /// are always fresh.
     pub fn generate(account: &Account, item_count: usize, folder_count: usize, seed: u64) -> Self {
         let mut content = StdRng::seed_from_u64(seed);
-        let author = SigningKey::generate(&mut OsRng);
+        let mut author_seed = [0u8; 32];
+        OsRng.fill_bytes(&mut author_seed);
+        let author = SigningKey::from_bytes(&author_seed);
 
         let mut folder_keys = Vec::with_capacity(folder_count);
         let mut folder_ciphers = Vec::with_capacity(folder_count);

@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 chacha20poly1305 = "0.10"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = "3"
 hpke.workspace = true
 nucleo-matcher = "0.3"
 rand = "0.8"
