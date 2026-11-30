@@ -2,6 +2,15 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.21.1
+
+Only the apps and the CLI change. The server is the same as 0.21.0, so updating it is optional.
+
+**Deleting folders**
+
+- A deleted folder's logins go to Recently Deleted now, instead of being gone for good. Before deleting the folder, Keystead saves each login as yours and deletes it as any login is, so you can bring it back for 30 days; brought back, it's yours alone, without the folder or the people who had it. Only logins this Mac can't open, saved by a newer Keystead, still go for good, and the confirmation says so when there are any.
+- Mac app: the confirmation gives counts and lists the folders inside by their names under the one you're deleting, each with its logins, in a box that scrolls, instead of one long sentence. A checkbox deletes the folders inside that you manage too, the deepest first; the Delete button says how many folders and logins go. In the CLI, `folder delete` takes `--with-inside`.
+
 ## 0.21.0
 
 Update the server first, then the apps. Custom fields and descriptions need a 0.21.0 server: until yours is, a 0.21.0 app says so when saving one, and imports put them into the notes as before. Apps before 0.21.0 leave out logins that have them, saying a newer Keystead saved them, so update everyone's apps before people start using them.
