@@ -2,14 +2,22 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
-## 0.20.1
+## 0.20.2
 
-Only the Mac app changes. The server is the same as 0.20.0, so updating it is optional.
+Update the server and the apps in any order. 0.20.1 was never published, so its changes come with this release.
+
+**Security**
+
+- The Curve25519 and Ed25519 libraries are updated (curve25519-dalek 5.1.0, ed25519-dalek 3), for RUSTSEC-2026-0620: curve25519-dalek's AVX-512 code could compute some results wrong. Keystead's builds never used that code, which needs a nightly compiler or AVX-512 turned on when building, so nothing was affected; the update keeps CI's dependency check clean. Nothing stored changes: keys, logins and sign-in signatures made by 0.19.0 still open and verify.
 
 **Mac app**
 
 - The setup code, the 24 recovery words and one-time codes now show in the Mac's usual font instead of a monospaced one, as Mac apps show codes like these. One-time codes keep digits of equal width, so a new code doesn't shift. Invite and command lines, fingerprints and passwords stay monospaced.
 - The owner's fingerprint field on the Recover page shows a sample fingerprint, and the note below it says the fingerprint is on your Recovery Kit.
+
+## 0.20.1
+
+Not published: CI's dependency check found a new advisory first. 0.20.2 has its changes.
 
 ## 0.20.0
 
