@@ -2,6 +2,16 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.20.3
+
+Only the apps and the CLI change. The server is the same as 0.20.2, so updating it is optional.
+
+**Importing**
+
+- Passbolt's KeePass exports now import, where they failed with "Cannot parse color" and then with "range end index 8 out of range for slice of length 0". Keystead's KeePass reader now leaves out a color it can't read, as KeePassXC does, and reads an empty time, such as the expiry of a login that doesn't expire, as a missing one. If the reader fails on a file some other way, Keystead says it couldn't read the file instead of passing on the reader's own message.
+- Mac app: File › Import from Passbolt or KeePass… shows the Open panel first, then asks only for the file's passphrase. The passphrase field empties each time you press Open, ready to type again after a wrong one.
+- Building from source fetches the KeePass reader (keepass 0.18.2 with the two fixes) from GitHub, at elquimista/keepass-rs, until a release of it has them.
+
 ## 0.20.2
 
 Update the server and the apps in any order. 0.20.1 was never published, so its changes come with this release.
