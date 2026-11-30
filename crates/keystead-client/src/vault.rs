@@ -2662,13 +2662,16 @@ impl Vault {
         });
     }
 
-    /// Each folder's name and this account's role in it, from the local copy.
-    pub fn folder_roles(&self) -> Result<Vec<(String, Role)>> {
+    /// Each folder's ID, name and this account's role in it, from the local copy. The ID
+    /// stays the same when the folder is renamed, and unlike the name it isn't secret: the
+    /// apps remember folders by it, such as which ones are collapsed.
+    pub fn folder_roles(&self) -> Result<Vec<(FolderId, String, Role)>> {
         self.profile
             .folders
             .keys()
             .map(|&folder_id| {
                 Ok((
+                    folder_id,
                     self.profile
                         .folder_name(&self.keys, &self.groups, folder_id)?,
                     self.profile.folder_role(folder_id),

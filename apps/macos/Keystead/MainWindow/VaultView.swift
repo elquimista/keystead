@@ -175,6 +175,9 @@ private struct Sidebar: View {
                 .help("Weak, reused and old passwords among the logins you can change")
             Section("Folders") {
                 FolderTree(model: model, nodes: FolderNode.tree(model.folders))
+                Label("No Folder", systemImage: "tray")
+                    .tag(AppModel.Section.noFolder)
+                    .help("Your logins in no folder: yours alone, unless you share one")
                 Button {
                     model.sheet = .newFolder(inside: nil)
                 } label: {
@@ -293,13 +296,7 @@ private struct FolderTree: View {
             } else {
                 DisclosureGroup(isExpanded: Binding(
                     get: { !model.collapsedFolders.contains(node.id) },
-                    set: { open in
-                        if open {
-                            model.collapsedFolders.remove(node.id)
-                        } else {
-                            model.collapsedFolders.insert(node.id)
-                        }
-                    }
+                    set: { model.setFolder(node.id, collapsed: !$0) }
                 )) {
                     FolderTree(model: model, nodes: node.children)
                 } label: {
@@ -367,6 +364,7 @@ private struct LoginList: View {
         case .folder(let folder):
             folder.components(separatedBy: FolderNode.separator).last ?? folder
         case .sharedWithMe: "Shared with Me"
+        case .noFolder: "No Folder"
         case .toChange: "To Change"
         case .health: "Password Health"
         case .allLogins, .people, .groups, .recentlyDeleted: "All Logins"
@@ -528,6 +526,7 @@ private struct LoginList: View {
             ContentUnavailableView(
                 "Nothing shared", systemImage: "shared.with.you",
                 description: Text("Logins people share with you one by one show up here."))
+
         } else if model.items.isEmpty && model.folders.isEmpty && !model.hasSynced {
             // On a new Mac, until the first sync brings them.
             ProgressView("Getting your logins\u{2026}")
@@ -545,6 +544,16 @@ private struct LoginList: View {
             } actions: {
                 Button("New Login…") { model.sheet = .addLogin(folder: nil) }
                 Button("New Folder…") { model.sheet = .newFolder(inside: nil) }
+            }
+        } else if section == .noFolder {
+            // After the states for no logins at all, which say more.
+            ContentUnavailableView {
+                Label("No logins here", systemImage: "tray")
+            } description: {
+                Text("Logins you add outside folders show up here, yours alone until you share "
+                    + "one.")
+            } actions: {
+                Button("New Login…") { model.sheet = .addLogin(folder: nil) }
             }
         } else {
             ContentUnavailableView {

@@ -35,6 +35,7 @@ enum DebugSnapshots {
                 ("2f-nothing-shared", { model.section = .sharedWithMe }),
                 ("2g-nothing-to-change", { model.section = .toChange }),
                 ("2h-nothing-deleted", { model.section = .recentlyDeleted }),
+                ("2i-no-folder", { model.section = .noFolder }),
             ]
         } else {
             steps += [
@@ -104,6 +105,13 @@ enum DebugSnapshots {
                     model.section = .sharedWithMe
                     model.selectedItemID = model.items[3].id
                 }),
+                // Bank, Olivia's own, in no folder; Production collapsed.
+                ("6e-a-no-folder", {
+                    model.section = .noFolder
+                    model.selectedItemID = model.items[2].id
+                    model.setFolder("Production", collapsed: true)
+                }),
+                ("6e-b-folder-open", { model.setFolder("Production", collapsed: false) }),
                 // Groups: Olivia manages Engineering and is in it; On-call she can manage as
                 // the owner but isn't in. Bank is shared with On-call.
                 // No group chosen yet: the group buttons stay, greyed out.

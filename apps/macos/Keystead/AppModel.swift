@@ -49,6 +49,8 @@ final class AppModel {
         /// Logins shared with you one by one, outside your folders.
         case sharedWithMe
         case folder(String)
+        /// Your logins in no folder; ones shared with you one by one are in Shared with Me.
+        case noFolder
         /// Logins whose passwords someone who lost access may still know.
         case toChange
         /// Logins you can change whose password is weak, reused or over a year old.
@@ -160,6 +162,9 @@ final class AppModel {
     private(set) var folders: [String] = []
     /// Your role in each folder, by name.
     private(set) var folderRoles: [String: Role] = [:]
+    /// Each folder's ID, by name: what's kept on disk about a folder, since names are
+    /// encrypted.
+    private(set) var folderIDs: [String: String] = [:]
     private(set) var users: [User] = []
     /// The team's groups, by name.
     private(set) var groups: [GroupSummary] = []
@@ -275,6 +280,7 @@ final class AppModel {
             switch section {
             case .folder(let folder): guard item.folder == folder else { continue }
             case .sharedWithMe: guard item.sharedWithMe else { continue }
+            case .noFolder: guard item.folder == nil && !item.sharedWithMe else { continue }
             case .toChange: guard toChangeByItem[item.id] != nil else { continue }
             case .health: guard healthByItem[item.id] != nil else { continue }
             case .allLogins, .people, .groups, .recentlyDeleted: break
@@ -350,7 +356,7 @@ final class AppModel {
         guard phase == .unlocked, let id = selectedItemID else { return nil }
         switch section ?? .allLogins {
         case .people, .groups, .recentlyDeleted: return nil
-        case .allLogins, .sharedWithMe, .folder, .toChange, .health: break
+        case .allLogins, .sharedWithMe, .folder, .noFolder, .toChange, .health: break
         }
         return items.first { $0.id == id }
     }
@@ -837,6 +843,10 @@ final class AppModel {
         items = []
         folders = []
         folderRoles = [:]
+        folderIDs = [:]
+        // Names, which locking forgets; the IDs on disk bring them back on unlocking.
+        collapsedFolders = []
+        restoredCollapsedFolders = false
         users = []
         groups = []
         toChange = []
@@ -1356,8 +1366,51 @@ final class AppModel {
         note(result)
     }
 
-    /// Folders the sidebar shows collapsed; the rest are open.
-    var collapsedFolders: Set<String> = []
+    /// The sidebar's folders and levels shown collapsed, by name ("Clients / Acme"); the rest
+    /// are open. Kept across launches under `collapsedFolderIDsKey`, by folder ID, never by
+    /// name: names are encrypted.
+    private(set) var collapsedFolders: Set<String> = []
+    @ObservationIgnored private var restoredCollapsedFolders = false
+    static let collapsedFolderIDsKey = "collapsedFolderIDs"
+
+    /// Collapses or opens a folder or level in the sidebar, and remembers it.
+    func setFolder(_ name: String, collapsed: Bool) {
+        if collapsed {
+            collapsedFolders.insert(name)
+        } else {
+            collapsedFolders.remove(name)
+        }
+        #if DEBUG
+        if isDemo { return }
+        #endif
+        let kept = collapsedFolders.compactMap(collapsedKey).sorted()
+        UserDefaults.standard.set(kept, forKey: Self.collapsedFolderIDsKey)
+    }
+
+    /// How a collapsed row is kept: "<folder ID>#<depth>", the ID of the folder itself or,
+    /// for a level that's no folder, only holds folders (imports make these), of one inside
+    /// it. Either follows renames, since IDs don't change.
+    private func collapsedKey(_ name: String) -> String? {
+        let depth = name.components(separatedBy: FolderNode.separator).count
+        let id = folderIDs[name]
+            ?? folderIDs.filter { $0.key.hasPrefix(name + FolderNode.separator) }.values.min()
+        return id.map { "\($0)#\(depth)" }
+    }
+
+    /// Collapses the rows kept collapsed, once the folders' names are known after unlocking.
+    private func restoreCollapsedFolders() {
+        guard !restoredCollapsedFolders, !folderIDs.isEmpty else { return }
+        restoredCollapsedFolders = true
+        let names = Dictionary(folderIDs.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        for kept in UserDefaults.standard.stringArray(forKey: Self.collapsedFolderIDsKey) ?? [] {
+            let parts = kept.split(separator: "#", maxSplits: 1).map(String.init)
+            guard let name = names[parts[0]] else { continue }
+            let path = name.components(separatedBy: FolderNode.separator)
+            let depth = parts.count == 2 ? Int(parts[1]) ?? path.count : path.count
+            guard depth >= 1 && depth <= path.count else { continue }
+            collapsedFolders.insert(path.prefix(depth).joined(separator: FolderNode.separator))
+        }
+    }
     func share(folder: String, with user: User, role: Role) async throws {
         _ = try await perform {
             try $0.shareFolder(folder: folder, userId: user.userId, role: role)
@@ -1701,6 +1754,7 @@ final class AppModel {
 
     private func forgetAccount(note: String?) {
         lock()
+        UserDefaults.standard.removeObject(forKey: Self.collapsedFolderIDsKey)
         identity = nil
         message = note
         phase = .welcome
@@ -1736,6 +1790,10 @@ final class AppModel {
                 Task { await checkHealth() }
             }
             let summaries = try await perform { try $0.folderSummaries() }
+            update(
+                \.folderIDs,
+                to: Dictionary(summaries.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a }))
+            restoreCollapsedFolders()
             update(\.folders, to: summaries.map(\.name).sorted())
             update(
                 \.folderRoles,
@@ -1819,6 +1877,8 @@ extension AppModel {
                     expiresAt: 1_795_300_000 + 7 * 86_400),
             ]
             model.folders = ["Production", "Production / Databases", "Staging"]
+            model.folderIDs = Dictionary(
+                uniqueKeysWithValues: model.folders.enumerated().map { ($1, "demo-folder-\($0)") })
             // Mo's Staging folder, shared with Olivia to view.
             model.folderRoles = [
                 "Production": .manage, "Production / Databases": .manage, "Staging": .view,

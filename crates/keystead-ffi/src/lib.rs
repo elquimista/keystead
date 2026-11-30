@@ -311,6 +311,9 @@ pub struct GroupSummary {
 /// A folder and your role in it.
 #[derive(uniffi::Record)]
 pub struct FolderSummary {
+    /// Stays the same when the folder is renamed. Not secret, unlike the name, so the apps
+    /// can keep it on disk, such as for which folders are collapsed.
+    pub id: String,
     pub name: String,
     pub role: Role,
 }
@@ -1256,7 +1259,8 @@ impl Vault {
             .vault()?
             .folder_roles()?
             .into_iter()
-            .map(|(name, role)| FolderSummary {
+            .map(|(id, name, role)| FolderSummary {
+                id: id.to_string(),
                 name,
                 role: role.into(),
             })
