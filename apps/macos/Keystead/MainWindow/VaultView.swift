@@ -140,37 +140,99 @@ struct VaultView: View {
             // A folder that's gone (renamed, or access removed) can't stay selected.
             model.unselectGoneFolders()
         }
-        .onChange(of: model.section) {
+        .onChange(of: model.section) { left, _ in
+            rememberSelection(in: left)
             if model.section == .health {
                 Task {
                     await model.checkHealth()
                     // Its list comes from the check; with none yet, nothing to compare.
-                    if model.health != nil { keepSelectionIfListed() }
+                    if model.health != nil { keepOrBringBackSelection() }
                 }
             } else if model.section == .recentlyDeleted {
                 // Fetched when shown, rather than with every sync.
                 Task { await model.reloadDeleted() }
             } else {
-                keepSelectionIfListed()
+                keepOrBringBackSelection()
             }
         }
     }
 }
 
 extension VaultView {
-    /// After switching sections, a login stays selected only if the list now shown has it,
-    /// so the details never show a login the list doesn't. One that drops out of a list
-    /// while you're on it, because you just changed it, stays.
-    fileprivate func keepSelectionIfListed() {
-        guard !model.selectedItemIDs.isEmpty else { return }
-        let section = model.section ?? .allLogins
+    /// Whether a sidebar row shows logins, rather than people, groups or deleted logins.
+    private static func listsLogins(_ section: AppModel.Section) -> Bool {
         switch section {
-        case .people, .groups, .recentlyDeleted: return
-        default: break
+        case .people, .groups, .recentlyDeleted: false
+        default: true
         }
+    }
+
+    /// Notes the logins selected in a list being left, to bring back on returning to it.
+    fileprivate func rememberSelection(in left: AppModel.Section?) {
+        let left = left ?? .allLogins
+        guard Self.listsLogins(left) else { return }
+        model.selectedBySection[left] = model.selectedItemIDs
+    }
+
+    /// After switching sections: the login you had stays selected if the list now shown has
+    /// it; otherwise the one you last had in that list comes back, as Mail shows the message
+    /// you were on in each mailbox; otherwise none, and the pane says what the list is for.
+    /// The details never show a login the list doesn't. One that drops out of a list while
+    /// you're on it, because you just changed it, stays.
+    fileprivate func keepOrBringBackSelection() {
+        let section = model.section ?? .allLogins
+        guard Self.listsLogins(section) else { return }
         let listed = Set(model.items(matching: search, in: section).map(\.id))
-        if !model.selectedItemIDs.isSubset(of: listed) {
-            model.selectedItemIDs.formIntersection(listed)
+        let kept = model.selectedItemIDs.intersection(listed)
+        let chosen = kept.isEmpty ? (model.selectedBySection[section] ?? []).intersection(listed) : kept
+        if chosen != model.selectedItemIDs {
+            model.selectedItemIDs = chosen
+        }
+    }
+}
+
+/// Keeps a list's selection when a click lands on blank space below its rows, as Mail's,
+/// Notes' and Contacts' lists do: what's selected is what the pane beside it shows. ⌘-click
+/// can't empty it either; code still can. SwiftUI has no setting for this, so it's AppKit's,
+/// set on the table under the list this sits behind.
+private struct KeepsSelectionOnBlankClicks: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder {
+        Finder()
+    }
+
+    func updateNSView(_ view: Finder, context: Context) {
+        view.apply()
+    }
+
+    final class Finder: NSView {
+        private var watching: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // The list's table may come a moment after this.
+            for delay in [0.0, 0.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.apply() }
+            }
+        }
+
+        /// The list's table: the first one found going up from here, as this sits right
+        /// behind the list, so not the sidebar's or another column's.
+        func apply() {
+            func tables(in view: NSView) -> [NSTableView] {
+                ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+            }
+            var ancestor = superview
+            while let view = ancestor {
+                if let table = tables(in: view).first {
+                    table.allowsEmptySelection = false
+                    // SwiftUI turns it back on each time it updates the list.
+                    watching = table.observe(\.allowsEmptySelection) { table, _ in
+                        if table.allowsEmptySelection { table.allowsEmptySelection = false }
+                    }
+                    return
+                }
+                ancestor = view.superview
+            }
         }
     }
 }
@@ -431,6 +493,7 @@ private struct LoginList: View {
         List(selection: $selection) {
             rows(items)
         }
+        .background(KeepsSelectionOnBlankClicks())
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             if ids.count > 1 {
                 let chosen = items.filter { ids.contains($0.id) }
@@ -1423,6 +1486,7 @@ private struct DeletedList: View {
             }
             .padding(.vertical, 3)
         }
+        .background(KeepsSelectionOnBlankClicks())
         .contextMenu(forSelectionType: DeletedLogin.ID.self) { ids in
             let chosen = model.recentlyDeleted.filter { ids.contains($0.id) }
             Button(chosen.count == 1 ? "Recover" : "Recover \(chosen.count) Logins") {
@@ -1626,6 +1690,7 @@ private struct PeopleList: View {
                 .tag(PeopleSelection.invite(invite.id))
             }
         }
+        .background(KeepsSelectionOnBlankClicks())
         // Over the list, like an empty login list's: a bottom inset with wrapping text
         // breaks the split view's layout, blanking the sidebar too.
         .overlay {
@@ -2028,6 +2093,7 @@ private struct GroupList: View {
                 .padding(.vertical, 3)
             }
         }
+        .background(KeepsSelectionOnBlankClicks())
         // Over the list, as in People.
         .overlay {
             if !search.trimmed.isEmpty && shown.isEmpty {

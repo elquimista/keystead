@@ -16,6 +16,9 @@ account back on a new Mac with a Recovery Kit.
   address (http or https); anything else shows as text. Its description and notes, which
   can run to several lines, each have a section of their own and read from the left. The sidebar's rows stay put even when empty, and
   ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched.
+  As in Mail, a click on blank space in a list keeps what's selected, and switching
+  between sidebar rows keeps the login you have if the new list has it, or brings back
+  the one you last had there.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).

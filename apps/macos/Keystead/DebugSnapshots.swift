@@ -66,6 +66,14 @@ enum DebugSnapshots {
                 }),
                 // The demo's third login is Olivia's own; the fourth Mo shared with her.
                 ("6a-own-login", { model.selectedItemID = model.items[2].id }),
+                // Bank isn't in Production: nothing there yet, then AWS root; Staging has
+                // neither; back in Production, AWS root comes back.
+                ("6a01-production", { model.selectInSidebar([.folder("Production")]) }),
+                ("6a02-aws-picked", { model.selectInList([model.items[0].id]) }),
+                ("6a03-staging", { model.selectInSidebar([.folder("Staging")]) }),
+                ("6a04-production-again", { model.selectInSidebar([.folder("Production")]) }),
+                ("6a05-all-logins-keeps-it", { model.selectInSidebar([.allLogins]) }),
+                ("6a06-bank-again", { model.selectedItemID = model.items[2].id }),
                 ("6b-share-login", { model.sheet = .shareLogin(model.items[2]) }),
                 ("6c-closed", { model.sheet = nil }),
                 // Edited in place: Bank, then from its To Change warning, then AWS root,
@@ -370,6 +378,7 @@ enum DebugSnapshots {
             }
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             report += "  focus: \(focus(in: window))\n"
+            report += listsKeepingSelection(in: window)
             report += columns(in: window)
             save(window, to: directory.appending(path: "\(name).png"))
             if let sheet = window.attachedSheet {
@@ -679,6 +688,16 @@ enum DebugSnapshots {
         let end = max(0, document.frame.height - pane.contentView.bounds.height)
         pane.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? end : 0))
         pane.reflectScrolledClipView(pane.contentView)
+    }
+
+    /// Whether the middle column's list keeps its selection on a click on blank space.
+    private static func listsKeepingSelection(in window: NSWindow) -> String {
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        let middle = (window.contentView.map(tables) ?? []).filter { $0.convert($0.bounds, to: nil).minX > 100 }
+        guard !middle.isEmpty else { return "" }
+        return "  blank click keeps selection: \(middle.map { !$0.allowsEmptySelection })\n"
     }
 
     /// Presses a button of the main window's sheet or alert by its title, as a click would.

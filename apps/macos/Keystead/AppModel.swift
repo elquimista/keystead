@@ -480,6 +480,9 @@ final class AppModel {
     /// The logins selected in the main window's list: usually one, or several to delete
     /// at once (⌘-click, ⇧-click or ⌘A).
     var selectedItemIDs: Set<ItemSummary.ID> = []
+    /// The logins last selected in each sidebar row that lists logins, brought back on
+    /// returning to it (see `VaultView`).
+    @ObservationIgnored var selectedBySection: [Section: Set<ItemSummary.ID>] = [:]
     /// The login selected in the main window's list, when it's just one.
     var selectedItemID: ItemSummary.ID? {
         get { selectedItemIDs.count == 1 ? selectedItemIDs.first : nil }
@@ -1505,6 +1508,7 @@ final class AppModel {
         sheet = nil
         section = .allLogins
         selectedItemID = nil
+        selectedBySection = [:]
         selectedUserID = nil
         selectedInviteID = nil
         selectedDeletedID = nil
