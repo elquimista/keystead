@@ -363,6 +363,36 @@ enum DebugSnapshots {
             ]
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
+        // With `-demo big`, switching between long lists, to see where each is scrolled to.
+        if model.items.count > 1000 {
+            func login(_ row: Int, in section: AppModel.Section) -> ItemSummary.ID {
+                model.items(matching: "", in: section)[row].id
+            }
+            steps = [
+                ("b1-all-logins", { model.selectInSidebar([.allLogins]) }),
+                ("b2-scrolled-down", { scrollMiddleList(toRow: 2000) }),
+                ("b3-picked", { model.selectInList([login(2005, in: .allLogins)]) }),
+                ("b4-production", { model.selectInSidebar([.folder("Production")]) }),
+                ("b5-production-scrolled", { scrollMiddleList(toRow: 600) }),
+                ("b6-production-picked", {
+                    model.selectInList([login(605, in: .folder("Production"))])
+                }),
+                ("b7-all-logins-again", { model.selectInSidebar([.allLogins]) }),
+                ("b8-staging", { model.selectInSidebar([.folder("Staging")]) }),
+                ("b9-all-logins-again", { model.selectInSidebar([.allLogins]) }),
+                ("b10-production-again", { model.selectInSidebar([.folder("Production")]) }),
+                // Typing in the list, then ⌘3 or the like: the new list has the focus.
+                ("b11-list-focused", { _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow())) }),
+                ("b12-staging-keeps-focus", { model.selectInSidebar([.folder("Staging")]) }),
+                // Scrolled away from the login selected: back in the row, it's where it was.
+                ("b13-all-logins", { model.selectInSidebar([.allLogins]) }),
+                ("b14-scrolled-away", { scrollMiddleList(toRow: 100) }),
+                ("b15-staging", { model.selectInSidebar([.folder("Staging")]) }),
+                ("b16-all-logins-as-left", { model.selectInSidebar([.allLogins]) }),
+                // The arrow keys go on from the login selected, out of view.
+                ("b17-down-arrow", { pressDownArrow(in: middleTable(in: mainWindow())) }),
+            ]
+        }
         // With `-windowsOnly`, just Settings and the menu bar panel, for quick checks.
         if CommandLine.arguments.contains("-windowsOnly") {
             steps = []
@@ -379,6 +409,7 @@ enum DebugSnapshots {
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             report += "  focus: \(focus(in: window))\n"
             report += listsKeepingSelection(in: window)
+            report += middleListScroll(in: window)
             report += columns(in: window)
             save(window, to: directory.appending(path: "\(name).png"))
             if let sheet = window.attachedSheet {
@@ -698,6 +729,52 @@ enum DebugSnapshots {
         let middle = (window.contentView.map(tables) ?? []).filter { $0.convert($0.bounds, to: nil).minX > 100 }
         guard !middle.isEmpty else { return "" }
         return "  blank click keeps selection: \(middle.map { !$0.allowsEmptySelection })\n"
+    }
+
+    /// The middle column's table, beside the sidebar's.
+    private static func middleTable(in window: NSWindow?) -> NSTableView? {
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        return (window?.contentView.map(tables) ?? []).first { $0.convert($0.bounds, to: nil).minX > 100 }
+    }
+
+    /// The rows the middle list shows below the toolbar, and where its selection is.
+    private static func middleListScroll(in window: NSWindow) -> String {
+        guard let table = middleTable(in: window), let scroll = table.enclosingScrollView else { return "" }
+        let clip = scroll.contentView.bounds
+        let insets = scroll.contentInsets
+        let shown = NSRect(
+            x: 0, y: clip.minY + insets.top, width: clip.width,
+            height: clip.height - insets.top - insets.bottom)
+        let rows = table.rows(in: shown)
+        let selected = table.selectedRowIndexes.map { row in
+            "\(row)\(rows.contains(row) ? "" : " (out of view)")"
+        }
+        return "  middle list: rows \(rows.location)–\(NSMaxRange(rows) - 1) of \(table.numberOfRows)"
+            + " shown, top at \(Int(clip.minY + insets.top)), selected \(selected)"
+            + "\(window.firstResponder === table ? ", has the focus" : "")\n"
+    }
+
+    /// Presses ↓ in a table, as a person would with it focused.
+    private static func pressDownArrow(in table: NSTableView?) {
+        guard let table, let window = table.window,
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: String(UnicodeScalar(NSDownArrowFunctionKey)!),
+                charactersIgnoringModifiers: String(UnicodeScalar(NSDownArrowFunctionKey)!),
+                isARepeat: false, keyCode: 125)
+        else { return }
+        table.keyDown(with: event)
+    }
+
+    /// Scrolls the middle list so `row` is its first below the toolbar, as a person might.
+    private static func scrollMiddleList(toRow row: Int) {
+        guard let table = middleTable(in: mainWindow()), let scroll = table.enclosingScrollView else { return }
+        let y = table.rect(ofRow: row).minY - scroll.contentInsets.top
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Presses a button of the main window's sheet or alert by its title, as a click would.

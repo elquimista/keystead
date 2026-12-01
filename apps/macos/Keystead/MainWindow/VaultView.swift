@@ -191,6 +191,61 @@ extension VaultView {
     }
 }
 
+/// A view put behind a SwiftUI list, to reach the AppKit table under it, for what SwiftUI
+/// has no setting for.
+private class BehindList: NSView {
+    /// The list's table: the one under this on screen, so not the sidebar's or another
+    /// column's, which a search up from here finds first while a new list is being set up.
+    private(set) weak var table: NSTableView?
+
+    /// Called when the table is found.
+    func found(_ table: NSTableView) {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        lookForTable()
+        // Its table usually comes a moment after this: looked for again when laid out,
+        // before the window is drawn, and failing that, a little later.
+        if table == nil { needsLayout = true }
+        for delay in [0.0, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.lookForTable()
+            }
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        lookForTable()
+        if table == nil { needsLayout = true }
+    }
+
+    override func layout() {
+        super.layout()
+        lookForTable()
+    }
+
+    private func lookForTable() {
+        guard table == nil, let root = window?.contentView?.superview, bounds.width > 0
+        else { return }
+        let here = convert(bounds, to: nil)
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        // The last one there: one being replaced may still be in the window.
+        let under = tables(in: root).last { table in
+            guard let scroll = table.enclosingScrollView else { return false }
+            let there = scroll.convert(scroll.bounds, to: nil)
+            return abs(there.width - here.width) < 1
+                && there.contains(NSPoint(x: here.midX, y: here.midY))
+        }
+        guard let under else { return }
+        table = under
+        found(under)
+    }
+}
+
 /// Keeps a list's selection when a click lands on blank space below its rows, as Mail's,
 /// Notes' and Contacts' lists do: what's selected is what the pane beside it shows. ⌘-click
 /// can't empty it either; code still can. SwiftUI has no setting for this, so it's AppKit's,
@@ -200,38 +255,16 @@ private struct KeepsSelectionOnBlankClicks: NSViewRepresentable {
         Finder()
     }
 
-    func updateNSView(_ view: Finder, context: Context) {
-        view.apply()
-    }
+    func updateNSView(_ view: Finder, context: Context) {}
 
-    final class Finder: NSView {
+    final class Finder: BehindList {
         private var watching: NSKeyValueObservation?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // The list's table may come a moment after this.
-            for delay in [0.0, 0.3] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.apply() }
-            }
-        }
-
-        /// The list's table: the first one found going up from here, as this sits right
-        /// behind the list, so not the sidebar's or another column's.
-        func apply() {
-            func tables(in view: NSView) -> [NSTableView] {
-                ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
-            }
-            var ancestor = superview
-            while let view = ancestor {
-                if let table = tables(in: view).first {
-                    table.allowsEmptySelection = false
-                    // SwiftUI turns it back on each time it updates the list.
-                    watching = table.observe(\.allowsEmptySelection) { table, _ in
-                        if table.allowsEmptySelection { table.allowsEmptySelection = false }
-                    }
-                    return
-                }
-                ancestor = view.superview
+        override func found(_ table: NSTableView) {
+            table.allowsEmptySelection = false
+            // SwiftUI turns it back on each time it updates the list.
+            watching = table.observe(\.allowsEmptySelection) { table, _ in
+                if table.allowsEmptySelection { table.allowsEmptySelection = false }
             }
         }
     }
@@ -457,6 +490,179 @@ private struct FolderRow: View {
     }
 }
 
+/// Each sidebar row's list keeps its own place: back in a row, its list is scrolled to where
+/// it was, as Mail's are for each mailbox. A login selected out of view, such as one kept from
+/// the row before, is scrolled to the middle of the list, unless another selected one is
+/// already in view. Done on the list's table, as SwiftUI can't read or set where a list is
+/// scrolled to before macOS 15.
+private struct KeepsListsPlace: NSViewRepresentable {
+    let model: AppModel
+    let section: AppModel.Section
+    let selection: Set<ItemSummary.ID>
+    let rows: Int
+    /// Where the selected logins are in the list. Worked out here, as a new list's table
+    /// doesn't have a selected row that's out of view selected yet.
+    let selectedRows: [Int]
+
+    func makeNSView(context: Context) -> Keeper {
+        Keeper(model: model, section: section)
+    }
+
+    func updateNSView(_ keeper: Keeper, context: Context) {
+        keeper.rows = rows
+        keeper.selectedRows = selectedRows
+        keeper.selectionChanged(to: selection)
+    }
+
+    final class Keeper: BehindList {
+        private let model: AppModel
+        private let section: AppModel.Section
+        private var selection: Set<ItemSummary.ID>?
+        var rows = 0
+        var selectedRows: [Int] = []
+        private var placed = false
+        private var observers: [NSObjectProtocol] = []
+        /// Whether the list being replaced had the keyboard focus, for the next one to take.
+        private static var listHadFocus = false
+        /// Whether this list's table had the focus when it went: its table goes before this
+        /// does, leaving the focus with the window, as it would when the list is replaced.
+        private var focusWentWithTable = false
+        private var watchingFocus: NSKeyValueObservation?
+
+        init(model: AppModel, section: AppModel.Section) {
+            self.model = model
+            self.section = section
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil, focusWentWithTable {
+                Self.listHadFocus = true
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        func selectionChanged(to selection: Set<ItemSummary.ID>) {
+            guard selection != self.selection else { return }
+            self.selection = selection
+            // Once the table has it.
+            if placed {
+                DispatchQueue.main.async { [weak self] in self?.revealSelection() }
+            }
+        }
+
+        override func found(_ table: NSTableView) {
+            // Unless something else has taken it, such as the sidebar row just clicked.
+            if Self.listHadFocus, let window, window.firstResponder === window {
+                window.makeFirstResponder(table)
+            }
+            Self.listHadFocus = false
+            watchingFocus = window?.observe(\.firstResponder, options: [.old, .new]) {
+                [weak self, weak table] window, change in
+                MainActor.assumeIsolated {
+                    guard let table, change.oldValue.flatMap({ $0 }) === table else { return }
+                    self?.focusWentWithTable = change.newValue.flatMap { $0 } === window
+                }
+            }
+            // Placed as soon as its rows are in, before the list is first drawn.
+            table.postsFrameChangedNotifications = true
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: table, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.placeOnceRowsAreIn() }
+            })
+            placeOnceRowsAreIn()
+        }
+
+        private func placeOnceRowsAreIn() {
+            guard !placed, let table, table.numberOfRows > 0,
+                  let scroll = table.enclosingScrollView
+            else { return }
+            placed = true
+            let place = model.scrolledBySection[section]
+            if let place, place.row < table.numberOfRows {
+                setTop(of: scroll) { table.rect(ofRow: place.row).minY + place.down }
+            }
+            // A login brought from another row is shown. Back with the one this row was left
+            // with, it's left where it was, even if scrolled away from.
+            if place == nil || selection ?? [] != model.selectedBySection[section] ?? [] {
+                revealSelection()
+            }
+            DispatchQueue.main.async { [weak self] in self?.selectRowsOutOfView() }
+            // From now on, wherever it's scrolled to is this row's place.
+            remember()
+            let clip = scroll.contentView
+            clip.postsBoundsChangedNotifications = true
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.remember() }
+            })
+        }
+
+        private func remember() {
+            // Not while the list is taken down: its table is gone from its scroll view.
+            guard let table, let scroll = table.enclosingScrollView, scroll.documentView != nil
+            else { return }
+            let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+            let rows = table.rows(in: NSRect(x: 0, y: top, width: table.bounds.width, height: 1))
+            guard rows.length > 0 else { return }
+            let row = rows.location
+            model.scrolledBySection[section] = (row, top - table.rect(ofRow: row).minY)
+        }
+
+        /// Selects the selected logins' rows in a new list's table, which leaves those out of
+        /// view unselected until they're shown: the arrow keys would start from nowhere.
+        private func selectRowsOutOfView() {
+            guard let table, table.selectedRowIndexes.isEmpty, table.numberOfRows == rows
+            else { return }
+            let selected = IndexSet(selectedRows.filter { $0 < rows })
+            if !selected.isEmpty {
+                table.selectRowIndexes(selected, byExtendingSelection: false)
+            }
+        }
+
+        /// Scrolls to the first selected row, in the middle, when no selected row is in view.
+        private func revealSelection() {
+            let selected = selectedRows.filter { $0 < table?.numberOfRows ?? 0 }
+            guard let table, let scroll = table.enclosingScrollView, let first = selected.first
+            else { return }
+            let clip = scroll.contentView.bounds
+            let insets = scroll.contentInsets
+            let shownHeight = clip.height - insets.top - insets.bottom
+            let shown = NSRect(
+                x: 0, y: clip.minY + insets.top, width: clip.width, height: shownHeight)
+            let anyInView = selected.contains { row in
+                let rect = table.rect(ofRow: row)
+                return rect.minY >= shown.minY && rect.maxY <= shown.maxY
+            }
+            guard !anyInView else { return }
+            setTop(of: scroll) { table.rect(ofRow: first).midY - shownHeight / 2 }
+        }
+
+        /// Scrolls so the list's top, under the toolbar, is at `y` in its rows, kept within
+        /// them. Twice: rows not shown yet have estimated heights until they're laid out.
+        private func setTop(of scroll: NSScrollView, to y: () -> CGFloat) {
+            let clip = scroll.contentView
+            for _ in 0..<2 {
+                let highest = -scroll.contentInsets.top
+                let height = scroll.documentView?.frame.height ?? 0
+                let lowest = max(highest, height - clip.bounds.height + scroll.contentInsets.bottom)
+                let wanted = y() - scroll.contentInsets.top
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(wanted, highest), lowest)))
+                scroll.reflectScrolledClipView(clip)
+                scroll.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+}
+
 // MARK: - Logins
 
 private struct LoginList: View {
@@ -494,6 +700,10 @@ private struct LoginList: View {
             rows(items)
         }
         .background(KeepsSelectionOnBlankClicks())
+        .background(KeepsListsPlace(
+            model: model, section: section, selection: selection, rows: items.count,
+            selectedRows: selection.isEmpty
+                ? [] : items.indices.filter { selection.contains(items[$0].id) }))
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             if ids.count > 1 {
                 let chosen = items.filter { ids.contains($0.id) }
@@ -544,6 +754,9 @@ private struct LoginList: View {
         }
         // Logins added or deleted slide in and out; typing a search doesn't animate.
         .animation(.snappy(duration: 0.25), value: model.items.count)
+        // A list of its own for each sidebar row, as each mailbox in Mail has, rather than
+        // one list whose rows change and which stays scrolled to wherever the last one was.
+        .id(section)
         .overlay {
             if items.isEmpty {
                 emptyState

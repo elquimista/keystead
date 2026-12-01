@@ -18,7 +18,8 @@ account back on a new Mac with a Recovery Kit.
   ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched.
   As in Mail, a click on blank space in a list keeps what's selected, and switching
   between sidebar rows keeps the login you have if the new list has it, or brings back
-  the one you last had there.
+  the one you last had there. Each row's list stays scrolled to where you left it, and
+  scrolls to a login it didn't have selected before.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
@@ -289,7 +290,9 @@ Without `-demo`, on a Mac where Keystead Dev isn't set up yet,
 
 To see how the window copes with a big team, `-demo big` has 5,000 logins, and `-measure`
 prints how long the list's search and quick search take per keystroke and how much memory
-the app uses, then quits. Build with optimization for numbers that mean something, in a
+the app uses, then quits. With `-snapshot` instead, it switches between long lists and
+records where each is scrolled to, what's selected and what has the focus (`b…`). Build
+with optimization for numbers that mean something, in a
 folder of its own:
 
 ```sh

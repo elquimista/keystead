@@ -483,6 +483,9 @@ final class AppModel {
     /// The logins last selected in each sidebar row that lists logins, brought back on
     /// returning to it (see `VaultView`).
     @ObservationIgnored var selectedBySection: [Section: Set<ItemSummary.ID>] = [:]
+    /// Where each sidebar row's list was last scrolled to, for returning to it: the row at
+    /// its top, and how far down that row.
+    @ObservationIgnored var scrolledBySection: [Section: (row: Int, down: CGFloat)] = [:]
     /// The login selected in the main window's list, when it's just one.
     var selectedItemID: ItemSummary.ID? {
         get { selectedItemIDs.count == 1 ? selectedItemIDs.first : nil }
@@ -1509,6 +1512,7 @@ final class AppModel {
         section = .allLogins
         selectedItemID = nil
         selectedBySection = [:]
+        scrolledBySection = [:]
         selectedUserID = nil
         selectedInviteID = nil
         selectedDeletedID = nil
