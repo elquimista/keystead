@@ -49,6 +49,9 @@ final class AppModel {
         /// Logins shared with you one by one, outside your folders.
         case sharedWithMe
         case folder(String)
+        /// Several folders selected together in the sidebar (⌘- or ⇧-click), as Mail's
+        /// mailboxes can be: their logins, together.
+        case folders(Set<String>)
         /// Your logins in no folder; ones shared with you one by one are in Shared with Me.
         case noFolder
         /// Logins whose passwords someone who lost access may still know.
@@ -59,6 +62,21 @@ final class AppModel {
         case recentlyDeleted
         case people
         case groups
+
+        /// The folder, if this is one.
+        var folderName: String? {
+            if case .folder(let name) = self { return name }
+            return nil
+        }
+
+        /// The folders shown: one, several or none.
+        var folderNames: Set<String> {
+            switch self {
+            case .folder(let name): [name]
+            case .folders(let names): names
+            default: []
+            }
+        }
     }
 
     /// The sheet the main window shows, if any.
@@ -74,8 +92,8 @@ final class AppModel {
         /// A new folder, or one inside another.
         case newFolder(inside: String?)
         case renameFolder(String)
-        /// Asks before deleting a folder, saying what goes with it.
-        case deleteFolder(String)
+        /// Asks before deleting folders, one or several, saying what goes with them.
+        case deleteFolders([String])
         case share(folder: String?, user: User?)
         /// Shares one of your folders with a group, from the group's page.
         case shareWithGroup(GroupSummary)
@@ -118,7 +136,7 @@ final class AppModel {
             case .shareLogin(let item): "share-login-\(item.id)"
             case .newFolder(let parent): "new-folder-\(parent ?? "")"
             case .renameFolder(let folder): "rename-folder-\(folder)"
-            case .deleteFolder(let folder): "delete-folder-\(folder)"
+            case .deleteFolders(let folders): "delete-folders-\(folders.joined(separator: "\n"))"
             case .share(let folder, let user): "share-\(folder ?? "")-\(user?.userId ?? 0)"
             case .shareWithGroup(let group): "share-with-group-\(group.id)"
             case .manageFolder(let folder): "manage-\(folder)"
@@ -242,9 +260,84 @@ final class AppModel {
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
     var sheet: Sheet?
-    var section: Section? = .allLogins {
-        // A folder shown, such as one just made inside another, is shown in the sidebar too.
-        didSet { if case .folder(let name) = section { reveal(folder: name) } }
+    /// The sidebar's selected rows: one, or several folders.
+    private(set) var sidebarSelection: Set<Section> = [.allLogins]
+
+    /// What the main window shows: the row selected in the sidebar, or with several folders
+    /// selected, `.folders` of them all.
+    var section: Section? {
+        get {
+            if sidebarSelection.count > 1 {
+                return .folders(Set(sidebarSelection.compactMap(\.folderName)))
+            }
+            return sidebarSelection.first
+        }
+        set {
+            switch newValue {
+            case .folders(let names)?: sidebarSelection = Set(names.map { .folder($0) })
+            case let one?: sidebarSelection = [one]
+            case nil: sidebarSelection = []
+            }
+            // A folder shown, such as one just made inside another, shows in the sidebar.
+            for name in newValue?.folderNames ?? [] { reveal(folder: name) }
+        }
+    }
+
+    /// Selects rows in the sidebar as a click there does. Folders can be selected together;
+    /// any other row goes alone, so ⌘-clicking People with folders selected shows People.
+    func selectInSidebar(_ rows: Set<Section>) {
+        var rows = rows
+        if rows.count > 1 && rows.contains(where: { $0.folderName == nil }) {
+            let added = rows.subtracting(sidebarSelection)
+            if let other = added.first(where: { $0.folderName == nil }) {
+                rows = [other]
+            } else {
+                rows = rows.filter { $0.folderName != nil }
+            }
+        }
+        sidebarSelection = rows
+    }
+
+    /// Unselects folders that are gone (deleted, renamed, or access removed), showing All
+    /// Logins if none is left.
+    private func unselect(folders gone: (String) -> Bool) {
+        let kept = sidebarSelection.filter { $0.folderName.map { !gone($0) } ?? true }
+        if kept != sidebarSelection {
+            sidebarSelection = kept.isEmpty ? [.allLogins] : kept
+        }
+    }
+
+    /// The folders selected in the sidebar, sorted: one, several or none.
+    var selectedFolders: [String] {
+        sidebarSelection.compactMap(\.folderName)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Unselects folders this Mac no longer has.
+    func unselectGoneFolders() {
+        let known = Set(folders).union(folderLevels)
+        unselect { !known.contains($0) }
+    }
+
+    /// Levels the sidebar shows that aren't folders: "Clients" when only "Clients / Acme"
+    /// is one, as imports before 0.23.0 left. They show and open as folders; a login or
+    /// folder put in one makes it a folder, yours.
+    var folderLevels: Set<String> {
+        let known = Set(folders)
+        var levels = Set<String>()
+        for name in folders {
+            let parts = name.components(separatedBy: FolderNode.separator)
+            for depth in 1..<max(parts.count, 1) {
+                let above = parts.prefix(depth).joined(separator: FolderNode.separator)
+                if !known.contains(above) { levels.insert(above) }
+            }
+        }
+        return levels
+    }
+
+    /// Where a login or folder can go: the folders and levels, sorted.
+    var folderChoices: [String] {
+        (folders + folderLevels).sorted()
     }
     /// The logins selected in the main window's list: usually one, or several to delete
     /// at once (⌘-click, ⇧-click or ⌘A).
@@ -291,6 +384,20 @@ final class AppModel {
     func showDemoDeleteProgress(_ progress: DeleteProgress?) {
         deleteProgress = progress
     }
+
+    /// Adds Clients / Acme, so Clients is a level that isn't a folder; or takes it away.
+    func showDemoLevel(_ shown: Bool) {
+        let acme = "Clients / Acme"
+        if shown {
+            folders = (folders + [acme]).sorted()
+            folderIDs[acme] = "demo-folder-acme"
+            folderRoles[acme] = .manage
+        } else {
+            folders.removeAll { $0 == acme }
+            folderIDs[acme] = nil
+            folderRoles[acme] = nil
+        }
+    }
     #endif
 
     init() {
@@ -335,6 +442,8 @@ final class AppModel {
         for (item, text) in zip(items, searchTexts) {
             switch section {
             case .folder(let folder): guard item.folder == folder else { continue }
+            case .folders(let folders):
+                guard let folder = item.folder, folders.contains(folder) else { continue }
             case .sharedWithMe: guard item.sharedWithMe else { continue }
             case .noFolder: guard item.folder == nil && !item.sharedWithMe else { continue }
             case .toChange: guard toChangeByItem[item.id] != nil else { continue }
@@ -413,7 +522,7 @@ final class AppModel {
         guard phase == .unlocked, let id = selectedItemID else { return nil }
         switch section ?? .allLogins {
         case .people, .groups, .recentlyDeleted: return nil
-        case .allLogins, .sharedWithMe, .folder, .noFolder, .toChange, .health: break
+        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health: break
         }
         return items.first { $0.id == id }
     }
@@ -423,7 +532,7 @@ final class AppModel {
         guard phase == .unlocked, selectedItemIDs.count > 1 else { return [] }
         switch section ?? .allLogins {
         case .people, .groups, .recentlyDeleted: return []
-        case .allLogins, .sharedWithMe, .folder, .noFolder, .toChange, .health: break
+        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health: break
         }
         return items.filter { selectedItemIDs.contains($0.id) }
     }
@@ -1734,9 +1843,11 @@ final class AppModel {
             if old.hasPrefix(folder + " / ") { return renamed.name + String(old.dropFirst(folder.count)) }
             return nil
         }
-        if case .folder(let shown) = section, let new = moved(shown), folders.contains(new) {
-            section = .folder(new)
+        let shown = sidebarSelection.map { row in
+            row.folderName.flatMap(moved).map { Section.folder($0) } ?? row
         }
+        sidebarSelection = Set(shown)
+        unselectGoneFolders()
         expandedFolders = Set(expandedFolders.map { moved($0) ?? $0 })
         var notes: [String] = []
         if !renamed.kept.isEmpty {
@@ -1752,11 +1863,11 @@ final class AppModel {
     }
 
     /// What deleting a folder would delete, fetched fresh.
-    func deletion(of folder: String) async throws -> FolderDeletion {
+    func deletion(of chosen: [String]) async throws -> FolderDeletion {
         #if DEBUG
-        if isDemo { return Self.demoDeletion(of: folder, folders: folders) }
+        if isDemo { return Self.demoDeletion(of: chosen, folders: folders) }
         #endif
-        return try await perform { try $0.folderDeletion(folder: folder) }
+        return try await perform { try $0.folderDeletion(folders: chosen) }
     }
 
     /// Deletes folders for everyone: a folder and those inside it, the deepest first, each
@@ -1778,7 +1889,7 @@ final class AppModel {
             throw error
         }
         let names = Set(chosen.map(\.name))
-        if case .folder(let shown) = section, names.contains(shown) { section = .allLogins }
+        unselect(folders: names.contains)
         if let id = selectedItemID, let folder = items.first(where: { $0.id == id })?.folder,
             names.contains(folder)
         {
@@ -1918,8 +2029,8 @@ final class AppModel {
     /// is leaving it.
     func remove(_ person: Person, from folder: String) async throws {
         try await perform { try $0.removeFromFolder(folder: folder, userId: person.userId) }
-        if person.isMe && section == .folder(folder) {
-            section = .allLogins
+        if person.isMe {
+            unselect { $0 == folder }
         }
         await reloadLocal()
     }
@@ -2468,23 +2579,30 @@ extension AppModel {
     #if DEBUG
     /// What deleting a demo folder would do. Production has many folders inside, as an
     /// imported tree would, one of them Mo's.
-    static func demoDeletion(of folder: String, folders: [String]) -> FolderDeletion {
-        var inside = folders.filter { $0.hasPrefix(folder + " / ") }.map {
-            InsideFolder(name: $0, logins: 4, unreadable: 0, toChange: 0, manage: true)
+    static func demoDeletion(of chosen: [String], folders: [String]) -> FolderDeletion {
+        var inside = folders.filter { name in
+            !chosen.contains(name) && chosen.contains { name.hasPrefix($0 + " / ") }
+        }.map {
+            FolderContents(name: $0, logins: 4, unreadable: 0, toChange: 0, manage: true)
         }
-        if folder == "Production" {
+        if chosen.contains("Production") {
             let more: [(String, UInt64, Bool)] = [
                 ("Payments", 12, true), ("Payments / Stripe", 3, true), ("Payments / Adyen", 2, true),
                 ("Monitoring", 6, true), ("Monitoring / Grafana", 1, true), ("Kubernetes", 9, false),
                 ("Kubernetes / Staging cluster with a long name", 5, true),
             ]
             inside += more.map {
-                InsideFolder(
+                FolderContents(
                     name: "Production / \($0.0)", logins: $0.1, unreadable: 0, toChange: 0, manage: $0.2)
             }
             inside.sort { $0.name < $1.name }
         }
-        return FolderDeletion(logins: 3, unreadable: 0, toChange: 1, inside: inside)
+        let own = chosen.map {
+            FolderContents(
+                name: $0, logins: $0 == "Production" ? 3 : 2, unreadable: 0,
+                toChange: $0 == "Production" ? 1 : 0, manage: true)
+        }
+        return FolderDeletion(folders: own, inside: inside)
     }
     #endif
 

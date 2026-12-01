@@ -453,11 +453,12 @@ enum FolderCommand {
     Leave { folder: String },
     /// Rename a folder, and the folders inside it you manage (managers)
     Rename { folder: String, name: String },
-    /// Delete a folder for everyone, its logins going to your Recently Deleted; folders
-    /// inside it stay, unless --with-inside (managers)
+    /// Delete folders for everyone, their logins going to your Recently Deleted; folders
+    /// inside them stay, unless --with-inside (managers)
     Delete {
-        folder: String,
-        /// Delete the folders inside it too, with their logins: those you manage
+        #[arg(required = true)]
+        folders: Vec<String>,
+        /// Delete the folders inside them too, with their logins: those you manage
         #[arg(long)]
         with_inside: bool,
         /// Don't ask for confirmation
@@ -1103,30 +1104,48 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Folder(FolderCommand::Delete {
-            folder,
+            folders,
             with_inside,
             yes,
         }) => {
-            let plan = commands::folder_deletion(&home, &folder)?;
+            let plan = commands::folder_deletion(&home, &folders)?;
+            let named = plan
+                .folders
+                .iter()
+                .map(|folder| folder.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let one = plan.folders.len() == 1;
+            let (it, its) = if one {
+                ("it", "Its")
+            } else {
+                ("them", "Their")
+            };
+            if let Some(folder) = plan.folders.iter().find(|folder| !folder.manage) {
+                anyhow::bail!("you need manage access to delete {:?}", folder.name);
+            }
             let (deleted, staying): (Vec<_>, Vec<_>) = plan
                 .inside
                 .iter()
                 .partition(|inside| with_inside && inside.manage);
             if !yes {
                 if !std::io::stdin().is_terminal() {
-                    anyhow::bail!("add --yes to delete the folder without being asked");
+                    anyhow::bail!("add --yes to delete without being asked");
                 }
-                println!("Everyone in {folder} loses it.");
-                if plan.logins > 0 {
-                    let logins = if plan.logins == 1 { "login" } else { "logins" };
+                let own = |count: fn(&keystead_client::FolderContents) -> usize| {
+                    plan.folders.iter().map(count).sum::<usize>()
+                };
+                let logins = own(|folder| folder.logins);
+                println!("Everyone in {named} loses {it}.");
+                if logins > 0 {
+                    let noun = if logins == 1 { "login" } else { "logins" };
                     println!(
-                        "Its {} {logins} are deleted with it for everyone, including anyone \
-                         they're shared with directly. `keystead deleted` lists them for 30 \
-                         days, and `undelete` brings one back as yours alone.",
-                        plan.logins
+                        "{its} {logins} {noun} are deleted with {it} for everyone, including \
+                         anyone they're shared with directly. `keystead deleted` lists them \
+                         for 30 days, and `undelete` brings one back as yours alone."
                     );
                 }
-                let unreadable = plan.unreadable
+                let unreadable = own(|folder| folder.unreadable)
                     + deleted
                         .iter()
                         .map(|inside| inside.unreadable)
@@ -1137,22 +1156,23 @@ fn run(cli: Cli) -> Result<()> {
                          saved them."
                     );
                 }
-                if plan.to_change > 0 {
+                let to_change = own(|folder| folder.to_change);
+                if to_change > 0 {
                     println!(
-                        "{} of their passwords are on the list to change; that's forgotten too.",
-                        plan.to_change
+                        "{to_change} of their passwords are on the list to change; that's \
+                         forgotten too."
                     );
                 }
                 if !deleted.is_empty() {
                     let logins: usize = deleted.iter().map(|inside| inside.logins).sum();
                     println!(
-                        "{} folders inside it go too, with their {logins} logins.",
+                        "{} folders inside {it} go too, with their {logins} logins.",
                         deleted.len()
                     );
                 }
                 if !staying.is_empty() {
                     println!(
-                        "{} folders inside it stay{}.",
+                        "{} folders inside {it} stay{}.",
                         staying.len(),
                         if with_inside {
                             ": you don't manage them"
@@ -1161,7 +1181,7 @@ fn run(cli: Cli) -> Result<()> {
                         }
                     );
                 }
-                print!("Delete {folder}? [y/N] ");
+                print!("Delete {named}? [y/N] ");
                 std::io::Write::flush(&mut std::io::stdout())?;
                 let mut answer = String::new();
                 std::io::stdin().lock().read_line(&mut answer)?;
@@ -1170,18 +1190,18 @@ fn run(cli: Cli) -> Result<()> {
                     return Ok(());
                 }
             }
-            let mut folders = vec![(folder.clone(), plan.logins)];
-            folders.extend(
-                deleted
-                    .iter()
-                    .map(|inside| (inside.name.clone(), inside.logins)),
-            );
-            let summary = commands::delete_folders(&home, &folders)?;
+            let chosen: Vec<(String, usize)> = plan
+                .folders
+                .iter()
+                .chain(deleted.iter().copied())
+                .map(|folder| (folder.name.clone(), folder.logins))
+                .collect();
+            let summary = commands::delete_folders(&home, &chosen)?;
             commands::warn_rejected(&summary);
             if deleted.is_empty() {
-                println!("Deleted {folder}.");
+                println!("Deleted {named}.");
             } else {
-                println!("Deleted {folder} and {} folders inside it.", deleted.len());
+                println!("Deleted {named} and {} folders inside {it}.", deleted.len());
             }
         }
         Command::Folder(FolderCommand::Leave { folder }) => {

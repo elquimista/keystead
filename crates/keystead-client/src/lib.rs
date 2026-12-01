@@ -18,8 +18,8 @@ pub use export::MIN_EXPORT_PASSPHRASE;
 pub use import::{ImportedLogin, read_kdbx};
 pub use vault::{
     ApprovedRecovery, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine, EditOutcome,
-    FOLDER_SEPARATOR, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow, HealthCheck,
-    HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InsideFolder, InviteInfo,
+    FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow,
+    HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InviteInfo,
     ItemRow, JoiningDevice, KdbxExport, MemberRow, NewAccount, NewFolder, OLD_AFTER_SECONDS,
     PasswordHealth, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder,
     SyncFetch, SyncSummary, ToChangeRow, UserRow, Vault, Whoami, claim_recovery, finish_recovery,

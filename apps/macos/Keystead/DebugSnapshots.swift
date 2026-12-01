@@ -181,11 +181,11 @@ enum DebugSnapshots {
                     }
                 }),
                 ("6e13-rename-folder", { model.sheet = .renameFolder("Production") }),
-                ("6e14-delete-folder", { model.sheet = .deleteFolder("Production") }),
+                ("6e14-delete-folder", { model.sheet = .deleteFolders(["Production"]) }),
                 ("6e14a-closed", { model.sheet = nil }),
                 ("6e14b-delete-folder-with-inside", {
                     model.demoDeletesInside = true
-                    model.sheet = .deleteFolder("Production")
+                    model.sheet = .deleteFolders(["Production"])
                 }),
                 // Deleting them, part way.
                 ("6e14c-deleting-folders", {
@@ -195,6 +195,35 @@ enum DebugSnapshots {
                     model.sheet = nil
                     model.demoDeletesInside = false
                     model.showDemoDeleteProgress(nil)
+                }),
+                // Two folders selected together: their logins, and deleting both.
+                ("6e15a-two-folders", {
+                    model.selectInSidebar([.folder("Production / Databases"), .folder("Staging")])
+                }),
+                ("6e15b-delete-two-folders", {
+                    model.sheet = .deleteFolders(model.selectedFolders)
+                }),
+                ("6e15b2-closed", { model.sheet = nil }),
+                ("6e15c-delete-two-with-inside", {
+                    model.sheet = .deleteFolders(["Production", "Staging"])
+                }),
+                ("6e15d-closed", {
+                    model.sheet = nil
+                    model.section = .allLogins
+                }),
+                // Clients only holds Clients / Acme, as older imports left: it opens all the
+                // same, and New Login or New Folder Inside makes it a folder.
+                ("6e15e-level", {
+                    model.showDemoLevel(true)
+                    model.section = .folder("Clients")
+                }),
+                ("6e15f-level-new-login", { model.sheet = .addLogin(folder: "Clients") }),
+                ("6e15g-closed", { model.sheet = nil }),
+                ("6e15h-level-new-folder", { model.sheet = .newFolder(inside: "Clients") }),
+                ("6e15i-closed", {
+                    model.sheet = nil
+                    model.section = .allLogins
+                    model.showDemoLevel(false)
                 }),
                 ("6e9-to-change", {
                     model.section = .toChange

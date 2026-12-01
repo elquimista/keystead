@@ -333,8 +333,8 @@ pub fn rename_folder(home: &Path, folder: &str, name: &str) -> Result<RenamedFol
 }
 
 /// What deleting a folder would delete, fetched fresh.
-pub fn folder_deletion(home: &Path, folder: &str) -> Result<FolderDeletion> {
-    open(home)?.folder_deletion(folder)
+pub fn folder_deletion(home: &Path, folders: &[String]) -> Result<FolderDeletion> {
+    open(home)?.folder_deletion(folders)
 }
 
 pub fn delete_folder(home: &Path, folder: &str, logins: usize) -> Result<SyncSummary> {

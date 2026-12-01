@@ -1928,7 +1928,12 @@ fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
     bob.share_folder("Tree / Bob", alice_id, Role::View)
         .unwrap();
 
-    let plan = alice.folder_deletion("Tree").unwrap();
+    let plan = alice.folder_deletion(&["Tree"]).unwrap();
+    assert_eq!(plan.folders.len(), 1);
+    assert_eq!(
+        (plan.folders[0].name.as_str(), plan.folders[0].logins),
+        ("Tree", 0)
+    );
     let inside: Vec<(&str, usize, bool)> = plan
         .inside
         .iter()
@@ -2014,6 +2019,70 @@ fn many_deleted_logins_go_for_good_a_hundred_at_a_time_until_stopped() {
 }
 
 #[test]
+fn several_folders_are_asked_about_and_deleted_together() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+
+    // Asked about: Clients, Clients / Acme (inside it, but asked about too) and Staging.
+    // Clients / Acme / Old and Clients / Beta are inside them, not asked about.
+    alice.create_folder("Clients").unwrap();
+    alice.create_folder("Staging").unwrap();
+    alice.create_folder("Production").unwrap();
+    for (parent, name) in [
+        ("Clients", "Acme"),
+        ("Clients", "Beta"),
+        ("Clients / Acme", "Old"),
+    ] {
+        alice.create_folder_inside(parent, name, false).unwrap();
+    }
+    for (folder, name) in [
+        ("Clients / Acme", "Acme portal"),
+        ("Clients / Acme / Old", "Old portal"),
+        ("Staging", "Staging DB"),
+        ("Staging", "Staging VPN"),
+        ("Production", "Prod DB"),
+    ] {
+        let (overview, details) = login(name, "pw");
+        alice.add(Some(folder), overview, details).unwrap();
+    }
+
+    let asked = ["Staging", "Clients", "Clients / Acme", "Staging"];
+    let plan = alice.folder_deletion(&asked).unwrap();
+    let counts = |folders: &[keystead_client::FolderContents]| {
+        folders
+            .iter()
+            .map(|folder| (folder.name.clone(), folder.logins))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        counts(&plan.folders),
+        [
+            ("Staging".to_owned(), 2),
+            ("Clients".to_owned(), 0),
+            ("Clients / Acme".to_owned(), 1)
+        ]
+    );
+    assert_eq!(
+        counts(&plan.inside),
+        [
+            ("Clients / Acme / Old".to_owned(), 1),
+            ("Clients / Beta".to_owned(), 0)
+        ]
+    );
+
+    // Without those inside, Clients / Beta stays: Clients is only a step to it after.
+    let chosen: Vec<(String, usize)> = plan
+        .folders
+        .iter()
+        .map(|folder| (folder.name.clone(), folder.logins))
+        .chain([("Clients / Acme / Old".to_owned(), 1)])
+        .collect();
+    alice.delete_folders(&chosen).unwrap();
+    assert_eq!(alice.folders().unwrap(), ["Clients / Beta", "Production"]);
+    assert_eq!(alice.deleted().unwrap().unwrap().len(), 4);
+}
+
+#[test]
 fn deleting_folders_says_how_many_logins_have_gone() {
     let fixture = Fixture::start();
     let Team { mut alice, .. } = team(&fixture);
@@ -2070,13 +2139,14 @@ fn deleting_a_folder_deletes_its_logins_for_everyone() {
     alice.share_item(router, carol_id, Role::View).unwrap();
     alice.remove_from_folder("Old", carol_id).unwrap();
 
-    let plan = alice.folder_deletion("Old").unwrap();
+    let plan = alice.folder_deletion(&["Old"]).unwrap();
+    let old = &plan.folders[0];
     assert_eq!(
-        (plan.logins, plan.to_change, plan.inside.as_slice()),
+        (old.logins, old.to_change, plan.inside.as_slice()),
         (
             2,
             1,
-            [keystead_client::InsideFolder {
+            [keystead_client::FolderContents {
                 name: "Old / Keep".into(),
                 logins: 0,
                 unreadable: 0,
@@ -2094,8 +2164,8 @@ fn deleting_a_folder_deletes_its_logins_for_everyone() {
     );
     assert!(alice.folders().unwrap().contains(&"Old".to_owned()));
 
-    assert_eq!(plan.unreadable, 0);
-    alice.delete_folder("Old", plan.logins).unwrap();
+    assert_eq!(old.unreadable, 0);
+    alice.delete_folder("Old", old.logins).unwrap();
     assert_eq!(alice.folders().unwrap(), ["Old / Keep"]);
     assert!(alice.list().unwrap().is_empty());
     assert!(alice.to_change().unwrap().is_empty());
@@ -4203,6 +4273,70 @@ fn syncs_keep_unchanged_lists_and_still_get_each_change() {
 
 /// An import bigger than a batch (a server on 0.19.0 or later takes 200 at a time)
 /// arrives whole, for the folder's other members too, and is kept on this device.
+#[test]
+fn every_level_is_a_folder_after_importing_and_a_level_becomes_one_when_used() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let imported = |folder: &str, name: &str| {
+        let (overview, details) = login(name, "pw");
+        ImportedLogin {
+            folder: Some(folder.to_owned()),
+            overview,
+            details,
+        }
+    };
+
+    // Clients and Clients / Acme hold only folders, as Passbolt's can: they're made too.
+    let logins = [
+        imported("Clients / Acme / Web", "Portal"),
+        imported("Clients / Beta", "Beta"),
+    ];
+    let plan = alice.plan_import(&logins, None).unwrap();
+    let planned: Vec<(&str, bool, usize)> = plan
+        .folders
+        .iter()
+        .map(|folder| (folder.name.as_str(), folder.new, folder.logins))
+        .collect();
+    assert_eq!(
+        planned,
+        [
+            ("Clients", true, 0),
+            ("Clients / Acme", true, 0),
+            ("Clients / Acme / Web", true, 1),
+            ("Clients / Beta", true, 1)
+        ]
+    );
+    let summary = alice.import(&logins, None).unwrap();
+    assert_eq!((summary.added, summary.folders_created), (2, 4));
+    assert_eq!(
+        alice.folders().unwrap(),
+        [
+            "Clients",
+            "Clients / Acme",
+            "Clients / Acme / Web",
+            "Clients / Beta"
+        ]
+    );
+
+    // Levels an older import left: Old and Other hold only a folder each. A login added
+    // to Old, or a folder made inside Other, makes it a folder first, Alice's.
+    alice.create_folder("Old / Inner").unwrap();
+    alice.create_folder("Other / Inner").unwrap();
+    let (overview, details) = login("Router", "pw");
+    let router = alice.add(Some("Old"), overview, details).unwrap();
+    alice.create_folder_inside("Other", "New", true).unwrap();
+    let folders = alice.folders().unwrap();
+    for name in ["Old", "Other", "Other / New"] {
+        assert!(folders.contains(&name.to_owned()), "{name}: {folders:?}");
+    }
+    assert_eq!(alice.find_item("Router", Some("Old")).unwrap(), router);
+
+    // A name that's neither a folder nor a level stays an error.
+    let (overview, details) = login("Lost", "pw");
+    assert!(alice.add(Some("Nowhere"), overview, details).is_err());
+    assert!(alice.create_folder_inside("Nowhere", "New", false).is_err());
+}
+
 #[test]
 fn a_big_import_arrives_whole_in_batches() {
     let fixture = Fixture::start();

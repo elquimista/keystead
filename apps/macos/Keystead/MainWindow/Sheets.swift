@@ -61,8 +61,8 @@ struct SheetContent: View {
             ExportLoginsSheet(model: model)
         case .renameFolder(let folder):
             RenameFolderSheet(model: model, folder: folder)
-        case .deleteFolder(let folder):
-            DeleteFolderSheet(model: model, folder: folder)
+        case .deleteFolders(let folders):
+            DeleteFolderSheet(model: model, folders: folders)
         case .purgingDeleted:
             PurgeProgressSheet(model: model)
         }
@@ -400,11 +400,15 @@ private struct AddLoginSheet: View {
                         if !model.folders.isEmpty {
                             Divider()
                         }
-                        ForEach(model.folders, id: \.self) { Text($0).tag(String?.some($0)) }
+                        ForEach(model.folderChoices, id: \.self) { Text($0).tag(String?.some($0)) }
                     }
                 } footer: {
-                    Text(folder.map { "Everyone \u{201C}\($0)\u{201D} is shared with will see it." }
-                        ?? "Only you can see it until you share it.")
+                    Text(folder.map {
+                        model.folderLevels.contains($0)
+                            ? "\u{201C}\($0)\u{201D} becomes a folder of yours, which only you can "
+                                + "see until you share it."
+                            : "Everyone \u{201C}\($0)\u{201D} is shared with will see it."
+                    } ?? "Only you can see it until you share it.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1432,7 +1436,7 @@ private struct MoveLoginSheet: View {
     @State private var destination: String??
 
     private var choices: [String] {
-        model.folders.filter { $0 != item.folder && model.folderRoles[$0] != .view }
+        model.folderChoices.filter { $0 != item.folder && model.folderRoles[$0] != .view }
     }
 
     var body: some View {
@@ -1526,29 +1530,33 @@ private struct RenameFolderSheet: View {
 /// Asks before deleting a folder: what goes with it for good, and what stays.
 private struct DeleteFolderSheet: View {
     let model: AppModel
-    let folder: String
+    /// The folders chosen: one, or several selected in the sidebar.
+    let folders: [String]
     @Environment(\.dismiss) private var dismiss
     @State private var plan: FolderDeletion?
-    /// Delete the folders inside it too: those you manage.
+    /// Delete the folders inside them too: those you manage.
     @State private var withInside = false
     @State private var busy = false
     @State private var error: String?
 
-    private var deleting: Bool { busy || model.deleteProgress != nil }
-
-    /// A row of the list of folders inside. Past six, six and a half show, so it's clear
-    /// the list scrolls.
+    /// A row of a list of folders. Past six, six and a half show, so it's clear the list
+    /// scrolls.
     private static let rowHeight: CGFloat = 26
 
     private static func listHeight(_ rows: Int) -> CGFloat {
         rowHeight * (rows > 6 ? 6.5 : CGFloat(rows)) + 8
     }
 
+    private var one: Bool { folders.count == 1 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Delete \u{201C}\(folder)\u{201D}?")
+            Text(one ? "Delete \u{201C}\(folders[0])\u{201D}?" : "Delete \(folders.count) Folders?")
                 .font(.title3.weight(.semibold))
             if let plan {
+                if !one {
+                    list(plan.folders) { chosenRow($0) }
+                }
                 ForEach(consequence(plan), id: \.self) { paragraph in
                     Text(paragraph)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1588,20 +1596,40 @@ private struct DeleteFolderSheet: View {
         .task { await load() }
     }
 
-    /// The folders inside: a checkbox to delete them too, and a list that scrolls past a few,
-    /// so the sheet keeps its size however many there are.
+    private var deleting: Bool { busy || model.deleteProgress != nil }
+
+    /// Folders in a box that scrolls past a few, so the sheet keeps its size however many
+    /// there are.
+    private func list(
+        _ folders: [FolderContents], @ViewBuilder row: @escaping (FolderContents) -> some View
+    ) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(folders, id: \.name) { folder in
+                    row(folder)
+                        .padding(.horizontal, 8)
+                        .frame(height: Self.rowHeight)
+                }
+            }
+        }
+        .frame(height: Self.listHeight(folders.count))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// The folders inside: a checkbox to delete them too, and their list.
     @ViewBuilder
     private func inside(_ plan: FolderDeletion) -> some View {
         let managed = plan.inside.filter(\.manage)
+        let them = one ? "it" : "them"
         VStack(alignment: .leading, spacing: 8) {
             if managed.isEmpty {
-                Text("\(folders(plan.inside.count)) inside it stay, with their logins: you "
-                    + "don't manage \(plan.inside.count == 1 ? "it" : "them").")
+                Text("\(count(plan.inside.count, "folder")) inside \(them) stay, with their logins: "
+                    + "you don't manage \(plan.inside.count == 1 ? "it" : "them").")
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Toggle(isOn: $withInside) {
-                    Text("Also delete the \(folders(managed.count)) inside it, with their "
-                        + logins(managed.reduce(0) { $0 + $1.logins }))
+                    Text("Also delete the \(count(managed.count, "folder")) inside \(them), with "
+                        + "their " + count(managed.reduce(0) { $0 + $1.logins }, "login"))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .toggleStyle(.checkbox)
@@ -1612,25 +1640,37 @@ private struct DeleteFolderSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(plan.inside, id: \.name) { inside in
-                        row(inside)
-                    }
-                }
-            }
-            .frame(height: Self.listHeight(plan.inside.count))
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+            list(plan.inside) { insideRow($0) }
         }
     }
 
-    /// A folder inside, by its name under the one being deleted, with what happens to it.
-    private func row(_ inside: InsideFolder) -> some View {
+    /// A folder chosen, by its full name, with its logins.
+    private func chosenRow(_ folder: FolderContents) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .foregroundStyle(.secondary)
+            Text(folder.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(count(folder.logins, "login"))
+                .font(.callout)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// A folder inside, with what happens to it: by its name under the one being deleted,
+    /// or its full name when several are.
+    private func insideRow(_ inside: FolderContents) -> some View {
         let goes = withInside && inside.manage
+        let name = one
+            ? String(inside.name.dropFirst(folders[0].count + FolderNode.separator.count))
+            : inside.name
         return HStack(spacing: 6) {
             Image(systemName: "folder")
                 .foregroundStyle(.secondary)
-            Text(String(inside.name.dropFirst(folder.count + FolderNode.separator.count)))
+            Text(name)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
@@ -1638,7 +1678,7 @@ private struct DeleteFolderSheet: View {
                 if withInside && !inside.manage {
                     Text("Stays: you don't manage it")
                 } else {
-                    Text(logins(inside.logins))
+                    Text(count(inside.logins, "login"))
                         .monospacedDigit()
                 }
             }
@@ -1646,30 +1686,23 @@ private struct DeleteFolderSheet: View {
             .foregroundStyle(.secondary)
         }
         .foregroundStyle(goes || !withInside ? .primary : .secondary)
-        .padding(.horizontal, 8)
-        .frame(height: Self.rowHeight)
     }
 
-    /// The folders deleted, with the logins agreed for each: this one, and with the
-    /// checkbox, those inside it you manage.
+    /// The folders deleted, with the logins agreed for each: those chosen, and with the
+    /// checkbox, those inside them you manage.
     private func chosen(_ plan: FolderDeletion) -> [FolderToDelete] {
-        var chosen = [FolderToDelete(name: folder, logins: plan.logins)]
-        if withInside {
-            chosen += plan.inside.filter(\.manage).map {
-                FolderToDelete(name: $0.name, logins: $0.logins)
-            }
-        }
-        return chosen
+        let inside = withInside ? plan.inside.filter(\.manage) : []
+        return (plan.folders + inside).map { FolderToDelete(name: $0.name, logins: $0.logins) }
     }
 
     private var totals: (folders: Int, logins: UInt64, unreadable: UInt64, toChange: UInt64) {
-        guard let plan else { return (1, 0, 0, 0) }
-        let inside = withInside ? plan.inside.filter(\.manage) : []
+        guard let plan else { return (folders.count, 0, 0, 0) }
+        let all = plan.folders + (withInside ? plan.inside.filter(\.manage) : [])
         return (
-            1 + inside.count,
-            plan.logins + inside.reduce(0) { $0 + $1.logins },
-            plan.unreadable + inside.reduce(0) { $0 + $1.unreadable },
-            plan.toChange + inside.reduce(0) { $0 + $1.toChange })
+            all.count,
+            all.reduce(0) { $0 + $1.logins },
+            all.reduce(0) { $0 + $1.unreadable },
+            all.reduce(0) { $0 + $1.toChange })
     }
 
     private var actionTitle: String {
@@ -1682,12 +1715,8 @@ private struct DeleteFolderSheet: View {
         }
     }
 
-    private func folders(_ count: Int) -> String {
-        count == 1 ? "1 folder" : "\(count) folders"
-    }
-
-    private func logins(_ count: UInt64) -> String {
-        count == 1 ? "1 login" : "\(count) logins"
+    private func count(_ number: some BinaryInteger, _ noun: String) -> String {
+        number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
     }
 
     /// What goes, and where to, a paragraph each.
@@ -1728,7 +1757,7 @@ private struct DeleteFolderSheet: View {
 
     private func load() async {
         do {
-            plan = try await model.deletion(of: folder)
+            plan = try await model.deletion(of: folders)
             #if DEBUG
             if model.isDemo { withInside = model.demoDeletesInside }
             #endif
@@ -1747,7 +1776,7 @@ private struct DeleteFolderSheet: View {
             error = describe(failure)
             // Someone may have added or deleted a login meanwhile, or some went before it
             // stopped: show what's there now.
-            self.plan = try? await model.deletion(of: folder)
+            self.plan = try? await model.deletion(of: folders)
         }
         busy = false
     }
@@ -2484,6 +2513,9 @@ private struct NewFolderSheet: View {
         parent.map { "\($0)\(FolderNode.separator)\(name.trimmed)" } ?? name.trimmed
     }
     private var exists: Bool { model.folders.contains(fullName) }
+    /// The parent is a level, not a folder: there's no sharing to copy, and it becomes a
+    /// folder of yours too.
+    private var parentIsLevel: Bool { parent.map(model.folderLevels.contains) ?? false }
 
     var body: some View {
         SheetScaffold(
@@ -2491,7 +2523,8 @@ private struct NewFolderSheet: View {
             actionTitle: "Create", canAct: !name.trimmed.isEmpty && !exists
         ) {
             if let parent {
-                try await model.createFolder(named: name, inside: parent, shareLikeParent: shareLikeParent)
+                try await model.createFolder(
+                    named: name, inside: parent, shareLikeParent: shareLikeParent && !parentIsLevel)
             } else {
                 try await model.createFolder(named: name)
             }
@@ -2499,7 +2532,7 @@ private struct NewFolderSheet: View {
         } content: {
             Form {
                 TextField("Name", text: $name, prompt: Text(parent == nil ? "Production" : "Databases"))
-                if let parent {
+                if let parent, !parentIsLevel {
                     Toggle("Share it like \u{201C}\(parent)\u{201D}", isOn: $shareLikeParent)
                 }
             }
@@ -2510,12 +2543,16 @@ private struct NewFolderSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .task {
-            if let parent { parentSharing = try? await model.sharing(of: parent) }
+            if let parent, !parentIsLevel { parentSharing = try? await model.sharing(of: parent) }
         }
     }
 
     private var caption: String {
         if exists { return "There's already a folder with that name." }
+        if let parent, parentIsLevel {
+            return "\u{201C}\(parent)\u{201D} becomes a folder of yours too. Only you can see them "
+                + "until you share them."
+        }
         guard let parent, shareLikeParent else {
             return "Only you can see a new folder until you share it."
         }

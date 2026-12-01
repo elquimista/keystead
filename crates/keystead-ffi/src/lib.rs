@@ -466,9 +466,20 @@ pub struct FolderRenamed {
     pub problems: Vec<String>,
 }
 
-/// What deleting a folder deletes, to ask about first.
+/// What deleting folders deletes, to ask about first.
 #[derive(uniffi::Record)]
 pub struct FolderDeletion {
+    /// The folders asked about, in the order asked, each with its logins.
+    pub folders: Vec<FolderContents>,
+    /// Folders inside them that weren't asked about, which stay unless deleted with them
+    /// (`delete_folders`).
+    pub inside: Vec<FolderContents>,
+}
+
+/// A folder about to be deleted, or one inside it, with what's in it.
+#[derive(uniffi::Record)]
+pub struct FolderContents {
+    pub name: String,
     /// Logins in it, deleted with it: to Recently Deleted as yours, or for good if this
     /// app can't open them.
     pub logins: u64,
@@ -476,20 +487,20 @@ pub struct FolderDeletion {
     pub unreadable: u64,
     /// How many of their passwords are on To Change, which deleting forgets.
     pub to_change: u64,
-    /// Folders inside it, which stay unless deleted with it (`delete_folders`).
-    pub inside: Vec<InsideFolder>,
+    /// You manage it, so it can be deleted.
+    pub manage: bool,
 }
 
-/// A folder inside one about to be deleted.
-#[derive(uniffi::Record)]
-pub struct InsideFolder {
-    pub name: String,
-    pub logins: u64,
-    /// Of those, the ones this app can't open, which go for good.
-    pub unreadable: u64,
-    pub to_change: u64,
-    /// You manage it, so it can be deleted with the folder it's in.
-    pub manage: bool,
+impl From<keystead_client::FolderContents> for FolderContents {
+    fn from(folder: keystead_client::FolderContents) -> Self {
+        Self {
+            name: folder.name,
+            logins: folder.logins as u64,
+            unreadable: folder.unreadable as u64,
+            to_change: folder.to_change as u64,
+            manage: folder.manage,
+        }
+    }
 }
 
 /// A folder to delete, with the number of its logins that was agreed to.
@@ -1344,24 +1355,12 @@ impl Vault {
         })
     }
 
-    /// What deleting a folder would delete, fetched fresh.
-    pub fn folder_deletion(&self, folder: String) -> Result<FolderDeletion, CoreError> {
-        let plan = self.vault()?.folder_deletion(&folder)?;
+    /// What deleting folders would delete, fetched fresh.
+    pub fn folder_deletion(&self, folders: Vec<String>) -> Result<FolderDeletion, CoreError> {
+        let plan = self.vault()?.folder_deletion(&folders)?;
         Ok(FolderDeletion {
-            logins: plan.logins as u64,
-            unreadable: plan.unreadable as u64,
-            to_change: plan.to_change as u64,
-            inside: plan
-                .inside
-                .into_iter()
-                .map(|folder| InsideFolder {
-                    name: folder.name,
-                    logins: folder.logins as u64,
-                    unreadable: folder.unreadable as u64,
-                    to_change: folder.to_change as u64,
-                    manage: folder.manage,
-                })
-                .collect(),
+            folders: plan.folders.into_iter().map(Into::into).collect(),
+            inside: plan.inside.into_iter().map(Into::into).collect(),
         })
     }
 

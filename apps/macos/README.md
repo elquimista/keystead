@@ -35,14 +35,22 @@ account back on a new Mac with a Recovery Kit.
   stay unless you tick the box to delete them too: those you manage, the deepest first,
   with their logins. While it deletes, a bar in the sheet shows how many logins have
   gone. Deleting needs a 0.13.0 server.
+- **Several folders at once:** ⌘-click or ⇧-click folders in the sidebar to select them
+  together, as Mail's mailboxes: the list shows their logins together, and right-clicking
+  one of them offers Delete 3 Folders…, which asks once for all of them. Any other row
+  goes alone.
 - **Folders inside folders:** folders named like "Production / Databases" show nested in
   the sidebar. New Folder Inside… (a folder's right-click menu) makes one that starts out
   shared like its parent, or private. After that each folder has its own access: sharing
   one never shares another, and the Access sheet says so. Folders start collapsed in the
   sidebar, as Finder's do, so a new team's or an import's many folders don't fill it;
   what you open stays open after relaunching, including a level that only holds folders,
-  as imports make: Keystead keeps folder IDs for it, never names, which are encrypted.
+  as older imports made: Keystead keeps folder IDs for it, never names, which are encrypted.
   Showing a folder, such as one just made inside another, opens the folders above it.
+  Importing makes every level a folder, including one that only holds folders, as
+  Passbolt's can. A level an older import left without a folder of its own still shows,
+  opens and takes logins like one: adding a login or a folder inside it, or moving a
+  login there, makes it a folder of yours first.
   No Folder, after the folders, lists your logins in none.
 - **Invites:** an invite works once, for seven days. Until someone has used theirs, the
   owner sees them under People as invited, and can revoke the invite there: its line

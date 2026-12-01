@@ -175,6 +175,7 @@ keystead folder create Keys --inside Production --private
 keystead folder rename Production Prod   # and the folders inside it you manage
 keystead folder delete Old               # its logins go to your Recently Deleted (asks first)
 keystead folder delete Old --with-inside # and the folders inside it you manage
+keystead folder delete Old Staging       # several at once
 keystead unshare Bank 2              # take away someone's copy of one login
 keystead remove-user 3               # owner: remove someone from the team (asks first)
 ```

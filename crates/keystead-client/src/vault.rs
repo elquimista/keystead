@@ -639,9 +639,20 @@ pub struct RenamedFolder {
     pub problems: Vec<String>,
 }
 
-/// What deleting a folder deletes, to ask about first.
+/// What deleting folders deletes, to ask about first.
 #[derive(Debug)]
 pub struct FolderDeletion {
+    /// The folders asked about, in the order asked, each with its logins.
+    pub folders: Vec<FolderContents>,
+    /// Folders inside them that weren't asked about, by name, which stay unless deleted
+    /// with them ([`delete_folders`](Vault::delete_folders)).
+    pub inside: Vec<FolderContents>,
+}
+
+/// A folder about to be deleted, or one inside it, with what's in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderContents {
+    pub name: String,
     /// Logins in it, including any this app can't open; they're deleted with it. Those it
     /// can open go to Recently Deleted, as yours.
     pub logins: usize,
@@ -649,22 +660,7 @@ pub struct FolderDeletion {
     pub unreadable: usize,
     /// How many of their passwords are on the list to change; deleting forgets that.
     pub to_change: usize,
-    /// Folders inside it, by name, which stay unless deleted with it
-    /// ([`delete_folders`](Vault::delete_folders)).
-    pub inside: Vec<InsideFolder>,
-}
-
-/// A folder inside one about to be deleted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InsideFolder {
-    pub name: String,
-    /// Logins in it, including any this app can't open.
-    pub logins: usize,
-    /// Of those, the ones this app can't open, which go for good.
-    pub unreadable: usize,
-    /// How many of their passwords are on the list to change.
-    pub to_change: usize,
-    /// You manage it, so it can be deleted with the folder it's in.
+    /// You manage it, so it can be deleted.
     pub manage: bool,
 }
 
@@ -1827,6 +1823,20 @@ impl Vault {
         Ok(folder_id)
     }
 
+    /// The folder named `name`, made first if it's a level that isn't a folder: one apps show
+    /// because folders are inside it ("Clients" for "Clients / Acme"), as imports before
+    /// 0.23.0 left. Made only for you, as any new folder is, when something goes in it.
+    fn folder_or_level(&mut self, name: &str) -> Result<FolderId> {
+        let folders = self.folders()?;
+        let prefix = format!("{name}{FOLDER_SEPARATOR}");
+        if !folders.iter().any(|folder| folder == name)
+            && folders.iter().any(|folder| folder.starts_with(&prefix))
+        {
+            return self.create_folder(name);
+        }
+        self.profile.find_folder(&self.keys, &self.groups, name)
+    }
+
     /// Creates a folder inside another: named "Parent / Name", which apps show nested.
     /// Each folder keeps its own sharing; with `share_like_parent` the new one starts out
     /// shared with the same people and groups as its parent, in the same roles. Returns its
@@ -1842,7 +1852,7 @@ impl Vault {
             bail!("a folder needs a name");
         }
         self.sync()?;
-        self.profile.find_folder(&self.keys, &self.groups, parent)?;
+        self.folder_or_level(parent)?;
         let full = format!("{parent}{FOLDER_SEPARATOR}{name}");
         if self.folders()?.contains(&full) {
             bail!("there's already a folder named {full:?}");
@@ -1934,34 +1944,49 @@ impl Vault {
         Ok(renamed)
     }
 
-    /// What deleting a folder would delete, fetched fresh, to ask about first: its own
-    /// logins, and each folder inside it with its own.
-    pub fn folder_deletion(&mut self, folder: &str) -> Result<FolderDeletion> {
+    /// What deleting folders would delete, fetched fresh, to ask about first: each one's
+    /// own logins, and each folder inside them, not asked about, with its own.
+    pub fn folder_deletion<S: AsRef<str>>(&mut self, folders: &[S]) -> Result<FolderDeletion> {
         self.sync()?;
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
-        let (logins, unreadable, to_change) = self.folder_contents(folder_id);
-        let prefix = format!("{folder}{FOLDER_SEPARATOR}");
+        let mut chosen = Vec::new();
+        for folder in folders {
+            let name = folder.as_ref();
+            let id = self.profile.find_folder(&self.keys, &self.groups, name)?;
+            if !chosen.iter().any(|(_, other)| *other == id) {
+                chosen.push((name.to_owned(), id));
+            }
+        }
+        let prefixes: Vec<String> = chosen
+            .iter()
+            .map(|(name, _)| format!("{name}{FOLDER_SEPARATOR}"))
+            .collect();
         let mut inside = Vec::new();
         for &id in self.profile.folders.keys() {
+            if chosen.iter().any(|(_, other)| *other == id) {
+                continue;
+            }
             let name = self.profile.folder_name(&self.keys, &self.groups, id)?;
-            if name.starts_with(&prefix) {
-                let (logins, unreadable, to_change) = self.folder_contents(id);
-                inside.push(InsideFolder {
-                    name,
-                    logins,
-                    unreadable,
-                    to_change,
-                    manage: self.profile.folder_role(id) == Role::Manage,
-                });
+            if prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+                inside.push(self.contents_of(name, id));
             }
         }
         inside.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(FolderDeletion {
+        let folders = chosen
+            .into_iter()
+            .map(|(name, id)| self.contents_of(name, id))
+            .collect();
+        Ok(FolderDeletion { folders, inside })
+    }
+
+    fn contents_of(&self, name: String, folder_id: FolderId) -> FolderContents {
+        let (logins, unreadable, to_change) = self.folder_contents(folder_id);
+        FolderContents {
+            name,
             logins,
             unreadable,
             to_change,
-            inside,
-        })
+            manage: self.profile.folder_role(folder_id) == Role::Manage,
+        }
     }
 
     /// How many live logins a folder has, how many of them this app can't open, and how
@@ -3537,7 +3562,7 @@ impl Vault {
         let details = self.prepare_details(details)?;
         self.sync()?;
         let folder_id = folder
-            .map(|folder| self.profile.find_folder(&self.keys, &self.groups, folder))
+            .map(|folder| self.folder_or_level(folder))
             .transpose()?;
         let id = self.put_new(folder_id, &overview, &details)?;
         self.save()?;
@@ -3748,6 +3773,16 @@ impl Vault {
             ..ImportSummary::default()
         };
         let mut folder_ids: HashMap<String, FolderId> = HashMap::new();
+        // The levels above new folders, which have no logins of their own (see `plan`).
+        for level in plan
+            .folders
+            .iter()
+            .filter(|folder| folder.new && folder.logins == 0)
+        {
+            let folder_id = self.create_folder(&level.name)?;
+            summary.folders_created += 1;
+            folder_ids.insert(level.name.clone(), folder_id);
+        }
         // Saved a batch at a time, under the 2 MB a request can be behind nginx.
         let mut batch = Vec::new();
         let mut batch_bytes = 0;
@@ -3886,6 +3921,24 @@ impl Vault {
             .any(|login| !login.overview.description.is_empty());
         if plan.custom_fields > 0 || described {
             plan.fields_into_notes = self.server_health()?.item_format < 5;
+        }
+        // The levels above a new folder that aren't folders yet become folders too, with no
+        // logins of their own, so every level apps show is a folder you can open and add to.
+        let new: Vec<String> = counts
+            .iter()
+            .filter(|(_, new, _)| *new)
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        for name in new {
+            let parts: Vec<&str> = name.split(FOLDER_SEPARATOR).collect();
+            for depth in 1..parts.len() {
+                let above = parts[..depth].join(FOLDER_SEPARATOR);
+                if !folders.contains_key(&above)
+                    && !counts.iter().any(|(known, ..)| *known == above)
+                {
+                    counts.push((above, true, 0));
+                }
+            }
         }
         counts.sort();
         plan.folders = counts
@@ -4033,9 +4086,7 @@ impl Vault {
         if current.owner.is_some_and(|owner| owner != me) {
             bail!("only its owner can move a login that's in no folder");
         }
-        let destination = to
-            .map(|folder| self.profile.find_folder(&self.keys, &self.groups, folder))
-            .transpose()?;
+        let destination = to.map(|folder| self.folder_or_level(folder)).transpose()?;
         if destination == current.folder_id && (destination.is_some() || current.owner == Some(me))
         {
             bail!("it's already there");

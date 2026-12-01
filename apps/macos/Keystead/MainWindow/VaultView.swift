@@ -24,7 +24,7 @@ struct VaultView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(model: model, selection: $model.section)
+            Sidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210)
         } content: {
             Group {
@@ -114,9 +114,7 @@ struct VaultView: View {
         }
         .onChange(of: model.folders) {
             // A folder that's gone (renamed, or access removed) can't stay selected.
-            if case .folder(let folder) = model.section, !model.folders.contains(folder) {
-                model.section = .allLogins
-            }
+            model.unselectGoneFolders()
         }
         .onChange(of: model.section) {
             if model.section == .health {
@@ -168,10 +166,11 @@ private struct NothingSelected<Message: View>: View {
 
 private struct Sidebar: View {
     let model: AppModel
-    @Binding var selection: AppModel.Section?
 
     var body: some View {
-        List(selection: $selection) {
+        // Several folders can be selected together, with ⌘- or ⇧-click, as Mail's mailboxes
+        // can; other rows go alone.
+        List(selection: Binding(get: { model.sidebarSelection }, set: model.selectInSidebar)) {
             // Every row always, empty or not, so none moves and each keeps its place (and
             // its ⌘ number); an empty one says so in its list.
             Label("All Logins", systemImage: "key")
@@ -268,7 +267,7 @@ private struct Sidebar: View {
 }
 
 /// A folder in the sidebar's tree. Folders nest by name ("Engineering / Databases"); a step
-/// that's no folder itself, only holds folders, can't be selected.
+/// that's no folder itself, only holds folders, shows as one all the same.
 struct FolderNode: Identifiable {
     /// The full name, "Engineering / Databases".
     let id: String
@@ -333,29 +332,52 @@ private struct FolderRow: View {
             Label(node.name, systemImage: "folder")
                 .tag(AppModel.Section.folder(folder))
                 .contextMenu {
-                    Button("New Login in \u{201C}\(node.name)\u{201D}…") {
-                        model.sheet = .addLogin(folder: folder)
-                    }
-                    .disabled(model.folderRoles[folder] == .view)
-                    Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
-                    if model.manages(folder: folder) {
-                        Button("Share \u{201C}\(node.name)\u{201D}…") {
-                            model.sheet = .share(folder: folder, user: nil)
+                    // Right-clicking one of several selected folders acts on them all, as
+                    // in Mail and Finder; any other row, on that row alone.
+                    let several = model.selectedFolders
+                    if several.count > 1 && several.contains(folder) {
+                        Button("Delete \(several.count) Folders\u{2026}", role: .destructive) {
+                            model.sheet = .deleteFolders(several)
                         }
-                    }
-                    Button("Access…") { model.sheet = .manageFolder(folder) }
-                    if model.manages(folder: folder) {
-                        Divider()
-                        Button("Rename…") { model.sheet = .renameFolder(folder) }
-                        Button("Delete Folder…", role: .destructive) {
-                            model.sheet = .deleteFolder(folder)
-                        }
+                        .disabled(!several.allSatisfy(model.manages(folder:)))
+                    } else {
+                        menu(for: folder)
                     }
                 }
         } else {
-            // Only folders inside it are yours, not this one.
+            // A level that isn't a folder, only holds folders (imports before 0.23.0 left
+            // these). It shows and opens as one; a login or folder put in it makes it one.
+            let level = node.id
             Label(node.name, systemImage: "folder")
-                .foregroundStyle(.secondary)
+                .tag(AppModel.Section.folder(level))
+                .contextMenu {
+                    Button("New Login in \u{201C}\(node.name)\u{201D}…") {
+                        model.sheet = .addLogin(folder: level)
+                    }
+                    Button("New Folder Inside…") { model.sheet = .newFolder(inside: level) }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for folder: String) -> some View {
+        Button("New Login in \u{201C}\(node.name)\u{201D}…") {
+            model.sheet = .addLogin(folder: folder)
+        }
+        .disabled(model.folderRoles[folder] == .view)
+        Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
+        if model.manages(folder: folder) {
+            Button("Share \u{201C}\(node.name)\u{201D}…") {
+                model.sheet = .share(folder: folder, user: nil)
+            }
+        }
+        Button("Access…") { model.sheet = .manageFolder(folder) }
+        if model.manages(folder: folder) {
+            Divider()
+            Button("Rename…") { model.sheet = .renameFolder(folder) }
+            Button("Delete Folder…", role: .destructive) {
+                model.sheet = .deleteFolders([folder])
+            }
         }
     }
 }
@@ -379,6 +401,7 @@ private struct LoginList: View {
         // for the folder's buttons.
         case .folder(let folder):
             folder.components(separatedBy: FolderNode.separator).last ?? folder
+        case .folders(let folders): "\(folders.count) Folders"
         case .sharedWithMe: "Shared with Me"
         case .noFolder: "No Folder"
         case .toChange: "To Change"
@@ -466,7 +489,7 @@ private struct LoginList: View {
                 .help(addsHere ? "Add a login" : "New logins go in All Logins or a folder")
                 .disabled(!addsHere || folder.map { model.folderRoles[$0] == .view } ?? false)
             }
-            if let folder {
+            if let folder, model.folders.contains(folder) {
                 ToolbarItem {
                     Button {
                         model.sheet = .manageFolder(folder)
@@ -531,6 +554,17 @@ private struct LoginList: View {
         }
     }
 
+    private var emptyNote: String {
+        if case .folders(let folders) = section {
+            return "The \(folders.count) folders have no logins of their own."
+        }
+        guard let folder else { return "You have no logins yet." }
+        let holdsFolders = model.folders.contains { $0.hasPrefix(folder + FolderNode.separator) }
+        return holdsFolders
+            ? "\u{201C}\(folder)\u{201D} has no logins of its own, only folders."
+            : "\u{201C}\(folder)\u{201D} is empty."
+    }
+
     @ViewBuilder
     private var emptyState: some View {
         if !search.trimmed.isEmpty {
@@ -586,7 +620,7 @@ private struct LoginList: View {
             ContentUnavailableView {
                 Label("No logins yet", systemImage: "key")
             } description: {
-                Text(folder.map { "\u{201C}\($0)\u{201D} is empty." } ?? "You have no logins yet.")
+                Text(emptyNote)
             } actions: {
                 Button("New Login…") { model.sheet = .addLogin(folder: folder) }
             }
