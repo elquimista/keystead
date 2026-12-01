@@ -624,7 +624,8 @@ private struct LineField: View {
         TextField("", text: $text, prompt: Text(prompt), axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(.body, design: .monospaced))
-            .lineLimit(3...5)
+            // Growing with what's pasted; the page scrolls.
+            .lineLimit(3...)
     }
 }
 

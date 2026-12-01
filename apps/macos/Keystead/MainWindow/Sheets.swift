@@ -469,7 +469,9 @@ private struct AddLoginSheet: View {
                 CustomFieldsEditor(fields: $fields)
                 NotesField(notes: $notes)
             }
-            .sheetForm()
+            // Taller than most windows with everything in it, and longer as notes grow: it
+            // scrolls inside the sheet, which fits a small window, rather than running off it.
+            .sheetForm(height: 440)
         }
     }
 }
@@ -482,7 +484,7 @@ private struct DescriptionField: View {
         Section {
             TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
                 .labelsHidden()
-                .lineLimit(1...4)
+                .lineLimit(1...)
         } header: {
             Text("Description")
         } footer: {
@@ -553,7 +555,7 @@ struct CustomFieldRow: View {
                 if visible {
                     TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
                         .font(.system(.body, design: .monospaced))
-                        .lineLimit(1...10)
+                        .lineLimit(1...)
                 } else if multiline {
                     // Twelve dots, drawn as the secure fields around it draw theirs; not a
                     // place to type: it's changed once shown.
@@ -679,7 +681,9 @@ private struct NotesField: View {
         Section {
             TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
                 .labelsHidden()
-                .lineLimit(3...8)
+                // Growing with its text: one that stops and scrolls inside itself only follows
+                // the text cursor, not the mouse. The sheet's form scrolls instead.
+                .lineLimit(3...)
         } header: {
             Text("Notes")
         } footer: {

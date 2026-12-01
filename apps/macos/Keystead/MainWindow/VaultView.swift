@@ -982,7 +982,9 @@ private struct LoginEditor: View {
                     TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
-                        .lineLimit(1...4)
+                        // Growing with its text, as fields here all do: one that stops and
+                        // scrolls inside itself only follows the text cursor, not the mouse.
+                        .lineLimit(1...)
                 }
                 LabeledContent("Notes") {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -990,7 +992,7 @@ private struct LoginEditor: View {
                             TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
                                 .labelsHidden()
                                 .multilineTextAlignment(.trailing)
-                                .lineLimit(1...8)
+                                .lineLimit(1...)
                         } else {
                             Text("Hidden")
                                 .foregroundStyle(.secondary)
