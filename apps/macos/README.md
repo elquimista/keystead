@@ -21,8 +21,11 @@ account back on a new Mac with a Recovery Kit.
 - **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) in the toolbar; the list and sidebar wait until
-  then. The password and notes stay hidden until shown; a custom field without a name is
-  pointed out before saving. Change Password on a To Change warning edits it with the
+  then. The password and notes stay hidden until shown. Save needs only a name, not a
+  password (some sign-ins have none, such as with an emailed code; New Login doesn't ask
+  for one either), and the note under the fields says what's missing when it can't be
+  used, such as a custom field without a name. Shown, an empty password reads "No
+  password" in grey, as an empty field's hint does. Change Password on a To Change warning edits it with the
   password field ready. Its folder and who has it change with Move To… and Share….
 - **Syncing:** on its own every 5 minutes while unlocked, and when you come back to the app
   after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs

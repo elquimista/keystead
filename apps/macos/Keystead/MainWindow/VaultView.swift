@@ -671,8 +671,15 @@ private struct LoginDetail: View {
                 ) {
                     Task { await model.copyPassword(of: item) }
                 } value: {
-                    Text(showsPassword ? details?.password ?? "" : "••••••••••••")
-                        .font(.system(.body, design: .monospaced))
+                    // Some sign-ins have none: shown, it says so in grey, as an empty field's
+                    // hint would, so it can't pass for the password itself.
+                    if showsPassword, details?.password.isEmpty ?? false {
+                        Text("No password")
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        Text(showsPassword ? details?.password ?? "" : "••••••••••••")
+                            .font(.system(.body, design: .monospaced))
+                    }
                 } accessory: { hovering in
                     RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
                         await reveal(\.showsPassword)
@@ -717,8 +724,8 @@ private struct LoginDetail: View {
                 FieldRow("Notes", copy: nil) {
                     if showsNotes {
                         let notes = details?.notes ?? ""
-                        Text(notes.isEmpty ? "None" : notes)
-                            .foregroundStyle(notes.isEmpty ? .secondary : .primary)
+                        Text(notes.isEmpty ? "No notes" : notes)
+                            .foregroundStyle(notes.isEmpty ? .tertiary : .primary)
                             .textSelection(.enabled)
                             .multilineTextAlignment(.trailing)
                     } else {
@@ -914,9 +921,16 @@ private struct LoginEditor: View {
         fields.contains { $0.name.trimmed.isEmpty && !$0.value.isEmpty }
     }
 
+    /// Why Save can't be used yet, when something is missing; a login needs only a name.
+    /// Not a password: some sign-ins have none, such as with an emailed code.
+    private var missing: String? {
+        if name.trimmed.isEmpty { return "A login needs a name." }
+        if unnamedField { return "Each custom field needs a name." }
+        return nil
+    }
+
     private var canSave: Bool {
-        original != nil && changed && !saving && !name.trimmed.isEmpty && !password.isEmpty
-            && !unnamedField
+        original != nil && changed && !saving && missing == nil
     }
 
     var body: some View {
@@ -1017,7 +1031,7 @@ private struct LoginEditor: View {
                 .textCase(nil)
                 .padding(.bottom, 10)
             } footer: {
-                FormFooter(footnote, color: unnamedField || error != nil ? .orange : nil)
+                FormFooter(footnote, color: missing != nil || error != nil ? .orange : nil)
             }
             LoginPlace(item: item)
         }
@@ -1025,11 +1039,11 @@ private struct LoginEditor: View {
         .disabled(saving)
     }
 
-    /// What to know while editing: what went wrong, a field without a name, the website
+    /// What to know while editing: what went wrong, what's missing for Save, the website
     /// for a new password, or that the description is shown and searched.
     private var footnote: String {
         if let error { return error }
-        if unnamedField { return "Each custom field needs a name." }
+        if let missing { return missing }
         if let original, password != original.password {
             return "Change it on the website or service too, if you haven't already."
         }

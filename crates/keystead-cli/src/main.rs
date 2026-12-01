@@ -1805,7 +1805,8 @@ fn password(generate: bool) -> Result<String> {
         return Ok(commands::generate_password());
     }
     if std::io::stdin().is_terminal() {
-        return Ok(rpassword::prompt_password("Password: ")?);
+        // Some sign-ins have none, such as with an emailed code.
+        return Ok(rpassword::prompt_password("Password (Return for none): ")?);
     }
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;

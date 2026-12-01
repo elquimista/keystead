@@ -367,10 +367,11 @@ struct LoginPasswordField: View {
             HStack {
                 Group {
                     if visible {
-                        TextField(title, text: $password, prompt: Text("Required"))
+                        // Some sign-ins have none: an emailed code, a passkey.
+                        TextField(title, text: $password, prompt: Text("Optional"))
                             .font(.system(.body, design: .monospaced))
                     } else {
-                        SecureField(title, text: $password, prompt: Text("Required"))
+                        SecureField(title, text: $password, prompt: Text("Optional"))
                     }
                 }
                 .labelsHidden()
@@ -423,7 +424,8 @@ private struct AddLoginSheet: View {
     var body: some View {
         SheetScaffold(
             title: "New Login", actionTitle: "Add",
-            canAct: !name.trimmed.isEmpty && !password.isEmpty
+            // A name is all it needs: some sign-ins have no password.
+            canAct: !name.trimmed.isEmpty
         ) {
             try await model.addLogin(
                 folder: folder,
