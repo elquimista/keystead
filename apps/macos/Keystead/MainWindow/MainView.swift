@@ -44,6 +44,8 @@ struct WelcomeView: View {
     /// The recovery words are masked while typed, unless the user chooses to see them.
     @State private var showsWords = false
     @State private var server = ""
+    /// The page whose first field has the focus: each takes it when its page opens.
+    @FocusState private var firstField: AppModel.WelcomePage?
     @State private var setupCode = ""
     @State private var name = ""
     @State private var recoveryLine = ""
@@ -149,10 +151,19 @@ struct WelcomeView: View {
 
     // MARK: Forms
 
+    /// A page's first field, which takes the focus when the page opens, as the first field of
+    /// a window does when it opens: the pages change within one window, which keeps its focus.
+    /// On the next turn of the run loop, once the field is in the window.
+    private func first(_ field: some View, of page: AppModel.WelcomePage) -> some View {
+        field
+            .focused($firstField, equals: page)
+            .onAppear { DispatchQueue.main.async { firstField = page } }
+    }
+
     private var joinForm: some View {
         FormPage(model: model) {
             Card {
-                LineField(text: $invite, prompt: "keystead join https://… --owner …")
+                first(LineField(text: $invite, prompt: "keystead join https://… --owner …"), of: .join)
             }
             Footnote("Paste the whole invite, as your team's owner sent it.")
         } actions: {
@@ -165,7 +176,9 @@ struct WelcomeView: View {
         FormPage(model: model) {
             Card {
                 FieldRow("Server address") {
-                    TextField("Server address", text: $server, prompt: Text("https://keys.example.com"))
+                    first(
+                        TextField("Server address", text: $server, prompt: Text("https://keys.example.com")),
+                        of: .setUp)
                 }
                 Divider()
                 FieldRow("Setup code") {
@@ -195,7 +208,9 @@ struct WelcomeView: View {
     private var addThisMacForm: some View {
         FormPage(model: model) {
             Card {
-                LineField(text: $setupLine, prompt: "keystead add-device https://… --owner …")
+                first(
+                    LineField(text: $setupLine, prompt: "keystead add-device https://… --owner …"),
+                    of: .addThisMac)
             }
             Footnote("On your other device, open your own page under People and choose Add a "
                 + "Device, then paste the line it shows here.")
@@ -214,7 +229,9 @@ struct WelcomeView: View {
         FormPage(model: model) {
             Card {
                 FieldRow("Server address") {
-                    TextField("Server address", text: $server, prompt: Text("https://keys.example.com"))
+                    first(
+                        TextField("Server address", text: $server, prompt: Text("https://keys.example.com")),
+                        of: .recover)
                 }
                 Divider()
                 FieldRow("Owner's fingerprint") {
@@ -268,7 +285,9 @@ struct WelcomeView: View {
     private var recoverWithHelpForm: some View {
         FormPage(model: model, back: .recover) {
             Card {
-                LineField(text: $recoveryLine, prompt: "keystead recover-with-help https://… --owner …")
+                first(
+                    LineField(text: $recoveryLine, prompt: "keystead recover-with-help https://… --owner …"),
+                    of: .recoverWithHelp)
             }
             Footnote("Lost every device and your Recovery Kit? Ask your team's owner to help you "
                 + "recover, then paste the line they send you. You'll get new keys: what's "

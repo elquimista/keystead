@@ -304,6 +304,7 @@ enum DebugSnapshots {
                 continue
             }
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
+            report += "  focus: \(focus(in: window))\n"
             report += columns(in: window)
             save(window, to: directory.appending(path: "\(name).png"))
             if let sheet = window.attachedSheet {
@@ -565,6 +566,20 @@ enum DebugSnapshots {
     }
 
     @MainActor
+    /// Which field has the keyboard focus, by its placeholder, never its text.
+    private static func focus(in window: NSWindow) -> String {
+        var responder = window.firstResponder
+        if let editor = responder as? NSTextView, editor.isFieldEditor,
+            let field = editor.delegate as? NSTextField
+        {
+            responder = field
+        }
+        if let field = responder as? NSTextField {
+            return "field \"\(field.placeholderString ?? "")\""
+        }
+        return responder.map { String(describing: type(of: $0)) } ?? "none"
+    }
+
     private static func mainWindow() -> NSWindow? {
         NSApp.windows.filter { $0.isVisible && $0.frame.width > 400 }.max { $0.frame.width < $1.frame.width }
     }
