@@ -1607,6 +1607,7 @@ fn an_export_from_passbolt_or_keepass_imports_into_folders() {
 
     let error = read_kdbx(&file, "wrong").err().unwrap();
     assert!(format!("{error:#}").contains("passphrase"), "{error:#}");
+    assert!(error.is::<keystead_client::WrongPassphrase>());
     let logins = read_kdbx(&file, "export-pass").unwrap();
     assert_eq!(logins.len(), 3);
     let aws = logins

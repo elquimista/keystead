@@ -341,9 +341,12 @@ private struct SheetScaffold<Content: View>: View {
     private func run() async {
         busy = true
         stopping = false
-        error = nil
+        // The last message stays until this try ends: taking it away first, then showing
+        // the next, resized the sheet twice over and left it the wrong height.
         do {
-            if try await action() {
+            let done = try await action()
+            error = nil
+            if done {
                 dismiss()
             }
         } catch let failure {
@@ -1026,6 +1029,9 @@ private struct ImportSheet: View {
     let file: URL
     @State private var passphrase = ""
     @FocusState private var passphraseFocused: Bool
+    /// Passphrases that didn't open the file. After three, the note says the file may be
+    /// damaged, as the login window shows a hint after three wrong passwords.
+    @State private var wrongTries = 0
     @State private var export: LoginExport?
     @State private var preview: ImportPreview?
     /// Where logins in no folder go: nowhere (they stay yours), or this folder.
@@ -1059,6 +1065,16 @@ private struct ImportSheet: View {
                 let export = try await model.readExport(data, passphrase: typed)
                 preview = try await model.planImport(export, unfiled: unfiled)
                 self.export = export
+            } catch CoreError.WrongPassphrase(_) {
+                // As macOS's password prompts: the sheet shakes, the field is empty and ready
+                // for another try, and there's no message. VoiceOver hears it.
+                wrongTries += 1
+                NSApp.keyWindow?.shake()
+                NSAccessibility.post(
+                    element: NSApp as Any, notification: .announcementRequested,
+                    userInfo: [.announcement: "Wrong passphrase", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                passphraseFocused = true
+                return false
             } catch {
                 passphraseFocused = true
                 throw error
@@ -1128,7 +1144,11 @@ private struct ImportSheet: View {
                         SecureField("Passphrase", text: $passphrase, prompt: Text("The one it was exported with"))
                             .focused($passphraseFocused)
                     } footer: {
-                        FormFooter("Nothing is saved until you've seen what would be imported.")
+                        // A damaged file can fail as a wrong passphrase would: after a few
+                        // tries, say so, in place of the note, so the sheet keeps its size.
+                        FormFooter(wrongTries >= 3
+                            ? "Sure of the passphrase? The file may be damaged: export it again."
+                            : "Nothing is saved until you've seen what would be imported.")
                     }
                 }
                 .sheetForm()

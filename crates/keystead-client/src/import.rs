@@ -35,6 +35,22 @@ pub(crate) const KEEPASS_OTP: [&str; 4] = [
     "TimeOtp-Algorithm",
 ];
 
+/// The passphrase doesn't open a KeePass file: apps ask again, as for a wrong password.
+/// An older file (KDBX 3, as Passbolt writes) can't say so outright: decrypting with the
+/// wrong key fails on its padding instead. Either way, a file damaged at its start (or a
+/// KDBX 3 one at its end) fails just the same with the right passphrase, so it may be that,
+/// as KeePassXC says too; damage anywhere else fails its checksums instead.
+#[derive(Debug)]
+pub struct WrongPassphrase;
+
+impl std::fmt::Display for WrongPassphrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("couldn't open the file: the passphrase is wrong, or the file is damaged")
+    }
+}
+
+impl std::error::Error for WrongPassphrase {}
+
 /// Every login in a KeePass file, opened with the passphrase chosen when exporting. The
 /// recycle bin and earlier versions of entries are left out.
 pub fn read_kdbx(file: &[u8], passphrase: &str) -> Result<Vec<ImportedLogin>> {
@@ -52,8 +68,9 @@ pub fn read_kdbx(file: &[u8], passphrase: &str) -> Result<Vec<ImportedLogin>> {
         )
     })?;
     let database = opened.map_err(|error| match error {
-        DatabaseOpenError::Key(_) => {
-            anyhow!("couldn't open the file: the passphrase is wrong, or it isn't a KeePass file")
+        // The key is checked (KDBX 4), or decrypting with it fails (KDBX 3).
+        DatabaseOpenError::Key(_) | DatabaseOpenError::Cryptography(_) => {
+            anyhow::Error::new(WrongPassphrase)
         }
         DatabaseOpenError::UnsupportedVersion | DatabaseOpenError::VersionParse(_) => {
             anyhow!("that isn't a KeePass file (.kdbx), or it's a version Keystead can't read")

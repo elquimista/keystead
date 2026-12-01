@@ -15,7 +15,7 @@ pub mod import;
 pub mod updates;
 
 pub use export::MIN_EXPORT_PASSPHRASE;
-pub use import::{ImportedLogin, read_kdbx};
+pub use import::{ImportedLogin, WrongPassphrase, read_kdbx};
 pub use vault::{
     ApprovedRecovery, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine, EditOutcome,
     FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow,

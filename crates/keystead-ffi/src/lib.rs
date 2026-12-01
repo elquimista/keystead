@@ -26,12 +26,16 @@ pub enum CoreError {
     InvalidInput { message: String },
     /// The operation failed: network, server, decryption or storage.
     Failed { message: String },
+    /// The passphrase doesn't open the file: ask again, as for a wrong password.
+    WrongPassphrase { message: String },
 }
 
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidInput { message } | Self::Failed { message } => f.write_str(message),
+            Self::InvalidInput { message }
+            | Self::Failed { message }
+            | Self::WrongPassphrase { message } => f.write_str(message),
         }
     }
 }
@@ -580,8 +584,11 @@ impl LoginExport {
     #[uniffi::constructor]
     pub fn read(file: Vec<u8>, passphrase: String) -> Result<Arc<Self>, CoreError> {
         let logins = keystead_client::read_kdbx(&file, &passphrase).map_err(|error| {
-            CoreError::InvalidInput {
-                message: format!("{error:#}"),
+            let message = format!("{error:#}");
+            if error.is::<keystead_client::WrongPassphrase>() {
+                CoreError::WrongPassphrase { message }
+            } else {
+                CoreError::InvalidInput { message }
             }
         })?;
         Ok(Arc::new(Self { logins }))

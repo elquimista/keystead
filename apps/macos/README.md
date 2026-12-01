@@ -98,7 +98,10 @@ account back on a new Mac with a Recovery Kit.
   copied, and Restore… saves it as a new version. Editors and managers only; needs a
   0.7.0 server.
 - **Importing:** File › Import from Passbolt or KeePass… reads a Passbolt export (KDBX,
-  with its passphrase), or a KeePass or KeePassXC file, shows which folders the logins go
+  with its passphrase; a wrong one shakes the sheet and empties the field, as a wrong
+  password does, and after three the note says the file may be damaged, which a KeePass
+  file damaged at its start or end can't be told from), or a KeePass or KeePassXC file,
+  shows which folders the logins go
   into (new ones are yours alone until shared), what's already here and left out, and
   imports only once you confirm. One-time codes come along, and other fields, such as
   Passbolt's custom fields, become custom fields (into notes with a server older than

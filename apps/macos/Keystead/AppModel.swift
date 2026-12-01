@@ -2991,7 +2991,7 @@ private struct RecoveryEnded: LocalizedError {
 func describe(_ error: Error) -> String {
     if let error = error as? CoreError {
         switch error {
-        case .InvalidInput(let message), .Failed(let message):
+        case .InvalidInput(let message), .Failed(let message), .WrongPassphrase(let message):
             return message
         }
     }
