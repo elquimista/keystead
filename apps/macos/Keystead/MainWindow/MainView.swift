@@ -46,6 +46,8 @@ struct WelcomeView: View {
     @State private var server = ""
     /// The page whose first field has the focus: each takes it when its page opens.
     @FocusState private var firstField: AppModel.WelcomePage?
+    /// The welcome choice under the pointer, highlighted.
+    @State private var hoveredChoice: String?
     @State private var setupCode = ""
     @State private var name = ""
     @State private var recoveryLine = ""
@@ -126,27 +128,46 @@ struct WelcomeView: View {
     // MARK: Choices
 
     private var choices: some View {
-        Card(padded: false) {
-            ChoiceRow(
-                icon: "person.badge.plus", tint: .blue, title: "Join a team",
-                subtitle: "With the invite your team's owner sent you."
-            ) { model.welcomePage = .join }
-            Divider().padding(.leading, 64)
-            ChoiceRow(
-                icon: "server.rack", tint: .indigo, title: "Set up a new team",
-                subtitle: "For whoever runs your team's server. You become its owner."
-            ) { model.welcomePage = .setUp }
-            Divider().padding(.leading, 64)
-            ChoiceRow(
-                icon: "laptopcomputer.and.arrow.down", tint: .teal, title: "Add this Mac",
-                subtitle: "Already use \(appName) on another device? Bring your account here."
-            ) { model.welcomePage = .addThisMac }
-            Divider().padding(.leading, 64)
-            ChoiceRow(
-                icon: "lifepreserver", tint: .orange, title: "Recover your account",
-                subtitle: "With your Recovery Kit, or your team owner's help."
-            ) { model.welcomePage = .recover }
+        let rows: [(icon: String, tint: Color, title: String, subtitle: String, page: AppModel.WelcomePage)] = [
+            ("person.badge.plus", .blue, "Join a team", "With the invite your team's owner sent you.", .join),
+            ("server.rack", .indigo, "Set up a new team",
+             "For whoever runs your team's server. You become its owner.", .setUp),
+            ("laptopcomputer.and.arrow.down", .teal, "Add this Mac",
+             "Already use \(appName) on another device? Bring your account here.", .addThisMac),
+            ("lifepreserver", .orange, "Recover your account",
+             "With your Recovery Kit, or your team owner's help.", .recover),
+        ]
+        return Card(padded: false) {
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                if index > 0 {
+                    // Hidden beside the row under the pointer, as a list hides the separators
+                    // beside its selection; still there, so nothing moves.
+                    Divider()
+                        .padding(.leading, 64)
+                        .opacity(hovered == row.title || hovered == rows[index - 1].title ? 0 : 1)
+                }
+                ChoiceRow(
+                    icon: row.icon, tint: row.tint, title: row.title, subtitle: row.subtitle,
+                    hovered: hovered == row.title,
+                    onHover: { inside in
+                        if inside {
+                            hoveredChoice = row.title
+                        } else if hoveredChoice == row.title {
+                            hoveredChoice = nil
+                        }
+                    }
+                ) { model.welcomePage = row.page }
+            }
         }
+    }
+
+    /// The choice under the pointer.
+    private var hovered: String? {
+        #if DEBUG
+        if let shown = model.demoHoveredChoice { return shown }
+        #endif
+        return hoveredChoice
     }
 
     // MARK: Forms
@@ -374,8 +395,9 @@ private struct ChoiceRow: View {
     let tint: Color
     let title: String
     let subtitle: String
+    let hovered: Bool
+    let onHover: (Bool) -> Void
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -401,10 +423,18 @@ private struct ChoiceRow: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .contentShape(Rectangle())
-            .background(hovering ? Color.primary.opacity(0.05) : .clear)
+            // Inset in the card with corners of its own, as a sidebar or menu highlights a
+            // row: never touching the card's edges, at whatever row.
+            .background {
+                if hovered {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .padding(4)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover(perform: onHover)
     }
 }
 

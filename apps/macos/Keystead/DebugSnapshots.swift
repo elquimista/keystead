@@ -264,6 +264,10 @@ enum DebugSnapshots {
                 ("6g-quick-search-closed", { QuickSearch.shared?.close() }),
                 ("7-notices", { model.showDemoNotices() }),
                 ("w1-welcome", { model.showDemoWelcome(.start) }),
+                // The pointer over a row in the middle, then the first.
+                ("w1a-hover-middle", { model.demoHoveredChoice = "Set up a new team" }),
+                ("w1b-hover-first", { model.demoHoveredChoice = "Join a team" }),
+                ("w1c-no-hover", { model.demoHoveredChoice = nil }),
                 ("w2-join", { model.welcomePage = .join }),
                 ("w3-set-up", { model.welcomePage = .setUp }),
                 ("w4-add-this-mac", { model.welcomePage = .addThisMac }),

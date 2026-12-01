@@ -388,6 +388,8 @@ final class AppModel {
     @ObservationIgnored var demoDeletesInside = false
     /// A sheet for the demo's Settings window to open, for snapshots.
     var demoSettingsSheet: SettingsView.AccountSheet?
+    /// A welcome choice shown as if the pointer were over it, for snapshots.
+    var demoHoveredChoice: String?
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
