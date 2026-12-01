@@ -10,10 +10,11 @@ account back on a new Mac with a Recovery Kit.
 - **Main window:** on first launch, a welcome screen to join a team with an invite, set
   up a new one with the server's setup code, or recover an account with a Recovery Kit. Then folders and people on the left, logins
   and their details on the right. Double-click a login (or press Return or ⌘C) to copy its
-  password. Each login can be edited (name, username, website, password and notes; notes
+  password. Each login can be edited (name, URL, username, password and notes; notes
   stay hidden until shown, like the password), shared with a person or a group, or
-  deleted for everyone who can open it. A login's website is a link only if it's a web
-  address (http or https); anything else shows as text. The sidebar's rows stay put even when empty, and
+  deleted for everyone who can open it. A login's URL is a link only if it's a web
+  address (http or https); anything else shows as text. Its description and notes, which
+  can run to several lines, each have a section of their own and read from the left. The sidebar's rows stay put even when empty, and
   ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
@@ -21,8 +22,12 @@ account back on a new Mac with a Recovery Kit.
 - **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
-  password it edits; the toolbar keeps its buttons, greyed out, and the list and sidebar
-  wait until then. The password and notes stay hidden until shown. Save needs only a name, not a
+  password it edits; the toolbar keeps its buttons, greyed out. Clicking another login or
+  a sidebar row, or asking for a sheet such as New Login, ends the editing; with changes,
+  it first asks, as a document's window does on closing, whether to save them: Save, Don't
+  Save, or Cancel to go back to the login being edited. In the description and notes,
+  Return starts a new line and ⌘Return saves; they grow with their text, and never change
+  what's typed (no smart quotes or dashes). The password and notes stay hidden until shown. Save needs only a name, not a
   password (some sign-ins have none, such as with an emailed code; New Login doesn't ask
   for one either), and the note under the fields says what's missing when it can't be
   used, such as a custom field without a name. Shown, an empty password reads "No

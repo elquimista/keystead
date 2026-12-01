@@ -75,7 +75,44 @@ enum DebugSnapshots {
                 ("6c1a-change-password", { model.startEditing(model.items[2], password: true) }),
                 ("6c2-closed", { model.stopEditing() }),
                 ("6c2a-edit-with-code", { model.startEditing(model.items[0]) }),
-                ("6c2b-closed", { model.stopEditing() }),
+                ("6c2a1-notes-shown", { model.demoShowsNotes = true }),
+                ("6c2a1b-notes-shown-below", { scrollDetailToBottom() }),
+                // A change, then a click on another login: asked whether to save, over the
+                // editor, with the clicked login selected behind; Cancel goes back.
+                ("6c2a2-leave-asked", {
+                    model.editingChanged = true
+                    model.selectInList([model.items[2].id])
+                }),
+                ("6c2a3-leave-cancelled", { pressInSheet("Cancel") }),
+                // The same from the sidebar: People shows behind the question.
+                ("6c2a4-leave-sidebar", { model.selectInSidebar([.people]) }),
+                ("6c2a5-sidebar-cancelled", { pressInSheet("Cancel") }),
+                ("6c2a6-leave-dont-save", {
+                    model.selectInList([model.items[2].id])
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.8))
+                        pressInSheet("Don't Save")
+                    }
+                }),
+                // Asking for a sheet while editing with changes: asked first, then the sheet.
+                ("6c2a6a-sheet-asked", {
+                    model.startEditing(model.items[2])
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.5))
+                        model.editingChanged = true
+                        model.sheet = .addLogin(folder: nil)
+                    }
+                }),
+                ("6c2a6b-sheet-after-dont-save", { pressInSheet("Don't Save") }),
+                ("6c2a6c-closed", { model.sheet = nil }),
+                ("6c2a7-viewing-notes", {
+                    model.selectedItemID = model.items[0].id
+                    model.demoShowsNotes = true
+                }),
+                ("6c2b-closed", {
+                    model.demoShowsNotes = false
+                    model.stopEditing()
+                }),
                 ("6c2c-history", { model.sheet = .history(model.items[0]) }),
                 ("6c2c0-import-passphrase", {
                     model.sheet = .importLogins(URL(fileURLWithPath: "/Users/Shared/Team export.kdbx"))
@@ -621,6 +658,29 @@ enum DebugSnapshots {
     }
 
     @MainActor
+    /// Scrolls the login pane to its end, for what's below the window's height.
+    private static func scrollDetailToBottom() {
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        guard let content = mainWindow()?.contentView,
+              let pane = scrollViews(in: content).max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }),
+              let document = pane.documentView
+        else { return }
+        let end = max(0, document.frame.height - pane.contentView.bounds.height)
+        pane.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? end : 0))
+        pane.reflectScrolledClipView(pane.contentView)
+    }
+
+    /// Presses a button of the main window's sheet or alert by its title, as a click would.
+    private static func pressInSheet(_ title: String) {
+        func buttons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+        }
+        guard let sheet = mainWindow()?.attachedSheet, let content = sheet.contentView else { return }
+        buttons(in: content).first { $0.title == title }?.performClick(nil)
+    }
+
     private static func save(_ window: NSWindow, to url: URL) {
         // The frame view includes the title bar and toolbar; a borderless panel has only its
         // content view.

@@ -179,6 +179,11 @@ final class AppModel {
         didSet {
             searchTexts = items.map(Self.searchText)
             nameRanks = nil
+            // The login being edited is gone (deleted, or access removed, by someone else):
+            // there's nothing left to save, or to ask about.
+            if let editing = editingItemID, !items.contains(where: { $0.id == editing }) {
+                stopEditing()
+            }
         }
     }
     /// Where each of `items` comes by name, for quick search; worked out when first needed.
@@ -298,19 +303,78 @@ final class AppModel {
     /// Goes up each time the logins are reloaded from this Mac's copy, so views that show
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
-    var sheet: Sheet?
+    /// The sheet over the main window. One asked for while a login is edited in place ends
+    /// the editing first, asking whether to save any changes (see `leaving`).
+    var sheet: Sheet? {
+        get { shownSheet }
+        set {
+            guard let newValue, editingItemID != nil else {
+                shownSheet = newValue
+                return
+            }
+            afterEditing { self.shownSheet = newValue }
+        }
+    }
+    private var shownSheet: Sheet?
     /// The login being edited in place in the detail pane, as Passwords and Contacts edit:
     /// its rows become fields until Cancel or Save. Nil while none is.
     private(set) var editingItemID: ItemSummary.ID?
     /// Editing started from Change Password…: the password field takes the focus.
     private(set) var editingPassword = false
+    /// The login being edited differs from how it was saved, as its editor says.
+    var editingChanged = false
+    /// Clicking away from a login edited with changes, or asking for something else, such
+    /// as a sheet: its editor asks whether to save them, as a document's window does when
+    /// it closes. Save or Don't Save ends the editing and goes on with `then`; Cancel calls
+    /// `back`, which puts back a selection the click changed, and editing goes on.
+    var leaving: Leaving?
+
+    struct Leaving {
+        var then: () -> Void = {}
+        var back: () -> Void = {}
+    }
 
     /// Edits a login in place, selecting it; with `password`, ready to change its password.
+    /// One edited already, with changes, is asked about first.
     func startEditing(_ item: ItemSummary, password: Bool = false) {
-        guard item.role != .view else { return }
-        selectedItemID = item.id
-        editingPassword = password
-        editingItemID = item.id
+        guard item.role != .view, item.id != editingItemID else { return }
+        afterEditing { [self] in
+            selectedItemID = item.id
+            editingPassword = password
+            editingItemID = item.id
+        }
+    }
+
+    /// Does `next` once no login is edited: at once if none is, or the one that is has no
+    /// changes (editing just ends); otherwise after its editor asks whether to save them.
+    func afterEditing(_ next: @escaping () -> Void) {
+        guard editingItemID != nil else { return next() }
+        if editingChanged {
+            leaving = Leaving(then: next)
+        } else {
+            stopEditing()
+            next()
+        }
+    }
+
+    /// After a click selected something else while a login is edited: editing ends, or with
+    /// changes, the editor stays up and asks first, and `back` undoes the click on Cancel.
+    private func clickedAway(back: @escaping () -> Void) {
+        guard editingItemID != nil else { return }
+        if editingChanged {
+            leaving = Leaving(back: back)
+        } else {
+            stopEditing()
+        }
+    }
+
+    /// Selects logins in the list as a click there does, leaving one being edited (see
+    /// `clickedAway`) unless it's still the one selected.
+    func selectInList(_ ids: Set<ItemSummary.ID>) {
+        let before = selectedItemIDs
+        selectedItemIDs = ids
+        guard ids != before, let editing = editingItemID, ids != [editing] else { return }
+        clickedAway { [self] in selectedItemIDs = before }
     }
 
     /// Shows a note at the bottom of the window, as for a sync's outcome.
@@ -322,6 +386,8 @@ final class AppModel {
     func stopEditing() {
         editingItemID = nil
         editingPassword = false
+        editingChanged = false
+        leaving = nil
     }
 
     /// The sidebar's selected rows: one, or several folders.
@@ -349,6 +415,8 @@ final class AppModel {
 
     /// Selects rows in the sidebar as a click there does. Folders can be selected together;
     /// any other row goes alone, so ⌘-clicking People with folders selected shows People.
+    /// A login being edited is left (see `clickedAway`); Cancel brings back the rows and the
+    /// logins selected before.
     func selectInSidebar(_ rows: Set<Section>) {
         var rows = rows
         if rows.count > 1 && rows.contains(where: { $0.folderName == nil }) {
@@ -359,7 +427,13 @@ final class AppModel {
                 rows = rows.filter { $0.folderName != nil }
             }
         }
+        let before = (rows: sidebarSelection, logins: selectedItemIDs)
         sidebarSelection = rows
+        guard rows != before.rows else { return }
+        clickedAway { [self] in
+            sidebarSelection = before.rows
+            selectedItemIDs = before.logins
+        }
     }
 
     /// Unselects folders that are gone (deleted, renamed, or access removed), showing All
@@ -439,6 +513,8 @@ final class AppModel {
     var demoHoveredChoice: String?
     /// The setup pages' unlock choice, set for snapshots: a Keystead password or not.
     var demoUnlocksWithPassword: Bool?
+    /// Notes shown, in the login pane and its editor, for snapshots.
+    var demoShowsNotes = false
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -1869,7 +1945,8 @@ final class AppModel {
         #if DEBUG
         if isDemo {
             return LoginDetails(
-                password: "correct-horse-battery", notes: "Recovery codes are in the safe.",
+                password: "correct-horse-battery",
+                notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
                 oneTimeCode: item.hasOneTimeCode
                     ? "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS" : "",
                 fields: item.fields.map { LoginField(name: $0, value: Self.demoFieldValue($0)) })

@@ -141,7 +141,8 @@ private struct AppCommands: Commands {
         // The sidebar's rows, numbered in its order; folders, which come and go, aren't.
         CommandGroup(before: .sidebar) {
             ForEach(Array(Self.sidebarRows.enumerated()), id: \.offset) { index, row in
-                Button(row.title) { model.section = row.section }
+                // As a click on the row: a login being edited is left, asking first.
+                Button(row.title) { model.selectInSidebar([row.section]) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                     .disabled(model.phase != .unlocked)
             }

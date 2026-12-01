@@ -102,6 +102,184 @@ struct FormFooter: View {
     }
 }
 
+/// A sheet's main button: the default one, taking Return; or while a field of several lines
+/// has Return for its own, blue all the same and taking ⌘Return.
+private struct MainButtonKeys: ViewModifier {
+    let typingLines: Bool
+
+    func body(content: Content) -> some View {
+        if typingLines {
+            content
+                .keyboardShortcut(.saveWhileTypingLines)
+                .buttonStyle(.borderedProminent)
+        } else {
+            content
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+extension KeyboardShortcut {
+    /// Save, Add and the like while a field of several lines has the focus, Return being its
+    /// own there, as in Xcode's commit message.
+    static let saveWhileTypingLines = KeyboardShortcut(.return, modifiers: .command)
+}
+
+/// Text of several lines, such as notes: Return starts a new line (`typing` says while it has
+/// the focus, so the default button leaves Return to it), Tab moves on as from any field, and
+/// it grows with its text, so the page around it scrolls, mouse wheel and all.
+///
+/// An AppKit text view, plain, with no scroll view of its own. Unlike SwiftUI's TextEditor, it
+/// never changes what's typed: no smart quotes or dashes, text replacements or corrections,
+/// as notes hold commands, keys and codes.
+struct MultilineField: View {
+    let title: String
+    @Binding var text: String
+    var prompt = "Optional"
+    /// How tall it is when empty, in lines.
+    var lines = 3
+    @Binding var typing: Bool
+
+    var body: some View {
+        PlainTextView(title: title, text: $text, lines: lines, typing: $typing)
+            // The row's whole width, beside any button.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(prompt)
+                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct PlainTextView: NSViewRepresentable {
+    let title: String
+    @Binding var text: String
+    let lines: Int
+    @Binding var typing: Bool
+
+    func makeNSView(context: Context) -> FocusReportingTextView {
+        let view = FocusReportingTextView(usingTextLayoutManager: false)
+        view.isRichText = false
+        view.importsGraphics = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.font = .systemFont(ofSize: NSFont.systemFontSize)
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        // SwiftUI sizes it, from sizeThatFits.
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.isGrammarCheckingEnabled = false
+        view.smartInsertDeleteEnabled = false
+        view.setAccessibilityLabel(title)
+        view.string = text
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ view: FocusReportingTextView, context: Context) {
+        context.coordinator.parent = self
+        if view.string != text {
+            view.string = text
+        }
+        let enabled = context.environment.isEnabled
+        view.isEditable = enabled
+        view.textColor = enabled ? .labelColor : .disabledControlTextColor
+        let typing = $typing
+        view.focusChanged = { focused in
+            // Not while SwiftUI is updating views.
+            DispatchQueue.main.async { typing.wrappedValue = focused }
+        }
+    }
+
+    static func dismantleNSView(_ view: FocusReportingTextView, coordinator: Coordinator) {
+        // Gone with the focus (hidden notes, a closed sheet): Return goes back to the button.
+        if view.window?.firstResponder === view {
+            view.focusChanged(false)
+        }
+    }
+
+    /// As tall as its text, wrapped to the width offered, and never less than `lines`. Laid
+    /// out apart from the view, whose own layout follows the width it's finally given: SwiftUI
+    /// asks about other widths too.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: FocusReportingTextView, context: Context) -> CGSize? {
+        guard let font = view.font else { return nil }
+        let offered = proposal.width ?? 0
+        let width = offered.isFinite && offered > 0 ? offered : 240
+        let storage = NSTextStorage(string: view.string, attributes: [.font: font])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container).height
+        let least = CGFloat(lines) * layout.defaultLineHeight(for: font)
+        return CGSize(width: width, height: ceil(max(used, least)))
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: PlainTextView
+
+        init(parent: PlainTextView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.text = view.string
+        }
+
+        /// Tab and Shift-Tab move between fields, as from any other; Option-Tab still types
+        /// a tab.
+        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertTab(_:)):
+                view.window?.selectNextKeyView(nil)
+                return true
+            case #selector(NSResponder.insertBacktab(_:)):
+                view.window?.selectPreviousKeyView(nil)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+}
+
+/// A text view that says when it gains or loses the focus.
+final class FocusReportingTextView: NSTextView {
+    var focusChanged: (Bool) -> Void = { _ in }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { focusChanged(true) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { focusChanged(false) }
+        return resigned
+    }
+}
+
 /// A small tinted capsule beside a name, like "New".
 struct Badge: View {
     let text: String
@@ -285,6 +463,9 @@ private struct SheetScaffold<Content: View>: View {
     var progressPast = "Deleted"
     /// Stops the job part way: Cancel becomes Stop while it runs.
     var stop: (() -> Void)?
+    /// A field of several lines has the focus: Return starts a new line there, and the main
+    /// button takes ⌘Return until it's left.
+    var typingLines = false
     let action: () async throws -> Bool
     @ViewBuilder let content: Content
 
@@ -328,7 +509,7 @@ private struct SheetScaffold<Content: View>: View {
                 Button(actionTitle) {
                     Task { await run() }
                 }
-                .keyboardShortcut(.defaultAction)
+                .modifier(MainButtonKeys(typingLines: typingLines))
                 .disabled(!canAct || busy)
             }
         }
@@ -420,12 +601,13 @@ private struct AddLoginSheet: View {
     @State private var oneTimeCode = ""
     @State private var fields: [EditedField] = []
     @State private var description = ""
+    @State private var typingLines = false
 
     var body: some View {
         SheetScaffold(
             title: "New Login", actionTitle: "Add",
             // A name is all it needs: some sign-ins have no password.
-            canAct: !name.trimmed.isEmpty
+            canAct: !name.trimmed.isEmpty, typingLines: typingLines
         ) {
             try await model.addLogin(
                 folder: folder,
@@ -458,16 +640,16 @@ private struct AddLoginSheet: View {
                 }
                 Section {
                     TextField("Name", text: $name, prompt: Text("AWS root account"))
+                    TextField("URL", text: $url, prompt: Text("Optional"))
                     TextField("Username", text: $username, prompt: Text("Optional"))
-                    TextField("Website", text: $url, prompt: Text("Optional"))
                 }
-                DescriptionField(description: $description)
+                DescriptionField(description: $description, typing: $typingLines)
                 Section {
                     LoginPasswordField(title: "Password", password: $password)
                     OneTimeCodeField(setup: $oneTimeCode)
                 }
                 CustomFieldsEditor(fields: $fields)
-                NotesField(notes: $notes)
+                NotesField(notes: $notes, typing: $typingLines)
             }
             // Taller than most windows with everything in it, and longer as notes grow: it
             // scrolls inside the sheet, which fits a small window, rather than running off it.
@@ -476,15 +658,15 @@ private struct AddLoginSheet: View {
     }
 }
 
-/// What a login is for: shown and searched like its name, so not for secrets.
-private struct DescriptionField: View {
+/// What a login is for: shown and searched like its name, so not for secrets. A few lines,
+/// as New Login and the login being edited take it.
+struct DescriptionField: View {
     @Binding var description: String
+    @Binding var typing: Bool
 
     var body: some View {
         Section {
-            TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
-                .labelsHidden()
-                .lineLimit(1...)
+            MultilineField(title: "Description", text: $description, lines: 2, typing: $typing)
         } header: {
             Text("Description")
         } footer: {
@@ -522,7 +704,11 @@ private struct CustomFieldsEditor: View {
                     fields.removeAll { $0.id == field.id }
                 }
             }
-            Button("Add Field") { fields.append(EditedField()) }
+            // Flush right, as each row ends.
+            HStack {
+                Spacer()
+                Button("Add Field") { fields.append(EditedField()) }
+            }
         } header: {
             Text("Custom Fields")
         } footer: {
@@ -568,7 +754,8 @@ struct CustomFieldRow: View {
                 }
             }
             .labelsHidden()
-            .multilineTextAlignment(.trailing)
+            // Several lines shown read from the left, as notes do; one hugs the right.
+            .multilineTextAlignment(visible && multiline ? .leading : .trailing)
             Button {
                 visible.toggle()
             } label: {
@@ -673,17 +860,35 @@ struct OneTimeCodeField: View {
     }
 }
 
-/// Notes on a login: a few lines, kept secret like the password.
-private struct NotesField: View {
+/// Notes on a login: a few lines, kept secret like the password. Given `shown`, as a login
+/// being edited has, they stay hidden until its eye button shows them.
+struct NotesField: View {
     @Binding var notes: String
+    @Binding var typing: Bool
+    var shown: Binding<Bool>?
 
     var body: some View {
         Section {
-            TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
-                .labelsHidden()
-                // Growing with its text: one that stops and scrolls inside itself only follows
-                // the text cursor, not the mouse. The sheet's form scrolls instead.
-                .lineLimit(3...)
+            if let shown {
+                HStack(alignment: .top, spacing: 8) {
+                    if shown.wrappedValue {
+                        MultilineField(title: "Notes", text: $notes, typing: $typing)
+                    } else {
+                        Text("Hidden")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button {
+                        shown.wrappedValue.toggle()
+                    } label: {
+                        Image(systemName: shown.wrappedValue ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(shown.wrappedValue ? "Hide the notes" : "Show the notes to change them")
+                }
+            } else {
+                MultilineField(title: "Notes", text: $notes, typing: $typing)
+            }
         } header: {
             Text("Notes")
         } footer: {
@@ -756,7 +961,7 @@ private struct HistorySheet: View {
                 if let entry = restoring { Task { await restore(entry) } }
             }
         } message: {
-            Text("Its name, username, website, password, notes and one-time code become the "
+            Text("Its name, URL, username, password, notes and one-time code become the "
                 + "login's current ones, as a new version. Who has the login stays the same.")
         }
     }
@@ -827,7 +1032,8 @@ private struct HistorySheet: View {
         if !entry.readable { return "Can't be opened here" }
         if entry.changes == ["created"] { return "Created" }
         if entry.changes.isEmpty { return "No change to its fields, for example sharing it" }
-        return "Changed the " + ListFormatter.localizedString(byJoining: entry.changes)
+        let names = entry.changes.map { $0 == "website" ? "URL" : $0 }
+        return "Changed the " + ListFormatter.localizedString(byJoining: names)
     }
 
     private func load() async {

@@ -26,8 +26,6 @@ struct VaultView: View {
         NavigationSplitView {
             Sidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210)
-                // Paused while a login is edited in place: Cancel or Save first.
-                .disabled(model.editingItemID != nil)
         } content: {
             Group {
                 switch model.section ?? .allLogins {
@@ -38,15 +36,23 @@ struct VaultView: View {
                 case .recentlyDeleted:
                     DeletedList(model: model, selection: $model.selectedDeletedIDs)
                 case let section:
-                    LoginList(model: model, section: section, search: $search, selection: $model.selectedItemIDs)
+                    // A click on another login leaves one being edited, asking first
+                    // whether to save its changes.
+                    LoginList(
+                        model: model, section: section, search: $search,
+                        selection: Binding(get: { model.selectedItemIDs }, set: model.selectInList))
                 }
             }
             // Room for a folder's name and its two buttons, so they stay on the list's side
             // of the toolbar like every other section's.
             .navigationSplitViewColumnWidth(min: 260, ideal: 260)
-            .disabled(model.editingItemID != nil)
         } detail: {
-            if model.section == .people {
+            // A login being edited stays, whatever's clicked, until it's saved or its changes
+            // dropped: what was clicked shows behind the question about them.
+            if let item = model.items.first(where: { $0.id == model.editingItemID }) {
+                LoginDetail(model: model, item: item)
+                    .id(item.id)
+            } else if model.section == .people {
                 if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
                     PersonDetail(model: model, user: user)
                 } else if let invite = model.invites.first(where: { $0.id == model.selectedInviteID }) {
@@ -135,7 +141,6 @@ struct VaultView: View {
             model.unselectGoneFolders()
         }
         .onChange(of: model.section) {
-            model.stopEditing()
             if model.section == .health {
                 Task {
                     await model.checkHealth()
@@ -659,6 +664,18 @@ private struct LoginDetail: View {
     private var viewing: some View {
         Form {
             Section {
+                if !item.url.isEmpty {
+                    FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
+                        model.copy(item.url)
+                    } value: {
+                        if let url = webURL(item.url) {
+                            Link(item.url, destination: url)
+                                .help("Open in your browser")
+                        } else {
+                            Text(item.url)
+                        }
+                    }
+                }
                 if !item.username.isEmpty {
                     FieldRow("Username", copyHelp: "Copy username") {
                         model.copy(item.username)
@@ -701,33 +718,25 @@ private struct LoginDetail: View {
                         }
                     }
                 }
-                if !item.url.isEmpty {
-                    FieldRow("Website", copyHelp: "Copy website address", valueCopies: false) {
-                        model.copy(item.url)
-                    } value: {
-                        if let url = webURL(item.url) {
-                            Link(item.url, destination: url)
-                                .help("Open in your browser")
-                        } else {
-                            Text(item.url)
-                        }
-                    }
-                }
-                // Shown without asking, like the name: secrets go in the notes.
-                if !item.description.isEmpty {
-                    FieldRow("Description", copy: nil) {
+            } header: {
+                LoginHeader(item: item)
+            }
+            // Shown without asking, like the name: secrets go in the notes.
+            if !item.description.isEmpty {
+                Section("Description") {
+                    LinesRow {
                         Text(item.description)
                             .textSelection(.enabled)
-                            .multilineTextAlignment(.trailing)
                     }
                 }
-                FieldRow("Notes", copy: nil) {
+            }
+            Section("Notes") {
+                LinesRow {
                     if showsNotes {
                         let notes = details?.notes ?? ""
                         Text(notes.isEmpty ? "No notes" : notes)
                             .foregroundStyle(notes.isEmpty ? .tertiary : .primary)
                             .textSelection(.enabled)
-                            .multilineTextAlignment(.trailing)
                     } else {
                         Text("Hidden")
                             .foregroundStyle(.secondary)
@@ -737,8 +746,6 @@ private struct LoginDetail: View {
                         await reveal(\.showsNotes)
                     }
                 }
-            } header: {
-                LoginHeader(item: item)
             }
             LoginPlace(item: item)
             let exposures = model.toChange(for: item)
@@ -777,6 +784,11 @@ private struct LoginDetail: View {
         }
         .formStyle(.grouped)
         .toolbar { LoginActions(model: model, item: item) }
+        #if DEBUG
+        .task(id: model.demoShowsNotes) {
+            if model.demoShowsNotes != showsNotes { await reveal(\.showsNotes) }
+        }
+        #endif
         .onChange(of: model.items) {
             // The login may have changed; don't keep showing the old password or notes.
             details = nil
@@ -842,6 +854,36 @@ private struct LoginDetail: View {
     }
 }
 
+/// Text that can run to several lines, such as notes, in a section of its own under its
+/// name: it reads from the left, as notes do in Contacts, rather than hugging the right like
+/// one-line values. A button for it ends the row on the right, like every other row's.
+private struct LinesRow<Value: View, Accessory: View>: View {
+    let value: Value
+    let accessory: (Bool) -> Accessory
+    @State private var hovering = false
+
+    init(@ViewBuilder value: () -> Value, @ViewBuilder accessory: @escaping (Bool) -> Accessory) {
+        self.value = value()
+        self.accessory = accessory
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            value
+                .frame(maxWidth: .infinity, alignment: .leading)
+            accessory(hovering)
+        }
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+}
+
+extension LinesRow where Accessory == EmptyView {
+    init(@ViewBuilder value: () -> Value) {
+        self.init(value: value, accessory: { _ in EmptyView() })
+    }
+}
+
 /// Where a login lives and who has it, under its fields, while viewing or editing it.
 private struct LoginPlace: View {
     let item: ItemSummary
@@ -896,6 +938,9 @@ private struct LoginEditor: View {
     @State private var showsNotes = false
     @State private var saving = false
     @State private var error: String?
+    /// The description or the notes has the focus: Return starts a new line there, and
+    /// Save takes ⌘Return instead until it's left.
+    @State private var typingLines = false
     @FocusState private var nameFocused: Bool
     @FocusState private var passwordFocused: Bool
 
@@ -951,11 +996,43 @@ private struct LoginEditor: View {
         // The toolbar keeps its buttons, greyed out until Cancel or Save.
         .toolbar { LoginActions(model: model, item: item) }
         .task { await load() }
+        // So a click elsewhere knows whether to ask about them.
+        .onChange(of: original != nil && changed, initial: true) { _, changed in
+            model.editingChanged = changed
+        }
+        #if DEBUG
+        .onChange(of: model.demoShowsNotes, initial: true) { showsNotes = model.demoShowsNotes }
+        #endif
+        // Asked as a document's window asks when it closes with changes.
+        .alert(
+            "Do you want to save the changes you made to \u{201C}\(item.name)\u{201D}?",
+            // Each button clears it, with what to do next in hand.
+            isPresented: Binding(get: { model.leaving != nil }, set: { _ in })
+        ) {
+            Button("Save") { Task { await saveAndLeave() } }
+            Button("Don't Save") {
+                let leaving = model.leaving
+                model.stopEditing()
+                leaving?.then()
+            }
+            Button("Cancel", role: .cancel) {
+                let leaving = model.leaving
+                model.leaving = nil
+                leaving?.back()
+            }
+        } message: {
+            Text("Your changes will be lost if you don't save them.")
+        }
     }
 
     private var form: some View {
         Form {
             Section {
+                LabeledContent("URL") {
+                    TextField("URL", text: $url, prompt: Text("Optional"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                }
                 LabeledContent("Username") {
                     TextField("Username", text: $username, prompt: Text("Optional"))
                         .labelsHidden()
@@ -968,43 +1045,11 @@ private struct LoginEditor: View {
                         fields.removeAll { $0.id == field.id }
                     }
                 }
+                // Flush right, as each row ends.
                 HStack {
+                    Spacer()
                     Button("Add Field") { fields.append(EditedField()) }
                         .help("A field of its own, such as a PIN or a recovery code, hidden like the password")
-                    Spacer()
-                }
-                LabeledContent("Website") {
-                    TextField("Website", text: $url, prompt: Text("Optional"))
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                }
-                LabeledContent("Description") {
-                    TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        // Growing with its text, as fields here all do: one that stops and
-                        // scrolls inside itself only follows the text cursor, not the mouse.
-                        .lineLimit(1...)
-                }
-                LabeledContent("Notes") {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if showsNotes {
-                            TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
-                                .labelsHidden()
-                                .multilineTextAlignment(.trailing)
-                                .lineLimit(1...)
-                        } else {
-                            Text("Hidden")
-                                .foregroundStyle(.secondary)
-                        }
-                        Button {
-                            showsNotes.toggle()
-                        } label: {
-                            Image(systemName: showsNotes ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .help(showsNotes ? "Hide the notes" : "Show the notes to change them")
-                    }
                 }
             } header: {
                 HStack(spacing: 14) {
@@ -1022,7 +1067,7 @@ private struct LoginEditor: View {
                                 .keyboardShortcut(.cancelAction)
                                 .help("Put everything back as it was")
                             Button("Save") { Task { await save() } }
-                                .keyboardShortcut(.defaultAction)
+                                .keyboardShortcut(typingLines ? .saveWhileTypingLines : .defaultAction)
                                 .buttonStyle(.borderedProminent)
                                 .disabled(!canSave)
                         }
@@ -1035,24 +1080,27 @@ private struct LoginEditor: View {
                 .textCase(nil)
                 .padding(.bottom, 10)
             } footer: {
-                FormFooter(footnote, color: missing != nil || error != nil ? .orange : nil)
+                if let footnote {
+                    FormFooter(footnote, color: missing != nil || error != nil ? .orange : nil)
+                }
             }
+            DescriptionField(description: $description, typing: $typingLines)
+            NotesField(notes: $notes, typing: $typingLines, shown: $showsNotes)
             LoginPlace(item: item)
         }
         .formStyle(.grouped)
         .disabled(saving)
     }
 
-    /// What to know while editing: what went wrong, what's missing for Save, the website
-    /// for a new password, or that the description is shown and searched.
-    private var footnote: String {
+    /// What to know while editing: what went wrong, what's missing for Save, or the website
+    /// for a new password.
+    private var footnote: String? {
         if let error { return error }
         if let missing { return missing }
         if let original, password != original.password {
             return "Change it on the website or service too, if you haven't already."
         }
-        return "The description is shown and searched like the name: keep secrets in the notes "
-            + "or custom fields."
+        return nil
     }
 
     private func load() async {
@@ -1072,7 +1120,21 @@ private struct LoginEditor: View {
         }
     }
 
-    private func save() async {
+    /// Saves, then goes where the click that asked was going; if it can't be saved, the
+    /// editor stays, saying why, and what was clicked is unselected again.
+    private func saveAndLeave() async {
+        let leaving = model.leaving
+        model.leaving = nil
+        if canSave, await save() {
+            leaving?.then()
+        } else {
+            leaving?.back()
+        }
+    }
+
+    /// Whether it's saved: false, with why, if it couldn't be.
+    @discardableResult
+    private func save() async -> Bool {
         saving = true
         defer { saving = false }
         do {
@@ -1085,8 +1147,10 @@ private struct LoginEditor: View {
             // Someone else changed it first: theirs shows, with why, and nothing was saved.
             if let conflict { model.say(conflict) }
             model.stopEditing()
+            return true
         } catch let failure {
             error = describe(failure)
+            return false
         }
     }
 }
