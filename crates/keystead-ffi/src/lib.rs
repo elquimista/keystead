@@ -1268,13 +1268,21 @@ impl Vault {
     }
 
     /// Deletes several logins at once, for everyone who can open them. Ones you can only
-    /// view, and ones someone changed first, stay; the summary says how many.
-    pub fn delete_logins(&self, item_ids: Vec<String>) -> Result<DeletedLogins, CoreError> {
+    /// view, and ones someone changed first, stay; the summary says how many. `progress`
+    /// hears how many of those that can be deleted are done.
+    pub fn delete_logins(
+        &self,
+        item_ids: Vec<String>,
+        progress: Arc<dyn JobProgress>,
+    ) -> Result<DeletedLogins, CoreError> {
         let ids = item_ids
             .iter()
             .map(|id| item_id_from(id))
             .collect::<Result<Vec<_>, _>>()?;
-        let summary = self.vault()?.delete_many(&ids)?;
+        let mut report = |done: usize, total: usize| {
+            progress.advanced(done as u64, total as u64);
+        };
+        let summary = self.vault()?.delete_many_reporting(&ids, &mut report)?;
         Ok(DeletedLogins {
             deleted: count(summary.deleted),
             changed_first: count(summary.changed_first),
@@ -1353,6 +1361,12 @@ impl Vault {
             kept: renamed.kept,
             problems: renamed.problems,
         })
+    }
+
+    /// Makes a level the sidebar shows, with only folders inside it, a folder of yours, if
+    /// it isn't one: to share, rename or delete it as one.
+    pub fn make_folder(&self, name: String) -> Result<(), CoreError> {
+        Ok(self.vault()?.make_folder(&name)?)
     }
 
     /// What deleting folders would delete, fetched fresh.

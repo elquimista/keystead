@@ -49,8 +49,8 @@ account back on a new Mac with a Recovery Kit.
   Showing a folder, such as one just made inside another, opens the folders above it.
   Importing makes every level a folder, including one that only holds folders, as
   Passbolt's can. A level an older import left without a folder of its own still shows,
-  opens and takes logins like one: adding a login or a folder inside it, or moving a
-  login there, makes it a folder of yours first.
+  opens and has the same menu as one: adding a login or a folder inside it, moving a
+  login there, or sharing, renaming or deleting it makes it a folder of yours first.
   No Folder, after the folders, lists your logins in none.
 - **Invites:** an invite works once, for seven days. Until someone has used theirs, the
   owner sees them under People as invited, and can revoke the invite there: its line
@@ -121,8 +121,9 @@ account back on a new Mac with a Recovery Kit.
   The file is encrypted before it's written, and only you can read it.
 - **Deleting several logins:** select them in the list with ⌘-click, ⇧-click or ⌘A (in
   a folder, ⌘A selects all its logins), then press Delete, or right-click, or use Delete N
-  Logins… in the pane. Logins you can only view stay; the rest go to Recently Deleted as
-  if deleted one by one, a batch at a time with a 0.19.0 server.
+  Logins… in the pane. The sheet lists them, as Delete Folder lists folders. Logins you
+  can only view stay; the rest go to Recently Deleted as if deleted one by one, a batch
+  at a time with a 0.19.0 server, and a bar shows how many have gone.
 - **Recently Deleted:** a deleted login stays in Recently Deleted (in the sidebar) for 30
   days, for everyone who could edit it, with who deleted it and when. Bring Back returns it
   to everyone who had it; Delete Now… deletes it for good, and Delete All… everything

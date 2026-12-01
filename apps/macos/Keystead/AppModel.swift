@@ -1774,7 +1774,14 @@ final class AppModel {
     /// view, or that someone changed first.
     func delete(_ items: [ItemSummary]) async throws -> String? {
         let ids = items.map(\.id)
-        let result = try await perform { try $0.deleteLogins(itemIds: ids) }
+        deleteProgress = DeleteProgress(done: 0, total: items.filter { $0.role != .view }.count)
+        defer { deleteProgress = nil }
+        let relay = ProgressRelay { [weak self] done, total in
+            // Not after it's over: the last report can arrive late.
+            guard let self, self.deleteProgress != nil else { return }
+            self.deleteProgress = DeleteProgress(done: done, total: total)
+        }
+        let result = try await perform { try $0.deleteLogins(itemIds: ids, progress: relay) }
         selectedItemIDs = []
         await reloadLocal()
         var stayed: [String] = []
@@ -1995,7 +2002,34 @@ final class AppModel {
     }
 
     /// Whether you manage a folder: share it, change roles, remove people.
-    func manages(folder: String) -> Bool { folderRoles[folder] == .manage }
+    /// Whether you manage a folder; a level that isn't one becomes yours when acted on.
+    func manages(folder: String) -> Bool {
+        folderRoles[folder] == .manage || folderLevels.contains(folder)
+    }
+
+    /// Shows a sheet about folders, first making any that's a level a folder of yours:
+    /// sharing, renaming or deleting one needs a folder.
+    func show(_ sheet: Sheet, making chosen: [String]) {
+        let levels = chosen.filter(folderLevels.contains)
+        #if DEBUG
+        if isDemo { self.sheet = sheet; return }
+        #endif
+        guard !levels.isEmpty else {
+            self.sheet = sheet
+            return
+        }
+        Task {
+            do {
+                for level in levels {
+                    try await perform { try $0.makeFolder(name: level) }
+                }
+                await reloadLocal()
+                self.sheet = sheet
+            } catch {
+                message = describe(error)
+            }
+        }
+    }
 
     /// Everyone in a folder and the groups it's shared with, with their roles.
     func sharing(of folder: String) async throws -> Sharing {

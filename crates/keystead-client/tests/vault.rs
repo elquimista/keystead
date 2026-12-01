@@ -1969,6 +1969,24 @@ fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
 }
 
 #[test]
+fn deleting_many_logins_says_how_many_are_done() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let mut ids = Vec::new();
+    for index in 0..120 {
+        let (overview, details) = login(&format!("Login {index}"), "pw");
+        ids.push(alice.add(None, overview, details).unwrap());
+    }
+    let mut heard = Vec::new();
+    let summary = alice
+        .delete_many_reporting(&ids, &mut |done, total| heard.push((done, total)))
+        .unwrap();
+    assert_eq!(summary.deleted, 120);
+    assert_eq!(heard, [(0, 120), (50, 120), (100, 120), (120, 120)]);
+    assert!(alice.list().unwrap().is_empty());
+}
+
+#[test]
 fn many_deleted_logins_go_for_good_a_hundred_at_a_time_until_stopped() {
     let fixture = Fixture::start();
     let Team { mut alice, .. } = team(&fixture);
@@ -4331,10 +4349,23 @@ fn every_level_is_a_folder_after_importing_and_a_level_becomes_one_when_used() {
     }
     assert_eq!(alice.find_item("Router", Some("Old")).unwrap(), router);
 
+    // To share, rename or delete one as a folder, apps make it one first; a folder stays.
+    alice.create_folder("Third / Inner").unwrap();
+    alice.make_folder("Third").unwrap();
+    alice.make_folder("Third").unwrap();
+    let thirds = alice
+        .folders()
+        .unwrap()
+        .into_iter()
+        .filter(|name| name == "Third")
+        .count();
+    assert_eq!(thirds, 1);
+
     // A name that's neither a folder nor a level stays an error.
     let (overview, details) = login("Lost", "pw");
     assert!(alice.add(Some("Nowhere"), overview, details).is_err());
     assert!(alice.create_folder_inside("Nowhere", "New", false).is_err());
+    assert!(alice.make_folder("Nowhere").is_err());
 }
 
 #[test]

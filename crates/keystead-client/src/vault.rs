@@ -95,8 +95,8 @@ const PAGE_SIZE: i64 = 500;
 /// The most logins an import saves in one request, and about the most bytes.
 const BATCH_LOGINS: usize = 200;
 const BATCH_BYTES: usize = 1_000_000;
-/// Logins a folder being deleted sends to Recently Deleted at a time, so the progress of a
-/// big one moves.
+/// Logins deleted at a time, with a folder or several selected, so the progress of a big
+/// delete moves.
 const DELETE_STEP_LOGINS: usize = 50;
 /// Deleted logins forgotten in one request when deleting them for good, so a progress bar
 /// moves and Stop is heard between requests. The server takes up to 500.
@@ -1821,6 +1821,14 @@ impl Vault {
         self.pin_folder(folder_id);
         self.save()?;
         Ok(folder_id)
+    }
+
+    /// Makes a level a folder, yours, if it isn't one (see `folder_or_level`): to share,
+    /// rename or delete it as one.
+    pub fn make_folder(&mut self, name: &str) -> Result<()> {
+        self.sync()?;
+        self.folder_or_level(name)?;
+        Ok(())
     }
 
     /// The folder named `name`, made first if it's a level that isn't a folder: one apps show
@@ -3990,6 +3998,17 @@ impl Vault {
     /// saved whole or not at all, so one with a login someone changed first is deleted one
     /// by one, leaving that login as they saved it. Logins you can only view are left out.
     pub fn delete_many(&mut self, item_ids: &[ItemId]) -> Result<DeletedMany> {
+        self.delete_many_reporting(item_ids, &mut |_, _| {})
+    }
+
+    /// [`delete_many`](Self::delete_many), telling `progress` how many of the logins that
+    /// can be deleted (not those you can only view) are done, of how many, at the start and
+    /// after each step, for a progress bar. One someone changed first counts as done.
+    pub fn delete_many_reporting(
+        &mut self,
+        item_ids: &[ItemId],
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<DeletedMany> {
         self.check_server_takes_items()?;
         self.sync()?;
         let mut summary = DeletedMany::default();
@@ -4005,13 +4024,18 @@ impl Vault {
                 }
             }
         }
-        let mut versions = Vec::new();
-        for current in deletable {
-            let (_, keys) = self.next_keys(&current)?;
-            let tombstone = EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys);
-            versions.push((current, tombstone));
-        }
-        for chunk in versions.chunks(BATCH_LOGINS) {
+        let total = deletable.len();
+        let mut done = 0;
+        progress(done, total);
+        for step in deletable.chunks(DELETE_STEP_LOGINS) {
+            let mut chunk = Vec::new();
+            for current in step {
+                let (_, keys) = self.next_keys(current)?;
+                let tombstone =
+                    EncryptedItem::tombstone(self.next_version(current), keys, &self.keys);
+                chunk.push((current.clone(), tombstone));
+            }
+            done += step.len();
             if chunk.len() > 1 && self.server_takes_batches != Some(false) {
                 let batch = PutItemsRequest {
                     items: chunk
@@ -4037,6 +4061,7 @@ impl Vault {
                         }
                         summary.deleted += chunk.len();
                         self.server_takes_batches = Some(true);
+                        progress(done, total);
                         continue;
                     }
                     Err(Failure::Status {
@@ -4046,11 +4071,12 @@ impl Vault {
                     _ => {}
                 }
             }
-            for (current, tombstone) in chunk {
+            for (current, tombstone) in &chunk {
                 match self.put_version(current, tombstone.clone(), Vec::new(), Vec::new(), false)? {
                     EditOutcome::Saved { .. } => summary.deleted += 1,
                     EditOutcome::Conflict { .. } => summary.changed_first += 1,
                 }
+                progress(summary.deleted + summary.changed_first, total);
             }
         }
         self.save()?;

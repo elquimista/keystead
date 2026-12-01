@@ -1539,14 +1539,6 @@ private struct DeleteFolderSheet: View {
     @State private var busy = false
     @State private var error: String?
 
-    /// A row of a list of folders. Past six, six and a half show, so it's clear the list
-    /// scrolls.
-    private static let rowHeight: CGFloat = 26
-
-    private static func listHeight(_ rows: Int) -> CGFloat {
-        rowHeight * (rows > 6 ? 6.5 : CGFloat(rows)) + 8
-    }
-
     private var one: Bool { folders.count == 1 }
 
     var body: some View {
@@ -1598,22 +1590,13 @@ private struct DeleteFolderSheet: View {
 
     private var deleting: Bool { busy || model.deleteProgress != nil }
 
-    /// Folders in a box that scrolls past a few, so the sheet keeps its size however many
-    /// there are.
+    /// Folders in a box that scrolls past a few.
     private func list(
         _ folders: [FolderContents], @ViewBuilder row: @escaping (FolderContents) -> some View
     ) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(folders, id: \.name) { folder in
-                    row(folder)
-                        .padding(.horizontal, 8)
-                        .frame(height: Self.rowHeight)
-                }
-            }
+        RowBox(count: folders.count) {
+            ForEach(folders, id: \.name) { row($0) }
         }
-        .frame(height: Self.listHeight(folders.count))
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
     }
 
     /// The folders inside: a checkbox to delete them too, and their list.
@@ -1969,28 +1952,53 @@ private struct DeleteLoginsSheet: View {
                         .keyboardShortcut(.defaultAction)
                 }
             } else {
+                // Which ones, as the Delete Folder sheet lists folders.
+                RowBox(count: items.count) {
+                    ForEach(items) { row($0) }
+                }
                 Text(consequence)
                     .fixedSize(horizontal: false, vertical: true)
+                if let progress = model.deleteProgress {
+                    DeleteProgressBar(progress: progress)
+                }
                 HStack {
                     Spacer()
-                    if busy {
-                        ProgressView().controlSize(.small)
-                    }
-                    // Return cancels; deleting takes a deliberate click.
+                    // Return cancels; deleting takes a deliberate click. Once it's started,
+                    // it can't be: the sheet closes when it's done.
                     Button("Cancel") { dismiss() }
                         .keyboardShortcut(.defaultAction)
+                        .disabled(deleting)
                     Button(role: .destructive) {
                         Task { await delete() }
                     } label: {
-                        Text("Delete")
+                        Text(AppModel.deleteLoginsTitle(items, ending: ""))
                             .foregroundStyle(.red)
                     }
-                    .disabled(busy || deletable.isEmpty)
+                    .disabled(deleting || deletable.isEmpty)
                 }
             }
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    private var deleting: Bool { busy || model.deleteProgress != nil }
+
+    /// A login, with where it is, or that it stays.
+    private func row(_ item: ItemSummary) -> some View {
+        HStack(spacing: 8) {
+            LoginTile(name: item.name, url: item.url, size: 18)
+            Text(item.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(item.role == .view ? "Stays: you can only view it" : item.folder ?? "")
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(item.role == .view ? .secondary : .primary)
     }
 
     private func delete() async {
@@ -2002,6 +2010,27 @@ private struct DeleteLoginsSheet: View {
             note = describe(error)
         }
         busy = false
+    }
+}
+
+/// Rows in a box that scrolls past six, so a sheet keeps its size however many there are:
+/// six and a half show, so it's clear the box scrolls.
+private struct RowBox<Rows: View>: View {
+    let count: Int
+    @ViewBuilder let rows: Rows
+
+    static var rowHeight: CGFloat { 26 }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                rows
+                    .padding(.horizontal, 8)
+                    .frame(height: Self.rowHeight)
+            }
+        }
+        .frame(height: Self.rowHeight * (count > 6 ? 6.5 : CGFloat(count)) + 8)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

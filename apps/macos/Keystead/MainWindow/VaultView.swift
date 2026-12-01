@@ -327,36 +327,25 @@ private struct FolderRow: View {
     let node: FolderNode
 
     var body: some View {
-        if node.isFolder {
-            let folder = node.id
-            Label(node.name, systemImage: "folder")
-                .tag(AppModel.Section.folder(folder))
-                .contextMenu {
-                    // Right-clicking one of several selected folders acts on them all, as
-                    // in Mail and Finder; any other row, on that row alone.
-                    let several = model.selectedFolders
-                    if several.count > 1 && several.contains(folder) {
-                        Button("Delete \(several.count) Folders\u{2026}", role: .destructive) {
-                            model.sheet = .deleteFolders(several)
-                        }
-                        .disabled(!several.allSatisfy(model.manages(folder:)))
-                    } else {
-                        menu(for: folder)
+        // A level that isn't a folder, only holds folders (imports before 0.23.0 left these),
+        // shows and acts as one: a login or folder put in it, or sharing, renaming or
+        // deleting it, makes it a folder of yours first.
+        let folder = node.id
+        Label(node.name, systemImage: "folder")
+            .tag(AppModel.Section.folder(folder))
+            .contextMenu {
+                // Right-clicking one of several selected folders acts on them all, as
+                // in Mail and Finder; any other row, on that row alone.
+                let several = model.selectedFolders
+                if several.count > 1 && several.contains(folder) {
+                    Button("Delete \(several.count) Folders\u{2026}", role: .destructive) {
+                        model.show(.deleteFolders(several), making: several)
                     }
+                    .disabled(!several.allSatisfy(model.manages(folder:)))
+                } else {
+                    menu(for: folder)
                 }
-        } else {
-            // A level that isn't a folder, only holds folders (imports before 0.23.0 left
-            // these). It shows and opens as one; a login or folder put in it makes it one.
-            let level = node.id
-            Label(node.name, systemImage: "folder")
-                .tag(AppModel.Section.folder(level))
-                .contextMenu {
-                    Button("New Login in \u{201C}\(node.name)\u{201D}…") {
-                        model.sheet = .addLogin(folder: level)
-                    }
-                    Button("New Folder Inside…") { model.sheet = .newFolder(inside: level) }
-                }
-        }
+            }
     }
 
     @ViewBuilder
@@ -368,15 +357,15 @@ private struct FolderRow: View {
         Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
         if model.manages(folder: folder) {
             Button("Share \u{201C}\(node.name)\u{201D}…") {
-                model.sheet = .share(folder: folder, user: nil)
+                model.show(.share(folder: folder, user: nil), making: [folder])
             }
         }
-        Button("Access…") { model.sheet = .manageFolder(folder) }
+        Button("Access…") { model.show(.manageFolder(folder), making: [folder]) }
         if model.manages(folder: folder) {
             Divider()
-            Button("Rename…") { model.sheet = .renameFolder(folder) }
+            Button("Rename…") { model.show(.renameFolder(folder), making: [folder]) }
             Button("Delete Folder…", role: .destructive) {
-                model.sheet = .deleteFolders([folder])
+                model.show(.deleteFolders([folder]), making: [folder])
             }
         }
     }
@@ -489,10 +478,10 @@ private struct LoginList: View {
                 .help(addsHere ? "Add a login" : "New logins go in All Logins or a folder")
                 .disabled(!addsHere || folder.map { model.folderRoles[$0] == .view } ?? false)
             }
-            if let folder, model.folders.contains(folder) {
+            if let folder {
                 ToolbarItem {
                     Button {
-                        model.sheet = .manageFolder(folder)
+                        model.show(.manageFolder(folder), making: [folder])
                     } label: {
                         Label("Access", systemImage: "person.2")
                     }

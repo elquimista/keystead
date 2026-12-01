@@ -95,8 +95,13 @@ enum DebugSnapshots {
                     model.selectedItemIDs = Set(model.items.prefix(3).map(\.id))
                 }),
                 ("6c7d-delete-several", { model.sheet = .deleteLogins(model.selectedItems) }),
+                // Deleting them, part way.
+                ("6c7e-deleting-several", {
+                    model.showDemoDeleteProgress(.init(done: 1, total: 2))
+                }),
                 ("6c8-closed", {
                     model.sheet = nil
+                    model.showDemoDeleteProgress(nil)
                     model.selectedItemID = model.items[2].id
                 }),
                 // Roles: sharing AWS root (Olivia manages it), Production's members, a
