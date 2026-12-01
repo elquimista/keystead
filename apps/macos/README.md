@@ -19,7 +19,9 @@ account back on a new Mac with a Recovery Kit.
   As in Mail, a click on blank space in a list keeps what's selected, and switching
   between sidebar rows keeps the login you have if the new list has it, or brings back
   the one you last had there. Each row's list stays scrolled to where you left it, and
-  scrolls to a login it didn't have selected before.
+  scrolls to a login it didn't have selected before. A login's page keeps its layout when
+  you edit it: every row is the same height either way, and the name's field sits where
+  its title was.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
@@ -108,7 +110,9 @@ account back on a new Mac with a Recovery Kit.
   Needs a 0.21.0 server; an older app skips logins with them, saying a newer Keystead
   saved them.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
-  paste the setup key or otpauth:// link, or the QR code button to read it from a screenshot).
+  type or paste the secret key the site shows into One-time code secret, or use its QR code
+  button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR
+  code's other settings, such as eight digits, are kept as long as the secret is.
   Its details then show the current code with the seconds it has left; copying it works
   like copying the password. Logins with codes need a 0.6.0 server, and apps before 0.6.0
   can't open them.

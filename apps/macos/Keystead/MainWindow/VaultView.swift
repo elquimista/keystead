@@ -917,6 +917,10 @@ private struct LoginList: View {
     }
 }
 
+/// As tall as a push button: each row of a login's page, viewing or editing it, with a
+/// button or without, is the same height, so nothing moves when editing starts.
+let loginRowHeight: CGFloat = 20
+
 private struct LoginDetail: View {
     let model: AppModel
     let item: ItemSummary
@@ -940,60 +944,63 @@ private struct LoginDetail: View {
     private var viewing: some View {
         Form {
             Section {
-                if !item.url.isEmpty {
-                    FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
-                        model.copy(item.url)
+                Group {
+                    if !item.url.isEmpty {
+                        FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
+                            model.copy(item.url)
+                        } value: {
+                            if let url = webURL(item.url) {
+                                Link(item.url, destination: url)
+                                    .help("Open in your browser")
+                            } else {
+                                Text(item.url)
+                            }
+                        }
+                    }
+                    if !item.username.isEmpty {
+                        FieldRow("Username", copyHelp: "Copy username") {
+                            model.copy(item.username)
+                        } value: {
+                            Text(item.username)
+                        }
+                    }
+                    FieldRow(
+                        "Password", copyHelp: "Copy password (cleared after 30 seconds)"
+                    ) {
+                        Task { await model.copyPassword(of: item) }
                     } value: {
-                        if let url = webURL(item.url) {
-                            Link(item.url, destination: url)
-                                .help("Open in your browser")
+                        // Some sign-ins have none: shown, it says so in grey, as an empty field's
+                        // hint would, so it can't pass for the password itself.
+                        if showsPassword, details?.password.isEmpty ?? false {
+                            Text("No password")
+                                .foregroundStyle(.tertiary)
                         } else {
-                            Text(item.url)
+                            Text(showsPassword ? details?.password ?? "" : "••••••••••••")
+                                .font(.system(.body, design: .monospaced))
                         }
-                    }
-                }
-                if !item.username.isEmpty {
-                    FieldRow("Username", copyHelp: "Copy username") {
-                        model.copy(item.username)
-                    } value: {
-                        Text(item.username)
-                    }
-                }
-                FieldRow(
-                    "Password", copyHelp: "Copy password (cleared after 30 seconds)"
-                ) {
-                    Task { await model.copyPassword(of: item) }
-                } value: {
-                    // Some sign-ins have none: shown, it says so in grey, as an empty field's
-                    // hint would, so it can't pass for the password itself.
-                    if showsPassword, details?.password.isEmpty ?? false {
-                        Text("No password")
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        Text(showsPassword ? details?.password ?? "" : "••••••••••••")
-                            .font(.system(.body, design: .monospaced))
-                    }
-                } accessory: { hovering in
-                    RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
-                        await reveal(\.showsPassword)
-                    }
-                }
-                if item.hasOneTimeCode {
-                    OneTimeCodeRow(model: model, item: item)
-                }
-                // Each as hidden as the password, shown and copied the same way.
-                ForEach(item.fields, id: \.self) { name in
-                    FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
-                        Task { await model.copyField(name, of: item) }
-                    } value: {
-                        Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
-                            .font(.system(.body, design: .monospaced))
                     } accessory: { hovering in
-                        RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
-                            await reveal(field: name)
+                        RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
+                            await reveal(\.showsPassword)
+                        }
+                    }
+                    if item.hasOneTimeCode {
+                        OneTimeCodeRow(model: model, item: item)
+                    }
+                    // Each as hidden as the password, shown and copied the same way.
+                    ForEach(item.fields, id: \.self) { name in
+                        FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
+                            Task { await model.copyField(name, of: item) }
+                        } value: {
+                            Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
+                                .font(.system(.body, design: .monospaced))
+                        } accessory: { hovering in
+                            RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
+                                await reveal(field: name)
+                            }
                         }
                     }
                 }
+                .frame(minHeight: loginRowHeight)
             } header: {
                 LoginHeader(item: item)
             }
@@ -1004,6 +1011,7 @@ private struct LoginDetail: View {
                         Text(item.description)
                             .textSelection(.enabled)
                     }
+                    .frame(minHeight: loginRowHeight)
                 }
             }
             Section("Notes") {
@@ -1022,6 +1030,7 @@ private struct LoginDetail: View {
                         await reveal(\.showsNotes)
                     }
                 }
+                .frame(minHeight: loginRowHeight)
             }
             LoginPlace(item: item)
             let exposures = model.toChange(for: item)
@@ -1166,23 +1175,26 @@ private struct LoginPlace: View {
 
     var body: some View {
         Section {
-            // A login shared with you may sit in a folder of theirs you can't see.
-            if item.folder != nil || !item.sharedWithMe {
-                LabeledContent("Folder", value: item.folder ?? "None")
+            Group {
+                // A login shared with you may sit in a folder of theirs you can't see.
+                if item.folder != nil || !item.sharedWithMe {
+                    LabeledContent("Folder", value: item.folder ?? "None")
+                }
+                if let owner = item.owner {
+                    LabeledContent("Shared by", value: owner)
+                }
+                if item.folder == nil && item.owner == nil && !item.sharedWithMe {
+                    LabeledContent(
+                        "Shared with",
+                        value: item.sharedWithAll.isEmpty ? "No one yet" : sharedWith)
+                } else if !item.sharedWithAll.isEmpty {
+                    LabeledContent("Also shared with", value: sharedWith)
+                }
+                if item.role != .manage {
+                    LabeledContent("Your access", value: item.role.label)
+                }
             }
-            if let owner = item.owner {
-                LabeledContent("Shared by", value: owner)
-            }
-            if item.folder == nil && item.owner == nil && !item.sharedWithMe {
-                LabeledContent(
-                    "Shared with",
-                    value: item.sharedWithAll.isEmpty ? "No one yet" : sharedWith)
-            } else if !item.sharedWithAll.isEmpty {
-                LabeledContent("Also shared with", value: sharedWith)
-            }
-            if item.role != .manage {
-                LabeledContent("Your access", value: item.role.label)
-            }
+            .frame(minHeight: loginRowHeight)
         }
     }
 
@@ -1200,6 +1212,9 @@ private struct LoginPlace: View {
 private struct LoginEditor: View {
     let model: AppModel
     let item: ItemSummary
+    /// How far into its border the name field's text starts: the field reaches out that far
+    /// so the name stays where the title was.
+    private static let nameInset: CGFloat = 4
     @State private var name: String
     @State private var username: String
     @State private var url: String
@@ -1304,49 +1319,62 @@ private struct LoginEditor: View {
     private var form: some View {
         Form {
             Section {
-                LabeledContent("URL") {
-                    TextField("URL", text: $url, prompt: Text("Optional"))
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                }
-                LabeledContent("Username") {
-                    TextField("Username", text: $username, prompt: Text("Optional"))
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                }
-                LoginPasswordField(title: "Password", password: $password, focus: $passwordFocused)
-                OneTimeCodeField(setup: $oneTimeCode)
-                ForEach($fields) { $field in
-                    CustomFieldRow(field: $field) {
-                        fields.removeAll { $0.id == field.id }
+                Group {
+                    LabeledContent("URL") {
+                        TextField("URL", text: $url, prompt: Text("Optional"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Username") {
+                        TextField("Username", text: $username, prompt: Text("Optional"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LoginPasswordField(title: "Password", password: $password, focus: $passwordFocused)
+                    OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
+                    ForEach($fields) { $field in
+                        CustomFieldRow(field: $field) {
+                            fields.removeAll { $0.id == field.id }
+                        }
+                    }
+                    // Flush right, as each row ends.
+                    HStack {
+                        Spacer()
+                        Button("Add Field") { fields.append(EditedField()) }
+                            .help("A field of its own, such as a PIN or a recovery code, hidden like the password")
                     }
                 }
-                // Flush right, as each row ends.
-                HStack {
-                    Spacer()
-                    Button("Add Field") { fields.append(EditedField()) }
-                        .help("A field of its own, such as a PIN or a recovery code, hidden like the password")
-                }
+                .frame(minHeight: loginRowHeight)
             } header: {
                 HStack(spacing: 14) {
                     LoginTile(name: name.trimmed.isEmpty ? item.name : name, url: url, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
-                        // Cancel and Save with the login they're about, beside its name, as
-                        // Passwords puts Save with the password it edits.
-                        HStack(spacing: 8) {
-                            TextField("Name", text: $name, prompt: Text("Name"))
-                                .labelsHidden()
-                                .font(.title2.weight(.semibold))
-                                .textFieldStyle(.roundedBorder)
-                                .focused($nameFocused)
-                            Button("Cancel") { model.stopEditing() }
-                                .keyboardShortcut(.cancelAction)
-                                .help("Put everything back as it was")
-                            Button("Save") { Task { await save() } }
-                                .keyboardShortcut(typingLines ? .saveWhileTypingLines : .defaultAction)
-                                .buttonStyle(.borderedProminent)
-                                .disabled(!canSave)
-                        }
+                        // Laid out as the title is while viewing, the field and buttons over
+                        // it: the field's border goes around the name, and nothing else moves.
+                        Text(name.isEmpty ? " " : name)
+                            .font(.title2.weight(.semibold))
+                            .lineLimit(1)
+                            .hidden()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay {
+                                // Cancel and Save with the login they're about, beside its
+                                // name, as Passwords puts Save with the password it edits.
+                                HStack(spacing: 8) {
+                                    TextField("Name", text: $name, prompt: Text("Name"))
+                                        .labelsHidden()
+                                        .font(.title2.weight(.semibold))
+                                        .textFieldStyle(.roundedBorder)
+                                        .focused($nameFocused)
+                                        .padding(.leading, -Self.nameInset)
+                                    Button("Cancel") { model.stopEditing() }
+                                        .keyboardShortcut(.cancelAction)
+                                        .help("Put everything back as it was")
+                                    Button("Save") { Task { await save() } }
+                                        .keyboardShortcut(typingLines ? .saveWhileTypingLines : .defaultAction)
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(!canSave)
+                                }
+                            }
                         Text(url.trimmed.isEmpty ? item.place : host(url.trimmed))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)

@@ -1834,6 +1834,13 @@ pub fn describe_one_time_code(text: String) -> Result<String, CoreError> {
     Ok(keystead_core::otp::label(&link).map_err(anyhow::Error::from)?)
 }
 
+/// The secret in a login's one-time code setup, to edit on its own: "JBSWY3DPEHPK3PXP" for
+/// `otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub`.
+#[uniffi::export]
+pub fn one_time_code_secret(link: String) -> Result<String, CoreError> {
+    Ok(keystead_core::otp::secret(&link).map_err(anyhow::Error::from)?)
+}
+
 /// The version of the core this app was built with.
 #[uniffi::export]
 pub fn core_version() -> String {

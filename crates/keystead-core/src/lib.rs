@@ -73,10 +73,9 @@ impl fmt::Display for Error {
             Self::InvalidFolder(reason) => {
                 write!(f, "this folder's members can't be trusted: {reason}")
             }
-            Self::OneTimeCode(reason) => write!(
-                f,
-                "that isn't a one-time code setup key or otpauth:// link: {reason}"
-            ),
+            Self::OneTimeCode(reason) => {
+                write!(f, "that isn't a valid one-time code secret: {reason}")
+            }
         }
     }
 }

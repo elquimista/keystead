@@ -550,35 +550,45 @@ struct LoginPasswordField: View {
     @State private var visible = false
 
     var body: some View {
-        LabeledContent(title) {
-            HStack {
-                Group {
-                    if visible {
-                        // Some sign-ins have none: an emailed code, a passkey.
-                        TextField(title, text: $password, prompt: Text("Optional"))
-                            .font(.system(.body, design: .monospaced))
-                    } else {
-                        SecureField(title, text: $password, prompt: Text("Optional"))
-                    }
+        // The field takes the rest of the row, a dot for each character, so a generated
+        // password's fit: beside a label of its own, it would get half the row. One too long
+        // for it ends in "…", short of the label.
+        HStack {
+            Text(title)
+            Group {
+                if visible {
+                    // Some sign-ins have none: an emailed code, a passkey.
+                    TextField(title, text: $password, prompt: Text("Optional"))
+                        .font(.system(.body, design: .monospaced))
+                } else {
+                    SecureField(title, text: $password, prompt: Text("Optional"))
                 }
-                .labelsHidden()
-                .modifier(OptionalFocus(binding: focus))
-                Button {
-                    visible.toggle()
-                } label: {
-                    Image(systemName: visible ? "eye.slash" : "eye")
-                }
-                .buttonStyle(.borderless)
-                .help(visible ? "Hide password" : "Show password")
-                Button("Generate") {
-                    password = generatePassword()
-                    visible = true
-                }
-                .help("Make a random 24-character password")
             }
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .truncationMode(.tail)
+            .modifier(OptionalFocus(binding: focus))
+            .padding(.leading, longValueGap)
+            Button {
+                visible.toggle()
+            } label: {
+                Image(systemName: visible ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .help(visible ? "Hide password" : "Show password")
+            Button("Generate") {
+                password = generatePassword()
+                visible = true
+            }
+            .help("Make a random 24-character password")
         }
     }
 }
+
+/// Room kept between a row's label and the start of a value too long for the row, which
+/// ends in "…" instead of running up to the label: with the row's own spacing, 24 points,
+/// while a generated password still fits in full.
+let longValueGap: CGFloat = 16
 
 /// `.focused(binding)` when there's a binding.
 private struct OptionalFocus: ViewModifier {
@@ -757,6 +767,7 @@ struct CustomFieldRow: View {
                         .help("It has several lines: show it to change it")
                 } else {
                     SecureField("Value", text: $field.value, prompt: Text("Value"))
+                        .truncationMode(.tail)
                 }
             }
             .labelsHidden()
@@ -778,71 +789,92 @@ struct CustomFieldRow: View {
     }
 }
 
-/// Sets up one-time codes for a login: the otpauth:// link from a site's QR code (pasted, or
-/// read from a screenshot of it) or the setup key the site shows for typing in. Kept secret
-/// like the password.
+/// Sets up one-time codes for a login with the secret a site shows for typing in, or the
+/// one in its QR code, read from a screenshot. Kept secret like the password. The field
+/// shows the secret alone; what's kept is the link the core makes of it, or the QR code's,
+/// with the settings it came with, kept as long as the secret is.
 struct OneTimeCodeField: View {
+    /// What's saved: the login's link, a QR code's, or a secret typed in.
     @Binding var setup: String
+    /// The setup the login has, when editing one: kept, settings and all, while its secret is.
+    var saved: String?
+    /// The secret alone, as it's typed or shown.
+    @State private var secret = ""
     @State private var visible = false
-    /// Who the codes are for, once the setup checks out.
-    @State private var label: String?
     @State private var problem: String?
 
     var body: some View {
-        LabeledContent("One-time code") {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Group {
-                        if visible {
-                            TextField("One-time code", text: $setup, prompt: Text("Optional"))
-                                .font(.system(.body, design: .monospaced))
-                        } else {
-                            SecureField("One-time code", text: $setup, prompt: Text("Optional"))
-                        }
+        VStack(alignment: .leading, spacing: 4) {
+            // Laid out as the password is: the field takes the rest of the row.
+            HStack {
+                Text("One-time code secret")
+                Group {
+                    if visible {
+                        TextField("One-time code secret", text: $secret, prompt: Text("Optional"))
+                            .font(.system(.body, design: .monospaced))
+                    } else {
+                        SecureField("One-time code secret", text: $secret, prompt: Text("Optional"))
                     }
-                    .labelsHidden()
-                    Button {
-                        visible.toggle()
-                    } label: {
-                        Image(systemName: visible ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(visible ? "Hide the setup key" : "Show the setup key")
-                    Button {
-                        readQRCode()
-                    } label: {
-                        Image(systemName: "qrcode.viewfinder")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Read the site's QR code from a screenshot or image. Or paste its setup "
-                        + "key or otpauth:// link.")
                 }
-                if let problem {
-                    Text(problem)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let label {
-                    Text(label.isEmpty ? "Makes one-time codes." : "Makes one-time codes for \(label).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .truncationMode(.tail)
+                .padding(.leading, longValueGap)
+                .help("The secret key a site shows when you set up its one-time codes")
+                Button {
+                    visible.toggle()
+                } label: {
+                    Image(systemName: visible ? "eye.slash" : "eye")
                 }
+                .buttonStyle(.borderless)
+                .help(visible ? "Hide the secret" : "Show the secret")
+                Button {
+                    readQRCode()
+                } label: {
+                    Image(systemName: "qrcode.viewfinder")
+                }
+                .buttonStyle(.borderless)
+                .help("Read the secret from a screenshot or image of the site's QR code")
+            }
+            if let problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onChange(of: setup, initial: true) { check() }
+        // Loaded or read from a QR code: its secret shows.
+        .onChange(of: setup, initial: true) {
+            let shown = Self.secret(of: setup)
+            if shown != secret.trimmed { secret = shown }
+            check()
+        }
+        // Typed: kept as typed, unless it's the secret the setup already has.
+        .onChange(of: secret) {
+            let typed = secret.trimmed
+            guard typed != Self.secret(of: setup) else { return }
+            if let saved, !typed.isEmpty, typed == Self.secret(of: saved) {
+                setup = saved
+            } else {
+                setup = secret
+            }
+        }
+    }
+
+    /// The secret in a setup, or what was typed, as it is.
+    private static func secret(of setup: String) -> String {
+        (try? oneTimeCodeSecret(link: setup.trimmed)) ?? setup.trimmed
     }
 
     private func check() {
         guard !setup.trimmed.isEmpty else {
-            label = nil
             problem = nil
             return
         }
         do {
-            label = try describeOneTimeCode(text: setup)
+            _ = try describeOneTimeCode(text: setup)
             problem = nil
         } catch {
-            label = nil
             problem = describe(error)
         }
     }
@@ -860,7 +892,6 @@ struct OneTimeCodeField: View {
         if let link = messages.first(where: { $0.lowercased().hasPrefix("otpauth://") }) {
             setup = link
         } else {
-            label = nil
             problem = "There's no one-time code QR code in that image."
         }
     }
@@ -894,6 +925,7 @@ struct NotesField: View {
                     .buttonStyle(.borderless)
                     .help(shown.wrappedValue ? "Hide the notes" : "Show the notes to change them")
                 }
+                .frame(minHeight: loginRowHeight)
             } else {
                 MultilineField(title: "Notes", text: $notes, typing: $typing)
             }

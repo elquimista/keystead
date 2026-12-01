@@ -62,6 +62,13 @@ pub fn code_at(link: &str, time: u64) -> Result<OneTimeCode, Error> {
     })
 }
 
+/// The secret in `link`, in base32 as sites show it for typing in ("JBSWY3DPEHPK3PXP"), to
+/// edit on its own: the link kept is still the whole of it, with the settings its QR code
+/// came with, unless the secret changes.
+pub fn secret(link: &str) -> Result<String, Error> {
+    Ok(parse(link)?.get_secret_base32())
+}
+
 /// Who the codes are for, as the link names them: "GitHub (octocat)", "GitHub", "octocat",
 /// or empty for a bare setup key.
 pub fn label(link: &str) -> Result<String, Error> {
@@ -145,6 +152,18 @@ mod tests {
         assert_eq!(link, "otpauth://totp/?secret=JBSWY3DPEHPK3PXP");
         assert_eq!(code_at(&link, 0).unwrap().code.len(), 6);
         assert_eq!(label(&link).unwrap(), "");
+    }
+
+    #[test]
+    fn secrets_as_sites_show_them() {
+        // A typed key comes back as it'd be typed again, and makes the same link.
+        let link = normalize("jbsw-y3dp-ehpk-3pxp").unwrap();
+        assert_eq!(secret(&link).unwrap(), "JBSWY3DPEHPK3PXP");
+        assert_eq!(normalize(&secret(&link).unwrap()).unwrap(), link);
+        // A QR code's link: its secret alone, whatever else it says.
+        let scanned = format!("otpauth://totp/Example:alice?secret={RFC_SECRET}&digits=8");
+        assert_eq!(secret(&scanned).unwrap(), RFC_SECRET);
+        assert!(secret("otpauth://totp/x?secret=not-base32!").is_err());
     }
 
     #[test]
