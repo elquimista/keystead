@@ -534,8 +534,16 @@ struct CustomFieldRow: View {
     let remove: () -> Void
     @State private var visible = false
 
+    /// A value with a line break: backup codes one per line, or a short one that came with
+    /// line breaks after it, as exports can leave, unseen when it's shown. A secure field
+    /// draws a dot for each character, line breaks and all, and grows a line for each,
+    /// stretching the row: hidden, it shows as twelve dots, and shown, it's edited on its
+    /// lines, where stray ones can be deleted. Any line break: \n, \r or both.
+    private var multiline: Bool { field.value.contains(where: \.isNewline) }
+
     var body: some View {
-        HStack(spacing: 8) {
+        // Lined up on the first line, for a value of several.
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             TextField("Name", text: $field.name, prompt: Text("Name"))
                 .labelsHidden()
                 .multilineTextAlignment(.leading)
@@ -543,8 +551,16 @@ struct CustomFieldRow: View {
             // On the right, next to its buttons, like the password's.
             Group {
                 if visible {
-                    TextField("Value", text: $field.value, prompt: Text("Value"))
+                    TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
                         .font(.system(.body, design: .monospaced))
+                        .lineLimit(1...10)
+                } else if multiline {
+                    // Twelve dots, drawn as the secure fields around it draw theirs; not a
+                    // place to type: it's changed once shown.
+                    SecureField("Value", text: .constant(String(repeating: "x", count: 12)))
+                        .allowsHitTesting(false)
+                        .focusable(false)
+                        .help("It has several lines: show it to change it")
                 } else {
                     SecureField("Value", text: $field.value, prompt: Text("Value"))
                 }

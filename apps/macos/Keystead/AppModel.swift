@@ -2663,7 +2663,7 @@ extension AppModel {
                     id: "00000000-0000-4000-8000-000000000001", folder: "Production",
                     name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
-                    role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial"],
+                    role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM."),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
@@ -2801,6 +2801,8 @@ extension AppModel {
     static func demoFieldValue(_ name: String) -> String {
         switch name {
         case "Account ID": "1234-5678-9012"
+        // One per line, as sites give them.
+        case "2FA backup codes": "4821-0937\n7713-5520\n3096-1184\n6257-8841\n9902-4416\n1538-7709"
         case "PIN": "4321"
         default: "GA-7Q2K-91XZ"
         }
