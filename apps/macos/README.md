@@ -20,8 +20,9 @@ account back on a new Mac with a Recovery Kit.
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
 - **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
   the right-click menu) turns the login's rows into fields, in the order they're shown,
-  with Cancel (Esc) and Save (Return) in the toolbar; the list and sidebar wait until
-  then. The password and notes stay hidden until shown. Save needs only a name, not a
+  with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
+  password it edits; the toolbar keeps its buttons, greyed out, and the list and sidebar
+  wait until then. The password and notes stay hidden until shown. Save needs only a name, not a
   password (some sign-ins have none, such as with an emailed code; New Login doesn't ask
   for one either), and the note under the fields says what's missing when it can't be
   used, such as a custom field without a name. Shown, an empty password reads "No

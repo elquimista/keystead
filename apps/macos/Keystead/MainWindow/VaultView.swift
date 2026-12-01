@@ -876,7 +876,7 @@ private struct LoginPlace: View {
 }
 
 /// A login edited in place, as Passwords and Contacts edit: the detail pane's rows, in the
-/// same order, become fields, with Cancel and Save in the toolbar. The password and notes
+/// same order, become fields, with Cancel and Save beside its name. The password and notes
 /// stay hidden until shown, as when viewing. Its folder and who has it stay as they are
 /// (Move To… and Share… change those).
 private struct LoginEditor: View {
@@ -948,17 +948,8 @@ private struct LoginEditor: View {
                 }
             }
         }
-        .toolbar {
-            // Words for the mode's two ends, as Photos and Preview finish editing.
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("Cancel") { model.stopEditing() }
-                    .keyboardShortcut(.cancelAction)
-                    .help("Put everything back as it was")
-                Button("Save") { Task { await save() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
-            }
-        }
+        // The toolbar keeps its buttons, greyed out until Cancel or Save.
+        .toolbar { LoginActions(model: model, item: item) }
         .task { await load() }
     }
 
@@ -1017,11 +1008,22 @@ private struct LoginEditor: View {
                 HStack(spacing: 14) {
                     LoginTile(name: name.trimmed.isEmpty ? item.name : name, url: url, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
-                        TextField("Name", text: $name, prompt: Text("Name"))
-                            .labelsHidden()
-                            .font(.title2.weight(.semibold))
-                            .textFieldStyle(.roundedBorder)
-                            .focused($nameFocused)
+                        // Cancel and Save with the login they're about, beside its name, as
+                        // Passwords puts Save with the password it edits.
+                        HStack(spacing: 8) {
+                            TextField("Name", text: $name, prompt: Text("Name"))
+                                .labelsHidden()
+                                .font(.title2.weight(.semibold))
+                                .textFieldStyle(.roundedBorder)
+                                .focused($nameFocused)
+                            Button("Cancel") { model.stopEditing() }
+                                .keyboardShortcut(.cancelAction)
+                                .help("Put everything back as it was")
+                            Button("Save") { Task { await save() } }
+                                .keyboardShortcut(.defaultAction)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!canSave)
+                        }
                         Text(url.trimmed.isEmpty ? item.place : host(url.trimmed))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -1088,15 +1090,16 @@ private struct LoginEditor: View {
 }
 
 /// A login's buttons in the toolbar: Edit, Share (or Access) and More. With no login
-/// selected they're there all the same, greyed out, so the toolbar keeps one layout and
-/// the list's New Login button stays put.
+/// selected, or while one is edited in place, they're there all the same, greyed out, so
+/// the toolbar keeps one layout and the list's New Login button stays put.
 private struct LoginActions: ToolbarContent {
     let model: AppModel
     let item: ItemSummary?
 
     /// Shares it, rather than only seeing who can open it. With none selected, Share.
     private var manages: Bool { (item?.role ?? .manage) == .manage }
-    private var canEdit: Bool { item.map { $0.role != .view } ?? false }
+    private var editing: Bool { model.editingItemID != nil }
+    private var canEdit: Bool { !editing && (item.map { $0.role != .view } ?? false) }
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
@@ -1115,7 +1118,7 @@ private struct LoginActions: ToolbarContent {
                     systemImage: manages ? "person.crop.circle.badge.plus" : "person.2")
             }
             .help(manages ? "Share this login" : "Who can open this login")
-            .disabled(item == nil)
+            .disabled(item == nil || editing)
             Menu {
                 if let item {
                     Button("History…") { model.sheet = .history(item) }
@@ -1130,7 +1133,7 @@ private struct LoginActions: ToolbarContent {
                 Label("More", systemImage: "ellipsis.circle")
             }
             .help("History, Move To and Delete")
-            .disabled(item == nil)
+            .disabled(item == nil || editing)
         }
     }
 }
