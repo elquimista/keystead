@@ -443,6 +443,10 @@ using them.
 Keystead password gets a new sign-in key, which only a 0.22.0 server can swap in; until
 then, macOS asks for the Mac password whenever Keystead signs in. Nothing else changes.
 
+**Updating to 0.23.0.** Update the server and the apps in any order. The server can delete
+many logins in Recently Deleted for good in one request, which 0.23.0 apps use for Delete
+All; with an older server they delete one at a time.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

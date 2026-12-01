@@ -2,6 +2,26 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.23.0
+
+Update the server and the apps in any order. The server adds one thing: deleting many logins in Recently Deleted for good in one request. Older apps don't use it, and new apps work with older servers, one login at a time.
+
+**Mac app**
+
+- Deleting several folders at once: ⌘-click or ⇧-click folders in the sidebar to select them together, as in Mail. The list shows their logins together, and right-clicking one of them offers Delete 2 Folders…, which asks once for all of them, with the folders inside them as for one.
+- Deleting a folder with many logins shows a progress bar with how many have gone, instead of only a spinner.
+- Delete All in Recently Deleted shows a sheet with its progress and Stop, as Finder's Empty Trash does, and logins leave the list as they go. With a 0.23.0 server it deletes a hundred logins per request instead of one, so it's much faster.
+- A folder that holds only folders, as Passbolt's can, couldn't be selected or take a login after importing: the import made only the folders with logins in them. Imports now make every level a folder. A level an older import left now opens like a folder, and adding a login or a folder inside it, or moving a login there, makes it a folder of yours first.
+
+**CLI**
+
+- `keystead folder delete` takes several folders: `keystead folder delete Old Staging`.
+- Adding a login or a folder inside a level an older import left makes it a folder first, as in the Mac app.
+
+**Server**
+
+- `POST /v1/deleted/purge`: deletes up to 500 logins in Recently Deleted for good in one transaction, each checked as `DELETE /v1/deleted/{id}` is, all or none.
+
 ## 0.22.1
 
 Only the Mac app changes. The server and the CLI are the same as 0.22.0, so updating them is optional.
