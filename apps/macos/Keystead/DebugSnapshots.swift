@@ -71,12 +71,21 @@ enum DebugSnapshots {
                 // Edited in place: Bank, then from its To Change warning, then AWS root,
                 // which has one-time codes.
                 ("6c1-edit-login", { model.startEditing(model.items[2]) }),
+                ("6c1-edit-login-below", { scrollDetailToBottom() }),
                 ("6c1-cancelled", { model.stopEditing() }),
                 ("6c1a-change-password", { model.startEditing(model.items[2], password: true) }),
                 ("6c2-closed", { model.stopEditing() }),
                 ("6c2a-edit-with-code", { model.startEditing(model.items[0]) }),
                 ("6c2a1-notes-shown", { model.demoShowsNotes = true }),
                 ("6c2a1b-notes-shown-below", { scrollDetailToBottom() }),
+                ("6c2a1c-notes-hidden-below", {
+                    model.demoShowsNotes = false
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.5))
+                        scrollDetailToBottom()
+                    }
+                }),
+                ("6c2a1d-notes-shown-again", { model.demoShowsNotes = true }),
                 // A change, then a click on another login: asked whether to save, over the
                 // editor, with the clicked login selected behind; Cancel goes back.
                 ("6c2a2-leave-asked", {

@@ -140,8 +140,14 @@ struct MultilineField: View {
     var lines = 3
     @Binding var typing: Bool
 
+    private static let firstBaseline = NSLayoutManager()
+        .defaultBaselineOffset(for: .systemFont(ofSize: NSFont.systemFontSize))
+
     var body: some View {
         PlainTextView(title: title, text: $text, lines: lines, typing: $typing)
+            // Where its first line sits, for rows lined up on text baselines: an AppKit view
+            // doesn't say. It draws from its top with no margin.
+            .alignmentGuide(.firstTextBaseline) { _ in Self.firstBaseline }
             // The row's whole width, beside any button.
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .topLeading) {
@@ -870,7 +876,9 @@ struct NotesField: View {
     var body: some View {
         Section {
             if let shown {
-                HStack(alignment: .top, spacing: 8) {
+                // On the first line's baseline, as in the login pane: "Hidden" and the eye
+                // line up, and shown, the eye sits by the first line.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if shown.wrappedValue {
                         MultilineField(title: "Notes", text: $notes, typing: $typing)
                     } else {
