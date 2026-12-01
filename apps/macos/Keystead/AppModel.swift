@@ -22,6 +22,8 @@ final class AppModel {
     /// The welcome screen's page: the choices, or the form for one.
     enum WelcomePage: Hashable {
         case start, join, setUp, addThisMac, recover, recoverWithHelp
+        /// After a form: how this Mac will unlock, then setting it up as the form says.
+        indirect case unlock(WelcomePage)
     }
 
     /// The choices, unless a Debug build was launched with `-welcome` and a page: `join`,
@@ -263,7 +265,14 @@ final class AppModel {
     /// Why the device list couldn't be loaded, such as a server older than 0.2.0.
     private(set) var devicesProblem: String?
     /// A short note: why the last action failed, or what sync skipped.
-    private(set) var message: String?
+    private(set) var message: String? {
+        didSet {
+            // Setting up that stops goes back to its form, whose fields the message is about.
+            if message != nil, phase == .welcome, case .unlock(let form) = welcomePage {
+                welcomePage = form
+            }
+        }
+    }
     /// Who this Mac approved, as the owner, because they joined with an invite's key; shown
     /// until dismissed.
     private(set) var approvedNames: [String] = []
@@ -390,6 +399,8 @@ final class AppModel {
     var demoSettingsSheet: SettingsView.AccountSheet?
     /// A welcome choice shown as if the pointer were over it, for snapshots.
     var demoHoveredChoice: String?
+    /// The setup pages' unlock choice, set for snapshots: a Keystead password or not.
+    var demoUnlocksWithPassword: Bool?
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -592,11 +603,12 @@ final class AppModel {
 
     // MARK: - Setting up this Mac
 
-    /// Claims a new server with its setup code. This Mac's account becomes the owner.
-    func setUp(server: String, setupCode: String, name: String) async {
+    /// Claims a new server with its setup code. This Mac's account becomes the owner. With
+    /// `password`, this Mac unlocks with that Keystead password, never the Mac password.
+    func setUp(server: String, setupCode: String, name: String, password: String? = nil) async {
         let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let done = await enroll(working: "Setting up your team…") {
+        let done = await enroll(working: "Setting up your team…", password: password) {
             profilePath, secret, deviceId, deviceName, signer in
             try Vault.setup(
                 profilePath: profilePath, server: server, setupCode: setupCode, name: name,
@@ -610,7 +622,7 @@ final class AppModel {
 
     /// Joins a team with an invite. With the invite's key, the owner's Keystead approves
     /// this account on its own; without one, the user reads their fingerprint to the owner.
-    func join(invite text: String) async {
+    func join(invite text: String, password: String? = nil) async {
         let invite: Invitation
         do {
             invite = try parseInvite(text: text)
@@ -619,7 +631,7 @@ final class AppModel {
                 + "\"keystead join\"."
             return
         }
-        let joined = await enroll(working: "Joining…") {
+        let joined = await enroll(working: "Joining…", password: password) {
             profilePath, secret, deviceId, deviceName, signer in
             try Vault.join(
                 profilePath: profilePath, server: invite.server, token: invite.token,
@@ -634,7 +646,9 @@ final class AppModel {
     /// Brings an account back on this Mac with the 24 words from its recovery kit. The
     /// owner's fingerprint from the kit is checked before anything is registered; the owner
     /// can leave it empty, and their own keys are checked instead.
-    func recover(server: String, ownerFingerprint: String, words: String) async {
+    func recover(
+        server: String, ownerFingerprint: String, words: String, password: String? = nil
+    ) async {
         let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
         let ownerFingerprint: String? = ownerFingerprint.trimmed.isEmpty ? nil : ownerFingerprint
         let secret: SymmetricKey
@@ -645,7 +659,9 @@ final class AppModel {
             message = "Check the words: \(describe(error))."
             return
         }
-        let recovered = await enroll(working: "Recovering your account…", secret: secret) {
+        let recovered = await enroll(
+            working: "Recovering your account…", secret: secret, password: password
+        ) {
             profilePath, secret, deviceId, deviceName, signer in
             try Vault.recover(
                 profilePath: profilePath, server: server, ownerFingerprint: ownerFingerprint,
@@ -665,9 +681,9 @@ final class AppModel {
     /// Adds this Mac to an account another device already has, with the setup line that
     /// device shows: shows the code to type there, waits for the account (ten minutes at
     /// most), then enrolls the way recovery does, checking the owner's fingerprint.
-    func startAddingThisMac(line: String) {
+    func startAddingThisMac(line: String, password: String? = nil) {
         joinTask?.cancel()
-        joinTask = Task { await addThisMac(line: line) }
+        joinTask = Task { await addThisMac(line: line, password: password) }
     }
 
     func cancelAddingThisMac() {
@@ -676,7 +692,7 @@ final class AppModel {
         joiningCode = nil
     }
 
-    private func addThisMac(line: String) async {
+    private func addThisMac(line: String, password: String?) async {
         message = nil
         let deviceName = Self.thisMacName
         let join: DeviceJoin
@@ -711,7 +727,9 @@ final class AppModel {
         guard let received, !Task.isCancelled else { return }
         let server = join.server()
         let ownerFingerprint = join.ownerFingerprint()
-        await enroll(working: "Adding this Mac…", secret: SymmetricKey(data: received)) {
+        await enroll(
+            working: "Adding this Mac…", secret: SymmetricKey(data: received), password: password
+        ) {
             profilePath, secret, deviceId, deviceName, signer in
             try Vault.recover(
                 profilePath: profilePath, server: server, ownerFingerprint: ownerFingerprint,
@@ -735,6 +753,8 @@ final class AppModel {
         let device: DeviceStore.Device
         let secret: Data
         let deviceName: String
+        /// With a Keystead password, signs in without asking anything.
+        let signer: SecureEnclaveSigner?
     }
     private var approvedKeys: ApprovedKeys?
 
@@ -744,9 +764,9 @@ final class AppModel {
     /// Recovers an account with the line the owner sent, when every device and the Recovery
     /// Kit are gone: makes new keys, shows their fingerprint to read to the owner, and waits
     /// for their approval. Nothing is kept on this Mac unless they approve.
-    func startRecoveringWithHelp(line: String) {
+    func startRecoveringWithHelp(line: String, password: String? = nil) {
         recoveryTask?.cancel()
-        recoveryTask = Task { await recoverWithHelp(line: line) }
+        recoveryTask = Task { await recoverWithHelp(line: line, password: password) }
     }
 
     func cancelRecoveringWithHelp() {
@@ -762,7 +782,7 @@ final class AppModel {
         approvedKeys = nil
     }
 
-    private func recoverWithHelp(line: String) async {
+    private func recoverWithHelp(line: String, password: String?) async {
         message = nil
         do {
             _ = try parseRecoveryLine(text: line)
@@ -773,13 +793,8 @@ final class AppModel {
         }
         do {
             let secret = SymmetricKey(size: .bits256)
-            let agreementKey = try SecureEnclaveDeviceKey.create()
-            let signingKey = try SecureEnclaveSigningKey.create()
-            let device = DeviceStore.Device(
-                deviceId: newDeviceId(),
-                agreementKey: agreementKey.dataRepresentation,
-                signingKey: signingKey.dataRepresentation,
-                accountSecret: try AccountSecretWrap.wrap(secret, to: agreementKey.publicKey))
+            let keys = try newDeviceKeys(secret: secret, password: password)
+            let (device, signingKey) = (keys.device, keys.signingKey)
             let secretBytes = secret.withUnsafeBytes { Data($0) }
             let deviceName = Self.thisMacName
             // Claiming only needs the public half of this Mac's key: no Touch ID yet.
@@ -793,7 +808,8 @@ final class AppModel {
             try await waitForApproval(line: line)
             recoveryClaim = nil
             approvedKeys = ApprovedKeys(
-                line: line, device: device, secret: secretBytes, deviceName: deviceName)
+                line: line, device: device, secret: secretBytes, deviceName: deviceName,
+                signer: keys.signer)
         } catch is CancellationError {
             recoveryClaim = nil
             recoveryUnreachable = false
@@ -843,13 +859,19 @@ final class AppModel {
         message = nil
         do {
             try store.save(approved.device)
+            readUnlockSetting()
             phase = .working("Recovering your account…")
-            let context = try await DeviceAuthentication.authenticate(
-                reason: "set up Keystead on this Mac")
-            let signer = SecureEnclaveSigner(
-                key: try SecureEnclaveSigningKey.restore(
-                    from: approved.device.signingKey, context: context),
-                context: context)
+            let signer: SecureEnclaveSigner
+            if let ready = approved.signer {
+                signer = ready
+            } else {
+                let context = try await DeviceAuthentication.authenticate(
+                    reason: "set up Keystead on this Mac")
+                signer = SecureEnclaveSigner(
+                    key: try SecureEnclaveSigningKey.restore(
+                        from: approved.device.signingKey, context: context),
+                    context: context)
+            }
             let profilePath = store.profileURL.path
             let (line, secret, deviceId, deviceName) =
                 (approved.line, approved.secret, approved.device.deviceId, approved.deviceName)
@@ -863,7 +885,10 @@ final class AppModel {
             // New keys mean a new kit; the old one no longer works.
             sheet = .recoveryKit(afterSetup: false)
         } catch {
-            if store.isEnrolled && vault == nil { store.removeDevice() }
+            if store.isEnrolled && vault == nil {
+                store.removeDevice()
+                readUnlockSetting()
+            }
             phase = .welcome
             message = "The owner approved your new keys, but this Mac couldn't finish ("
                 + describe(error) + "). Choose Finish Recovering to try again."
@@ -936,13 +961,14 @@ final class AppModel {
         users = try await perform { try $0.users() }
     }
 
-    /// Creates both Secure Enclave keys, wraps the account secret (a new one, unless
+    /// Creates this Mac's Secure Enclave keys, wraps the account secret (a new one, unless
     /// recovering) to them, then runs `create` to set up, join or recover. One Touch ID
-    /// approval covers the whole thing.
+    /// approval covers the whole thing; with a Keystead `password`, nothing is asked.
     @discardableResult
     private func enroll(
         working: String,
         secret: SymmetricKey = SymmetricKey(size: .bits256),
+        password: String? = nil,
         create: @escaping @Sendable (
             _ profilePath: String, _ secret: Data, _ deviceId: String, _ deviceName: String,
             _ signer: SecureEnclaveSigner
@@ -951,20 +977,21 @@ final class AppModel {
         message = nil
         phase = .working(working)
         do {
-            let agreementKey = try SecureEnclaveDeviceKey.create()
-            let signingKey = try SecureEnclaveSigningKey.create()
-            let device = DeviceStore.Device(
-                deviceId: newDeviceId(),
-                agreementKey: agreementKey.dataRepresentation,
-                signingKey: signingKey.dataRepresentation,
-                accountSecret: try AccountSecretWrap.wrap(secret, to: agreementKey.publicKey))
+            let keys = try newDeviceKeys(secret: secret, password: password)
+            let device = keys.device
             try store.save(device)
+            readUnlockSetting()
 
-            let context = try await DeviceAuthentication.authenticate(
-                reason: "set up Keystead on this Mac")
-            let signer = SecureEnclaveSigner(
-                key: try SecureEnclaveSigningKey.restore(from: device.signingKey, context: context),
-                context: context)
+            let signer: SecureEnclaveSigner
+            if let ready = keys.signer {
+                signer = ready
+            } else {
+                let context = try await DeviceAuthentication.authenticate(
+                    reason: "set up Keystead on this Mac")
+                signer = SecureEnclaveSigner(
+                    key: try SecureEnclaveSigningKey.restore(from: device.signingKey, context: context),
+                    context: context)
+            }
             let secretBytes = secret.withUnsafeBytes { Data($0) }
             let profilePath = store.profileURL.path
             let deviceId = device.deviceId
@@ -976,10 +1003,60 @@ final class AppModel {
             return true
         } catch {
             store.removeDevice()
+            readUnlockSetting()
             phase = .welcome
             message = describe(error)
             return false
         }
+    }
+
+    /// A new Mac's keys for an account secret. Without `password`, Touch ID or the Mac
+    /// password opens them, and signing in asks for one. With it, as Settings › Security's
+    /// Keystead password: Touch ID, if it's set up, or that password opens them, never the
+    /// Mac password, and the sign-in key opens with a secret wrapped to them, so `signer`
+    /// signs in now without asking anything.
+    private func newDeviceKeys(
+        secret: SymmetricKey, password: String?
+    ) throws -> (device: DeviceStore.Device, signingKey: SecureEnclaveSigningKey, signer: SecureEnclaveSigner?) {
+        guard let password else {
+            let agreementKey = try SecureEnclaveDeviceKey.create()
+            let signingKey = try SecureEnclaveSigningKey.create()
+            let device = DeviceStore.Device(
+                deviceId: newDeviceId(),
+                agreementKey: agreementKey.dataRepresentation,
+                signingKey: signingKey.dataRepresentation,
+                accountSecret: try AccountSecretWrap.wrap(secret, to: agreementKey.publicKey))
+            return (device, signingKey, nil)
+        }
+        let passwordKey = try SecureEnclaveDeviceKey.create(password: password)
+        let passwordSecret = try AccountSecretWrap.wrap(secret, to: passwordKey.publicKey)
+        // The only key that opens the account without Touch ID, so it must: this asks nothing.
+        let check = try SecureEnclaveDeviceKey.restore(
+            from: passwordKey.dataRepresentation, context: DeviceAuthentication.context(password: password))
+        let opened = try AccountSecretWrap.unwrap(passwordSecret, with: check.privateKey)
+        guard opened.withUnsafeBytes({ Data($0) }) == secret.withUnsafeBytes({ Data($0) }) else {
+            throw AppError("This Mac's new key didn't open your account, so nothing was set up.")
+        }
+        let signingSecret = SymmetricKey(size: .bits256)
+        let credential = signingSecret.withUnsafeBytes { Data($0) }
+        let signingKey = try SecureEnclaveSigningKey.create(credential: credential)
+        let touchIDKey = SecureEnclaveDeviceKey.createForTouchID()
+        let wrapSigning = { (key: SecureEnclaveDeviceKey) in
+            try AccountSecretWrap.wrap(signingSecret, to: key.publicKey, info: AccountSecretWrap.signInKeyInfo)
+        }
+        var device = DeviceStore.Device(
+            deviceId: newDeviceId(), agreementKey: nil, signingKey: signingKey.dataRepresentation,
+            accountSecret: nil)
+        device.passwordUnlock = DeviceStore.PasswordUnlock(
+            touchIDKey: touchIDKey?.dataRepresentation,
+            touchIDSecret: try touchIDKey.map { try AccountSecretWrap.wrap(secret, to: $0.publicKey) },
+            passwordKey: passwordKey.dataRepresentation,
+            passwordSecret: passwordSecret,
+            touchIDSigningSecret: try touchIDKey.map(wrapSigning),
+            passwordSigningSecret: try wrapSigning(passwordKey))
+        let signer = SecureEnclaveSigner(
+            key: signingKey, context: DeviceAuthentication.context(credential: credential))
+        return (device, signingKey, signer)
     }
 
     // MARK: - Locking
@@ -2409,6 +2486,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Self.expandedFolderIDsKey)
         UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
         identity = nil
+        welcomePage = .start
         message = note
         phase = .welcome
     }

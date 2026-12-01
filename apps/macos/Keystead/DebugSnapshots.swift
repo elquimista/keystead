@@ -269,9 +269,15 @@ enum DebugSnapshots {
                 ("w1b-hover-first", { model.demoHoveredChoice = "Join a team" }),
                 ("w1c-no-hover", { model.demoHoveredChoice = nil }),
                 ("w2-join", { model.welcomePage = .join }),
+                // Then how this Mac unlocks, as every setup page asks next: the Mac password,
+                // or a Keystead password.
+                ("w2b-unlock", { model.welcomePage = .unlock(.join) }),
+                ("w2c-unlock-keystead-password", { model.demoUnlocksWithPassword = true }),
+                ("w2d-unlock-mac-password", { model.demoUnlocksWithPassword = false }),
                 ("w3-set-up", { model.welcomePage = .setUp }),
                 ("w4-add-this-mac", { model.welcomePage = .addThisMac }),
                 ("w5-recover", { model.welcomePage = .recover }),
+
                 ("w6-recover-with-help", { model.welcomePage = .recoverWithHelp }),
                 ("w7-adding-this-mac", { model.showDemoJoining() }),
                 ("w8-waiting-for-owner", { model.showDemoWaitingForOwner() }),

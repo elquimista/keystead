@@ -199,6 +199,11 @@ account back on a new Mac with a Recovery Kit.
   wrapping the new key's secret before the server hears of it, so it never ends up with a
   key this Mac can't open. Per Mac; Use Mac Password Instead… goes back, keeping the new sign-in key.
   Forgot it? Touch ID still unlocks; without it, the Recovery Kit.
+  It can also be chosen from the start: every page that sets up a Mac (Set Up, Join, Add
+  This Mac, Recover and Recover with Help) continues to Choose How to Unlock Keystead, as
+  Setup Assistant asks one thing per step. The keys are then made that way, the sign-in
+  key with its secret too, so macOS never asks for the Mac password, not even while
+  setting up, with any server. If setting up stops, the form it came from shows why.
 - **Shared client:** the `keystead-client` library does sign-in, sync, sharing and
   signature checks. The account keys stay inside Rust and never reach Swift.
 - **Copying passwords:** copied passwords stay on this Mac (no Universal Clipboard), are

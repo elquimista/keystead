@@ -51,6 +51,13 @@ struct WelcomeView: View {
     @State private var setupCode = ""
     @State private var name = ""
     @State private var recoveryLine = ""
+    /// How this Mac will unlock, chosen on every page that sets it up, as Settings › Security
+    /// offers later: Touch ID or the Mac password, or a Keystead password.
+    @State private var unlocksWithPassword = false
+    @State private var newPassword = ""
+    @State private var newPasswordAgain = ""
+    @FocusState private var passwordFocused: Bool
+    private static let minimumPassword = 8
 
     var body: some View {
         ScrollView {
@@ -66,7 +73,7 @@ struct WelcomeView: View {
                 }
                 if model.welcomePage == .start {
                     Text("\(appName) keeps this Mac's keys in its Secure Enclave. You'll confirm "
-                        + "with Touch ID or your Mac password.")
+                        + "with Touch ID or your Mac password, or a \(appName) password you choose.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -78,6 +85,11 @@ struct WelcomeView: View {
             .frame(maxWidth: .infinity)
         }
         .animation(.snappy(duration: 0.22), value: model.welcomePage)
+        #if DEBUG
+        .onChange(of: model.demoUnlocksWithPassword) { _, shown in
+            if let shown { unlocksWithPassword = shown }
+        }
+        #endif
     }
 
     private var hero: some View {
@@ -110,6 +122,7 @@ struct WelcomeView: View {
             case .addThisMac: addThisMacForm
             case .recover: recoverForm
             case .recoverWithHelp: recoverWithHelpForm
+            case .unlock(let form): unlockPage(for: form)
             }
         }
     }
@@ -122,6 +135,7 @@ struct WelcomeView: View {
         case .addThisMac: "Add This Mac"
         case .recover: "Recover Your Account"
         case .recoverWithHelp: "Recover with Your Owner's Help"
+        case .unlock: "Choose How to Unlock \(appName)"
         }
     }
 
@@ -172,6 +186,107 @@ struct WelcomeView: View {
 
     // MARK: Forms
 
+    /// The Keystead password chosen to unlock this Mac; nil for Touch ID or the Mac password.
+    private var chosenPassword: String? { unlocksWithPassword ? newPassword : nil }
+
+    /// Touch ID or the Mac password, or a Keystead password long enough and typed twice alike.
+    private var unlockReady: Bool {
+        !unlocksWithPassword
+            || (newPassword.count >= Self.minimumPassword && newPassword == newPasswordAgain)
+    }
+
+    /// The step after every form that sets this Mac up, as Setup Assistant asks one thing
+    /// at a time: how this Mac will unlock. Its button then sets it up as the form says.
+    private func unlockPage(for form: AppModel.WelcomePage) -> some View {
+        FormPage(model: model, back: form) {
+            unlockChoice
+        } actions: {
+            Button(finishTitle(form)) { finish(form) }
+                .disabled(!unlockReady)
+        }
+    }
+
+    private func finishTitle(_ form: AppModel.WelcomePage) -> String {
+        switch form {
+        case .join: "Join"
+        case .setUp: "Set Up"
+        case .recover: "Recover"
+        case .start, .addThisMac, .recoverWithHelp, .unlock: "Continue"
+        }
+    }
+
+    /// Sets this Mac up as `form` says, unlocking as chosen.
+    private func finish(_ form: AppModel.WelcomePage) {
+        let password = chosenPassword
+        switch form {
+        case .join:
+            Task { await model.join(invite: invite, password: password) }
+        case .setUp:
+            Task { await model.setUp(server: server, setupCode: setupCode, name: name, password: password) }
+        case .addThisMac:
+            model.startAddingThisMac(line: setupLine, password: password)
+        case .recover:
+            Task {
+                await model.recover(
+                    server: server, ownerFingerprint: ownerFingerprint,
+                    words: recoveryWords.joined(separator: " "), password: password)
+            }
+        case .recoverWithHelp:
+            model.startRecoveringWithHelp(line: recoveryLine, password: password)
+        case .start, .unlock:
+            break
+        }
+    }
+
+    /// How this Mac will unlock. A Keystead password means the Mac password, which
+    /// remote-access apps can type for you, opens nothing, not even while setting up.
+    @ViewBuilder
+    private var unlockChoice: some View {
+        let touchID = DeviceAuthentication.touchIDAvailable
+        Card {
+            Picker("Unlock with", selection: $unlocksWithPassword) {
+                Text(touchID ? "Touch ID or your Mac password" : "Your Mac password").tag(false)
+                Text(touchID ? "Touch ID or a \(appName) password" : "A \(appName) password").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            .onChange(of: unlocksWithPassword) { _, chosen in
+                // Typing comes next: once the field is there.
+                if chosen { DispatchQueue.main.async { passwordFocused = true } }
+            }
+            if unlocksWithPassword {
+                Divider()
+                FieldRow("Password") {
+                    SecureField(
+                        "Password", text: $newPassword,
+                        prompt: Text("At least \(Self.minimumPassword) characters"))
+                        .focused($passwordFocused)
+                }
+                Divider()
+                FieldRow("Again") {
+                    SecureField("Again", text: $newPasswordAgain, prompt: Text("The same password"))
+                }
+            }
+        }
+        if unlocksWithPassword && !newPasswordAgain.isEmpty && newPassword != newPasswordAgain {
+            Text("The passwords don't match.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 4)
+        } else if unlocksWithPassword {
+            Footnote(touchID
+                ? "Your Mac password won't unlock \(appName): Touch ID does at the Mac, and this "
+                    + "password over a remote connection. Forgot it? Touch ID still unlocks "
+                    + "\(appName), and your Recovery Kit brings your account back."
+                : "Your Mac password won't unlock \(appName): only this password will. Forgot "
+                    + "it? Your Recovery Kit brings your account back.")
+        } else {
+            Footnote("Over a remote connection, the remote-access app can type your Mac password "
+                + "for you. A \(appName) password only you know unlocks \(appName) instead; you "
+                + "can also choose one later in Settings.")
+        }
+    }
+
     /// A page's first field, which takes the focus when the page opens, as the first field of
     /// a window does when it opens: the pages change within one window, which keeps its focus.
     /// On the next turn of the run loop, once the field is in the window.
@@ -188,7 +303,7 @@ struct WelcomeView: View {
             }
             Footnote("Paste the whole invite, as your team's owner sent it.")
         } actions: {
-            Button("Join") { Task { await model.join(invite: invite) } }
+            Button("Continue") { model.welcomePage = .unlock(.join) }
                 .disabled(invite.trimmed.isEmpty)
         }
     }
@@ -218,10 +333,8 @@ struct WelcomeView: View {
                 + "Docker, `docker compose logs server` shows it. You'll invite people, approve "
                 + "them and make groups.")
         } actions: {
-            Button("Set Up") {
-                Task { await model.setUp(server: server, setupCode: setupCode, name: name) }
-            }
-            .disabled(!serverUsable || setupCode.trimmed.isEmpty || name.trimmed.isEmpty)
+            Button("Continue") { model.welcomePage = .unlock(.setUp) }
+                .disabled(!serverUsable || setupCode.trimmed.isEmpty || name.trimmed.isEmpty)
         }
     }
 
@@ -241,7 +354,7 @@ struct WelcomeView: View {
             .buttonStyle(.link)
             .font(.callout)
         } actions: {
-            Button("Continue") { model.startAddingThisMac(line: setupLine) }
+            Button("Continue") { model.welcomePage = .unlock(.addThisMac) }
                 .disabled(setupLine.trimmed.isEmpty)
         }
     }
@@ -291,14 +404,8 @@ struct WelcomeView: View {
             .buttonStyle(.link)
             .font(.callout)
         } actions: {
-            Button("Recover") {
-                Task {
-                    await model.recover(
-                        server: server, ownerFingerprint: ownerFingerprint,
-                        words: recoveryWords.joined(separator: " "))
-                }
-            }
-            .disabled(!serverUsable || recoveryWords.contains { $0.trimmed.isEmpty })
+            Button("Continue") { model.welcomePage = .unlock(.recover) }
+                .disabled(!serverUsable || recoveryWords.contains { $0.trimmed.isEmpty })
         }
     }
 
@@ -315,7 +422,7 @@ struct WelcomeView: View {
                 + "shared with you comes back, and your own logins and folders too if you let "
                 + "the owner keep them in escrow.")
         } actions: {
-            Button("Continue") { model.startRecoveringWithHelp(line: recoveryLine) }
+            Button("Continue") { model.welcomePage = .unlock(.recoverWithHelp) }
                 .disabled(recoveryLine.trimmed.isEmpty)
         }
     }
