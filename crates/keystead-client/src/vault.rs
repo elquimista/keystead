@@ -715,6 +715,16 @@ pub struct GroupShareRow {
     pub mine: bool,
 }
 
+/// What bringing back several logins did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UndeletedMany {
+    pub brought_back: usize,
+    /// Someone saved a newer version first, so they stay as that; the local copy has it.
+    pub changed_first: usize,
+    /// No longer in Recently Deleted: someone brought them back or deleted them for good.
+    pub gone: usize,
+}
+
 /// What deleting several logins did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DeletedMany {
@@ -3267,6 +3277,59 @@ impl Vault {
         Ok(outcome)
     }
 
+    /// Brings back several logins from the list last fetched with [`deleted`](Self::deleted),
+    /// each as [`undelete`](Self::undelete) does, after one sync, a batch at a time with a
+    /// 0.19.0 server. `progress` hears how many are done, of how many, at the start and
+    /// after each step, and says whether to go on: false stops it there. One someone
+    /// brought back or deleted for good meanwhile is left out; one someone changed first
+    /// stays as they saved it.
+    pub fn undelete_many(
+        &mut self,
+        item_ids: &[ItemId],
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<UndeletedMany> {
+        self.check_server_takes_items()?;
+        self.sync()?;
+        let mut summary = UndeletedMany::default();
+        let total = item_ids.len();
+        let mut done = 0;
+        let mut go_on = progress(done, total);
+        for step in item_ids.chunks(DELETE_STEP_LOGINS) {
+            if !go_on {
+                break;
+            }
+            let mut versions = Vec::new();
+            for item_id in step {
+                let last = self.deleted.get(item_id).cloned();
+                let current = self
+                    .profile
+                    .items
+                    .get(item_id)
+                    .filter(|item| item.deleted)
+                    .cloned();
+                let (Some(last), Some(current)) = (last, current) else {
+                    summary.gone += 1;
+                    continue;
+                };
+                let (overview, details) = self.open_version(&last)?;
+                let details = self.prepare_details(details)?;
+                let (item, ..) =
+                    self.seal_version(&current, &overview, &details, People::Same, false)?;
+                versions.push((current, item));
+            }
+            done += step.len();
+            let (saved, changed_first) = self.put_versions(versions)?;
+            for item_id in &saved {
+                self.deleted.remove(item_id);
+            }
+            summary.brought_back += saved.len();
+            summary.changed_first += changed_first;
+            go_on = progress(done, total);
+        }
+        self.save()?;
+        Ok(summary)
+    }
+
     /// Deletes a login for good now, instead of after 30 days: the server forgets its
     /// earlier versions, so it can't be brought back.
     pub fn purge(&mut self, item_id: ItemId) -> Result<()> {
@@ -4036,51 +4099,69 @@ impl Vault {
                 chunk.push((current.clone(), tombstone));
             }
             done += step.len();
-            if chunk.len() > 1 && self.server_takes_batches != Some(false) {
-                let batch = PutItemsRequest {
-                    items: chunk
-                        .iter()
-                        .map(|(current, tombstone)| PutItemRequest {
-                            base_version: Some(current.version),
-                            item: tombstone.clone(),
-                            roles: Vec::new(),
-                            group_roles: Vec::new(),
-                            password_changed: false,
-                        })
-                        .collect(),
-                };
-                match self.call(|client| client.post::<_, SavedItems>("/v1/items", &batch))? {
-                    Ok(saved) if saved.items.len() == batch.items.len() => {
-                        for (request, saved) in batch.items.iter().zip(saved.items) {
-                            let saved = kept(&request.item, saved)?;
-                            // The server forgets who could have seen the password too.
-                            self.profile
-                                .exposures
-                                .retain(|exposure| exposure.item_id != saved.id);
-                            self.profile.items.insert(saved.id, saved);
-                        }
-                        summary.deleted += chunk.len();
-                        self.server_takes_batches = Some(true);
-                        progress(done, total);
-                        continue;
-                    }
-                    Err(Failure::Status {
-                        code: 404 | 405, ..
-                    }) => self.server_takes_batches = Some(false),
-                    // Not saved, such as for a login someone changed first: one by one.
-                    _ => {}
-                }
-            }
-            for (current, tombstone) in &chunk {
-                match self.put_version(current, tombstone.clone(), Vec::new(), Vec::new(), false)? {
-                    EditOutcome::Saved { .. } => summary.deleted += 1,
-                    EditOutcome::Conflict { .. } => summary.changed_first += 1,
-                }
-                progress(summary.deleted + summary.changed_first, total);
-            }
+            let (saved, changed_first) = self.put_versions(chunk)?;
+            summary.deleted += saved.len();
+            summary.changed_first += changed_first;
+            progress(done, total);
         }
         self.save()?;
         Ok(summary)
+    }
+
+    /// Saves each new version on top of the current one it goes with, all in one request
+    /// with a 0.19.0 server. One the server refuses whole, such as for a login someone
+    /// changed first, goes one by one, leaving such a login as they saved it. Returns the
+    /// logins saved, and how many someone changed first. The caller saves the profile.
+    fn put_versions(
+        &mut self,
+        versions: Vec<(EncryptedItem, EncryptedItem)>,
+    ) -> Result<(Vec<ItemId>, usize)> {
+        if versions.len() > 1 && self.server_takes_batches != Some(false) {
+            let batch = PutItemsRequest {
+                items: versions
+                    .iter()
+                    .map(|(current, item)| PutItemRequest {
+                        base_version: Some(current.version),
+                        item: item.clone(),
+                        roles: Vec::new(),
+                        group_roles: Vec::new(),
+                        password_changed: false,
+                    })
+                    .collect(),
+            };
+            match self.call(|client| client.post::<_, SavedItems>("/v1/items", &batch))? {
+                Ok(saved) if saved.items.len() == batch.items.len() => {
+                    let mut ids = Vec::new();
+                    for (request, saved) in batch.items.iter().zip(saved.items) {
+                        let saved = kept(&request.item, saved)?;
+                        // Deleted, the server forgets who could have seen the password too.
+                        if saved.deleted {
+                            self.profile
+                                .exposures
+                                .retain(|exposure| exposure.item_id != saved.id);
+                        }
+                        ids.push(saved.id);
+                        self.profile.items.insert(saved.id, saved);
+                    }
+                    self.server_takes_batches = Some(true);
+                    return Ok((ids, 0));
+                }
+                Err(Failure::Status {
+                    code: 404 | 405, ..
+                }) => self.server_takes_batches = Some(false),
+                // Not saved, such as for a login someone changed first: one by one.
+                _ => {}
+            }
+        }
+        let mut ids = Vec::new();
+        let mut changed_first = 0;
+        for (current, item) in versions {
+            match self.put_version(&current, item, Vec::new(), Vec::new(), false)? {
+                EditOutcome::Saved { .. } => ids.push(current.id),
+                EditOutcome::Conflict { .. } => changed_first += 1,
+            }
+        }
+        Ok((ids, changed_first))
     }
 
     /// Saves a new password on top of the latest version this device has seen.
@@ -4293,6 +4374,22 @@ impl Vault {
         change: People<'_>,
         password_may_be_new: bool,
     ) -> Result<EditOutcome> {
+        let (item, roles, group_roles, password_changed) =
+            self.seal_version(current, overview, details, change, password_may_be_new)?;
+        self.put_version(current, item, roles, group_roles, password_changed)
+    }
+
+    /// The version after `current` with these contents, sealed, with the roles to send and
+    /// whether its password is new, as [`save_version_with`](Self::save_version_with)
+    /// saves it.
+    fn seal_version(
+        &self,
+        current: &EncryptedItem,
+        overview: &Overview,
+        details: &Details,
+        change: People<'_>,
+        password_may_be_new: bool,
+    ) -> Result<(EncryptedItem, Vec<Member>, Vec<GroupShare>, bool)> {
         let me = self.profile.user_id;
         let fresh = current.owner.is_none() || current.owner == Some(me);
         let (key, mut keys) = if fresh {
@@ -4388,7 +4485,7 @@ impl Vault {
             overview,
             details,
         )?;
-        self.put_version(current, item, roles, group_roles, password_changed)
+        Ok((item, roles, group_roles, password_changed))
     }
 
     /// The key and key copies for a deletion marker after `current`: the same ones, or for

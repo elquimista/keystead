@@ -34,7 +34,7 @@ struct VaultView: View {
                 case .groups:
                     GroupList(model: model, selection: $model.selectedGroupID)
                 case .recentlyDeleted:
-                    DeletedList(model: model, selection: $model.selectedDeletedID)
+                    DeletedList(model: model, selection: $model.selectedDeletedIDs)
                 case let section:
                     LoginList(model: model, section: section, search: $search, selection: $model.selectedItemIDs)
                 }
@@ -57,15 +57,30 @@ struct VaultView: View {
                     .toolbar { PersonActions(model: model, user: nil) }
                 }
             } else if model.section == .recentlyDeleted {
-                if let login = model.recentlyDeleted.first(where: { $0.id == model.selectedDeletedID }) {
-                    DeletedDetail(model: model, login: login)
-                        .id(login.id)
+                let chosen = model.selectedDeleted
+                if chosen.count == 1 {
+                    DeletedDetail(model: model, login: chosen[0])
+                        .id(chosen[0].id)
+                } else if chosen.count > 1 {
+                    NothingSelected {
+                        ContentUnavailableView {
+                            Label("\(chosen.count) Logins Selected", systemImage: "trash")
+                        } description: {
+                            Text("Recover them for everyone who had them, or delete them for good.")
+                        } actions: {
+                            Button("Recover \(chosen.count) Logins") {
+                                Task { await model.recover(chosen) }
+                            }
+                            Button("Delete \(chosen.count) Logins\u{2026}") { model.purgeAsked = chosen }
+                        }
+                    }
+                    .toolbar { DeletedActions(model: model, logins: chosen) }
                 } else {
                     NothingSelected {
                         Text(model.recentlyDeleted.isEmpty ? "" : "Select a login")
                             .foregroundStyle(.secondary)
                     }
-                    .toolbar { DeletedActions(login: nil) }
+                    .toolbar { DeletedActions(model: model, logins: []) }
                 }
             } else if model.section == .groups {
                 if let group = model.groups.first(where: { $0.id == model.selectedGroupID }) {
@@ -1071,9 +1086,8 @@ private struct OneTimeCodeRow: View {
 
 private struct DeletedList: View {
     let model: AppModel
-    @Binding var selection: DeletedLogin.ID?
-    @State private var confirmingPurgeAll = false
-    @State private var busy = false
+    /// One, or several to recover or delete at once (⌘-click, ⇧-click or ⌘A).
+    @Binding var selection: Set<DeletedLogin.ID>
     @State private var search = ""
 
     private var shown: [DeletedLogin] {
@@ -1099,6 +1113,15 @@ private struct DeletedList: View {
             }
             .padding(.vertical, 3)
         }
+        .contextMenu(forSelectionType: DeletedLogin.ID.self) { ids in
+            let chosen = model.recentlyDeleted.filter { ids.contains($0.id) }
+            Button(chosen.count == 1 ? "Recover" : "Recover \(chosen.count) Logins") {
+                Task { await model.recover(chosen) }
+            }
+            Button(chosen.count == 1 ? "Delete\u{2026}" : "Delete \(chosen.count) Logins\u{2026}") {
+                model.purgeAsked = chosen
+            }
+        }
         .overlay {
             if !search.trimmed.isEmpty && shown.isEmpty {
                 ContentUnavailableView.search(text: search)
@@ -1122,69 +1145,73 @@ private struct DeletedList: View {
         .toolbar {
             ToolbarItem {
                 Button {
-                    confirmingPurgeAll = true
+                    model.purgeAsked = model.recentlyDeleted
                 } label: {
                     Label("Delete All\u{2026}", systemImage: "xmark.bin")
                 }
                 .help("Delete everything here for good now")
-                .disabled(busy || model.deleteProgress != nil || model.recentlyDeleted.isEmpty)
+                .disabled(model.deleteProgress != nil || model.recentlyDeleted.isEmpty)
             }
         }
-        .confirmationDialog(purgeAllQuestion, isPresented: $confirmingPurgeAll) {
-            Button(model.recentlyDeleted.count == 1 ? "Delete for Good" : "Delete All for Good",
+        // One question for deleting any of them for good: all, those selected, or one.
+        .confirmationDialog(
+            purgeQuestion,
+            isPresented: Binding(
+                get: { model.purgeAsked != nil }, set: { if !$0 { model.purgeAsked = nil } })
+        ) {
+            let asked = model.purgeAsked ?? []
+            Button(asked.count == 1 ? "Delete for Good" : "Delete \(asked.count) for Good",
                    role: .destructive) {
-                busy = true
-                Task {
-                    await model.purgeAll()
-                    busy = false
-                }
+                Task { await model.purge(asked) }
             }
         } message: {
-            Text(model.recentlyDeleted.count == 1
-                ? "It can't be brought back afterwards, by you or anyone it was shared with."
-                : "They can't be brought back afterwards, by you or anyone they were shared with.")
+            Text((model.purgeAsked?.count ?? 0) == 1
+                ? "It can't be recovered afterwards, by you or anyone it was shared with."
+                : "They can't be recovered afterwards, by you or anyone they were shared with.")
         }
     }
 
-    private var purgeAllQuestion: String {
-        let logins = model.recentlyDeleted
-        return logins.count == 1
-            ? "Delete \u{201C}\(logins[0].name)\u{201D} for good?"
-            : "Delete all \(logins.count) logins for good?"
+    private var purgeQuestion: String {
+        let asked = model.purgeAsked ?? []
+        if asked.count == 1 { return "Delete \u{201C}\(asked[0].name)\u{201D} for good?" }
+        return asked.count == model.recentlyDeleted.count
+            ? "Delete all \(asked.count) logins for good?"
+            : "Delete \(asked.count) logins for good?"
     }
 }
 
-/// A deleted login's buttons in the toolbar: Bring Back and Delete Now. With none selected
-/// they're there all the same, greyed out, so the toolbar keeps one layout.
+/// The selected deleted logins' buttons in the toolbar: Recover, a counter-clockwise arrow
+/// rather than an undo arrow, and Delete. With none selected they're there all the same,
+/// greyed out, so the toolbar keeps one layout.
 private struct DeletedActions: ToolbarContent {
-    let login: DeletedLogin?
-    var bringBack: () -> Void = {}
-    var deleteNow: () -> Void = {}
+    let model: AppModel
+    let logins: [DeletedLogin]
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button(action: bringBack) {
-                Label("Bring Back", systemImage: "arrow.uturn.backward")
+            let one = logins.count == 1
+            Button {
+                Task { await model.recover(logins) }
+            } label: {
+                Label("Recover", systemImage: "arrow.counterclockwise")
             }
-            .help("Bring it back for everyone who had it")
-            .disabled(login == nil)
-            Button(action: deleteNow) {
-                Label("Delete Now", systemImage: "trash")
+            .help(one ? "Recover it for everyone who had it" : "Recover them for everyone who had them")
+            .disabled(logins.isEmpty || model.deleteProgress != nil)
+            Button {
+                model.purgeAsked = logins
+            } label: {
+                Label("Delete\u{2026}", systemImage: "trash")
             }
-            .help("Delete it for good now")
-            .disabled(login == nil)
+            .help(one ? "Delete it for good now" : "Delete them for good now")
+            .disabled(logins.isEmpty || model.deleteProgress != nil)
         }
     }
 }
 
-/// A deleted login: what it was, who deleted it, and bringing it back or deleting it for
-/// good.
+/// A deleted login: what it was, who deleted it, and recovering it or deleting it for good.
 private struct DeletedDetail: View {
     let model: AppModel
     let login: DeletedLogin
-    @State private var confirmingPurge = false
-    @State private var busy = false
-    @State private var note: String?
 
     var body: some View {
         Form {
@@ -1194,11 +1221,6 @@ private struct DeletedDetail: View {
                 }
                 LabeledContent("Folder", value: login.folder ?? "None")
                 LabeledContent("Kept until", value: String(day(login.keptUntil).dropFirst(3)))
-                if let note {
-                    Text(note)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             } header: {
                 PageHeader(
                     title: login.name,
@@ -1207,8 +1229,8 @@ private struct DeletedDetail: View {
                     LoginTile(name: login.name, url: "", size: 52, muted: true)
                 }
             } footer: {
-                Text("Bringing it back gives it to everyone who had it before it was deleted, as "
-                    + "it was then. After the date above it's gone for good.")
+                Text("Recovering it gives it to everyone who had it before it was deleted, as it "
+                    + "was then. After the date above it's gone for good.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1216,32 +1238,7 @@ private struct DeletedDetail: View {
             }
         }
         .formStyle(.grouped)
-        .disabled(busy)
-        .toolbar {
-            DeletedActions(
-                login: login,
-                bringBack: { run { note = try await model.undelete(login) } },
-                deleteNow: { confirmingPurge = true })
-        }
-        .confirmationDialog(
-            "Delete \u{201C}\(login.name)\u{201D} for good?", isPresented: $confirmingPurge
-        ) {
-            Button("Delete for Good", role: .destructive) { run { try await model.purge(login) } }
-        } message: {
-            Text("It can't be brought back afterwards, by you or anyone it was shared with.")
-        }
-    }
-
-    private func run(_ action: @escaping () async throws -> Void) {
-        busy = true
-        Task {
-            do {
-                try await action()
-            } catch {
-                note = describe(error)
-            }
-            busy = false
-        }
+        .toolbar { DeletedActions(model: model, logins: [login]) }
     }
 }
 

@@ -95,7 +95,7 @@ account back on a new Mac with a Recovery Kit.
   can't open them.
 - **History:** History… (in a login's "⋯" toolbar menu) lists its earlier versions (the server keeps the last
   10): who saved each, when, and what it changed. Each one's password can be shown or
-  copied, and Bring Back… saves it as a new version. Editors and managers only; needs a
+  copied, and Restore… saves it as a new version. Editors and managers only; needs a
   0.7.0 server.
 - **Importing:** File › Import from Passbolt or KeePass… reads a Passbolt export (KDBX,
   with its passphrase), or a KeePass or KeePassXC file, shows which folders the logins go
@@ -125,11 +125,13 @@ account back on a new Mac with a Recovery Kit.
   can only view stay; the rest go to Recently Deleted as if deleted one by one, a batch
   at a time with a 0.19.0 server, and a bar shows how many have gone.
 - **Recently Deleted:** a deleted login stays in Recently Deleted (in the sidebar) for 30
-  days, for everyone who could edit it, with who deleted it and when. Bring Back returns it
-  to everyone who had it; Delete Now… deletes it for good, and Delete All… everything
-  there, a hundred to a request with a 0.23.0 server and one at a time with an older one.
-  As Finder's Empty Trash does, a sheet shows how far it's got and Stop stops it, and
-  logins leave the list as they go. Needs a 0.9.0 server; with an older one, it says so.
+  days, for everyone who could edit it, with who deleted it and when. Recover returns it
+  to everyone who had it and Delete… deletes it for good. Select several with ⌘-click, ⇧-click or ⌘A to recover
+  or delete them at once, also from the right-click menu; Delete All… deletes everything
+  there. Several are recovered fifty to a request; deleted for good, a hundred to a request
+  with a 0.23.0 server and one at a time with an older one. As Finder's Empty Trash does, a
+  sheet shows how far it's got and Stop stops it, and logins leave the list as they go.
+  Needs a 0.9.0 server; with an older one, it says so.
 - **Quick search:** ⇧⌘Space (Settings › General: ⌥⌘K, ⌃⌥⌘K or off) opens a Spotlight-style
   box over any app. Type, pick with the arrows, and Return copies the password (Shift-Return
   the username, Option-Return the one-time code) and closes it, so the app you were in is

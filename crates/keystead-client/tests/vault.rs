@@ -1969,6 +1969,53 @@ fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
 }
 
 #[test]
+fn several_deleted_logins_come_back_at_once() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    alice.create_folder("Production").unwrap();
+    let mut ids = Vec::new();
+    for index in 0..60 {
+        let (overview, details) = login(&format!("Login {index}"), &format!("pw-{index}"));
+        let folder = (index % 2 == 0).then_some("Production");
+        ids.push(alice.add(folder, overview, details).unwrap());
+    }
+    alice.delete_many(&ids).unwrap();
+    let deleted: Vec<_> = alice
+        .deleted()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|row| row.item_id)
+        .collect();
+    assert_eq!(deleted.len(), 60);
+
+    // One is deleted for good meanwhile: it's left out, and the rest come back as they were.
+    alice.purge(deleted[0]).unwrap();
+    let mut heard = Vec::new();
+    let summary = alice
+        .undelete_many(&deleted, &mut |done, total| {
+            heard.push((done, total));
+            true
+        })
+        .unwrap();
+    assert_eq!(
+        summary,
+        keystead_client::UndeletedMany {
+            brought_back: 59,
+            changed_first: 0,
+            gone: 1
+        }
+    );
+    assert_eq!(heard, [(0, 60), (50, 60), (60, 60)]);
+    assert_eq!(alice.list().unwrap().len(), 59);
+    assert!(alice.deleted().unwrap().unwrap().is_empty());
+    let back = ids.iter().find(|id| **id != deleted[0]).unwrap();
+    let (overview, details) = alice.open_item(*back).unwrap();
+    let index: usize = overview.name.trim_start_matches("Login ").parse().unwrap();
+    assert_eq!(details.password, format!("pw-{index}"));
+}
+
+#[test]
 fn deleting_many_logins_says_how_many_are_done() {
     let fixture = Fixture::start();
     let Team { mut alice, .. } = team(&fixture);

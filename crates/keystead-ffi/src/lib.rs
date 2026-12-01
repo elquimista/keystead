@@ -466,6 +466,16 @@ pub struct FolderRenamed {
     pub problems: Vec<String>,
 }
 
+/// What bringing back several logins did.
+#[derive(uniffi::Record)]
+pub struct UndeletedLogins {
+    pub brought_back: u32,
+    /// Someone saved a newer version first; they stay as that.
+    pub changed_first: u32,
+    /// No longer in Recently Deleted: someone brought them back or deleted them for good.
+    pub gone: u32,
+}
+
 /// What deleting folders deletes, to ask about first.
 #[derive(uniffi::Record)]
 pub struct FolderDeletion {
@@ -1230,6 +1240,26 @@ impl Vault {
     /// Deletes a deleted login for good now, instead of after 30 days.
     pub fn purge_login(&self, item_id: String) -> Result<(), CoreError> {
         Ok(self.vault()?.purge(item_id_from(&item_id)?)?)
+    }
+
+    /// Brings back logins from Recently Deleted, as `undelete_login` does each, a batch at
+    /// a time. `progress` hears how many are done, and can stop it between batches.
+    pub fn undelete_logins(
+        &self,
+        item_ids: Vec<String>,
+        progress: Arc<dyn JobProgress>,
+    ) -> Result<UndeletedLogins, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut report = |done: usize, total: usize| progress.advanced(done as u64, total as u64);
+        let summary = self.vault()?.undelete_many(&ids, &mut report)?;
+        Ok(UndeletedLogins {
+            brought_back: count(summary.brought_back),
+            changed_first: count(summary.changed_first),
+            gone: count(summary.gone),
+        })
     }
 
     /// Deletes logins in Recently Deleted for good: many to a request with a 0.23.0

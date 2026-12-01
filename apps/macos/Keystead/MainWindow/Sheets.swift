@@ -64,7 +64,9 @@ struct SheetContent: View {
         case .deleteFolders(let folders):
             DeleteFolderSheet(model: model, folders: folders)
         case .purgingDeleted:
-            PurgeProgressSheet(model: model)
+            DeletedJobSheet(model: model, recovering: false)
+        case .recoveringDeleted:
+            DeletedJobSheet(model: model, recovering: true)
         }
     }
 }
@@ -764,7 +766,7 @@ private struct HistorySheet: View {
                             row(entry)
                         }
                     } footer: {
-                        FormFooter("The server keeps the last 10 earlier versions. Bringing one back "
+                        FormFooter("The server keeps the last 10 earlier versions. Restoring one "
                             + "saves it as a new version; if its password differs, change it at the "
                             + "website too.")
                     }
@@ -790,10 +792,10 @@ private struct HistorySheet: View {
         }
         .task { await load() }
         .confirmationDialog(
-            "Bring back version \(restoring?.version ?? 0)?",
+            "Restore version \(restoring?.version ?? 0)?",
             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })
         ) {
-            Button("Bring Back") {
+            Button("Restore") {
                 if let entry = restoring { Task { await restore(entry) } }
             }
         } message: {
@@ -847,7 +849,7 @@ private struct HistorySheet: View {
                         .buttonStyle(.borderless)
                         .help("Copy this version's password (cleared after 30 seconds)")
                         Spacer(minLength: 8)
-                        Button("Bring Back…") { restoring = entry }
+                        Button("Restore…") { restoring = entry }
                     }
                     .padding(.top, 6)
                 }
@@ -1769,6 +1771,8 @@ private struct DeleteFolderSheet: View {
 /// shows for files.
 private struct DeleteProgressBar: View {
     let progress: AppModel.DeleteProgress
+    /// What's been done to them so far: "Deleted 18 of 36 logins".
+    var past = "Deleted"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1780,7 +1784,7 @@ private struct DeleteProgressBar: View {
                     .foregroundStyle(.secondary)
             } else {
                 ProgressView(value: Double(progress.done), total: Double(progress.total))
-                Text("Deleted \(progress.done) of \(progress.total) \(progress.total == 1 ? "login" : "logins")")
+                Text("\(past) \(progress.done) of \(progress.total) \(progress.total == 1 ? "login" : "logins")")
                     .font(.callout)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -1789,24 +1793,25 @@ private struct DeleteProgressBar: View {
     }
 }
 
-/// Everything in Recently Deleted being deleted for good: how far it's got, and Stop, as
-/// Finder shows while emptying the Trash. It closes itself when done.
-private struct PurgeProgressSheet: View {
+/// Logins in Recently Deleted being deleted for good or recovered: how far it's got, and
+/// Stop, as Finder shows while emptying the Trash. It closes itself when done.
+private struct DeletedJobSheet: View {
     let model: AppModel
+    let recovering: Bool
     @State private var stopping = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Deleting Logins for Good")
+            Text(recovering ? "Recovering Logins" : "Deleting Logins for Good")
                 .font(.title3.weight(.semibold))
             if let progress = model.deleteProgress {
-                DeleteProgressBar(progress: progress)
+                DeleteProgressBar(progress: progress, past: recovering ? "Recovered" : "Deleted")
             }
             HStack {
                 Spacer()
                 Button(stopping ? "Stopping\u{2026}" : "Stop") {
                     stopping = true
-                    model.stopPurgingAll()
+                    model.stopDeletedJob()
                 }
                 .keyboardShortcut(.cancelAction)
                 .disabled(stopping)

@@ -122,8 +122,10 @@ final class AppModel {
         case renameGroup(GroupSummary)
         /// The owner helps someone who lost every device and their Recovery Kit.
         case helpRecover(User)
-        /// Everything in Recently Deleted being deleted for good: how far, and Stop.
+        /// Logins in Recently Deleted being deleted for good: how far, and Stop.
         case purgingDeleted
+        /// Several logins in Recently Deleted being recovered: how far, and Stop.
+        case recoveringDeleted
 
         var id: String {
             switch self {
@@ -155,6 +157,7 @@ final class AppModel {
             case .renameGroup(let group): "rename-group-\(group.id)"
             case .helpRecover(let user): "help-recover-\(user.userId)"
             case .purgingDeleted: "purging-deleted"
+            case .recoveringDeleted: "recovering-deleted"
             }
         }
     }
@@ -237,7 +240,21 @@ final class AppModel {
     private(set) var recentlyDeleted: [DeletedLogin] = []
     /// The server keeps deleted logins for 30 days (0.9.0 and later); nil until it's asked.
     private(set) var keepsDeleted: Bool?
-    var selectedDeletedID: DeletedLogin.ID?
+    /// The logins selected in Recently Deleted: one, or several to recover or delete at once
+    /// (⌘-click, ⇧-click or ⌘A).
+    var selectedDeletedIDs: Set<DeletedLogin.ID> = []
+    /// The login selected in Recently Deleted, when it's just one.
+    var selectedDeletedID: DeletedLogin.ID? {
+        get { selectedDeletedIDs.count == 1 ? selectedDeletedIDs.first : nil }
+        set { selectedDeletedIDs = newValue.map { [$0] } ?? [] }
+    }
+    /// The logins selected in Recently Deleted, in its order.
+    var selectedDeleted: [DeletedLogin] {
+        recentlyDeleted.filter { selectedDeletedIDs.contains($0.id) }
+    }
+    /// Logins to ask about deleting for good, from Delete All… or Delete…; Recently
+    /// Deleted's list asks.
+    var purgeAsked: [DeletedLogin]?
     /// The invites nobody has used yet, oldest first. Only the owner has any, and only
     /// from a server on 0.16.0 or later.
     private(set) var invites: [PendingInvitation] = []
@@ -1485,54 +1502,104 @@ final class AppModel {
         return conflictNote(outcome, doing: "it wasn't brought back")
     }
 
-    /// Deletes a deleted login for good, now instead of after 30 days.
-    func purge(_ login: DeletedLogin) async throws {
-        let id = login.itemId
-        try await perform { try $0.purgeLogin(itemId: id) }
+    /// Recovers logins from Recently Deleted for everyone who had them. One goes as
+    /// `undelete` does, and shows in All Logins. Several go fifty to a request with a 0.19.0
+    /// server: as Photos recovers, they stay on Recently Deleted, leaving its list as they
+    /// go, under a sheet with how far it's got and Stop. Notes say which stayed.
+    func recover(_ logins: [DeletedLogin]) async {
+        message = nil
+        if logins.count == 1 {
+            do {
+                message = try await undelete(logins[0])
+            } catch {
+                message = describe(error)
+            }
+            return
+        }
+        let ids = logins.map(\.itemId)
+        guard !ids.isEmpty else { return }
+        let result = await runDeletedJob(ids, sheet: .recoveringDeleted) {
+            try $0.undeleteLogins(itemIds: ids, progress: $1)
+        }
+        await reloadLocal()
+        await reloadDeleted()
+        guard let result else { return }
+        var stayed: [String] = []
+        if result.changedFirst > 0 {
+            stayed.append("\(result.changedFirst) stayed as someone saved a newer version first.")
+        }
+        if result.gone > 0 {
+            stayed.append("\(result.gone) weren't in Recently Deleted any more: someone recovered "
+                + "them or deleted them for good.")
+        }
+        if !stayed.isEmpty {
+            message = "Recovered \(Self.logins(result.broughtBack)). " + stayed.joined(separator: " ")
+        }
+    }
+
+    /// Deletes logins in Recently Deleted for good: a hundred to a request with a 0.23.0
+    /// server, one at a time with an older one. The server lists only logins you can
+    /// change, so each is yours to delete. For several, as Finder's Empty Trash does, a
+    /// sheet shows how far it's got, logins leave the list as they go, and Stop stops it
+    /// after the request under way. Stops at the first that fails and says why; the ones
+    /// before it are gone.
+    func purge(_ logins: [DeletedLogin]) async {
+        let ids = logins.map(\.itemId)
+        guard !ids.isEmpty else { return }
+        message = nil
+        if ids.count == 1 {
+            do {
+                try await perform { try $0.purgeLogin(itemId: ids[0]) }
+            } catch {
+                message = describe(error)
+            }
+        } else {
+            _ = await runDeletedJob(ids, sheet: .purgingDeleted) {
+                try $0.purgeLogins(itemIds: ids, progress: $1)
+            }
+        }
         await reloadDeleted()
     }
 
-    /// Deletes everything in Recently Deleted for good: a hundred to a request with a
-    /// 0.23.0 server, one at a time with an older one. The server lists only logins you can
-    /// change, so each is yours to delete. As Finder's Empty Trash does, a sheet shows how
-    /// far it's got, logins leave the list as they go, and Stop stops it after the request
-    /// under way. Stops at the first that fails and says why; the ones before it are gone.
-    func purgeAll() async {
-        let ids = recentlyDeleted.map(\.itemId)
-        guard !ids.isEmpty else { return }
-        message = nil
+    /// Runs a job on logins in Recently Deleted under its progress sheet, each leaving the
+    /// list as it's done. Says what stopped it, if anything did.
+    private func runDeletedJob<T: Sendable>(
+        _ ids: [String], sheet job: Sheet,
+        _ work: @escaping @Sendable (Vault, ProgressRelay) throws -> T
+    ) async -> T? {
         deleteProgress = DeleteProgress(done: 0, total: ids.count)
-        sheet = .purgingDeleted
+        sheet = job
         let relay = ProgressRelay { [weak self] done, total in
             // Not after it's over: the last report can arrive late.
             guard let self, self.deleteProgress != nil else { return }
             self.deleteProgress = DeleteProgress(done: done, total: total)
             let gone = Set(ids.prefix(done))
             self.recentlyDeleted.removeAll { gone.contains($0.itemId) }
+            self.selectedDeletedIDs.subtract(gone)
         }
-        purging = relay
+        running = relay
         defer {
-            purging = nil
+            running = nil
             deleteProgress = nil
-            if case .purgingDeleted? = sheet { sheet = nil }
+            if sheet?.id == job.id { sheet = nil }
         }
         do {
-            _ = try await perform { try $0.purgeLogins(itemIds: ids, progress: relay) }
+            return try await perform { try work($0, relay) }
         } catch {
             message = describe(error)
+            return nil
         }
-        await reloadDeleted()
     }
 
-    /// Stops deleting everything in Recently Deleted, after the request under way.
-    func stopPurgingAll() {
-        purging?.stop()
+    /// Stops recovering or deleting logins in Recently Deleted, after the request under way.
+    func stopDeletedJob() {
+        running?.stop()
     }
 
     /// How far a long delete has got, for its progress bar: folders with their logins, or
-    /// everything in Recently Deleted. Nil while none is running.
+    /// logins in Recently Deleted, also when recovered. Nil while none is running.
     private(set) var deleteProgress: DeleteProgress?
-    @ObservationIgnored private var purging: ProgressRelay?
+    @ObservationIgnored private var running: ProgressRelay?
 
     struct DeleteProgress: Equatable {
         /// Logins deleted so far.
@@ -2512,6 +2579,14 @@ extension AppModel {
                     itemId: "00000000-0000-4000-8000-000000000005", name: "Old VPN",
                     username: "ops", folder: "Production", deletedBy: "Mo",
                     deletedAt: 1_795_400_000, keptUntil: 1_795_400_000 + 30 * 86_400),
+                DeletedLogin(
+                    itemId: "00000000-0000-4000-8000-000000000006", name: "Old Jenkins",
+                    username: "admin", folder: "Staging", deletedBy: "Olivia",
+                    deletedAt: 1_795_300_000, keptUntil: 1_795_300_000 + 30 * 86_400),
+                DeletedLogin(
+                    itemId: "00000000-0000-4000-8000-000000000007", name: "Expired trial",
+                    username: "olivia@example.com", folder: nil, deletedBy: "Olivia",
+                    deletedAt: 1_795_200_000, keptUntil: 1_795_200_000 + 30 * 86_400),
             ]
             model.health = PasswordHealth(
                 logins: [

@@ -153,6 +153,19 @@ enum DebugSnapshots {
                     model.selectedDeletedID = model.recentlyDeleted.first?.id
                 }),
                 ("6e10b-recently-deleted-none-selected", { model.selectedDeletedID = nil }),
+                // Several selected: Recover and Delete for them all.
+                ("6e10b2-recently-deleted-several", {
+                    model.selectedDeletedIDs = Set(model.recentlyDeleted.prefix(2).map(\.id))
+                }),
+                ("6e10b3-recovering", {
+                    model.showDemoDeleteProgress(.init(done: 1, total: 2))
+                    model.sheet = .recoveringDeleted
+                }),
+                ("6e10b4-closed", {
+                    model.sheet = nil
+                    model.showDemoDeleteProgress(nil)
+                    model.selectedDeletedID = nil
+                }),
                 // Delete All, part way.
                 ("6e10c-deleting-all", {
                     model.showDemoDeleteProgress(.init(done: 37, total: 200))
