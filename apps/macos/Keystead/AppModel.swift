@@ -84,7 +84,6 @@ final class AppModel {
     /// The sheet the main window shows, if any.
     enum Sheet: Identifiable {
         case addLogin(folder: String?)
-        case editLogin(ItemSummary)
         case history(ItemSummary)
         case moveLogin(ItemSummary)
         case deleteLogin(ItemSummary)
@@ -134,7 +133,6 @@ final class AppModel {
             case .addLogin(let folder): "add-\(folder ?? "")"
             case .history(let item): "history-\(item.id)"
             case .moveLogin(let item): "move-\(item.id)"
-            case .editLogin(let item): "edit-\(item.id)"
             case .deleteLogin(let item): "delete-\(item.id)"
             case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
             case .shareLogin(let item): "share-login-\(item.id)"
@@ -301,6 +299,31 @@ final class AppModel {
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
     var sheet: Sheet?
+    /// The login being edited in place in the detail pane, as Passwords and Contacts edit:
+    /// its rows become fields until Cancel or Save. Nil while none is.
+    private(set) var editingItemID: ItemSummary.ID?
+    /// Editing started from Change Password…: the password field takes the focus.
+    private(set) var editingPassword = false
+
+    /// Edits a login in place, selecting it; with `password`, ready to change its password.
+    func startEditing(_ item: ItemSummary, password: Bool = false) {
+        guard item.role != .view else { return }
+        selectedItemID = item.id
+        editingPassword = password
+        editingItemID = item.id
+    }
+
+    /// Shows a note at the bottom of the window, as for a sync's outcome.
+    func say(_ note: String) {
+        message = note
+    }
+
+    /// Ends editing in place: after Save, or to put things back as they were.
+    func stopEditing() {
+        editingItemID = nil
+        editingPassword = false
+    }
+
     /// The sidebar's selected rows: one, or several folders.
     private(set) var sidebarSelection: Set<Section> = [.allLogins]
 
@@ -1380,6 +1403,7 @@ final class AppModel {
 
     /// Drops the unlocked vault; its keys are freed with it.
     func lock() {
+        stopEditing()
         autoSyncTask?.cancel()
         autoSyncTask = nil
         vault = nil

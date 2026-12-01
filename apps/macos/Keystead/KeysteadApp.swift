@@ -164,11 +164,11 @@ private struct AppCommands: Commands {
             .keyboardShortcut("c", modifiers: [.command, .option])
             .disabled(!(item?.hasOneTimeCode ?? false))
             Divider()
-            Button("Edit…") {
-                if let item { model.sheet = .editLogin(item) }
+            Button("Edit") {
+                if let item { model.startEditing(item) }
             }
             .keyboardShortcut("e")
-            .disabled(item == nil || item?.role == .view)
+            .disabled(item == nil || item?.role == .view || model.editingItemID != nil)
             Button(item?.role == .manage || item == nil ? "Share…" : "Access…") {
                 if let item { model.sheet = .shareLogin(item) }
             }

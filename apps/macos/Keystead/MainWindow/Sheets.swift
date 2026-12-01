@@ -11,8 +11,6 @@ struct SheetContent: View {
         switch sheet {
         case .addLogin(let folder):
             AddLoginSheet(model: model, folder: folder)
-        case .editLogin(let item):
-            EditLoginSheet(model: model, item: item)
         case .history(let item):
             HistorySheet(model: model, item: item)
         case .moveLogin(let item):
@@ -85,7 +83,7 @@ extension View {
 }
 
 /// A grouped form's footer: a caption that reads from the left, as System Settings sets them.
-private struct FormFooter: View {
+struct FormFooter: View {
     let text: String
     var color: Color?
 
@@ -357,9 +355,11 @@ private struct SheetScaffold<Content: View>: View {
 }
 
 /// A password field with show/hide and a generator.
-private struct PasswordField: View {
+struct LoginPasswordField: View {
     let title: String
     @Binding var password: String
+    /// Focuses the password, as Change Password… does.
+    var focus: FocusState<Bool>.Binding?
     @State private var visible = false
 
     var body: some View {
@@ -374,6 +374,7 @@ private struct PasswordField: View {
                     }
                 }
                 .labelsHidden()
+                .modifier(OptionalFocus(binding: focus))
                 Button {
                     visible.toggle()
                 } label: {
@@ -387,6 +388,19 @@ private struct PasswordField: View {
                 }
                 .help("Make a random 24-character password")
             }
+        }
+    }
+}
+
+/// `.focused(binding)` when there's a binding.
+private struct OptionalFocus: ViewModifier {
+    let binding: FocusState<Bool>.Binding?
+
+    func body(content: Content) -> some View {
+        if let binding {
+            content.focused(binding)
+        } else {
+            content
         }
     }
 }
@@ -447,7 +461,7 @@ private struct AddLoginSheet: View {
                 }
                 DescriptionField(description: $description)
                 Section {
-                    PasswordField(title: "Password", password: $password)
+                    LoginPasswordField(title: "Password", password: $password)
                     OneTimeCodeField(setup: $oneTimeCode)
                 }
                 CustomFieldsEditor(fields: $fields)
@@ -477,7 +491,7 @@ private struct DescriptionField: View {
 }
 
 /// A custom field as the sheets edit it.
-private struct EditedField: Identifiable, Equatable {
+struct EditedField: Identifiable, Equatable {
     let id = UUID()
     var name = ""
     var value = ""
@@ -513,7 +527,7 @@ private struct CustomFieldsEditor: View {
     }
 }
 
-private struct CustomFieldRow: View {
+struct CustomFieldRow: View {
     @Binding var field: EditedField
     let remove: () -> Void
     @State private var visible = false
@@ -554,7 +568,7 @@ private struct CustomFieldRow: View {
 /// Sets up one-time codes for a login: the otpauth:// link from a site's QR code (pasted, or
 /// read from a screenshot of it) or the setup key the site shows for typing in. Kept secret
 /// like the password.
-private struct OneTimeCodeField: View {
+struct OneTimeCodeField: View {
     @Binding var setup: String
     @State private var visible = false
     /// Who the codes are for, once the setup checks out.
@@ -652,109 +666,6 @@ private struct NotesField: View {
             Text("Notes")
         } footer: {
             FormFooter("Hidden until shown, like the password, and not searched.")
-        }
-    }
-}
-
-/// Changes any of a login's fields. Its folder and who can open it stay as they are.
-private struct EditLoginSheet: View {
-    let model: AppModel
-    let item: ItemSummary
-    @State private var name: String
-    @State private var username: String
-    @State private var url: String
-    @State private var password = ""
-    @State private var notes = ""
-    @State private var oneTimeCode = ""
-    @State private var fields: [EditedField] = []
-    @State private var description: String
-    /// The password, notes, one-time code setup and custom fields as they were, once
-    /// decrypted; until then there's nothing to edit or save.
-    @State private var original: LoginDetails?
-    @State private var loadError: String?
-    /// Set when someone else changed it first; the sheet then only offers to close.
-    @State private var conflict: String?
-
-    init(model: AppModel, item: ItemSummary) {
-        self.model = model
-        self.item = item
-        _name = State(initialValue: item.name)
-        _username = State(initialValue: item.username)
-        _url = State(initialValue: item.url)
-        _description = State(initialValue: item.description)
-    }
-
-    private var changed: Bool {
-        name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
-            || description.trimmed != item.description
-            || password != original?.password || notes != original?.notes
-            || oneTimeCode.trimmed != original?.oneTimeCode
-            || fields.map(\.loginField) != original?.fields
-    }
-
-    var body: some View {
-        SheetScaffold(
-            title: "Edit \u{201C}\(item.name)\u{201D}",
-            actionTitle: conflict == nil ? "Save" : "Close",
-            canAct: conflict != nil
-                || (original != nil && changed && !name.trimmed.isEmpty && !password.isEmpty),
-            showsCancel: conflict == nil
-        ) {
-            if conflict != nil { return true }
-            conflict = try await model.update(
-                item,
-                LoginFields(
-                    name: name.trimmed, username: username.trimmed, url: url.trimmed,
-                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-                    fields: fields.map(\.loginField), description: description.trimmed))
-            return conflict == nil
-        } content: {
-            if let conflict {
-                Text(conflict)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let loadError {
-                Label(loadError, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-            } else if original == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-            } else {
-                Form {
-                    Section {
-                        TextField("Name", text: $name)
-                        TextField("Username", text: $username, prompt: Text("Optional"))
-                        TextField("Website", text: $url, prompt: Text("Optional, https://…"))
-                    }
-                    DescriptionField(description: $description)
-                    Section {
-                        PasswordField(title: "Password", password: $password)
-                        OneTimeCodeField(setup: $oneTimeCode)
-                    } footer: {
-                        if password != original?.password {
-                            Text("Change it on the website or service too, if you haven't already.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    CustomFieldsEditor(fields: $fields)
-                    NotesField(notes: $notes)
-                }
-                .sheetForm()
-            }
-        }
-        .task {
-            do {
-                let details = try await model.details(of: item)
-                password = details.password
-                notes = details.notes
-                oneTimeCode = details.oneTimeCode
-                fields = details.fields.map(EditedField.init)
-                original = details
-            } catch {
-                loadError = describe(error)
-            }
         }
     }
 }

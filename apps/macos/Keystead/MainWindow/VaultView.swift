@@ -26,6 +26,8 @@ struct VaultView: View {
         NavigationSplitView {
             Sidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+                // Paused while a login is edited in place: Cancel or Save first.
+                .disabled(model.editingItemID != nil)
         } content: {
             Group {
                 switch model.section ?? .allLogins {
@@ -42,6 +44,7 @@ struct VaultView: View {
             // Room for a folder's name and its two buttons, so they stay on the list's side
             // of the toolbar like every other section's.
             .navigationSplitViewColumnWidth(min: 260, ideal: 260)
+            .disabled(model.editingItemID != nil)
         } detail: {
             if model.section == .people {
                 if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
@@ -132,6 +135,7 @@ struct VaultView: View {
             model.unselectGoneFolders()
         }
         .onChange(of: model.section) {
+            model.stopEditing()
             if model.section == .health {
                 Task {
                     await model.checkHealth()
@@ -437,7 +441,7 @@ private struct LoginList: View {
                     Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
                 }
                 Divider()
-                Button("Edit…") { model.sheet = .editLogin(item) }
+                Button("Edit") { model.startEditing(item) }
                     .disabled(item.role == .view)
                 Button("Move To…") { model.sheet = .moveLogin(item) }
                     .disabled(!model.canMove(item))
@@ -645,6 +649,14 @@ private struct LoginDetail: View {
     @State private var error: String?
 
     var body: some View {
+        if model.editingItemID == item.id {
+            LoginEditor(model: model, item: item)
+        } else {
+            viewing
+        }
+    }
+
+    private var viewing: some View {
         Form {
             Section {
                 if !item.username.isEmpty {
@@ -721,25 +733,7 @@ private struct LoginDetail: View {
             } header: {
                 LoginHeader(item: item)
             }
-            Section {
-                // A login shared with you may sit in a folder of theirs you can't see.
-                if item.folder != nil || !item.sharedWithMe {
-                    LabeledContent("Folder", value: item.folder ?? "None")
-                }
-                if let owner = item.owner {
-                    LabeledContent("Shared by", value: owner)
-                }
-                if item.folder == nil && item.owner == nil && !item.sharedWithMe {
-                    LabeledContent(
-                        "Shared with",
-                        value: item.sharedWithAll.isEmpty ? "No one yet" : sharedWith)
-                } else if !item.sharedWithAll.isEmpty {
-                    LabeledContent("Also shared with", value: sharedWith)
-                }
-                if item.role != .manage {
-                    LabeledContent("Your access", value: item.role.label)
-                }
-            }
+            LoginPlace(item: item)
             let exposures = model.toChange(for: item)
             if !exposures.isEmpty {
                 Section {
@@ -753,7 +747,8 @@ private struct LoginDetail: View {
                             .foregroundStyle(.orange)
                     }
                     HStack {
-                        Button("Change Password…") { model.sheet = .editLogin(item) }
+                        // Edits it in place, ready to type or generate the new password.
+                        Button("Change Password") { model.startEditing(item, password: true) }
                         Spacer()
                         Button("Keep It") {
                             Task {
@@ -782,12 +777,6 @@ private struct LoginDetail: View {
             showsNotes = false
             shownFields = []
         }
-    }
-
-    /// People by name, then groups, marked as groups.
-    private var sharedWith: String {
-        ListFormatter.localizedString(
-            byJoining: item.sharedWith + item.sharedWithGroups.map { "\($0) (group)" })
     }
 
     /// A custom field's value, once decrypted.
@@ -846,6 +835,244 @@ private struct LoginDetail: View {
     }
 }
 
+/// Where a login lives and who has it, under its fields, while viewing or editing it.
+private struct LoginPlace: View {
+    let item: ItemSummary
+
+    var body: some View {
+        Section {
+            // A login shared with you may sit in a folder of theirs you can't see.
+            if item.folder != nil || !item.sharedWithMe {
+                LabeledContent("Folder", value: item.folder ?? "None")
+            }
+            if let owner = item.owner {
+                LabeledContent("Shared by", value: owner)
+            }
+            if item.folder == nil && item.owner == nil && !item.sharedWithMe {
+                LabeledContent(
+                    "Shared with",
+                    value: item.sharedWithAll.isEmpty ? "No one yet" : sharedWith)
+            } else if !item.sharedWithAll.isEmpty {
+                LabeledContent("Also shared with", value: sharedWith)
+            }
+            if item.role != .manage {
+                LabeledContent("Your access", value: item.role.label)
+            }
+        }
+    }
+
+    /// People by name, then groups, marked as groups.
+    private var sharedWith: String {
+        ListFormatter.localizedString(
+            byJoining: item.sharedWith + item.sharedWithGroups.map { "\($0) (group)" })
+    }
+}
+
+/// A login edited in place, as Passwords and Contacts edit: the detail pane's rows, in the
+/// same order, become fields, with Cancel and Save in the toolbar. The password and notes
+/// stay hidden until shown, as when viewing. Its folder and who has it stay as they are
+/// (Move To… and Share… change those).
+private struct LoginEditor: View {
+    let model: AppModel
+    let item: ItemSummary
+    @State private var name: String
+    @State private var username: String
+    @State private var url: String
+    @State private var description: String
+    @State private var password = ""
+    @State private var notes = ""
+    @State private var oneTimeCode = ""
+    @State private var fields: [EditedField] = []
+    /// The password, notes, one-time code setup and custom fields as they were, once
+    /// decrypted; until then there's nothing to edit or save.
+    @State private var original: LoginDetails?
+    @State private var showsNotes = false
+    @State private var saving = false
+    @State private var error: String?
+    @FocusState private var nameFocused: Bool
+    @FocusState private var passwordFocused: Bool
+
+    init(model: AppModel, item: ItemSummary) {
+        self.model = model
+        self.item = item
+        _name = State(initialValue: item.name)
+        _username = State(initialValue: item.username)
+        _url = State(initialValue: item.url)
+        _description = State(initialValue: item.description)
+    }
+
+    private var changed: Bool {
+        name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
+            || description.trimmed != item.description
+            || password != original?.password || notes != original?.notes
+            || oneTimeCode.trimmed != original?.oneTimeCode
+            || fields.map(\.loginField) != original?.fields
+    }
+
+    /// A custom field with a value needs a name, said here rather than after Save.
+    private var unnamedField: Bool {
+        fields.contains { $0.name.trimmed.isEmpty && !$0.value.isEmpty }
+    }
+
+    private var canSave: Bool {
+        original != nil && changed && !saving && !name.trimmed.isEmpty && !password.isEmpty
+            && !unnamedField
+    }
+
+    var body: some View {
+        Group {
+            if original != nil {
+                form
+            } else if let error {
+                NothingSelected {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            } else {
+                NothingSelected {
+                    ProgressView()
+                }
+            }
+        }
+        .toolbar {
+            // Words for the mode's two ends, as Photos and Preview finish editing.
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Cancel") { model.stopEditing() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Put everything back as it was")
+                Button("Save") { Task { await save() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
+            }
+        }
+        .task { await load() }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                LabeledContent("Username") {
+                    TextField("Username", text: $username, prompt: Text("Optional"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                }
+                LoginPasswordField(title: "Password", password: $password, focus: $passwordFocused)
+                OneTimeCodeField(setup: $oneTimeCode)
+                ForEach($fields) { $field in
+                    CustomFieldRow(field: $field) {
+                        fields.removeAll { $0.id == field.id }
+                    }
+                }
+                HStack {
+                    Button("Add Field") { fields.append(EditedField()) }
+                        .help("A field of its own, such as a PIN or a recovery code, hidden like the password")
+                    Spacer()
+                }
+                LabeledContent("Website") {
+                    TextField("Website", text: $url, prompt: Text("Optional"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Description") {
+                    TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(1...4)
+                }
+                LabeledContent("Notes") {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if showsNotes {
+                            TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
+                                .labelsHidden()
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(1...8)
+                        } else {
+                            Text("Hidden")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button {
+                            showsNotes.toggle()
+                        } label: {
+                            Image(systemName: showsNotes ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(showsNotes ? "Hide the notes" : "Show the notes to change them")
+                    }
+                }
+            } header: {
+                HStack(spacing: 14) {
+                    LoginTile(name: name.trimmed.isEmpty ? item.name : name, url: url, size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        TextField("Name", text: $name, prompt: Text("Name"))
+                            .labelsHidden()
+                            .font(.title2.weight(.semibold))
+                            .textFieldStyle(.roundedBorder)
+                            .focused($nameFocused)
+                        Text(url.trimmed.isEmpty ? item.place : host(url.trimmed))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .textCase(nil)
+                .padding(.bottom, 10)
+            } footer: {
+                FormFooter(footnote, color: unnamedField || error != nil ? .orange : nil)
+            }
+            LoginPlace(item: item)
+        }
+        .formStyle(.grouped)
+        .disabled(saving)
+    }
+
+    /// What to know while editing: what went wrong, a field without a name, the website
+    /// for a new password, or that the description is shown and searched.
+    private var footnote: String {
+        if let error { return error }
+        if unnamedField { return "Each custom field needs a name." }
+        if let original, password != original.password {
+            return "Change it on the website or service too, if you haven't already."
+        }
+        return "The description is shown and searched like the name: keep secrets in the notes "
+            + "or custom fields."
+    }
+
+    private func load() async {
+        do {
+            let details = try await model.details(of: item)
+            password = details.password
+            notes = details.notes
+            oneTimeCode = details.oneTimeCode
+            fields = details.fields.map(EditedField.init)
+            original = details
+            // Once the fields are there.
+            DispatchQueue.main.async {
+                if model.editingPassword { passwordFocused = true } else { nameFocused = true }
+            }
+        } catch let failure {
+            error = describe(failure)
+        }
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        do {
+            let conflict = try await model.update(
+                item,
+                LoginFields(
+                    name: name.trimmed, username: username.trimmed, url: url.trimmed,
+                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
+                    fields: fields.map(\.loginField), description: description.trimmed))
+            // Someone else changed it first: theirs shows, with why, and nothing was saved.
+            if let conflict { model.say(conflict) }
+            model.stopEditing()
+        } catch let failure {
+            error = describe(failure)
+        }
+    }
+}
+
 /// A login's buttons in the toolbar: Edit, Share (or Access) and More. With no login
 /// selected they're there all the same, greyed out, so the toolbar keeps one layout and
 /// the list's New Login button stays put.
@@ -860,7 +1087,7 @@ private struct LoginActions: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                if let item { model.sheet = .editLogin(item) }
+                if let item { model.startEditing(item) }
             } label: {
                 Label("Edit", systemImage: "pencil")
             }

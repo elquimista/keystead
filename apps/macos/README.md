@@ -16,8 +16,14 @@ account back on a new Mac with a Recovery Kit.
   address (http or https); anything else shows as text. The sidebar's rows stay put even when empty, and
   ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched.
 - **Login menu:** what can be done with the selected login, greyed out when its role
-  doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit… (⌘E), Share… or
+  doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
+- **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
+  the right-click menu) turns the login's rows into fields, in the order they're shown,
+  with Cancel (Esc) and Save (Return) in the toolbar; the list and sidebar wait until
+  then. The password and notes stay hidden until shown; a custom field without a name is
+  pointed out before saving. Change Password on a To Change warning edits it with the
+  password field ready. Its folder and who has it change with Move To… and Share….
 - **Syncing:** on its own every 5 minutes while unlocked, and when you come back to the app
   after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs
   waits for it and then runs once, and a spinner stands in for the sync button meanwhile.

@@ -68,11 +68,14 @@ enum DebugSnapshots {
                 ("6a-own-login", { model.selectedItemID = model.items[2].id }),
                 ("6b-share-login", { model.sheet = .shareLogin(model.items[2]) }),
                 ("6c-closed", { model.sheet = nil }),
-                ("6c1-edit-login", { model.sheet = .editLogin(model.items[2]) }),
-                ("6c2-closed", { model.sheet = nil }),
-                // AWS root has one-time codes.
-                ("6c2a-edit-with-code", { model.sheet = .editLogin(model.items[0]) }),
-                ("6c2b-closed", { model.sheet = nil }),
+                // Edited in place: Bank, then from its To Change warning, then AWS root,
+                // which has one-time codes.
+                ("6c1-edit-login", { model.startEditing(model.items[2]) }),
+                ("6c1-cancelled", { model.stopEditing() }),
+                ("6c1a-change-password", { model.startEditing(model.items[2], password: true) }),
+                ("6c2-closed", { model.stopEditing() }),
+                ("6c2a-edit-with-code", { model.startEditing(model.items[0]) }),
+                ("6c2b-closed", { model.stopEditing() }),
                 ("6c2c-history", { model.sheet = .history(model.items[0]) }),
                 ("6c2c0-import-passphrase", {
                     model.sheet = .importLogins(URL(fileURLWithPath: "/Users/Shared/Team export.kdbx"))
