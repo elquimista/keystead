@@ -689,7 +689,8 @@ struct LockedView: View {
     let model: AppModel
     /// The Keystead password, when this Mac unlocks with one; it empties on each try.
     @State private var password = ""
-    @FocusState private var passwordFocused: Bool
+    /// Goes up each time the password field should take the focus.
+    @State private var focusRequests = 0
 
     var body: some View {
         VStack(spacing: 14) {
@@ -716,16 +717,16 @@ struct LockedView: View {
             }
             if case .keysteadPassword(let touchID) = model.unlockSetting {
                 // Over a remote connection, the password, never the Mac's: remote apps can
-                // type that for you. Laid out as the login window's: one field, its arrow
-                // inside, shaking for a wrong password.
+                // type that for you. One field with its arrow, as the login window has it:
+                // Return or the arrow unlocks, and a wrong password shakes it.
                 PasswordField(
                     password: $password, checking: model.checkingPassword,
-                    focused: $passwordFocused, submit: unlockWithPassword
+                    focusRequests: focusRequests, submit: unlockWithPassword
                 )
                 .modifier(Shake(times: CGFloat(model.wrongPasswords)))
                 .animation(.linear(duration: 0.4), value: model.wrongPasswords)
                 .padding(.top, 4)
-                .onAppear { passwordFocused = true }
+                .onAppear { focusRequests += 1 }
                 if touchID {
                     Button {
                         Task { await model.unlock(askForPassword: false) }
@@ -762,29 +763,29 @@ struct LockedView: View {
         password = ""
         Task {
             await model.unlock(password: typed)
-            passwordFocused = true
+            focusRequests += 1
         }
     }
 }
 
-/// The lock screen's password field, as the login window has it: a rounded field with its
-/// arrow button inside, which a spinner takes the place of while the password is checked.
+/// The lock screen's password field, as the login window has it: one large field with its
+/// arrow at its end, which a spinner takes the place of while the password is checked. The
+/// standard large field, its text stopping short of the arrow.
 private struct PasswordField: View {
     @Binding var password: String
     let checking: Bool
-    var focused: FocusState<Bool>.Binding
+    let focusRequests: Int
     let submit: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            SecureField("\(appName) password", text: $password, prompt: Text("Enter \(appName) Password"))
-                .textFieldStyle(.plain)
-                // The capsule is the field; a focus ring around the text inside it would
-                // show at its ends.
-                .focusEffectDisabled()
-                .focused(focused)
-                .onSubmit(submit)
-                .disabled(checking)
+        ArrowSecureField(
+            label: "\(appName) password", prompt: "Enter \(appName) Password", text: $password,
+            focusRequests: focusRequests, submit: submit
+        )
+        .controlSize(.large)
+        .disabled(checking)
+        .frame(width: 280)
+        .overlay(alignment: .trailing) {
             Group {
                 if checking {
                     ProgressView()
@@ -794,21 +795,105 @@ private struct PasswordField: View {
                         Image(systemName: "arrow.right.circle.fill")
                             .font(.system(size: 18))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .foregroundStyle(password.isEmpty ? .tertiary : .secondary)
                     .disabled(password.isEmpty)
                     .help("Unlock")
                     .accessibilityLabel("Unlock")
                 }
             }
-            .frame(width: 20, height: 20)
+            .frame(width: 22, height: 22)
+            .padding(.trailing, 4)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 5)
-        .frame(width: 260, height: 30)
-        .background(.quaternary.opacity(0.6), in: Capsule())
-        .overlay(Capsule().strokeBorder(.separator))
-        .clipShape(Capsule())
+    }
+}
+
+/// AppKit's secure field with room kept at its end for the arrow drawn over it, so a long
+/// password stops short of it, typed or not. SwiftUI has no way to inset a field's text.
+private struct ArrowSecureField: NSViewRepresentable {
+    let label: String
+    let prompt: String
+    @Binding var text: String
+    /// Takes the focus each time this goes up.
+    let focusRequests: Int
+    let submit: () -> Void
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.bezelStyle = .roundedBezel
+        field.isBezeled = true
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(label)
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.returned)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        field.isEnabled = context.environment.isEnabled
+        if context.coordinator.focusRequests != focusRequests {
+            context.coordinator.focusRequests = focusRequests
+            field.wantsFocus = true
+            DispatchQueue.main.async { field.takeFocusIfWanted() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ArrowSecureField
+        var focusRequests = 0
+
+        init(parent: ArrowSecureField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        @objc func returned() {
+            parent.submit()
+        }
+    }
+
+    final class Field: NSSecureTextField {
+        /// Asked for the focus before it was in a window.
+        var wantsFocus = false
+
+        override class var cellClass: AnyClass? {
+            get { ArrowRoomCell.self }
+            set {}
+        }
+
+        func takeFocusIfWanted() {
+            guard wantsFocus, let window, isEnabled else { return }
+            wantsFocus = false
+            window.makeFirstResponder(self)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.takeFocusIfWanted() }
+        }
+    }
+
+    /// Draws and edits the text short of the field's end, where the arrow is.
+    final class ArrowRoomCell: NSSecureTextFieldCell {
+        override func drawingRect(forBounds rect: NSRect) -> NSRect {
+            var inside = super.drawingRect(forBounds: rect)
+            inside.size.width -= 26
+            return inside
+        }
     }
 }
 
