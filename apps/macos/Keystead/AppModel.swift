@@ -232,8 +232,23 @@ final class AppModel {
         try await perform { try $0.planImport(export: export, unfiledFolder: unfiled) }
     }
 
+    /// Imports what `planImport` showed, a batch at a time: the sheet shows how many have
+    /// been, and Stop stops it after the batch under way.
     func runImport(_ export: LoginExport, unfiled: String?) async throws -> ImportResult {
-        let result = try await perform { try $0.import(export: export, unfiledFolder: unfiled) }
+        let relay = ProgressRelay { [weak self] done, total in
+            // Not after it's over: the last report can arrive late.
+            guard let self, self.jobProgress != nil else { return }
+            self.jobProgress = ProgressCount(done: done, total: total)
+        }
+        jobProgress = ProgressCount(done: 0, total: 0)
+        running = relay
+        defer {
+            running = nil
+            jobProgress = nil
+        }
+        let result = try await perform {
+            try $0.import(export: export, unfiledFolder: unfiled, progress: relay)
+        }
         await refresh()
         return result
     }
@@ -411,8 +426,8 @@ final class AppModel {
         checkingPassword = checking
     }
 
-    func showDemoDeleteProgress(_ progress: DeleteProgress?) {
-        deleteProgress = progress
+    func showDemoProgress(_ progress: ProgressCount?) {
+        jobProgress = progress
     }
 
     /// Adds Clients / Acme, so Clients is a level that isn't a folder; or takes it away.
@@ -1646,12 +1661,12 @@ final class AppModel {
         _ ids: [String], sheet job: Sheet,
         _ work: @escaping @Sendable (Vault, ProgressRelay) throws -> T
     ) async -> T? {
-        deleteProgress = DeleteProgress(done: 0, total: ids.count)
+        jobProgress = ProgressCount(done: 0, total: ids.count)
         sheet = job
         let relay = ProgressRelay { [weak self] done, total in
             // Not after it's over: the last report can arrive late.
-            guard let self, self.deleteProgress != nil else { return }
-            self.deleteProgress = DeleteProgress(done: done, total: total)
+            guard let self, self.jobProgress != nil else { return }
+            self.jobProgress = ProgressCount(done: done, total: total)
             let gone = Set(ids.prefix(done))
             self.recentlyDeleted.removeAll { gone.contains($0.itemId) }
             self.selectedDeletedIDs.subtract(gone)
@@ -1659,7 +1674,7 @@ final class AppModel {
         running = relay
         defer {
             running = nil
-            deleteProgress = nil
+            jobProgress = nil
             if sheet?.id == job.id { sheet = nil }
         }
         do {
@@ -1670,18 +1685,21 @@ final class AppModel {
         }
     }
 
-    /// Stops recovering or deleting logins in Recently Deleted, after the request under way.
-    func stopDeletedJob() {
+    /// Stops the job under way that can stop part way (recovering or deleting logins in
+    /// Recently Deleted, or importing), after the request under way.
+    func stopJob() {
         running?.stop()
     }
 
-    /// How far a long delete has got, for its progress bar: folders with their logins, or
-    /// logins in Recently Deleted, also when recovered. Nil while none is running.
-    private(set) var deleteProgress: DeleteProgress?
+    /// How far a long job on logins has got, for its progress bar: deleting folders or
+    /// several logins, recovering or deleting them in Recently Deleted, or importing. Nil
+    /// while none is running.
+    private(set) var jobProgress: ProgressCount?
+    /// The job under way that can be stopped part way, if any.
     @ObservationIgnored private var running: ProgressRelay?
 
-    struct DeleteProgress: Equatable {
-        /// Logins deleted so far.
+    struct ProgressCount: Equatable {
+        /// Logins done so far.
         var done: Int
         var total: Int
     }
@@ -1920,12 +1938,12 @@ final class AppModel {
     /// view, or that someone changed first.
     func delete(_ items: [ItemSummary]) async throws -> String? {
         let ids = items.map(\.id)
-        deleteProgress = DeleteProgress(done: 0, total: items.filter { $0.role != .view }.count)
-        defer { deleteProgress = nil }
+        jobProgress = ProgressCount(done: 0, total: items.filter { $0.role != .view }.count)
+        defer { jobProgress = nil }
         let relay = ProgressRelay { [weak self] done, total in
             // Not after it's over: the last report can arrive late.
-            guard let self, self.deleteProgress != nil else { return }
-            self.deleteProgress = DeleteProgress(done: done, total: total)
+            guard let self, self.jobProgress != nil else { return }
+            self.jobProgress = ProgressCount(done: done, total: total)
         }
         let result = try await perform { try $0.deleteLogins(itemIds: ids, progress: relay) }
         selectedItemIDs = []
@@ -2026,12 +2044,12 @@ final class AppModel {
     /// Deletes folders for everyone: a folder and those inside it, the deepest first, each
     /// with how many logins were agreed to. Their logins go to Recently Deleted, as yours.
     func delete(folders chosen: [FolderToDelete]) async throws {
-        deleteProgress = DeleteProgress(done: 0, total: Int(chosen.reduce(0) { $0 + $1.logins }))
-        defer { deleteProgress = nil }
+        jobProgress = ProgressCount(done: 0, total: Int(chosen.reduce(0) { $0 + $1.logins }))
+        defer { jobProgress = nil }
         let relay = ProgressRelay { [weak self] done, total in
             // Not after it's over: the last report can arrive late.
-            guard let self, self.deleteProgress != nil else { return }
-            self.deleteProgress = DeleteProgress(done: done, total: total)
+            guard let self, self.jobProgress != nil else { return }
+            self.jobProgress = ProgressCount(done: done, total: total)
         }
         let result: SyncResult
         do {
@@ -2798,10 +2816,14 @@ extension AppModel {
     /// What importing a Passbolt export would do, for the demo.
     static let demoImportPreview = ImportPreview(
         folders: [
-            ImportFolderSummary(name: "Production", new: false, logins: 31),
-            ImportFolderSummary(name: "Production / Databases", new: true, logins: 12),
-            ImportFolderSummary(name: "Marketing", new: true, logins: 8),
-        ],
+            ("Clients", true, 0), ("Clients / Acme", true, 5), ("Clients / Beta", true, 3),
+            ("Clients / Gamma Industries with a long name", true, 2),
+            ("Engineering", true, 0), ("Engineering / CI", true, 6), ("Engineering / Cloud", true, 9),
+            ("Finance", true, 4), ("HR", true, 2), ("Marketing", true, 8),
+            ("Marketing / Social", true, 4), ("Production", false, 31),
+            ("Production / Databases", true, 12), ("Production / Payments", true, 6),
+            ("Production / Payments / Adyen", true, 2), ("Production / Payments / Stripe", true, 3),
+        ].map { ImportFolderSummary(name: $0.0, new: $0.1, logins: $0.2) },
         own: 5, duplicates: 2,
         viewOnly: [ImportFolderSummary(name: "Staging", new: false, logins: 4)],
         oneTimeCodes: 9, customFields: 14, fieldsIntoNotes: false)

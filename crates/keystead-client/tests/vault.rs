@@ -4416,6 +4416,48 @@ fn every_level_is_a_folder_after_importing_and_a_level_becomes_one_when_used() {
 }
 
 #[test]
+fn an_import_says_how_far_it_has_got_and_stops_when_asked() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let logins: Vec<ImportedLogin> = (0..120)
+        .map(|index| {
+            let (overview, details) = login(&format!("Login {index}"), "pw");
+            ImportedLogin {
+                folder: Some("Imported".to_owned()),
+                overview,
+                details,
+            }
+        })
+        .collect();
+
+    // A twentieth of 120 is under 20, so 20 at a time; stopped after the second batch.
+    let mut heard = Vec::new();
+    let summary = alice
+        .import_reporting(&logins, None, &mut |done, total| {
+            heard.push((done, total));
+            done < 40
+        })
+        .unwrap();
+    assert_eq!(heard, [(0, 120), (20, 120), (40, 120)]);
+    assert!(summary.stopped);
+    assert_eq!(summary.added, 40);
+    assert_eq!(alice.list().unwrap().len(), 40);
+
+    // Importing again leaves out those already here, and brings the rest.
+    let mut heard = Vec::new();
+    let summary = alice
+        .import_reporting(&logins, None, &mut |done, _| {
+            heard.push(done);
+            true
+        })
+        .unwrap();
+    assert!(!summary.stopped);
+    assert_eq!((summary.added, summary.duplicates), (80, 40));
+    assert_eq!(heard, [0, 20, 40, 60, 80]);
+    assert_eq!(alice.list().unwrap().len(), 120);
+}
+
+#[test]
 fn a_big_import_arrives_whole_in_batches() {
     let fixture = Fixture::start();
     let Team {

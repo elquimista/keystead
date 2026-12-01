@@ -574,6 +574,9 @@ pub struct ImportSummary {
     pub duplicates: usize,
     /// Logins for folders you can only view.
     pub left_out: usize,
+    /// Stopped before the end: the rest weren't imported. Importing again leaves out
+    /// those already here.
+    pub stopped: bool,
 }
 
 /// Logins written to a KeePass file.
@@ -3828,6 +3831,18 @@ impl Vault {
         logins: &[ImportedLogin],
         unfiled: Option<&str>,
     ) -> Result<ImportSummary> {
+        self.import_reporting(logins, unfiled, &mut |_, _| true)
+    }
+
+    /// [`import`](Self::import), telling `progress` how many logins are imported, of how
+    /// many, at the start and after each batch, about a twentieth of them (20 to 200), and
+    /// asking it whether to go on: false stops it after the batch under way.
+    pub fn import_reporting(
+        &mut self,
+        logins: &[ImportedLogin],
+        unfiled: Option<&str>,
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<ImportSummary> {
         self.check_server_takes_items()?;
         if logins.iter().any(|login| !login.details.otp.is_empty()) {
             let health: Health = self.server_health()?;
@@ -3854,10 +3869,24 @@ impl Vault {
             summary.folders_created += 1;
             folder_ids.insert(level.name.clone(), folder_id);
         }
-        // Saved a batch at a time, under the 2 MB a request can be behind nginx.
+        // Saved a batch at a time, under the 2 MB a request can be behind nginx, and small
+        // enough for the progress to move.
+        let total = destinations
+            .iter()
+            .filter(|destination| !matches!(destination, Destination::LeftOut))
+            .count();
+        let step = (total / 20).clamp(20, BATCH_LOGINS);
+        let mut go_on = progress(0, total);
         let mut batch = Vec::new();
         let mut batch_bytes = 0;
         for (login, destination) in logins.iter().zip(destinations) {
+            if matches!(destination, Destination::LeftOut) {
+                continue;
+            }
+            if !go_on {
+                summary.stopped = true;
+                break;
+            }
             let folder_id = match destination {
                 Destination::LeftOut => continue,
                 Destination::Own => None,
@@ -3885,17 +3914,26 @@ impl Vault {
                 self.new_version(folder_id, &overview, &login.details)?
             };
             let bytes = serde_json::to_vec(&request)?.len();
-            if !batch.is_empty()
-                && (batch.len() == BATCH_LOGINS || batch_bytes + bytes > BATCH_BYTES)
-            {
+            if !batch.is_empty() && batch_bytes + bytes > BATCH_BYTES {
+                summary.added += batch.len();
                 self.put_batch(std::mem::take(&mut batch))?;
                 batch_bytes = 0;
+                go_on = progress(summary.added, total);
             }
             batch.push(request);
             batch_bytes += bytes;
-            summary.added += 1;
+            if batch.len() == step {
+                summary.added += batch.len();
+                self.put_batch(std::mem::take(&mut batch))?;
+                batch_bytes = 0;
+                go_on = progress(summary.added, total);
+            }
         }
-        self.put_batch(batch)?;
+        if !batch.is_empty() {
+            summary.added += batch.len();
+            self.put_batch(batch)?;
+            progress(summary.added, total);
+        }
         self.save()?;
         Ok(summary)
     }

@@ -1150,7 +1150,7 @@ private struct DeletedList: View {
                     Label("Delete All\u{2026}", systemImage: "xmark.bin")
                 }
                 .help("Delete everything here for good now")
-                .disabled(model.deleteProgress != nil || model.recentlyDeleted.isEmpty)
+                .disabled(model.jobProgress != nil || model.recentlyDeleted.isEmpty)
             }
         }
         // One question for deleting any of them for good: all, those selected, or one.
@@ -1196,14 +1196,14 @@ private struct DeletedActions: ToolbarContent {
                 Label("Recover", systemImage: "arrow.counterclockwise")
             }
             .help(one ? "Recover it for everyone who had it" : "Recover them for everyone who had them")
-            .disabled(logins.isEmpty || model.deleteProgress != nil)
+            .disabled(logins.isEmpty || model.jobProgress != nil)
             Button {
                 model.purgeAsked = logins
             } label: {
                 Label("Delete\u{2026}", systemImage: "trash")
             }
             .help(one ? "Delete it for good now" : "Delete them for good now")
-            .disabled(logins.isEmpty || model.deleteProgress != nil)
+            .disabled(logins.isEmpty || model.jobProgress != nil)
         }
     }
 }

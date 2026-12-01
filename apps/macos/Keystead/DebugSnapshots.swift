@@ -79,6 +79,12 @@ enum DebugSnapshots {
                 }),
                 ("6c2c0b-closed", { model.sheet = nil }),
                 ("6c2c1-import", { model.sheet = .importLogins(AppModel.demoImportFile) }),
+                // Importing them, part way: a bar, and Stop.
+                ("6c2c1a-importing", { model.showDemoProgress(.init(done: 40, total: 102)) }),
+                ("6c2c1a2-closed", {
+                    model.sheet = nil
+                    model.showDemoProgress(nil)
+                }),
                 ("6c2c1b-export", { model.sheet = .exportLogins }),
                 ("6c2c2-move", { model.sheet = .moveLogin(model.items[0]) }),
                 ("6c2d-closed", { model.sheet = nil }),
@@ -97,11 +103,11 @@ enum DebugSnapshots {
                 ("6c7d-delete-several", { model.sheet = .deleteLogins(model.selectedItems) }),
                 // Deleting them, part way.
                 ("6c7e-deleting-several", {
-                    model.showDemoDeleteProgress(.init(done: 1, total: 2))
+                    model.showDemoProgress(.init(done: 1, total: 2))
                 }),
                 ("6c8-closed", {
                     model.sheet = nil
-                    model.showDemoDeleteProgress(nil)
+                    model.showDemoProgress(nil)
                     model.selectedItemID = model.items[2].id
                 }),
                 // Roles: sharing AWS root (Olivia manages it), Production's members, a
@@ -158,22 +164,22 @@ enum DebugSnapshots {
                     model.selectedDeletedIDs = Set(model.recentlyDeleted.prefix(2).map(\.id))
                 }),
                 ("6e10b3-recovering", {
-                    model.showDemoDeleteProgress(.init(done: 1, total: 2))
+                    model.showDemoProgress(.init(done: 1, total: 2))
                     model.sheet = .recoveringDeleted
                 }),
                 ("6e10b4-closed", {
                     model.sheet = nil
-                    model.showDemoDeleteProgress(nil)
+                    model.showDemoProgress(nil)
                     model.selectedDeletedID = nil
                 }),
                 // Delete All, part way.
                 ("6e10c-deleting-all", {
-                    model.showDemoDeleteProgress(.init(done: 37, total: 200))
+                    model.showDemoProgress(.init(done: 37, total: 200))
                     model.sheet = .purgingDeleted
                 }),
                 ("6e10d-closed", {
                     model.sheet = nil
-                    model.showDemoDeleteProgress(nil)
+                    model.showDemoProgress(nil)
                 }),
                 ("6e11-new-folder-inside", { model.sheet = .newFolder(inside: "Production") }),
                 ("6e12-subfolder", {
@@ -207,12 +213,12 @@ enum DebugSnapshots {
                 }),
                 // Deleting them, part way.
                 ("6e14c-deleting-folders", {
-                    model.showDemoDeleteProgress(.init(done: 18, total: 36))
+                    model.showDemoProgress(.init(done: 18, total: 36))
                 }),
                 ("6e15-closed", {
                     model.sheet = nil
                     model.demoDeletesInside = false
-                    model.showDemoDeleteProgress(nil)
+                    model.showDemoProgress(nil)
                 }),
                 // Two folders selected together: their logins, and deleting both.
                 ("6e15a-two-folders", {

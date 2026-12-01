@@ -102,7 +102,10 @@ account back on a new Mac with a Recovery Kit.
   into (new ones are yours alone until shared), what's already here and left out, and
   imports only once you confirm. One-time codes come along, and other fields, such as
   Passbolt's custom fields, become custom fields (into notes with a server older than
-  0.21.0). Nothing decrypted is written to disk.
+  0.21.0). While it imports, a bar shows how many have gone in, a batch at a time (about a
+  twentieth of them), and Stop stops it after the batch under way: importing the file
+  again leaves out those already here and brings the rest. Nothing decrypted is written to
+  disk.
 - **Recovering with the owner's help:** someone who lost every device and their Recovery
   Kit gets back in with new keys. The owner chooses Help Recover… on their page and sends
   the line it shows; on a new Mac they choose "Recover your account", then "Recover with

@@ -563,6 +563,8 @@ pub struct ImportResult {
     pub folders_created: u32,
     pub duplicates: u32,
     pub left_out: u32,
+    /// Stopped before the end; importing again leaves out those already here.
+    pub stopped: bool,
 }
 
 /// Logins read from an export file (a Passbolt export, or a KeePass or KeePassXC file),
@@ -1198,19 +1200,26 @@ impl Vault {
     }
 
     /// Imports an export, creating the folders it needs (for you only).
+    /// Imports logins read from an export, as `plan_import` showed. `progress` hears how
+    /// many are imported, and can stop it between batches.
     pub fn import(
         &self,
         export: Arc<LoginExport>,
         unfiled_folder: Option<String>,
+        progress: Arc<dyn JobProgress>,
     ) -> Result<ImportResult, CoreError> {
-        let summary = self
-            .vault()?
-            .import(&export.logins, unfiled_folder.as_deref())?;
+        let mut report = |done: usize, total: usize| progress.advanced(done as u64, total as u64);
+        let summary = self.vault()?.import_reporting(
+            &export.logins,
+            unfiled_folder.as_deref(),
+            &mut report,
+        )?;
         Ok(ImportResult {
             added: count(summary.added),
             folders_created: count(summary.folders_created),
             duplicates: count(summary.duplicates),
             left_out: count(summary.left_out),
+            stopped: summary.stopped,
         })
     }
 

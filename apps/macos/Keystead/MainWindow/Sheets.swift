@@ -280,11 +280,19 @@ private struct SheetScaffold<Content: View>: View {
     let actionTitle: String
     var canAct = true
     var showsCancel = true
+    /// A long job's progress, shown as a bar with a count while it runs, as deleting shows
+    /// it, in place of the spinner.
+    var progress: AppModel.ProgressCount?
+    /// What's been done to them so far, for the count: "Imported 37 of 200 logins".
+    var progressPast = "Deleted"
+    /// Stops the job part way: Cancel becomes Stop while it runs.
+    var stop: (() -> Void)?
     let action: () async throws -> Bool
     @ViewBuilder let content: Content
 
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
+    @State private var stopping = false
     @State private var error: String?
 
     var body: some View {
@@ -297,15 +305,27 @@ private struct SheetScaffold<Content: View>: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let progress {
+                ProgressCountBar(progress: progress, past: progressPast)
+            }
             HStack {
-                if busy {
+                if busy && progress == nil {
                     ProgressView()
                         .controlSize(.small)
                 }
                 Spacer()
-                if showsCancel {
+                if let stop, progress != nil {
+                    Button(stopping ? "Stopping\u{2026}" : "Stop") {
+                        stopping = true
+                        stop()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(stopping)
+                } else if showsCancel {
                     Button("Cancel", role: .cancel) { dismiss() }
                         .keyboardShortcut(.cancelAction)
+                        // A job that can't stop part way runs to its end.
+                        .disabled(progress != nil)
                 }
                 Button(actionTitle) {
                     Task { await run() }
@@ -320,6 +340,7 @@ private struct SheetScaffold<Content: View>: View {
 
     private func run() async {
         busy = true
+        stopping = false
         error = nil
         do {
             if try await action() {
@@ -1020,7 +1041,9 @@ private struct ImportSheet: View {
             actionTitle: result != nil ? "Done" : preview != nil ? "Import \(toImport) Logins" : "Open",
             canAct: result != nil || (preview != nil && toImport > 0)
                 || (preview == nil && !passphrase.isEmpty),
-            showsCancel: result == nil
+            showsCancel: result == nil,
+            progress: model.jobProgress, progressPast: "Imported",
+            stop: { model.stopJob() }
         ) {
             if result != nil { return true }
             if let export {
@@ -1044,40 +1067,51 @@ private struct ImportSheet: View {
         } content: {
             if let result {
                 Outcome(
-                    title: "Imported \(result.added) \(result.added == 1 ? "login" : "logins")"
+                    title: (result.stopped
+                        ? "Imported \(result.added) of \(toImport) logins"
+                        : "Imported \(result.added) \(result.added == 1 ? "login" : "logins")")
                         + (result.foldersCreated > 0 ? " into \(result.foldersCreated) new folders" : ""),
-                    detail: "New folders are yours alone until you share them, for example with a group.")
+                    detail: (result.stopped
+                        ? "Stopped. Importing the file again leaves out those already here and "
+                            + "brings the rest. "
+                        : "")
+                        + "New folders are yours alone until you share them, for example with a group.")
             } else if let preview {
-                Form {
-                    Section {
-                        ForEach(preview.folders, id: \.name) { folder in
-                            countRow(folder.name, symbol: "folder.fill", count: folder.logins, new: folder.new)
-                        }
+                // As the Delete Folder sheet lays it out: a sentence, the folders in a box
+                // that scrolls on its own, nested as the sidebar shows them, then what else
+                // to know. The sheet keeps its size however many folders there are.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(summary(preview))
+                        .fixedSize(horizontal: false, vertical: true)
+                    RowBox(count: preview.folders.count + (preview.own > 0 ? 1 : 0)) {
+                        ForEach(preview.folders, id: \.name) { folderRow($0) }
                         if preview.own > 0 {
-                            countRow("In no folder", symbol: "person.fill", count: preview.own, new: false)
-                        }
-                    } header: {
-                        Text("\(file.lastPathComponent) has these logins")
-                    } footer: {
-                        if !notes(preview).isEmpty {
-                            FormFooter(notes(preview).joined(separator: "\n"))
+                            countRow(
+                                "In no folder", symbol: "person", help: "Yours alone until you share them",
+                                count: preview.own, depth: 0)
                         }
                     }
-                    if preview.own > 0 || intoFolder {
-                        Section {
-                            Toggle("Put logins in no folder into a folder", isOn: $intoFolder)
-                            if intoFolder {
-                                TextField("Folder name", text: $unfiledFolder)
-                            }
-                        } footer: {
-                            FormFooter(intoFolder
-                                ? "If there's no such folder yet, it's made for you, and it's yours "
-                                    + "alone until you share it."
-                                : "Otherwise each stays yours alone until you share it.")
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(notes(preview), id: \.self) { note in
+                            Text(note)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    if preview.own > 0 || intoFolder {
+                        HStack {
+                            Toggle("Put logins in no folder into", isOn: $intoFolder)
+                                .toggleStyle(.checkbox)
+                            TextField("Folder name", text: $unfiledFolder)
+                                .textFieldStyle(.roundedBorder)
+                                .disabled(!intoFolder)
+                        }
+                        .padding(.top, 4)
                     }
                 }
-                .sheetForm(height: preview.folders.count > 8 ? 520 : nil)
+                // What's being imported can't change part way.
+                .disabled(model.jobProgress != nil)
             } else {
                 Form {
                     Section {
@@ -1114,21 +1148,61 @@ private struct ImportSheet: View {
         #endif
     }
 
-    /// A folder, or logins in none, and how many logins would go there.
-    private func countRow(_ name: String, symbol: String, count: UInt32, new: Bool) -> some View {
-        HStack(spacing: 8) {
+    /// What goes where, above the folders: "102 logins in “export.kdbx”: 97 into 16
+    /// folders, 15 of them new, and 5 into no folder."
+    private func summary(_ preview: ImportPreview) -> String {
+        let folders = preview.folders.count
+        let new = preview.folders.filter(\.new).count
+        let inFolders = Int(toImport) - Int(preview.own)
+        var parts: [String] = []
+        if folders > 0 {
+            var part = "\(inFolders) into \(folders == 1 ? "1 folder" : "\(folders) folders")"
+            if new > 0 {
+                part += new == folders ? (folders == 1 ? ", a new one" : ", all new") : ", \(new) of them new"
+            }
+            parts.append(part)
+        }
+        if preview.own > 0 {
+            parts.append("\(preview.own) into no folder")
+        }
+        var text = "\(AppModel.logins(toImport)) in \u{201C}\(file.lastPathComponent)\u{201D}: "
+            + ListFormatter.localizedString(byJoining: parts) + "."
+        if new > 0 || preview.own > 0 {
+            text += " New folders and logins in none are yours alone until you share them."
+        }
+        return text
+    }
+
+    /// A folder, by its last name, indented under the ones it's in, as the sidebar nests
+    /// them. A new one has Finder's new-folder symbol.
+    private func folderRow(_ folder: ImportFolderSummary) -> some View {
+        let path = folder.name.components(separatedBy: FolderNode.separator)
+        return countRow(
+            path.last ?? folder.name, symbol: folder.new ? "folder.badge.plus" : "folder",
+            help: folder.new ? "A new folder, yours alone until you share it" : "A folder you have",
+            count: folder.logins, depth: path.count - 1)
+    }
+
+    /// A folder, or logins in none, and how many logins would go there; none for a level
+    /// that only holds folders.
+    private func countRow(_ name: String, symbol: String, help: String, count: UInt32, depth: Int) -> some View {
+        HStack(spacing: 6) {
             Image(systemName: symbol)
                 .foregroundStyle(.secondary)
-                .frame(width: 20)
+                .frame(width: 22)
+                .help(help)
             Text(name)
-            if new {
-                Badge("New")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            if count > 0 {
+                Text(count == 1 ? "1 login" : "\(count) logins")
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            Spacer()
-            Text("\(count)")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
         }
+        .padding(.leading, CGFloat(depth) * 18)
     }
 
     private var toImport: UInt32 {
@@ -1566,8 +1640,8 @@ private struct DeleteFolderSheet: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let progress = model.deleteProgress {
-                DeleteProgressBar(progress: progress)
+            if let progress = model.jobProgress {
+                ProgressCountBar(progress: progress)
             }
             HStack {
                 Spacer()
@@ -1590,7 +1664,7 @@ private struct DeleteFolderSheet: View {
         .task { await load() }
     }
 
-    private var deleting: Bool { busy || model.deleteProgress != nil }
+    private var deleting: Bool { busy || model.jobProgress != nil }
 
     /// Folders in a box that scrolls past a few.
     private func list(
@@ -1769,17 +1843,26 @@ private struct DeleteFolderSheet: View {
 
 /// How far deleting has got: a bar, and how many logins have gone, as Finder's progress
 /// shows for files.
-private struct DeleteProgressBar: View {
-    let progress: AppModel.DeleteProgress
+private struct ProgressCountBar: View {
+    let progress: AppModel.ProgressCount
     /// What's been done to them so far: "Deleted 18 of 36 logins".
     var past = "Deleted"
+
+    private var working: String {
+        switch past {
+        case "Imported": "Importing\u{2026}"
+        case "Recovered": "Recovering\u{2026}"
+        default: "Deleting\u{2026}"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if progress.total == 0 {
+                // Before the count is known, or folders with no logins.
                 ProgressView()
                     .progressViewStyle(.linear)
-                Text("Deleting\u{2026}")
+                Text(working)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -1804,14 +1887,14 @@ private struct DeletedJobSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(recovering ? "Recovering Logins" : "Deleting Logins for Good")
                 .font(.title3.weight(.semibold))
-            if let progress = model.deleteProgress {
-                DeleteProgressBar(progress: progress, past: recovering ? "Recovered" : "Deleted")
+            if let progress = model.jobProgress {
+                ProgressCountBar(progress: progress, past: recovering ? "Recovered" : "Deleted")
             }
             HStack {
                 Spacer()
                 Button(stopping ? "Stopping\u{2026}" : "Stop") {
                     stopping = true
-                    model.stopDeletedJob()
+                    model.stopJob()
                 }
                 .keyboardShortcut(.cancelAction)
                 .disabled(stopping)
@@ -1963,8 +2046,8 @@ private struct DeleteLoginsSheet: View {
                 }
                 Text(consequence)
                     .fixedSize(horizontal: false, vertical: true)
-                if let progress = model.deleteProgress {
-                    DeleteProgressBar(progress: progress)
+                if let progress = model.jobProgress {
+                    ProgressCountBar(progress: progress)
                 }
                 HStack {
                     Spacer()
@@ -1987,7 +2070,7 @@ private struct DeleteLoginsSheet: View {
         .frame(width: 460)
     }
 
-    private var deleting: Bool { busy || model.deleteProgress != nil }
+    private var deleting: Bool { busy || model.jobProgress != nil }
 
     /// A login, with where it is, or that it stays.
     private func row(_ item: ItemSummary) -> some View {
