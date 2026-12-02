@@ -370,6 +370,78 @@ enum DebugSnapshots {
                 ("w9e-mac-password-again", { model.showDemoUnlockSetting(.macPassword) }),
                 ("w10-working", { model.showDemoPhase(.working("Unlocking…")) }),
                 ("w11-back", { model.showDemoPhase(.unlocked) }),
+                // ⌘F in a folder, then what's typed searches All Logins; a row picked while
+                // searching keeps the search there, even typed again, until it's cancelled.
+                ("s1-production", {
+                    model.selectInSidebar([.folder("Production")])
+                    model.selectInList([model.items[0].id])
+                }),
+                ("s2-command-f", { ToolbarSearch.begin() }),
+                ("s3-typed-all-logins", { typeInSearch("a") }),
+                ("s4-typed-more", { typeInSearch("w") }),
+                ("s5-production-picked", { clickInSidebar(.folder("Production"), model) }),
+                ("s6-typed-again-stays", {
+                    ToolbarSearch.begin()
+                    searchEditor()?.deleteBackward(nil)
+                    typeInSearch("s")
+                }),
+                ("s7-cancelled", { pressEscape() }),
+                // Started in Production again: cancelled, back there with AWS root, though
+                // Bank was picked from the results.
+                ("s8-searched-again", {
+                    ToolbarSearch.begin()
+                    typeInSearch("a")
+                }),
+                ("s8a-bank-picked", { model.selectInList([model.items[2].id]) }),
+                ("s9-cancelled-back", { pressEscape() }),
+                // Typed, then cleared and clicked away from.
+                ("s10-searched", {
+                    ToolbarSearch.begin()
+                    typeInSearch("a")
+                }),
+                ("s10a-cleared", { searchEditor()?.deleteBackward(nil) }),
+                ("s10b-list-clicked", { _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow())) }),
+                ("s11-cancelled", {
+                    ToolbarSearch.begin()
+                    pressEscape()
+                }),
+                // Escape cancels a search with the focus in the list or the sidebar too, and
+                // in People's list; not while a login is edited, whose Cancel it is.
+                ("s12-searched", {
+                    ToolbarSearch.begin()
+                    typeInSearch("a")
+                }),
+                ("s12a-list-focused", { _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow())) }),
+                ("s12b-escape-in-list", { pressEscapeInApp() }),
+                ("s13-searched", {
+                    ToolbarSearch.begin()
+                    typeInSearch("a")
+                }),
+                ("s13a-sidebar-focused", { _ = mainWindow()?.makeFirstResponder(sidebarTable()) }),
+                ("s13b-escape-in-sidebar", { pressEscapeInApp() }),
+                ("s14-people", { model.selectInSidebar([.people]) }),
+                ("s14-people-searched", {
+                    ToolbarSearch.begin()
+                    typeInSearch("o")
+                }),
+                ("s14a-list-focused", { _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow())) }),
+                ("s14b-escape-in-list", { pressEscapeInApp() }),
+                ("s15-editing", {
+                    model.selectInSidebar([.allLogins])
+                    model.selectInList([model.items[2].id])
+                    model.startEditing(model.items[2])
+                }),
+                ("s15-editing-searched", {
+                    ToolbarSearch.begin()
+                    typeInSearch("b")
+                }),
+                ("s15a-list-focused", { _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow())) }),
+                ("s15b-escape-left-to-editor", { pressEscapeInApp() }),
+                ("s15c-done", {
+                    model.stopEditing()
+                    ToolbarSearch.begin()
+                    pressEscape()
+                }),
                 // Last, as it adds a login: named, then Return saves it, shown and selected.
                 ("x1-new-login-named", {
                     model.section = .allLogins
@@ -411,6 +483,29 @@ enum DebugSnapshots {
                 ("b16-all-logins-as-left", { model.selectInSidebar([.allLogins]) }),
                 // The arrow keys go on from the login selected, out of view.
                 ("b17-down-arrow", { pressDownArrow(in: middleTable(in: mainWindow())) }),
+                // A search goes to All Logins, its results from the top or at the login
+                // selected; cancelled, the whole list shows that login, and that's All
+                // Logins' place from then on. First with nothing found, then with some.
+                ("sb1-all-logins-scrolled", {
+                    model.selectInSidebar([.allLogins])
+                    scrollMiddleList(toRow: 2000)
+                }),
+                ("sb2-production", { model.selectInSidebar([.folder("Production")]) }),
+                ("sb3-production-picked", {
+                    model.selectInList([login(605, in: .folder("Production"))])
+                }),
+                ("sb4-nothing-found", {
+                    ToolbarSearch.begin()
+                    typeInSearch("q")
+                }),
+                // Back in Production, as left; All Logins' place is still row 2000.
+                ("sb5-cancelled-back", { pressEscape() }),
+                ("sb7-all-logins-again", { model.selectInSidebar([.allLogins]) }),
+                ("sb8-some-found", {
+                    ToolbarSearch.begin()
+                    typeInSearch("242")
+                }),
+                ("sb9-cancelled", { pressEscape() }),
             ]
         }
         // With `-windowsOnly`, just Settings and the menu bar panel, for quick checks.
@@ -428,6 +523,11 @@ enum DebugSnapshots {
             }
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             report += "  focus: \(focus(in: window))\n"
+            report += "  showing: \(showing(model)), search typed: \(searchEditor()?.string.count ?? searchFieldLength())"
+                + "\(model.editingItemID != nil ? ", editing a login" : "")\n"
+            if model.items.count > 1000 {
+                report += "  All Logins kept at row \(model.scrolledBySection[.allLogins].map { String($0.row) } ?? "none")\n"
+            }
             report += listsKeepingSelection(in: window)
             report += middleListScroll(in: window)
             report += columns(in: window)
@@ -700,7 +800,10 @@ enum DebugSnapshots {
             responder = field
         }
         if let field = responder as? NSTextField {
-            return "field \"\(field.placeholderString ?? "")\""
+            // The toolbar's search field has its placeholder as attributed text.
+            let prompt = field.placeholderString.flatMap { $0.isEmpty ? nil : $0 }
+                ?? field.placeholderAttributedString?.string ?? ""
+            return "field \"\(prompt)\""
         }
         return responder.map { String(describing: type(of: $0)) } ?? "none"
     }
@@ -787,6 +890,83 @@ enum DebugSnapshots {
         else { return }
         window.makeFirstResponder(field)
         (field.currentEditor() as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// Which sidebar row is shown, by kind; never a folder's name.
+    @MainActor
+    private static func showing(_ model: AppModel) -> String {
+        switch model.section {
+        case .allLogins?: "All Logins"
+        case .folder?: "a folder"
+        case nil: "nothing"
+        case let other?: String(describing: other).components(separatedBy: "(").first ?? ""
+        }
+    }
+
+    /// The toolbar search field's editor, while it's being typed in.
+    @MainActor
+    private static func searchEditor() -> NSTextView? {
+        guard let window = mainWindow(), let field = ToolbarSearch.searchItem(in: window)?.searchField
+        else { return nil }
+        return field.currentEditor() as? NSTextView
+    }
+
+    /// How many characters the toolbar search field has, when it isn't being typed in.
+    @MainActor
+    private static func searchFieldLength() -> Int {
+        mainWindow().flatMap { ToolbarSearch.searchItem(in: $0)?.searchField.stringValue.count } ?? -1
+    }
+
+    /// Types into the toolbar search field, which has the focus, as a person would.
+    @MainActor
+    private static func typeInSearch(_ text: String) {
+        searchEditor()?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// Clicks a sidebar row: the sidebar takes the focus and the row is selected.
+    @MainActor
+    private static func clickInSidebar(_ section: AppModel.Section, _ model: AppModel) {
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        guard let window = mainWindow(), let content = window.contentView,
+              let sidebar = tables(in: content).first(where: { $0.convert($0.bounds, to: nil).minX < 100 })
+        else { return }
+        window.makeFirstResponder(sidebar)
+        model.selectInSidebar([section])
+    }
+
+    /// The sidebar's table.
+    @MainActor
+    private static func sidebarTable() -> NSTableView? {
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        return (mainWindow()?.contentView.map(tables) ?? []).first { $0.convert($0.bounds, to: nil).minX < 100 }
+    }
+
+    /// Presses Escape through the app, as the keyboard would: what watches the keys sees it.
+    @MainActor
+    private static func pressEscapeInApp() {
+        guard let window = mainWindow(),
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+        else { return }
+        NSApp.sendEvent(event)
+    }
+
+    /// Presses Escape in the main window, to whatever has the focus.
+    @MainActor
+    private static func pressEscape() {
+        guard let window = mainWindow(),
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+        else { return }
+        window.sendEvent(event)
     }
 
     /// Presses Return in the main window, for its default button.

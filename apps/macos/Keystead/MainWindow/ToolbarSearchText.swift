@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+/// Edit › Find (⌘F), as in Reminders: the keyboard focus goes to the main window's toolbar
+/// search field, whichever list's it is. SwiftUI's own way, `searchFocused`, needs macOS 15.
+enum ToolbarSearch {
+    @MainActor
+    static func begin() {
+        // The main window, even with Settings in front; not under a sheet.
+        let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 }
+            + NSApp.orderedWindows.filter(\.isVisible)
+        guard let window = windows.first(where: { searchItem(in: $0) != nil }),
+              window.attachedSheet == nil, let item = searchItem(in: window)
+        else { return }
+        window.makeKeyAndOrderFront(nil)
+        item.beginSearchInteraction()
+        // Pressed again in the field: what's there is selected, to type over.
+        item.searchField.currentEditor()?.selectAll(nil)
+    }
+
+    @MainActor
+    static func searchItem(in window: NSWindow) -> NSSearchToolbarItem? {
+        window.toolbar?.items.lazy.compactMap { $0 as? NSSearchToolbarItem }.first
+    }
+}
+
 /// Lines the toolbar search field's text up with its magnifier and the middle of the field.
 /// AppKit draws a toolbar search field's text a point low, placeholder and all, in any app,
 /// and SwiftUI's search field has no setting for it; its text is drawn by a layer of its

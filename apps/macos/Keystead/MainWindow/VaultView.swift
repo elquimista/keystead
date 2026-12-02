@@ -4,6 +4,17 @@ import SwiftUI
 struct VaultView: View {
     @Bindable var model: AppModel
     @State private var search = ""
+    /// Whether a search is on, from a click in the search field or ⌘F until it's cancelled.
+    @State private var searching = false
+    /// A search looks in All Logins, wherever it's started: the first thing typed takes the
+    /// list there, unless another sidebar row was picked while searching, which the search
+    /// then stays in, even typed again, until it's cancelled.
+    @State private var rowPickedWhileSearching = false
+    /// Where a search that went to All Logins was started, to go back to once it's
+    /// cancelled; none if another row was picked while searching, which it stays in.
+    @State private var searchStart: SearchStart?
+    /// The sidebar row is changing for a search, to All Logins or back, not picked.
+    @State private var switchingForSearch = false
 
     /// What To Change and Password Health are for, under "No Login Selected" while their
     /// list has logins. Each row already says what's wrong with its login.
@@ -40,6 +51,11 @@ struct VaultView: View {
                     // whether to save its changes.
                     LoginList(
                         model: model, section: section, search: $search,
+                        searchStartedOrEnded: { started in
+                            searching = started
+                            rowPickedWhileSearching = false
+                            if !started { goBackAfterSearch() }
+                        },
                         selection: Binding(get: { model.selectedItemIDs }, set: model.selectInList))
                 }
             }
@@ -142,9 +158,34 @@ struct VaultView: View {
             // A folder that's gone (renamed, or access removed) can't stay selected.
             model.unselectGoneFolders()
         }
+        .onChange(of: search) { before, typed in
+            // Typed into an empty field, as a search starts or after its text is cleared.
+            guard before.trimmed.isEmpty, !typed.trimmed.isEmpty, !rowPickedWhileSearching
+            else { return }
+            if let section = model.section, section != .allLogins, Self.listsLogins(section) {
+                searchStart = SearchStart(
+                    section: section, allLoginsPlace: model.scrolledBySection[.allLogins])
+                switchingForSearch = true
+                model.section = .allLogins
+            }
+        }
         .onChange(of: model.section) { left, _ in
-            rememberSelection(in: left)
-            if model.section == .health {
+            let forSearch = switchingForSearch
+            switchingForSearch = false
+            if !forSearch {
+                // Picked while searching: the search stays in this row, cancelled too.
+                searchStart = nil
+                if searching || !search.trimmed.isEmpty {
+                    rowPickedWhileSearching = true
+                }
+            }
+            // All Logins, gone through by a search, keeps the selection it had before.
+            if !(forSearch && left == .allLogins) {
+                rememberSelection(in: left)
+            }
+            if forSearch && model.section == .allLogins {
+                // Into a search's results: the selection stays, as typing does.
+            } else if model.section == .health {
                 Task {
                     await model.checkHealth()
                     // Its list comes from the check; with none yet, nothing to compare.
@@ -160,7 +201,28 @@ struct VaultView: View {
     }
 }
 
+/// Where a search that went to All Logins was started, and where All Logins' own list was
+/// then, as it was before the search went through it.
+private struct SearchStart {
+    let section: AppModel.Section
+    let allLoginsPlace: (row: Int, down: CGFloat)?
+}
+
 extension VaultView {
+    /// Back where a search started, once it's cancelled, if it went to All Logins and no
+    /// other row was picked while searching. All Logins' list stays as it was.
+    fileprivate func goBackAfterSearch() {
+        guard let start = searchStart else { return }
+        searchStart = nil
+        // Not to a folder that's gone meanwhile.
+        let known = Set(model.folderChoices)
+        guard model.section == .allLogins, start.section.folderNames.allSatisfy(known.contains)
+        else { return }
+        model.scrolledBySection[.allLogins] = start.allLoginsPlace
+        switchingForSearch = true
+        model.section = start.section
+    }
+
     /// Whether a sidebar row shows logins, rather than people, groups or deleted logins.
     private static func listsLogins(_ section: AppModel.Section) -> Bool {
         switch section {
@@ -504,6 +566,9 @@ private struct KeepsListsPlace: NSViewRepresentable {
     let section: AppModel.Section
     let selection: Set<ItemSummary.ID>
     let rows: Int
+    /// What's searched for, if anything: a search's results start at the top, and aren't
+    /// remembered as where the row's list was.
+    let query: String
     /// Where the selected logins are in the list. Worked out here, as a new list's table
     /// doesn't have a selected row that's out of view selected yet.
     let selectedRows: [Int]
@@ -516,6 +581,7 @@ private struct KeepsListsPlace: NSViewRepresentable {
         keeper.rows = rows
         keeper.selectedRows = selectedRows
         keeper.selectionChanged(to: selection)
+        keeper.query = query
     }
 
     final class Keeper: BehindList {
@@ -524,6 +590,23 @@ private struct KeepsListsPlace: NSViewRepresentable {
         private var selection: Set<ItemSummary.ID>?
         var rows = 0
         var selectedRows: [Int] = []
+        var query = "" {
+            didSet {
+                guard query != oldValue, placed else { return }
+                // Once the table has them: a search's results from the top. Cancelled, the
+                // whole list shows the login picked from them, and that's where it is now.
+                onceRowsAreIn = query.isEmpty
+                    ? { [weak self] in
+                        self?.revealSelection()
+                        self?.remember()
+                    }
+                    : { [weak self] in self?.showTop() }
+                DispatchQueue.main.async { [weak self] in self?.runOnceRowsAreIn() }
+            }
+        }
+        private var searching: Bool { !query.isEmpty }
+        /// What's to happen once the table has the rows SwiftUI is giving it.
+        private var onceRowsAreIn: (() -> Void)?
         private var placed = false
         private var observers: [NSObjectProtocol] = []
         /// Whether the list being replaced had the keyboard focus, for the next one to take.
@@ -579,9 +662,25 @@ private struct KeepsListsPlace: NSViewRepresentable {
             observers.append(NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification, object: table, queue: nil
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.placeOnceRowsAreIn() }
+                MainActor.assumeIsolated {
+                    self?.placeOnceRowsAreIn()
+                    // After the table's done reloading, its rows' heights in.
+                    DispatchQueue.main.async { self?.runOnceRowsAreIn() }
+                }
             })
             placeOnceRowsAreIn()
+        }
+
+        private func runOnceRowsAreIn() {
+            guard let action = onceRowsAreIn, let table, table.numberOfRows == rows else { return }
+            onceRowsAreIn = nil
+            if isShown { action() }
+        }
+
+        /// Whether this is the list shown, rather than one being replaced, as All Logins is
+        /// when a cancelled search goes back where it started.
+        private var isShown: Bool {
+            (model.section ?? .allLogins) == section
         }
 
         private func placeOnceRowsAreIn() {
@@ -589,14 +688,18 @@ private struct KeepsListsPlace: NSViewRepresentable {
                   let scroll = table.enclosingScrollView
             else { return }
             placed = true
-            let place = model.scrolledBySection[section]
+            // A search's results, from the top.
+            let place = searching ? nil : model.scrolledBySection[section]
             if let place, place.row < table.numberOfRows {
                 setTop(of: scroll) { table.rect(ofRow: place.row).minY + place.down }
             }
             // A login brought from another row is shown. Back with the one this row was left
             // with, it's left where it was, even if scrolled away from.
-            if place == nil || selection ?? [] != model.selectedBySection[section] ?? [] {
+            if !searching, place == nil || selection ?? [] != model.selectedBySection[section] ?? [] {
                 revealSelection()
+                // Again once the rows around it are drawn: rows not drawn yet have estimated
+                // heights, which can leave it cut off at the bottom.
+                DispatchQueue.main.async { [weak self] in self?.revealSelection() }
             }
             DispatchQueue.main.async { [weak self] in self?.selectRowsOutOfView() }
             // From now on, wherever it's scrolled to is this row's place.
@@ -611,8 +714,11 @@ private struct KeepsListsPlace: NSViewRepresentable {
         }
 
         private func remember() {
-            // Not while the list is taken down: its table is gone from its scroll view.
-            guard let table, let scroll = table.enclosingScrollView, scroll.documentView != nil
+            // Not while the list is taken down: its table is gone from its scroll view, or
+            // another row's list is shown. Nor in a search's results, which aren't the row's
+            // list.
+            guard !searching, isShown, let table, let scroll = table.enclosingScrollView,
+                  scroll.documentView != nil
             else { return }
             let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
             let rows = table.rows(in: NSRect(x: 0, y: top, width: table.bounds.width, height: 1))
@@ -630,6 +736,11 @@ private struct KeepsListsPlace: NSViewRepresentable {
             if !selected.isEmpty {
                 table.selectRowIndexes(selected, byExtendingSelection: false)
             }
+        }
+
+        private func showTop() {
+            guard let scroll = table?.enclosingScrollView else { return }
+            setTop(of: scroll) { 0 }
         }
 
         /// Scrolls to the first selected row, in the middle, when no selected row is in view.
@@ -669,10 +780,106 @@ private struct KeepsListsPlace: NSViewRepresentable {
 
 // MARK: - Logins
 
+/// Tells when a search starts, with a click in the search field or ⌘F, and when it ends:
+/// cancelled with Escape, the field's clear button, or by clicking away from it empty.
+/// Escape cancels it wherever the focus is in the window, as in the field: in the list, the
+/// sidebar or the login's page. Not while a login is edited, whose Cancel it is. Put inside
+/// what's searchable.
+private struct SearchSession: View {
+    @Environment(\.isSearching) private var isSearching
+    @Environment(\.dismissSearch) private var dismissSearch
+    let model: AppModel
+    @Binding var text: String
+    var startedOrEnded: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        EscapeCancelsSearch(
+            active: (isSearching || !text.isEmpty) && model.editingItemID == nil,
+            cancel: {
+                text = ""
+                dismissSearch()
+                startedOrEnded(false)
+            },
+            // The field clears itself; SwiftUI doesn't always say its search is over.
+            cancelledInField: {
+                if model.editingItemID == nil { startedOrEnded(false) }
+            })
+            .onChange(of: isSearching) { _, searching in startedOrEnded(searching) }
+    }
+}
+
+/// Escape pressed in the window: outside its text fields while `active`, it's `cancel`led
+/// here; in the toolbar's search field, which clears itself, `cancelledInField` follows.
+private struct EscapeCancelsSearch: NSViewRepresentable {
+    let active: Bool
+    let cancel: () -> Void
+    let cancelledInField: () -> Void
+
+    func makeNSView(context: Context) -> Watcher {
+        Watcher()
+    }
+
+    func updateNSView(_ watcher: Watcher, context: Context) {
+        watcher.active = active
+        watcher.cancel = cancel
+        watcher.cancelledInField = cancelledInField
+    }
+
+    final class Watcher: NSView {
+        var active = false
+        var cancel: () -> Void = {}
+        var cancelledInField: () -> Void = {}
+        private var monitor: Any?
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                // Only plain values cross into the main actor; the event itself isn't Sendable.
+                let escape = event.keyCode == 53
+                    && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+                let windowNumber = event.windowNumber
+                guard escape else { return event }
+                let cancelled = MainActor.assumeIsolated {
+                    self?.cancelsSearch(in: windowNumber) ?? false
+                }
+                return cancelled ? nil : event
+            }
+        }
+
+        /// Whether Escape is taken here, not passed on.
+        private func cancelsSearch(in windowNumber: Int) -> Bool {
+            guard let window, window.windowNumber == windowNumber, window.attachedSheet == nil
+            else { return false }
+            if let editor = window.firstResponder as? NSTextView {
+                // The search field clears itself; other fields keep their own Escape, as
+                // does one putting together a character from several keys.
+                if !editor.hasMarkedText(), let field = editor.delegate as? NSSearchField,
+                   field === ToolbarSearch.searchItem(in: window)?.searchField
+                {
+                    DispatchQueue.main.async { [weak self] in self?.cancelledInField() }
+                }
+                return false
+            }
+            guard active else { return false }
+            cancel()
+            return true
+        }
+    }
+}
+
 private struct LoginList: View {
     let model: AppModel
     let section: AppModel.Section
     @Binding var search: String
+    /// Told true when the search field is clicked or ⌘F pressed, false when it's cancelled.
+    let searchStartedOrEnded: (Bool) -> Void
     @Binding var selection: Set<ItemSummary.ID>
 
     private var folder: String? {
@@ -708,6 +915,7 @@ private struct LoginList: View {
         .background(KeepsSelectionOnBlankClicks())
         .background(KeepsListsPlace(
             model: model, section: section, selection: selection, rows: items.count,
+            query: search.trimmed,
             selectedRows: selection.isEmpty
                 ? [] : items.indices.filter { selection.contains(items[$0].id) }))
         // The new login has none of these until it's saved.
@@ -764,6 +972,7 @@ private struct LoginList: View {
         // A list of its own for each sidebar row, as each mailbox in Mail has, rather than
         // one list whose rows change and which stays scrolled to wherever the last one was.
         .id(section)
+        .background(SearchSession(model: model, text: $search, startedOrEnded: searchStartedOrEnded))
         .overlay {
             if items.isEmpty {
                 emptyState
@@ -1788,6 +1997,7 @@ private struct DeletedList: View {
                 }
             }
         }
+        .background(SearchSession(model: model, text: $search))
         .navigationTitle("Recently Deleted")
         .searchable(text: $search, prompt: "Search deleted logins")
         .toolbar {
@@ -1982,6 +2192,7 @@ private struct PeopleList: View {
                 }
             }
         }
+        .background(SearchSession(model: model, text: $search))
         .navigationTitle("People")
         .searchable(text: $search, prompt: "Search people")
         .toolbar {
@@ -2388,6 +2599,7 @@ private struct GroupList: View {
                 }
             }
         }
+        .background(SearchSession(model: model, text: $search))
         .navigationTitle("Groups")
         .searchable(text: $search, prompt: "Search groups")
         .toolbar {

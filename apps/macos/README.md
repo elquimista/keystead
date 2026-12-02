@@ -15,8 +15,15 @@ account back on a new Mac with a Recovery Kit.
   deleted for everyone who can open it. A login's URL is a link only if it's a web
   address (http or https); anything else shows as text. Its description and notes, which
   can run to several lines, each have a section of their own and read from the left. The sidebar's rows stay put even when empty, and
-  ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched.
-  As in Mail, a click on blank space in a list keeps what's selected, and switching
+  ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched;
+  ⌘F (Edit › Find) goes to the search field. A search of logins looks in All Logins,
+  wherever it's started: the first letter typed goes there, and cancelling the search
+  (Escape, the field's clear button, or clearing the field and clicking away) goes back
+  to the row it started in, as that row was left. A row picked while searching keeps the
+  search in it, and stays once the search is cancelled. Recently Deleted, People and
+  Groups search their own lists. Escape cancels a search wherever the focus is in the
+  window, not only in the field; while a login is edited, it's the editor's Cancel. A search's results start at the top; a search cancelled where it stays shows the
+  login picked from its results. As in Mail, a click on blank space in a list keeps what's selected, and switching
   between sidebar rows keeps the login you have if the new list has it, or brings back
   the one you last had there. Each row's list stays scrolled to where you left it, and
   scrolls to a login it didn't have selected before. A login's page keeps its layout when

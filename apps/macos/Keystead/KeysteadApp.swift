@@ -139,6 +139,13 @@ private struct AppCommands: Commands {
             Button("Export Logins…") { model.sheet = .exportLogins }
                 .disabled(model.phase != .unlocked)
         }
+        // As in Reminders: the toolbar's search field, after Select All.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Find") { ToolbarSearch.begin() }
+                .keyboardShortcut("f")
+                .disabled(model.phase != .unlocked || model.sheet != nil)
+        }
         // The sidebar's rows, numbered in its order; folders, which come and go, aren't.
         CommandGroup(before: .sidebar) {
             ForEach(Array(Self.sidebarRows.enumerated()), id: \.offset) { index, row in
