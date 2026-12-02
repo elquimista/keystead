@@ -230,8 +230,9 @@ docker compose pull
 docker compose up -d
 ```
 
-The data stays in its volume across updates. Take a backup first (see below): a new version
-may upgrade the database, and going back to an older version means restoring that backup.
+The data stays in its volume across updates. Take a backup first, with `./backup.sh` (see
+Backups below): a new version may upgrade the database, and going back to an older version
+means restoring that backup.
 
 **Updating to 0.2.0.** Logins get a new format, so that they can live outside folders and be
 shared one by one. Update the server first, then every Mac app and the CLI: apps from 0.2.0
@@ -451,28 +452,59 @@ All; with an older server they delete one at a time.
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
 volume: encrypted logins and folders, plus people's names and public keys. A backup
-reveals no passwords, but it's everything: without it, your team starts over. Stop the
-server briefly so the copy is consistent:
+reveals no passwords, but it's everything: without it, your team starts over.
+
+`backup.sh` copies it. The server stops for the second or so the copy takes, so the copy
+is consistent, then starts again:
 
 ```sh
-docker compose stop server
-docker run --rm -v keystead_keystead-data:/data:ro -v "$PWD":/backup \
-    busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
-    tar czf "/backup/keystead-$(date +%F).tgz" -C /data .
-docker compose start server
+cd keystead/deploy
+./backup.sh                    # into deploy/backups; or ./backup.sh /some/other/folder
 ```
 
-Then copy the file somewhere else, for example with `scp` to your Mac.
+Each backup is a folder, named for when it was made and the server version and readable
+only by you, with the database and the `compose.yaml` and `.env` the server ran with:
 
-To restore one, replacing what's on the server now:
+```
+keystead-2026-12-02T141500Z-0.23.0/
+    db_dump.tgz
+    compose.yaml
+    .env
+```
+
+Copy it somewhere else too, so a lost server doesn't take its backups with it; for
+example, from your Mac:
 
 ```sh
-docker compose stop server
-docker run --rm -v keystead_keystead-data:/data -v "$PWD":/backup \
-    busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh -c \
-    'rm -rf /data/* && tar xzf /backup/keystead-2026-11-23.tgz -C /data && chown -R 65532:65532 /data'
-docker compose start server
+scp -r server:keystead/deploy/backups/keystead-2026-12-02T141500Z-0.23.0 .
 ```
+
+To back up every night and keep the last two weeks' backups, add a line with
+`crontab -e`, as a user that can run `docker`, with the path to your checkout:
+
+```
+30 3 * * * $HOME/keystead/deploy/backup.sh --keep 14 >/dev/null
+```
+
+Only errors are then written out, which cron mails to you if the server can send mail.
+
+To restore a backup's database, replacing everything on the server now:
+
+```sh
+./restore.sh backups/keystead-2026-12-02T141500Z-0.23.0
+```
+
+The `db_dump.tgz` in the folder works too, as does a single-file backup made as this guide
+once said. It asks first, and keeps the database it replaces in a backup folder in
+`deploy/backups`: restoring that undoes it. It puts back only the database; `compose.yaml`
+and `.env` stay as they are, and the backup's copies are there to compare or copy by hand.
+
+It also brings a server back on a new machine. Copy the backup's folder over, and follow
+step 1 up to `docker compose up -d`, taking the backup's `.env` as yours
+(`cp keystead-…-0.23.0/.env .env`). Run `restore.sh` there instead, then
+`docker compose up -d`, and carry on from step 2. Keep `KEYSTEAD_VERSION` the version in
+the backup's name: a newer server version upgrades a backup as it starts, but an older one
+may not open one made by a newer one, and `restore.sh` says so if they differ.
 
 The server then knows nothing of what changed after the backup was made. Macs that synced
 since keep their newer copies, and most say the server has older ones than they've seen; with a
