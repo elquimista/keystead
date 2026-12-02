@@ -448,6 +448,17 @@ then, macOS asks for the Mac password whenever Keystead signs in. Nothing else c
 many logins in Recently Deleted for good in one request, which 0.23.0 apps use for Delete
 All; with an older server they delete one at a time.
 
+**Updating to 0.24.0.** Update the server and the apps in any order. The server keeps each
+person's own settings, sealed so it can't read them: for now, the Password Health warnings
+they ignore. With an older server, 0.24.0 apps keep ignored warnings on that Mac and say
+so; once it's updated, the next sync saves them for that person's other Macs.
+
+**Updating to 0.25.0.** Update the server first, then the apps. A login can give its
+password a name of its own, such as Passcode or PIN, which is a new item format (6) that
+only a 0.25.0 server stores. Apps before 0.25.0 leave out logins with one, saying a newer
+Keystead saved them, so update everyone's apps before people start naming passwords.
+Until the server is updated, 0.25.0 apps grey out the name.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

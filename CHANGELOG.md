@@ -2,6 +2,22 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.25.0
+
+Update the server first, then the apps. A login can now give its password a name of its own, such as Passcode or PIN, which is a new login format that only a 0.25.0 server stores. Until yours is, 0.25.0 apps grey out the name. Apps before 0.25.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start naming passwords.
+
+**Mac app**
+
+- A login can call its password something else: while editing, the password row's label is a menu, as Contacts labels a phone number, with Password, Passcode, Passphrase, PIN, and Custom… for any other name. The login's page, Login › Copy Passcode and the right-click menu, the notice after copying, the warning card and quick search's hint then use that name. It's still the login's password: Return copies it, Password Health checks it and To Change tracks it.
+
+**CLI**
+
+- `keystead add` and `keystead edit` take `--password-name`, such as `--password-name Passphrase`; `--password-name ""` makes it Password again. `keystead history` lists "password's name" when it changes.
+
+**Server**
+
+- Stores logins in format 6, the format of a login whose password has a name, and says `item_format` 6 in `/v1/health`.
+
 ## 0.24.0
 
 Update the server and the apps in any order. The server adds one thing: keeping each person's own settings for all their devices, sealed so it can't read them, which for now holds the Password Health warnings they ignore. With an older server, the new apps keep ignored warnings on that Mac and say so. The deploy folder gains backup and restore scripts.
