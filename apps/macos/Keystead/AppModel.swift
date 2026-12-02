@@ -612,6 +612,9 @@ final class AppModel {
     /// How long the demo's password health check takes, for snapshots of opening Password
     /// Health while one runs.
     @ObservationIgnored var demoHealthDelay: Duration = .zero
+    /// Whether the demo's server is older than 0.24.0, keeping ignored findings on this Mac
+    /// only, for snapshots.
+    @ObservationIgnored var demoSettingsOnlyHere = false
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -787,11 +790,20 @@ final class AppModel {
         didSet {
             healthByItem = Dictionary(
                 (health?.logins ?? []).map { ($0.itemId, $0) }, uniquingKeysWith: { a, _ in a })
+            healthCount = health?.logins.count { !$0.unignored.isEmpty } ?? 0
         }
     }
-    /// `health` by login.
+    /// `health` by login, ignored or not.
     private(set) var healthByItem: [String: HealthLogin] = [:]
+    /// How many logins have a password with something wrong you don't ignore: Password
+    /// Health's badge.
+    private(set) var healthCount = 0
     private(set) var checkingHealth = false
+    /// Something changed what the check running would find, so it runs again when it's done.
+    @ObservationIgnored private var healthAgain = false
+    /// Whether Password Health shows the logins whose every problem you ignore, under their
+    /// folded heading at the end of its list.
+    var showsIgnoredHealth = false
 
     /// Checks the passwords of the logins you can change: weak, reused or over a year old.
     /// They're opened in memory on this Mac, and nothing about them is kept. `quietly`, as
@@ -811,11 +823,66 @@ final class AppModel {
         guard vault != nil, !checkingHealth else { return }
         checkingHealth = true
         defer { checkingHealth = false }
-        do {
-            health = try await perform { try $0.passwordHealth() }
-        } catch {
-            if !quietly { message = describe(error) }
+        repeat {
+            healthAgain = false
+            do {
+                health = try await perform { try $0.passwordHealth() }
+            } catch {
+                if !quietly { message = describe(error) }
+                return
+            }
+        } while healthAgain
+    }
+
+    /// Ignores what Password Health finds wrong with this login's password now, on each of
+    /// your Macs, whatever its password is from then on: it leaves the list and the count,
+    /// for the Ignored ones at the end. A new kind of problem brings it back.
+    func ignoreHealth(of item: ItemSummary) async throws {
+        guard let entry = healthByItem[item.id], !entry.unignored.isEmpty else { return }
+        let problems = entry.unignored
+        try await changeIgnored(of: item, to: entry.ignored + problems) {
+            try $0.ignoreHealth(itemId: item.id, problems: problems)
         }
+    }
+
+    /// Shows what Password Health finds wrong with this login's password again.
+    func stopIgnoringHealth(of item: ItemSummary) async throws {
+        try await changeIgnored(of: item, to: []) { try $0.stopIgnoringHealth(itemId: item.id) }
+    }
+
+    /// Shows the login's findings as ignored or not at once, then saves that; puts them back
+    /// if it can't be saved.
+    private func changeIgnored(
+        of item: ItemSummary, to ignored: [HealthProblem],
+        save: @escaping @Sendable (Vault) throws -> SettingsSaved
+    ) async throws {
+        func show(_ ignored: [HealthProblem]) {
+            guard var changed = health,
+                  let index = changed.logins.firstIndex(where: { $0.itemId == item.id })
+            else { return }
+            changed.logins[index].ignored = ignored
+            health = changed
+        }
+        guard let before = healthByItem[item.id]?.ignored else { return }
+        show(ignored)
+        #if DEBUG
+        if isDemo {
+            health?.ignoredOnlyHere = demoSettingsOnlyHere
+            return
+        }
+        #endif
+        do {
+            switch try await perform(save) {
+            case .everywhere: health?.ignoredOnlyHere = false
+            case .onlyHere: health?.ignoredOnlyHere = true
+            case .later: break
+            }
+        } catch {
+            show(before)
+            throw error
+        }
+        // A check that ran meanwhile may have found what was there before.
+        if checkingHealth { healthAgain = true }
     }
 
     /// Shows a login, as a link to it does: in the list shown if it's there, otherwise in All
@@ -2941,6 +3008,17 @@ final class AppModel {
     }
 }
 
+extension HealthLogin {
+    /// What Password Health found wrong with this login's password, ignored or not.
+    var problems: [HealthProblem] {
+        [weak ? .weak : nil, reusedWith.isEmpty ? nil : .reused, oldSince == nil ? nil : .old]
+            .compactMap { $0 }
+    }
+
+    /// What it found that you don't ignore.
+    var unignored: [HealthProblem] { problems.filter { !ignored.contains($0) } }
+}
+
 #if DEBUG
 extension AppModel {
     /// A model filled with made-up data and no vault, for looking at the main window
@@ -3067,14 +3145,14 @@ extension AppModel {
                         itemId: "00000000-0000-4000-8000-000000000001", name: "AWS root",
                         username: "root", folder: "Production", weak: false,
                         reusedWith: ["Bank"], reusedIds: ["00000000-0000-4000-8000-000000000003"],
-                        oldSince: 1_740_000_000),
+                        oldSince: 1_740_000_000, ignored: []),
                     HealthLogin(
                         itemId: "00000000-0000-4000-8000-000000000003", name: "Bank",
                         username: "olivia", folder: nil, weak: true,
                         reusedWith: ["AWS root"], reusedIds: ["00000000-0000-4000-8000-000000000001"],
-                        oldSince: nil),
+                        oldSince: nil, ignored: []),
                 ],
-                checked: 6, agesKnown: true)
+                checked: 6, agesKnown: true, ignoredOnlyHere: false)
             // Pat, removed from the team, could see two of Olivia's logins.
             model.toChange = [
                 ToChange(
@@ -3107,9 +3185,9 @@ extension AppModel {
                     HealthLogin(
                         itemId: $0.element.id, name: $0.element.name,
                         username: $0.element.username, folder: $0.element.folder, weak: true,
-                        reusedWith: [], reusedIds: [], oldSince: nil)
+                        reusedWith: [], reusedIds: [], oldSince: nil, ignored: [])
                 },
-                checked: 5000, agesKnown: true)
+                checked: 5000, agesKnown: true, ignoredOnlyHere: false)
         }
         return model
     }

@@ -11,12 +11,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use zeroize::Zeroizing;
 
+use keystead_client::SettingsSaved as CoreSettingsSaved;
 use keystead_client::{EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAccount, SyncSummary};
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, DeviceKeyScheme, DevicePublicKey};
+use keystead_core::settings::HealthProblem as CoreHealthProblem;
 
 uniffi::setup_scaffolding!();
 
@@ -673,6 +675,59 @@ pub struct ToChange {
     pub since: i64,
 }
 
+/// A Password Health finding about a login's password.
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum HealthProblem {
+    /// Easy to guess.
+    Weak,
+    /// The same as another login's.
+    Reused,
+    /// Unchanged for over a year.
+    Old,
+}
+
+impl From<CoreHealthProblem> for HealthProblem {
+    fn from(problem: CoreHealthProblem) -> Self {
+        match problem {
+            CoreHealthProblem::Weak => Self::Weak,
+            CoreHealthProblem::Reused => Self::Reused,
+            CoreHealthProblem::Old => Self::Old,
+        }
+    }
+}
+
+impl From<HealthProblem> for CoreHealthProblem {
+    fn from(problem: HealthProblem) -> Self {
+        match problem {
+            HealthProblem::Weak => Self::Weak,
+            HealthProblem::Reused => Self::Reused,
+            HealthProblem::Old => Self::Old,
+        }
+    }
+}
+
+/// Where a change to your settings was saved.
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsSaved {
+    /// On the server, for each of your devices.
+    Everywhere,
+    /// On this Mac; the server couldn't be reached, and the next sync saves it there.
+    Later,
+    /// Only on this Mac: the server is older than 0.24.0 and doesn't keep settings. They go
+    /// to it once it's updated.
+    OnlyHere,
+}
+
+impl From<CoreSettingsSaved> for SettingsSaved {
+    fn from(saved: CoreSettingsSaved) -> Self {
+        match saved {
+            CoreSettingsSaved::Everywhere => Self::Everywhere,
+            CoreSettingsSaved::Later => Self::Later,
+            CoreSettingsSaved::OnlyHere => Self::OnlyHere,
+        }
+    }
+}
+
 /// A login you can change whose password needs attention.
 #[derive(uniffi::Record)]
 pub struct HealthLogin {
@@ -690,17 +745,24 @@ pub struct HealthLogin {
     pub reused_ids: Vec<String>,
     /// When the password was set, if over a year ago, in seconds since 1970 (UTC).
     pub old_since: Option<i64>,
+    /// Which of these findings you ignore for this login, on each of your Macs. One you
+    /// don't ignore still needs attention.
+    pub ignored: Vec<HealthProblem>,
 }
 
 /// What a password health check found.
 #[derive(uniffi::Record)]
 pub struct PasswordHealth {
-    /// Logins that need attention, those with most problems first.
+    /// Logins that need attention, those with most problems you don't ignore first; those
+    /// whose every problem you ignore last.
     pub logins: Vec<HealthLogin>,
     /// How many logins with a password you can change were checked.
     pub checked: u32,
     /// The server says when passwords were set (0.13.0 and later), so old ones can show.
     pub ages_known: bool,
+    /// The findings you ignore are kept only on this Mac, as the server is older than
+    /// 0.24.0.
+    pub ignored_only_here: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1585,11 +1647,35 @@ impl Vault {
                     reused_with: row.reused_with,
                     reused_ids: row.reused_ids.iter().map(ToString::to_string).collect(),
                     old_since: row.old_since,
+                    ignored: row.ignored.into_iter().map(Into::into).collect(),
                 })
                 .collect(),
             checked: health.checked as u32,
             ages_known: health.ages_known,
+            ignored_only_here: health.ignored_only_here,
         })
+    }
+
+    /// Ignores these Password Health findings for a login, on top of any you ignore
+    /// already, on each of your Macs, whatever its password is from now on.
+    pub fn ignore_health(
+        &self,
+        item_id: String,
+        problems: Vec<HealthProblem>,
+    ) -> Result<SettingsSaved, CoreError> {
+        let problems: Vec<CoreHealthProblem> = problems.into_iter().map(Into::into).collect();
+        Ok(self
+            .vault()?
+            .ignore_health(item_id_from(&item_id)?, &problems)?
+            .into())
+    }
+
+    /// Shows a login's Password Health findings again.
+    pub fn stop_ignoring_health(&self, item_id: String) -> Result<SettingsSaved, CoreError> {
+        Ok(self
+            .vault()?
+            .stop_ignoring_health(item_id_from(&item_id)?)?
+            .into())
     }
 
     /// Takes a login off the list for one person, without changing its password.

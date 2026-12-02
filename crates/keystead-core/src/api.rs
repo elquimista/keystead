@@ -72,6 +72,10 @@ pub struct Health {
     /// so the owner's app can approve them on its own (0.18.0 and later).
     #[serde(default)]
     pub invite_keys: bool,
+    /// Whether the server keeps each person's personal settings for all their devices
+    /// (`/v1/settings`, 0.24.0 and later).
+    #[serde(default)]
+    pub settings: bool,
 }
 
 fn item_format_1() -> u8 {
@@ -577,6 +581,25 @@ pub struct PutItemsRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedItems {
     pub items: Vec<EncryptedItem>,
+}
+
+/// `GET /v1/settings` (0.24.0 and later): the caller's personal settings, sealed with their
+/// personal key. Version 0, with nothing sealed, until they first save some.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PersonalSettings {
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<Sealed>,
+}
+
+/// `PUT /v1/settings`: the caller's settings as `version`, saved over `base_version`, the
+/// one they last had. The server takes it only if that's still the latest and `version` is
+/// one more, so one device's change never quietly undoes another's.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PutSettingsRequest {
+    pub base_version: u64,
+    pub version: u64,
+    pub sealed: Sealed,
 }
 
 /// `GET /v1/password-ages` (0.13.0 and later): when the password of each live item the

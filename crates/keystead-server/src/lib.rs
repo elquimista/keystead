@@ -7,6 +7,7 @@
 mod accounts;
 mod error;
 mod groups;
+mod settings;
 mod transfers;
 mod vault;
 
@@ -302,6 +303,13 @@ const MIGRATIONS: &[&str] = &[
     // 19 (0.19.0): who reaches an item directly, by item, for the check after each save
     // (`vault::reconcile_item`).
     "CREATE INDEX item_reach_item ON item_reach (item_id);",
+    // 20 (0.24.0): each person's personal settings, sealed with their personal key, for all
+    // their devices: the server can't read them.
+    "CREATE TABLE personal_settings (
+         user_id INTEGER PRIMARY KEY REFERENCES users (id),
+         version INTEGER NOT NULL,
+         sealed TEXT NOT NULL
+     );",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -515,6 +523,10 @@ pub fn router(state: AppState) -> Router {
             put(accounts::put_escrow).delete(accounts::delete_escrow),
         )
         .route(
+            "/v1/settings",
+            get(settings::settings).put(settings::put_settings),
+        )
+        .route(
             "/v1/directory",
             get(accounts::directory.layer(middleware::from_fn(tagged))),
         )
@@ -617,6 +629,7 @@ async fn health() -> Json<Health> {
         membership: 2,
         escrow: 2,
         invite_keys: true,
+        settings: true,
     })
 }
 

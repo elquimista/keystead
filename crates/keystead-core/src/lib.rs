@@ -13,6 +13,7 @@ pub mod invites;
 pub mod items;
 pub mod keys;
 pub mod otp;
+pub mod settings;
 
 use std::fmt;
 

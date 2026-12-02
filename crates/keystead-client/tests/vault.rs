@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use keystead_client::http::Client;
 use keystead_client::{
@@ -51,6 +51,21 @@ struct Fixture {
     url: String,
     setup_code: String,
     root: PathBuf,
+    /// While set, the server answers as one before 0.24.0, without personal settings.
+    before_settings: Arc<AtomicBool>,
+}
+
+/// Answers `/v1/settings` as a server before 0.24.0 would, while asked to.
+async fn as_before_settings(
+    axum::extract::State(before): axum::extract::State<Arc<AtomicBool>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if before.load(Ordering::Relaxed) && request.uri().path() == "/v1/settings" {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
 }
 
 impl Fixture {
@@ -70,16 +85,20 @@ impl Fixture {
             (state, code, listener)
         });
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let before_settings = Arc::new(AtomicBool::new(false));
+        let router = keystead_server::router(state).layer(axum::middleware::from_fn_with_state(
+            before_settings.clone(),
+            as_before_settings,
+        ));
         runtime.spawn(async move {
-            axum::serve(listener, keystead_server::router(state))
-                .await
-                .unwrap();
+            axum::serve(listener, router).await.unwrap();
         });
         Self {
             _runtime: runtime,
             url,
             setup_code,
             root,
+            before_settings,
         }
     }
 
@@ -4704,4 +4723,127 @@ fn fingerprints_from_before_0_20_0_still_work() {
     alice
         .approve(them.user_id, &five_groups(&them.fingerprint))
         .unwrap();
+}
+
+/// Another device for `vault`'s account, added from it.
+fn another_device(
+    fixture: &Fixture,
+    vault: &mut Vault,
+    secret: &AccountSecret,
+    name: &str,
+) -> Vault {
+    let line = vault.start_adding_device().unwrap();
+    let joining = JoiningDevice::start(line, name).unwrap();
+    vault
+        .send_account_to_new_device(joining.code(), secret)
+        .unwrap();
+    let secret = joining.poll().unwrap().expect("sent");
+    recover(
+        &fixture.profile(name),
+        NewAccount {
+            server: &joining.line().server,
+            secret: &secret,
+            device_id: DeviceId::random(),
+            device_name: name,
+            signer: Arc::new(SoftwareDeviceKey::generate()),
+        },
+        Some(&joining.line().owner_fingerprint),
+    )
+    .unwrap()
+}
+
+#[test]
+fn ignored_health_findings_follow_you_to_each_device_and_stay_here_on_an_older_server() {
+    use keystead_client::SettingsSaved;
+    use keystead_core::settings::HealthProblem::{Reused, Weak};
+
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        alice_secret,
+        mut bob,
+        ..
+    } = team(&fixture);
+    let mut laptop = another_device(&fixture, &mut alice, &alice_secret, "alice-laptop");
+    let shared = "Hn3$wQ8z!Pc5#rT1vY6b";
+    let mut add = |name: &str, password: &str| {
+        let (overview, details) = login(name, password);
+        alice.add(None, overview, details).unwrap()
+    };
+    let pin = add("Emulator PIN", "482913");
+    let mail = add("Mail", shared);
+    add("Billing", shared);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let rows = |vault: &mut Vault| -> Vec<(String, Vec<keystead_core::settings::HealthProblem>)> {
+        vault
+            .password_health(now)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| (row.name.clone(), row.ignored.clone()))
+            .collect()
+    };
+    let s = |text: &str| text.to_owned();
+
+    // A six-digit PIN can't be anything but weak: Alice ignores that, and it goes last.
+    assert_eq!(
+        alice.ignore_health(pin, &[Weak]).unwrap(),
+        SettingsSaved::Everywhere
+    );
+    assert_eq!(
+        rows(&mut alice),
+        [
+            (s("Billing"), vec![]),
+            (s("Mail"), vec![]),
+            (s("Emulator PIN"), vec![Weak])
+        ]
+    );
+    // Her laptop ignores it too, and Bob, whose settings are his own, has nothing ignored.
+    laptop.sync().unwrap();
+    assert_eq!(laptop.health_ignored(pin), [Weak].into());
+    bob.sync().unwrap();
+    assert!(bob.health_ignored(pin).is_empty());
+
+    // The laptop ignores Mail's reuse; Alice's Mac, which hasn't seen that, stops ignoring
+    // the PIN. Each keeps what the other did.
+    assert_eq!(
+        laptop.ignore_health(mail, &[Reused]).unwrap(),
+        SettingsSaved::Everywhere
+    );
+    assert_eq!(
+        alice.stop_ignoring_health(pin).unwrap(),
+        SettingsSaved::Everywhere
+    );
+    assert!(alice.health_ignored(pin).is_empty());
+    assert_eq!(alice.health_ignored(mail), [Reused].into());
+    laptop.sync().unwrap();
+    assert!(laptop.health_ignored(pin).is_empty());
+    assert_eq!(laptop.health_ignored(mail), [Reused].into());
+
+    // On a server before 0.24.0, ignoring works on this device only, and says so.
+    fixture.before_settings.store(true, Ordering::Relaxed);
+    assert_eq!(
+        alice.ignore_health(pin, &[Weak]).unwrap(),
+        SettingsSaved::OnlyHere
+    );
+    assert!(alice.password_health(now).unwrap().ignored_only_here);
+    alice.sync().unwrap();
+    assert_eq!(alice.health_ignored(pin), [Weak].into());
+    laptop.sync().unwrap();
+    assert!(laptop.health_ignored(pin).is_empty());
+    // Once it's updated, the next sync saves it there, for the laptop too.
+    fixture.before_settings.store(false, Ordering::Relaxed);
+    alice.sync().unwrap();
+    assert!(!alice.password_health(now).unwrap().ignored_only_here);
+    laptop.sync().unwrap();
+    assert_eq!(laptop.health_ignored(pin), [Weak].into());
+    assert_eq!(laptop.health_ignored(mail), [Reused].into());
+
+    // Kept in the profile sealed: it doesn't say what's ignored, or for which logins.
+    let profile = std::fs::read_to_string(fixture.profile("alice")).unwrap();
+    assert!(profile.contains(r#""settings":{"version":4,"sealed":"#));
+    assert!(!profile.contains("health_ignored") && !profile.contains("weak"));
 }

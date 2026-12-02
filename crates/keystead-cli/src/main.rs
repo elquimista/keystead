@@ -333,7 +333,10 @@ enum Command {
     },
     /// Password health: logins you can change whose password is weak, reused or over a
     /// year old
-    Health,
+    Health {
+        #[command(subcommand)]
+        action: Option<HealthCommand>,
+    },
     /// List passwords to change: logins you can change that someone could open before
     /// losing access
     ToChange {
@@ -342,6 +345,24 @@ enum Command {
     },
     /// Fetch changes from the server
     Sync,
+}
+
+#[derive(Subcommand)]
+enum HealthCommand {
+    /// Stop warning about what's wrong with a login's password now, on each of your
+    /// devices, whatever its password is from then on: a PIN that can only be six digits
+    /// is weak by necessity
+    Ignore {
+        login: String,
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// Warn about a login's password again
+    Unignore {
+        login: String,
+        #[arg(long)]
+        folder: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1666,38 +1687,94 @@ fn run(cli: Cli) -> Result<()> {
             commands::purge(&home, &name, folder.as_deref())?;
             println!("Deleted {name} for good.");
         }
-        Command::Health => {
+        Command::Health { action: None } => {
             let health = commands::health(&home)?;
-            if health.rows.is_empty() {
+            let (attention, ignored): (Vec<_>, Vec<_>) = health
+                .rows
+                .iter()
+                .partition(|row| !row.unignored().is_empty());
+            if attention.is_empty() {
                 println!(
-                    "Checked {} logins you can change: none has a weak, reused or old password.",
-                    health.checked
+                    "Checked {} logins you can change: none has a weak, reused or old password{}.",
+                    health.checked,
+                    if ignored.is_empty() {
+                        ""
+                    } else {
+                        " you don't ignore"
+                    }
                 );
             } else {
                 println!("Checked {} logins you can change:", health.checked);
             }
-            for row in &health.rows {
-                let mut problems = Vec::new();
-                if row.weak {
-                    problems.push("weak".to_owned());
-                }
-                if !row.reused_with.is_empty() {
-                    problems.push(format!("same password as {}", row.reused_with.join(", ")));
-                }
-                if let Some(since) = row.old_since {
-                    problems.push(format!("unchanged since {}", date(since)));
-                }
+            let line = |row: &commands::HealthRow, problems: &[commands::HealthProblem]| {
+                let words: Vec<String> = problems
+                    .iter()
+                    .map(|problem| match problem {
+                        commands::HealthProblem::Weak => "weak".to_owned(),
+                        commands::HealthProblem::Reused => {
+                            format!("same password as {}", row.reused_with.join(", "))
+                        }
+                        commands::HealthProblem::Old => format!(
+                            "unchanged since {}",
+                            row.old_since.map(date).unwrap_or_default()
+                        ),
+                    })
+                    .collect();
                 let folder = row
                     .folder
                     .as_ref()
                     .map(|folder| format!("  ({folder})"))
                     .unwrap_or_default();
-                println!("  {}{folder}: {}", row.name, problems.join("; "));
+                println!("  {}{folder}: {}", row.name, words.join("; "));
+            };
+            for row in &attention {
+                line(row, &row.unignored());
+            }
+            if !ignored.is_empty() {
+                println!("Ignored (keystead health unignore <login> to see one again):");
+                for row in &ignored {
+                    line(row, &row.ignored);
+                }
+            }
+            if health.ignored_only_here {
+                println!(
+                    "What you ignore is kept on this device only; update the server to 0.24.0 \
+                     or later to keep it for your other devices too."
+                );
             }
             if !health.ages_known {
                 println!(
                     "The server doesn't say when passwords were set; update it to 0.13.0 or \
                      later to see old ones."
+                );
+            }
+        }
+        Command::Health {
+            action: Some(HealthCommand::Ignore { login, folder }),
+        } => {
+            let (problems, saved) = commands::ignore_health(&home, &login, folder.as_deref())?;
+            if problems.is_empty() {
+                println!("Password Health finds nothing to ignore for {login}.");
+            } else {
+                println!(
+                    "Ignoring that {login}'s password is {}{}",
+                    problem_words(&problems),
+                    saved_where(saved)
+                );
+            }
+        }
+        Command::Health {
+            action: Some(HealthCommand::Unignore { login, folder }),
+        } => {
+            let (ignored, saved) =
+                commands::stop_ignoring_health(&home, &login, folder.as_deref())?;
+            if ignored.is_empty() {
+                println!("You don't ignore anything about {login}'s password.");
+            } else {
+                println!(
+                    "No longer ignoring that {login}'s password is {}{}",
+                    problem_words(&ignored),
+                    saved_where(saved)
                 );
             }
         }
@@ -1834,6 +1911,38 @@ fn shared(item: &commands::ItemRow) -> String {
 }
 
 /// A Unix timestamp as a UTC date, like 2026-11-23.
+/// "weak, reused and over a year old"
+fn problem_words(problems: &[commands::HealthProblem]) -> String {
+    let words: Vec<&str> = problems
+        .iter()
+        .map(|problem| match problem {
+            commands::HealthProblem::Weak => "weak",
+            commands::HealthProblem::Reused => "reused",
+            commands::HealthProblem::Old => "over a year old",
+        })
+        .collect();
+    match words.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// How a change to your settings ends its sentence: where it was saved.
+fn saved_where(saved: commands::SettingsSaved) -> &'static str {
+    match saved {
+        commands::SettingsSaved::Everywhere => ", on each of your devices.",
+        commands::SettingsSaved::Later => {
+            " here; it reaches your other devices at the next sync, as the server couldn't \
+             be reached."
+        }
+        commands::SettingsSaved::OnlyHere => {
+            " on this device only; update the server to 0.24.0 or later to keep it for your \
+             other devices too."
+        }
+    }
+}
+
 fn date(seconds: i64) -> String {
     // Howard Hinnant's days-to-civil algorithm.
     let days = seconds.div_euclid(86_400) + 719_468;

@@ -406,3 +406,52 @@ fn with_the_invites_key_the_owners_next_sync_approves_them() {
     commands::create_folder(&alice, "Production").unwrap();
     commands::share_folder(&alice, "Production", me.user_id, Role::View).unwrap();
 }
+
+#[test]
+fn health_ignore_hides_what_is_found_now_until_unignored() {
+    use commands::{HealthProblem, SettingsSaved};
+
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (overview, details) = login("Emulator PIN", "482913");
+    commands::add(&alice, None, overview, details).unwrap();
+
+    let ignored = |home: &Path| -> Vec<(String, Vec<HealthProblem>)> {
+        commands::health(home)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|row| (row.name, row.ignored))
+            .collect()
+    };
+    assert_eq!(ignored(&alice), [("Emulator PIN".to_owned(), vec![])]);
+    assert_eq!(
+        commands::ignore_health(&alice, "Emulator PIN", None).unwrap(),
+        (vec![HealthProblem::Weak], SettingsSaved::Everywhere)
+    );
+    assert_eq!(
+        ignored(&alice),
+        [("Emulator PIN".to_owned(), vec![HealthProblem::Weak])]
+    );
+    // Nothing more to ignore.
+    assert!(
+        commands::ignore_health(&alice, "Emulator PIN", None)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert_eq!(
+        commands::stop_ignoring_health(&alice, "Emulator PIN", None)
+            .unwrap()
+            .0,
+        [HealthProblem::Weak]
+    );
+    assert_eq!(ignored(&alice), [("Emulator PIN".to_owned(), vec![])]);
+    assert!(
+        commands::stop_ignoring_health(&alice, "Emulator PIN", None)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+}

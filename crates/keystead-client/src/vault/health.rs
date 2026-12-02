@@ -8,6 +8,7 @@ use anyhow::Result;
 use keystead_core::api::{PasswordAges, Role};
 use keystead_core::ids::{FolderId, ItemId};
 use keystead_core::keys::FolderKey;
+use keystead_core::settings::HealthProblem;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 use zxcvbn::{Score, zxcvbn};
@@ -37,17 +38,48 @@ pub struct HealthRow {
     pub reused_ids: Vec<ItemId>,
     /// When the password was set, if that's over a year ago (seconds since 1970, UTC).
     pub old_since: Option<i64>,
+    /// Which of these findings you ignore for this login, on each of your devices
+    /// (`Vault::ignore_health`). One you don't ignore still needs attention.
+    pub ignored: Vec<HealthProblem>,
+}
+
+impl HealthRow {
+    /// What it found, whether you ignore it or not.
+    pub fn problems(&self) -> Vec<HealthProblem> {
+        let mut problems = Vec::new();
+        if self.weak {
+            problems.push(HealthProblem::Weak);
+        }
+        if !self.reused_with.is_empty() {
+            problems.push(HealthProblem::Reused);
+        }
+        if self.old_since.is_some() {
+            problems.push(HealthProblem::Old);
+        }
+        problems
+    }
+
+    /// What it found that you don't ignore.
+    pub fn unignored(&self) -> Vec<HealthProblem> {
+        let mut problems = self.problems();
+        problems.retain(|problem| !self.ignored.contains(problem));
+        problems
+    }
 }
 
 /// What a password health check found.
 #[derive(Debug, Default)]
 pub struct PasswordHealth {
-    /// Logins you can change that need attention, those with most problems first.
+    /// Logins you can change that need attention, those with most problems you don't
+    /// ignore first; those whose every problem you ignore last.
     pub rows: Vec<HealthRow>,
     /// How many logins with a password you can change were checked.
     pub checked: usize,
     /// The server says when passwords were set (0.13.0 and later), so old ones can show.
     pub ages_known: bool,
+    /// The findings you ignore are kept only on this device, as the server is older than
+    /// 0.24.0 and doesn't keep personal settings.
+    pub ignored_only_here: bool,
 }
 
 /// A password health check in three steps, so scoring passwords, the slow part, runs with
@@ -265,8 +297,10 @@ impl Vault {
             .flat_map(|members| reused_labels(&rows, members))
             .collect();
 
+        let mut ignores = self.settings().health_ignored;
         let mut health = PasswordHealth {
             ages_known: ages.is_some(),
+            ignored_only_here: self.settings_only_here(),
             ..PasswordHealth::default()
         };
         for check in checks.iter().filter(|check| check.changeable) {
@@ -287,7 +321,7 @@ impl Vault {
                 .and_then(|ages| ages.get(&row.id).copied())
                 .filter(|&since| now - since > OLD_AFTER_SECONDS);
             if weak || !reused_with.is_empty() || old_since.is_some() {
-                health.rows.push(HealthRow {
+                let mut row = HealthRow {
                     item_id: row.id,
                     name: row.name.clone(),
                     username: row.username.clone(),
@@ -296,18 +330,23 @@ impl Vault {
                     reused_with,
                     reused_ids,
                     old_since,
-                });
+                    ignored: Vec::new(),
+                };
+                if let Some(ignored) = ignores.remove(&row.item_id) {
+                    row.ignored = row
+                        .problems()
+                        .into_iter()
+                        .filter(|problem| ignored.contains(problem))
+                        .collect();
+                }
+                health.rows.push(row);
             }
         }
-        let problems = |row: &HealthRow| {
-            usize::from(row.weak)
-                + usize::from(!row.reused_with.is_empty())
-                + usize::from(row.old_since.is_some())
-        };
-        health.rows.sort_by(|a, b| {
-            problems(b)
-                .cmp(&problems(a))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        health.rows.sort_by_cached_key(|row| {
+            (
+                std::cmp::Reverse(row.unignored().len()),
+                row.name.to_lowercase(),
+            )
         });
         Ok(health)
     }

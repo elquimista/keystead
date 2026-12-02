@@ -58,7 +58,8 @@ transcript(domain, f1, f2, …) = len(domain) ‖ domain ‖ len(f1) ‖ f1 ‖ 
 - `info = "keystead/account/signing/v1"` gives the 32-byte Ed25519 seed.
 - `info = "keystead/account/personal/v1"` gives the personal key, an XChaCha20-Poly1305
   key only this account can make. It seals the keys of the account's own items outside
-  folders, so opening those costs no public-key operation.
+  folders, so opening those costs no public-key operation, and the account's personal
+  settings (see Personal settings).
 - `info = "keystead/account/invites/v1"` gives the invite seed, from which the owner's app
   makes each invite's key (0.18.0 and later; see Approving with an invite's key).
 
@@ -766,6 +767,8 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `DELETE /v1/items/{id}/exposures/{user}` | | 204 | Editors and managers of the item |
 | `GET /v1/exposures` | | `Exposures` | Members; only items they can change |
 | `GET /v1/password-ages` | | `PasswordAges` | Members; items they can open |
+| `GET /v1/settings` | | `PersonalSettings` | Anyone signed in, their own (0.24.0 and later) |
+| `PUT /v1/settings` | `PutSettingsRequest` | 204, or 409 if another device saved first | Anyone signed in, their own (0.24.0 and later) |
 | `GET /v1/sync?cursor=N&limit=M` | | `SyncPage` | Members |
 
 `Health` is `{"status", "version", "item_format"}`. `item_format` is the newest item
@@ -773,8 +776,9 @@ format the server stores; servers older than 0.2.0 leave it out and store only f
 so clients check it before saving. Servers with groups (0.4.0 and later) say 3, with
 one-time codes (0.6.0 and later) 4, and with custom fields (0.21.0 and later) 5. Later
 servers add `membership` (see Signed members and
-Signed roles), `escrow` (see Escrow) and `invite_keys` (see Approving with an invite's
-key); a field left out means the server doesn't do that.
+Signed roles), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
+key) and `settings` (see Personal settings); a field left out means the server doesn't do
+that.
 
 **Setup.** The setup code works once, and (0.16.0 and later) for a day from the server's
 first start: after that `POST /v1/setup` answers 403 to the right code too, and an
@@ -1209,6 +1213,47 @@ was written. A new device, which a server can show an earlier state of a folder 
 copies), can be shown one from before its roles were signed. (A group's managers were
 signed from the start: only the owner, or a manager the previous entry names, signs a
 group's next entry; see Groups.)
+
+### Personal settings
+
+From 0.24.0 the server keeps each person's personal settings, the same on each of their
+devices, without being able to read them: for now, the Password Health findings they
+ignore. `PersonalSettings` is `{"version", "sealed"}`: version 0, with `sealed` left out,
+until the person saves some. Opened, they're JSON:
+
+```json
+{ "health_ignored": { "<item id>": ["weak", "reused", "old"] } }
+```
+
+`health_ignored` lists, for each login, the findings about its password the person doesn't
+want to be warned about (`weak`, `reused`, `old`), whatever the password is from then on;
+a finding not listed shows. Keys an app doesn't know it keeps as they are when it saves,
+for newer apps.
+
+`sealed` is `{"nonce", "ciphertext"}`: the JSON sealed with the account's personal key,
+XChaCha20-Poly1305 with a random 24-byte nonce, and as associated data
+
+```
+transcript("keystead/settings/v1", user id, version)
+```
+
+so the server can't pass one person's settings off as another's, or one version as
+another.
+
+`PUT /v1/settings` takes `PutSettingsRequest`, `{"base_version", "version", "sealed"}`.
+`version` must be `base_version + 1` and the ciphertext at most 256 KB (400 otherwise),
+and `base_version` the version the server has, 0 for none: otherwise another device saved
+first, and it answers 409. That device then gets the newer version, makes its change again
+on top of it (for each login, and each other key, whichever side changed it wins, its own
+if both did) and saves that. Removing someone from the team deletes theirs.
+
+Devices keep the settings in their local copy, sealed the same way: the server's latest
+version they've seen, and their own changes on top, sealed as the next version, which is
+how they're saved. So changes work offline, and reach the server at the next sync. A
+server before 0.24.0 answers 404: changes stay on that device until it's updated, and apps
+say so. A server with an older version than a device has seen (restored from a backup)
+gets the device's settings saved on top of what it has. Settings that don't open, sealed
+with the personal key an account had before a recovery, count as none.
 
 ## Not in this format yet
 

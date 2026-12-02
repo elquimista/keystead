@@ -519,6 +519,30 @@ enum DebugSnapshots {
                     model.selectInList([model.items[0].id])
                     Task { try? await model.dismissToChange(of: model.items[0]) }
                 }),
+                // Bank's PIN-style password can only be weak: still on To Change, its card has
+                // Keep It and Ignore under Change Password.
+                ("i1-bank-in-health", {
+                    model.selectInSidebar([.health])
+                    model.selectInList([model.items[2].id])
+                }),
+                // Ignored: it leaves the list and the count for the folded Ignored heading,
+                // and its page says what's ignored, with Stop Ignoring.
+                ("i2-bank-ignored", { Task { try? await model.ignoreHealth(of: model.items[2]) } }),
+                ("i3-ignored-unfolded", { model.showsIgnoredHealth = true }),
+                // On a server before 0.24.0, the note says it's only on this Mac.
+                ("i4-only-here", {
+                    model.demoSettingsOnlyHere = true
+                    Task {
+                        try? await model.stopIgnoringHealth(of: model.items[2])
+                        try? await model.ignoreHealth(of: model.items[2])
+                    }
+                }),
+                // Back in the list, with its card.
+                ("i5-stopped-ignoring", {
+                    model.demoSettingsOnlyHere = false
+                    model.showsIgnoredHealth = false
+                    Task { try? await model.stopIgnoringHealth(of: model.items[2]) }
+                }),
                 // Last, as it adds a login: named, then Return saves it, shown and selected.
                 ("x1-new-login-named", {
                     model.section = .allLogins
@@ -606,6 +630,11 @@ enum DebugSnapshots {
             if name.hasPrefix("h0") {
                 let selected = model.selectedItemIDs.compactMap { id in model.items.first { $0.id == id }?.name }
                 report += "  checking health: \(model.checkingHealth), selected: \(selected.sorted())\n"
+            }
+            if name.hasPrefix("i") {
+                let ignored = model.health?.logins.filter { !$0.ignored.isEmpty }.map(\.name) ?? []
+                report += "  health count \(model.healthCount), ignored \(ignored)"
+                    + ", only here \(model.health?.ignoredOnlyHere ?? false)\n"
             }
             if name.hasPrefix("d") {
                 let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }

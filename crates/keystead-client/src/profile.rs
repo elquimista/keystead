@@ -185,6 +185,38 @@ pub struct Profile {
     /// the server can't turn escrow back on by showing the old one again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escrow_off_at: Option<u64>,
+    /// This account's personal settings, such as the Password Health findings it ignores
+    /// (see `keystead_core::settings`). Sealed, like everything else here.
+    #[serde(default, skip_serializing_if = "SettingsRecord::is_empty")]
+    pub settings: SettingsRecord,
+}
+
+/// This account's personal settings as this device has them: the server's latest version
+/// it has seen, and its own changes on top that the server doesn't have yet, from while it
+/// couldn't be reached or doesn't keep settings (before 0.24.0). Each is sealed with the
+/// account's personal key for the version it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SettingsRecord {
+    /// The server's latest version this device has seen; 0 before any was saved.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub version: u64,
+    /// That version as the server keeps it; none for version 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<Sealed>,
+    /// The settings with this device's changes, sealed as the next version, which is how
+    /// they're saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved: Option<Sealed>,
+}
+
+impl SettingsRecord {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// The newest this device has seen of what it no longer holds: a login it lost, a folder
@@ -256,6 +288,7 @@ impl Profile {
             former_groups: Vec::new(),
             seen: Seen::default(),
             escrow_off_at: None,
+            settings: SettingsRecord::default(),
         }
     }
 

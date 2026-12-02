@@ -23,7 +23,7 @@ struct VaultView: View {
         case .toChange where !model.toChangeByItem.isEmpty:
             "People who lost access may still know these passwords. Change each one at its "
                 + "website, then save the new one here."
-        case .health where !model.healthByItem.isEmpty:
+        case .health where model.healthCount > 0:
             "These logins you can change have a password that's easy to guess, used for "
                 + "other logins too, or unchanged for over a year. Change each one at its "
                 + "website, then save the new one here."
@@ -385,7 +385,7 @@ private struct Sidebar: View {
                 .tag(AppModel.Section.recentlyDeleted)
                 .help("Logins deleted in the last 30 days, which can be brought back")
             Label("Password Health", systemImage: "heart.text.square")
-                .badge(model.health?.logins.count ?? 0)
+                .badge(model.healthCount)
                 .tag(AppModel.Section.health)
                 .help("Weak, reused and old passwords among the logins you can change")
             Section("Folders") {
@@ -984,8 +984,38 @@ private struct LoginList: View {
         // Rows only, like every other list; what a section is for shows in the login pane
         // until one is picked. The list stays when it's empty, under the empty state: a
         // column without one gets a toolbar background and a line the others don't have.
+        // On Password Health, logins whose every problem you ignore go at the end, folded
+        // under their own heading, as Reminders keeps completed ones.
+        let ignored = section == .health ? items.filter(isIgnored) : []
+        let shown = ignored.isEmpty ? items : items.filter { !isIgnored($0) }
         List(selection: $selection) {
-            rows(items)
+            rows(shown)
+            if !ignored.isEmpty {
+                // A folded section's own arrow shows only under the pointer; this one is
+                // always there, so the heading reads as something to open.
+                let open = model.showsIgnoredHealth
+                Section {
+                    if open { rows(ignored) }
+                } header: {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { model.showsIgnoredHealth.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                            Text("\(ignored.count) Ignored")
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(open
+                        ? "Hide the logins whose problems you ignore"
+                        : "Show the logins whose problems you ignore")
+                    .accessibilityValue(open ? "Open" : "Folded")
+                }
+            }
         }
         .background(KeepsSelectionOnBlankClicks())
         .background(CopiesWithReturn(model: model))
@@ -1052,7 +1082,7 @@ private struct LoginList: View {
         .id(section)
         .background(SearchSession(model: model, text: $search, startedOrEnded: searchStartedOrEnded))
         .overlay {
-            if items.isEmpty {
+            if shown.isEmpty {
                 emptyState
             }
         }
@@ -1085,6 +1115,11 @@ private struct LoginList: View {
         }
     }
 
+    /// On Password Health, whether you ignore every problem with this login's password.
+    private func isIgnored(_ item: ItemSummary) -> Bool {
+        model.health(for: item).map { $0.unignored.isEmpty } ?? false
+    }
+
     private func rows(_ items: [ItemSummary]) -> some View {
         ForEach(items) { item in
             // The new login's row follows what's typed into it, "New Login" until it's named.
@@ -1103,12 +1138,16 @@ private struct LoginList: View {
                            let entry = model.health(for: item)
                         {
                             Spacer(minLength: 0)
-                            Text(HealthWords.short(entry))
+                            // Greyed, under Ignored, with what you ignore.
+                            let ignored = entry.unignored.isEmpty
+                            Text(ignored
+                                ? "Ignored: " + HealthWords.short(entry.ignored).lowercased()
+                                : HealthWords.short(entry.unignored))
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(ignored ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                                 .lineLimit(1)
                                 .layoutPriority(1)
-                                .help(HealthWords.detail(entry))
+                                .help(HealthWords.detail(entry, ignored ? entry.ignored : entry.unignored))
                         }
                     }
                     let subtitle = subtitle(for: item)
@@ -1128,6 +1167,7 @@ private struct LoginList: View {
                 }
             }
             .padding(.vertical, 3)
+            .opacity(section == .health && isIgnored(item) ? 0.6 : 1)
             // Onto a folder in the sidebar; not the new login, which isn't saved yet.
             .modifier(DragsToFolders(model: model, item: item, selection: selection, enabled: !new))
         }
@@ -1156,6 +1196,13 @@ private struct LoginList: View {
         }
     }
 
+    /// What Password Health checked, when all it found is what you ignore.
+    private static func checkedIgnoring(_ count: UInt32) -> String {
+        count == 1
+            ? "Checked the login you can change: you ignore what's wrong with its password."
+            : "Checked the \(count) logins you can change: the only problems are ones you ignore."
+    }
+
     private var emptyNote: String {
         if case .folders(let folders) = section {
             return "The \(folders.count) folders have no logins of their own."
@@ -1181,7 +1228,9 @@ private struct LoginList: View {
             if let health = model.health {
                 ContentUnavailableView(
                     "All healthy", systemImage: "checkmark.shield",
-                    description: Text(Self.checked(health.checked)))
+                    description: Text(health.logins.isEmpty
+                        ? Self.checked(health.checked)
+                        : Self.checkedIgnoring(health.checked)))
             } else {
                 ProgressView("Checking passwords…")
             }
@@ -1258,9 +1307,16 @@ private struct LoginDetail: View {
         Form {
             // What's wrong with the password, under the title, where a long login can't push
             // it out of sight; the fields under it.
-            if let facts = PasswordWarning.Facts(model: model, item: item) {
+            let facts = PasswordWarning.Facts(model: model, item: item)
+            let ignored = model.health(for: item).flatMap { $0.ignored.isEmpty ? nil : $0 }
+            if facts != nil || ignored != nil {
                 Section {
-                    PasswordWarning(model: model, item: item, facts: facts, error: $error)
+                    if let facts {
+                        PasswordWarning(model: model, item: item, facts: facts, error: $error)
+                    }
+                    if let ignored {
+                        IgnoredHealthNote(model: model, item: item, entry: ignored, error: $error)
+                    }
                 } header: {
                     LoginHeader(item: item)
                 }
@@ -1845,17 +1901,23 @@ private struct LoginHeader: View {
 /// What's wrong with a login's password, under its title, wherever it's opened: people who
 /// lost access may still know it (To Change), and it's weak, reused or old (Password
 /// Health), each login sharing it a link to that login. Change Password edits it in place,
-/// ready to type or generate a new one; Keep It takes it off To Change.
+/// ready to type or generate a new one; Keep It takes it off To Change; Ignore stops Password
+/// Health warning about what it says now, on each of your Macs.
 private struct PasswordWarning: View {
     /// What there is to say about a login's password, if anything.
     struct Facts {
         let exposures: [ToChange]
+        /// What Password Health found, if there's anything you don't ignore.
         let health: HealthLogin?
+        /// That, without what you ignore.
+        let problems: [HealthProblem]
 
         @MainActor
         init?(model: AppModel, item: ItemSummary) {
             exposures = model.toChange(for: item)
-            health = model.health(for: item)
+            let entry = model.health(for: item)
+            problems = entry?.unignored ?? []
+            health = problems.isEmpty ? nil : entry
             if exposures.isEmpty && health == nil { return nil }
         }
     }
@@ -1897,6 +1959,19 @@ private struct PasswordWarning: View {
                     }
                     .help("Take it off To Change without changing the password")
                 }
+                if facts.health != nil {
+                    Button("Ignore") {
+                        Task {
+                            do {
+                                try await model.ignoreHealth(of: item)
+                            } catch let failure {
+                                error = describe(failure)
+                            }
+                        }
+                    }
+                    .help("Stop warning that this password is \(HealthWords.adjectives(facts.problems)), "
+                        + "on each of your Macs")
+                }
             }
         }
     }
@@ -1909,7 +1984,7 @@ private struct PasswordWarning: View {
             let names = ListFormatter.localizedString(byJoining: facts.exposures.map(\.userName))
             return "\(names) may still know this password"
         }
-        return "This password is " + (facts.health.map(HealthWords.adjectives) ?? "")
+        return "This password is " + HealthWords.adjectives(facts.problems)
     }
 
     private var details: AttributedString {
@@ -1920,9 +1995,9 @@ private struct PasswordWarning: View {
         }
         if let health = facts.health {
             if !facts.exposures.isEmpty {
-                sentences.append(AttributedString("It's also \(HealthWords.adjectives(health))."))
+                sentences.append(AttributedString("It's also \(HealthWords.adjectives(facts.problems))."))
             }
-            if !health.reusedIds.isEmpty {
+            if facts.problems.contains(.reused) {
                 var same = AttributedString("Same password as ")
                 let links = zip(health.reusedWith, health.reusedIds).map { label, id in
                     var link = AttributedString(label)
@@ -1938,7 +2013,7 @@ private struct PasswordWarning: View {
                 same += AttributedString(".")
                 sentences.append(same)
             }
-            if let since = health.oldSince {
+            if facts.problems.contains(.old), let since = health.oldSince {
                 sentences.append(AttributedString("Set \(day(since))."))
             }
         }
@@ -1952,35 +2027,75 @@ private struct PasswordWarning: View {
     }
 }
 
+/// The grey note on a login's page while you ignore what Password Health found wrong with
+/// its password, with Stop Ignoring to see it again.
+private struct IgnoredHealthNote: View {
+    let model: AppModel
+    let item: ItemSummary
+    let entry: HealthLogin
+    @Binding var error: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(note)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Stop Ignoring") {
+                Task {
+                    do {
+                        try await model.stopIgnoringHealth(of: item)
+                    } catch let failure {
+                        error = describe(failure)
+                    }
+                }
+            }
+            .help("Warn about this password in Password Health again")
+        }
+    }
+
+    private var note: String {
+        "You\u{2019}re ignoring that this password is \(HealthWords.adjectives(entry.ignored))."
+            + (model.health?.ignoredOnlyHere == true
+                ? " Only on this Mac until your server is on 0.24.0." : "")
+    }
+}
+
 /// How Password Health's findings read: in a list row's few words, and in sentences.
 enum HealthWords {
     /// "weak, reused and over a year old"
-    static func adjectives(_ entry: HealthLogin) -> String {
-        ListFormatter.localizedString(byJoining: [
-            entry.weak ? "weak" : nil,
-            entry.reusedWith.isEmpty ? nil : "reused",
-            entry.oldSince == nil ? nil : "over a year old",
-        ].compactMap { $0 })
+    static func adjectives(_ problems: [HealthProblem]) -> String {
+        ListFormatter.localizedString(byJoining: problems.map {
+            switch $0 {
+            case .weak: "weak"
+            case .reused: "reused"
+            case .old: "over a year old"
+            }
+        })
     }
 
     /// "Weak, reused, old", beside a row's usual line.
-    static func short(_ entry: HealthLogin) -> String {
-        let words = [
-            entry.weak ? "weak" : nil,
-            entry.reusedWith.isEmpty ? nil : "reused",
-            entry.oldSince == nil ? nil : "old",
-        ].compactMap { $0 }.joined(separator: ", ")
+    static func short(_ problems: [HealthProblem]) -> String {
+        let words = problems.map {
+            switch $0 {
+            case .weak: "weak"
+            case .reused: "reused"
+            case .old: "old"
+            }
+        }.joined(separator: ", ")
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 
-    /// The row's tooltip: "Easy to guess. Same as GitHub (Work) and Mail. Set on Mar 3, 2025."
-    static func detail(_ entry: HealthLogin) -> String {
+    /// The row's tooltip, for some of what was found: "Easy to guess. Same as GitHub (Work)
+    /// and Mail. Set on Mar 3, 2025."
+    static func detail(_ entry: HealthLogin, _ problems: [HealthProblem]) -> String {
         var sentences: [String] = []
-        if entry.weak { sentences.append("Easy to guess.") }
-        if !entry.reusedWith.isEmpty {
+        if problems.contains(.weak) { sentences.append("Easy to guess.") }
+        if problems.contains(.reused) {
             sentences.append("Same as \(ListFormatter.localizedString(byJoining: entry.reusedWith)).")
         }
-        if let since = entry.oldSince { sentences.append("Set \(day(since)).") }
+        if problems.contains(.old), let since = entry.oldSince { sentences.append("Set \(day(since)).") }
         return sentences.joined(separator: " ")
     }
 }

@@ -196,10 +196,15 @@ keystead to-change dismiss --user 3      # everything user 3 could see, if they 
 
 Password health lists the logins you can change whose password is weak, used for other
 logins too, or unchanged for over a year (old ones need a 0.13.0 server). It's worked out
-on your machine; nothing about the passwords is kept:
+on your machine; nothing about the passwords is kept. A finding you can't do anything
+about, such as a PIN that can only be six digits, can be ignored: it's listed apart from
+then on, on each of your devices (with a 0.24.0 server; an older one keeps it on that
+device), and a new kind of problem with that password still shows:
 
 ```sh
 keystead health
+keystead health ignore "Emulator PIN"     # stop warning about what's wrong with it now
+keystead health unignore "Emulator PIN"   # warn about it again
 ```
 
 Groups share folders and logins with several people at once, and people added later get

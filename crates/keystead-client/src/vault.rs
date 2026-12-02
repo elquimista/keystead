@@ -15,10 +15,10 @@ use keystead_core::api::{
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
     ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members, PendingInvite,
-    PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge,
-    RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest,
-    Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest, SyncEntry, SyncPage,
-    UpdateGroupRequest,
+    PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest,
+    RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest,
+    ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest,
+    SyncEntry, SyncPage, UpdateGroupRequest,
 };
 use keystead_core::directory::DirectoryEntry;
 use keystead_core::encoding::Bytes;
@@ -47,6 +47,7 @@ use crate::profile::{FolderRecord, GroupRecord, OWNER, Profile, group_revision};
 mod health;
 mod membership;
 mod recovery;
+mod settings;
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
 use recovery::RecoveryDuties;
@@ -54,6 +55,7 @@ pub use recovery::{
     ApprovedRecovery, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest,
     claim_recovery, finish_recovery, recovery_approved, recovery_progress,
 };
+pub use settings::SettingsSaved;
 
 /// What an older server answers for something it doesn't have yet: 404 on the whole route.
 const NEEDS_0_2: &str = "the server is older than Keystead 0.2.0 and can't do this yet; \
@@ -1102,6 +1104,9 @@ struct Fetched {
     /// The team's groups; `None` inside from a server before 0.4.0, which has none.
     groups: Option<Fresh<Option<Groups>>>,
     exposures: Option<Fresh<Vec<Exposure>>>,
+    /// This account's settings; `None` inside from a server before 0.24.0, which doesn't
+    /// keep them.
+    settings: Option<Option<PersonalSettings>>,
     pages: Vec<SyncPage>,
     /// What stopped the fetch, if anything did.
     failure: Option<anyhow::Error>,
@@ -1147,6 +1152,16 @@ impl SyncFetch {
             Err(error) => return Err(error.into()),
         };
         self.fetched.exposures = Some(exposures);
+        // Servers before 0.24.0 don't keep personal settings.
+        let settings = match self
+            .connection
+            .call(|client| client.get::<PersonalSettings>("/v1/settings", &[]))?
+        {
+            Ok(settings) => Some(settings),
+            Err(Failure::Status { code: 404, .. }) => None,
+            Err(error) => return Err(error.into()),
+        };
+        self.fetched.settings = Some(settings);
         let mut cursor = self.cursor;
         // Where the last page stopped inside a folder too big for one page.
         let mut resume: Option<String> = None;
@@ -1206,6 +1221,9 @@ pub struct Vault {
     /// Whether the server deletes several logins for good in one request (0.23.0 and
     /// later), once asked.
     server_purges_batches: Option<bool>,
+    /// Whether the server keeps personal settings (0.24.0 and later), once a sync or a
+    /// save has asked.
+    server_keeps_settings: Option<bool>,
     /// Password Health's verdict on each login's password, weak or not, for the version
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
@@ -1299,6 +1317,7 @@ impl Vault {
             server_takes_items: false,
             server_takes_batches: None,
             server_purges_batches: None,
+            server_keeps_settings: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1334,6 +1353,7 @@ impl Vault {
             server_takes_items: false,
             server_takes_batches: None,
             server_purges_batches: None,
+            server_keeps_settings: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1412,6 +1432,11 @@ impl Vault {
         // If it doesn't work out, they stay waiting: the next sync tries again, and the
         // owner can still approve them by comparing fingerprints, which says what's wrong.
         summary.approved = self.approve_invited().unwrap_or_default();
+        // Changes to the settings made here while the server couldn't be reached, or before
+        // it kept them. If it doesn't work out, the next sync tries again.
+        if self.server_keeps_settings == Some(true) && self.profile.settings.unsaved.is_some() {
+            let _ = self.save_settings();
+        }
         self.sign_members_from_before();
         // Someone left these groups: give each a new key first, as folders shared with them
         // wait for it.
@@ -1516,6 +1541,7 @@ impl Vault {
             directory,
             groups,
             exposures,
+            settings,
             pages,
             failure,
         } = fetched;
@@ -1552,6 +1578,11 @@ impl Vault {
             self.profile
                 .replace(|profile| &mut profile.exposures, value);
             tags.exposures = tag;
+        }
+        match settings {
+            Some(Some(settings)) => self.take_settings(settings)?,
+            Some(None) => self.server_keeps_settings = Some(false),
+            None => {}
         }
         let mut last = None;
         for page in pages {

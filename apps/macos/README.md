@@ -129,11 +129,17 @@ account back on a new Mac with a Recovery Kit.
   server). Each row keeps its username and folder, with what's wrong on the name's line,
   as Mail puts a message's date. It's worked out on your Mac after unlocking and kept
   current, and nothing about the passwords is kept but whether each is weak. Logins sharing
-  a name are told apart: "Same as GitHub (Work)".
+  a name are told apart: "Same as GitHub (Work)". Logins whose every problem you ignore
+  leave the list and its count, for "N Ignored" folded at its end, greyed there with what's
+  ignored.
 - **What's wrong with a password** shows at the top of the login's page, wherever it's
   opened, so a long login can't push it out of sight: who may still know it (To Change)
   and what Password Health found, in one card, with each login that has the same password
-  a link to it, Change Password, and Keep It for To Change.
+  a link to it, Change Password, Keep It for To Change, and Ignore for what Password
+  Health found, as for a PIN that can only be six digits. Ignoring is yours alone and
+  follows you to each of your Macs (with a 0.24.0 server; an older one keeps it on that
+  Mac, and the page says so); a new kind of problem shows again. An ignored login's page
+  says what you're ignoring, in grey, with Stop Ignoring.
 - **Description:** what a login is for, in a few words, as in Passbolt. It shows in the
   login's details without asking and search finds it, like the name, so secrets belong in
   the notes, which stay hidden. Needs a 0.21.0 server. A Passbolt export can't bring

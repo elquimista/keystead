@@ -16,8 +16,8 @@ use keystead_core::api::{
     SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
 };
 use keystead_core::api::{
-    DeletedItems, FolderEntryRequest, Health, Invites, PurgeItemsRequest, PutItemsRequest, Removal,
-    RemoveUserRequest, SavedItems,
+    DeletedItems, FolderEntryRequest, Health, Invites, PersonalSettings, PurgeItemsRequest,
+    PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
 use keystead_core::directory::{DirectoryEntry, InviteProof};
 use keystead_core::encoding::Bytes;
@@ -31,6 +31,7 @@ use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
     SoftwareDeviceKey, device_key_message, recovery_message, sign_in_message,
 };
+use keystead_core::settings::{HealthProblem, Settings};
 use keystead_server::{AppState, router};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1370,7 +1371,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 19);
+    assert_eq!(version, 20);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -3971,4 +3972,96 @@ async fn several_logins_save_in_one_go_or_not_at_all() {
         .call(&server, Method::POST, "/v1/items", batch(&many))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn each_person_keeps_their_own_settings_one_version_after_another() {
+    let server = Server::new().await;
+    let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
+    assert!(decode::<Health>(body).settings);
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    approve(&server, &alice, &bob).await;
+
+    let get = async |person: &Person| -> PersonalSettings {
+        let (status, body) = person
+            .call(&server, Method::GET, "/v1/settings", None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        decode(body)
+    };
+    let put = async |person: &Person, settings: &Settings, base_version: u64, version: u64| {
+        let sealed = settings
+            .seal(&person.keys, person.user_id, version)
+            .unwrap();
+        person
+            .call(
+                &server,
+                Method::PUT,
+                "/v1/settings",
+                json(&PutSettingsRequest {
+                    base_version,
+                    version,
+                    sealed,
+                }),
+            )
+            .await
+    };
+
+    // Nothing saved yet: version 0.
+    assert_eq!(get(&alice).await, PersonalSettings::default());
+
+    let mut settings = Settings::default();
+    settings.health_ignored.insert(
+        ItemId::random(),
+        [HealthProblem::Weak].into_iter().collect(),
+    );
+    let (status, body) = put(&alice, &settings, 0, 1).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let saved = get(&alice).await;
+    assert_eq!(saved.version, 1);
+    let opened = Settings::open(
+        saved.sealed.as_ref().unwrap(),
+        &alice.keys,
+        alice.user_id,
+        1,
+    );
+    assert_eq!(opened.unwrap(), settings);
+
+    // Another device that still has version 0 is turned away, and so is a version that
+    // doesn't follow the one it's based on.
+    let (status, body) = put(&alice, &Settings::default(), 0, 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = put(&alice, &Settings::default(), 1, 3).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(get(&alice).await, saved);
+
+    // Bob has his own, starting from nothing.
+    assert_eq!(get(&bob).await, PersonalSettings::default());
+    let (status, body) = put(&bob, &Settings::default(), 0, 1).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = put(&alice, &Settings::default(), 1, 2).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(get(&alice).await.version, 2);
+    assert_eq!(get(&bob).await.version, 1);
+
+    // Removed from the team, Bob's settings go.
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::DELETE,
+            &format!("/v1/users/{}", bob.user_id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let database = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.path.display()))
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM personal_settings WHERE user_id = ?")
+        .bind(bob.user_id.0)
+        .fetch_one(&database)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

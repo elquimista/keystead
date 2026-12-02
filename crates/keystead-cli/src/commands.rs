@@ -13,14 +13,16 @@ use keystead_client::{
     finish_recovery, read_kdbx, recovery_progress,
 };
 pub use keystead_client::{
-    DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HistoryRow, InviteInfo, ItemRow,
-    MemberRow, SyncSummary, ToChangeRow, UserRow, Whoami, generate_password,
+    DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HealthRow, HistoryRow, InviteInfo,
+    ItemRow, MemberRow, SettingsSaved, SyncSummary, ToChangeRow, UserRow, Whoami,
+    generate_password,
 };
 pub use keystead_core::api::{PendingInvite, Role};
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_core::otp::OneTimeCode;
+pub use keystead_core::settings::HealthProblem;
 
 use crate::device::{DeviceFile, profile_path};
 
@@ -446,10 +448,56 @@ pub fn to_change(home: &Path) -> Result<Vec<ToChangeRow>> {
 /// The logins you can change whose password is weak, reused or over a year old, after a
 /// sync. Worked out here; nothing about the passwords is kept.
 pub fn health(home: &Path) -> Result<PasswordHealth> {
-    let now = std::time::SystemTime::now()
+    refreshed(home)?.password_health(now())
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64);
-    refreshed(home)?.password_health(now)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+/// Ignores what Password Health finds wrong with a login's password now, on each of your
+/// devices, whatever its password is from then on. Returns what it ignored, none if there
+/// was nothing, and where that was saved.
+pub fn ignore_health(
+    home: &Path,
+    login: &str,
+    folder: Option<&str>,
+) -> Result<(Vec<HealthProblem>, SettingsSaved)> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let item_id = vault.find_item(login, folder)?;
+    let problems = vault
+        .password_health(now())?
+        .rows
+        .iter()
+        .find(|row| row.item_id == item_id)
+        .map(|row| row.unignored())
+        .unwrap_or_default();
+    if problems.is_empty() {
+        return Ok((problems, SettingsSaved::Everywhere));
+    }
+    let saved = vault.ignore_health(item_id, &problems)?;
+    Ok((problems, saved))
+}
+
+/// Shows what Password Health finds wrong with a login's password again. Returns what was
+/// ignored, none if nothing was, and where the change was saved.
+pub fn stop_ignoring_health(
+    home: &Path,
+    login: &str,
+    folder: Option<&str>,
+) -> Result<(Vec<HealthProblem>, SettingsSaved)> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let item_id = vault.find_item(login, folder)?;
+    let ignored: Vec<HealthProblem> = vault.health_ignored(item_id).into_iter().collect();
+    if ignored.is_empty() {
+        return Ok((ignored, SettingsSaved::Everywhere));
+    }
+    let saved = vault.stop_ignoring_health(item_id)?;
+    Ok((ignored, saved))
 }
 
 /// Takes logins off the list of passwords to change: one login (for everyone, or one

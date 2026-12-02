@@ -944,6 +944,10 @@ pub(crate) async fn remove_user_with(
         .bind(user.0)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM personal_settings WHERE user_id = ?")
+        .bind(user.0)
+        .execute(&mut *tx)
+        .await?;
 
     let groups: Vec<String> =
         sqlx::query_scalar("SELECT group_id FROM group_members WHERE user_id = ?")
