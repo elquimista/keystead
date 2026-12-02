@@ -576,9 +576,9 @@ struct LoginPasswordField: View {
             }
             .buttonStyle(.borderless)
             .help(visible ? "Hide password" : "Show password")
+            // Hidden like any other until its eye shows it: generating isn't asking to see it.
             GenerateButton { generated in
                 password = generated
-                visible = true
             }
         }
     }
