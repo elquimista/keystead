@@ -2,6 +2,44 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.24.0
+
+Update the server and the apps in any order. The server adds one thing: keeping each person's own settings for all their devices, sealed so it can't read them, which for now holds the Password Health warnings they ignore. With an older server, the new apps keep ignored warnings on that Mac and say so. The deploy folder gains backup and restore scripts.
+
+**Mac app**
+
+- Logins are edited in place on their page instead of in a sheet, as Passwords and Contacts edit: each field stays where it is, in the order the login shows them, and nothing on the page moves. Cancel and Save sit beside the login's name. Clicking another login or sidebar row with changes asks whether to save them, as a document's window does on closing.
+- New Login adds the login in place, in the folder shown, as Contacts adds a card: a "New Login" row at the top of the list, with the same page editing uses.
+- A login can have no password, for sign-ins with an emailed code or a passkey. An empty password reads "No password", and empty notes "No notes".
+- Notes and description grow with their text, so the mouse wheel scrolls the page instead of getting stuck in them. Return starts a new line in them, and typed quotes and dashes stay as typed. URL now comes first in a login, before the username.
+- The one-time code row edits only the code's secret, keeping a QR code's other settings.
+- Generate's arrow opens a menu of password lengths (8 to 256) and whether digits and symbols go in; the choice is kept on that Mac. A generated password stays hidden until its eye shows it.
+- Drag logins from the list onto a folder or No Folder in the sidebar to move them, as messages onto a mailbox in Mail. A drop asks first only when it changes who has the logins besides you. They move at once, with a spinner until the server has them there.
+- ⌘F searches all logins, wherever it's started, unless a sidebar row is picked while searching. Escape, wherever the focus is, goes back to where you started.
+- Each sidebar row keeps its list scrolled where it was left, and its selection. Clicking blank space in a list no longer clears the selection, as in Mail.
+- Recently Deleted takes ⌘-click, ⇧-click and ⌘A, to recover or delete several logins at once, with progress and Stop. Bring Back is now Recover, and History's Bring Back… is Restore….
+- Deleting several logins lists them, each with its folder, and shows how many have gone. A level left by older imports (a folder name holding only folders) has the full folder menu.
+- In the main list, Shift-Return copies the username and Option-Return the one-time code, as in quick search. Each copy says what it copied, in place of the last notice. Quick search's key hints line up, with Escape shown as ⎋.
+- What's wrong with a password shows at the top of the login's page, wherever it's opened: one card for To Change and Password Health, with each login that has the same password a link to it. Password Health's rows keep their username and folder, with what's wrong on the name's line, and logins with the same name are told apart: "Same as GitHub (Work)". Password Health opens at once, checking again behind it.
+- Ignore Password Health warnings you can't act on, such as a PIN that can only be six digits: Ignore on the login's card. Ignored logins leave the list and its count, for "N Ignored" folded at its end, and their page says what's ignored, with Stop Ignoring. A new kind of problem shows again. What you ignore is yours alone and follows you to each of your Macs with a 0.24.0 server.
+- Setting up, joining, adding a Mac and recovering ask how to unlock Keystead in a step of their own: Touch ID or the Mac password, or a Keystead password, so a Mac used over a remote connection is never asked for the Mac password. Each setup page's first field takes the focus.
+- The lock screen's password field is the standard large field, with its arrow at the end.
+- Importing shows progress with Stop, and its preview is laid out like Delete Folder's, the folders in a box of their own. A wrong passphrase for a Passbolt export shakes the sheet instead of showing "Padding error".
+- The sidebar sets off you, Sync and Lock with a line and a slightly darker shade, and folders that don't all fit no longer run under them. The toolbar search field's text lines up with its magnifier.
+
+**CLI**
+
+- `keystead health` lists ignored logins apart. `keystead health ignore <login>` stops warning about what's wrong with a login's password now, on each of your devices, and `keystead health unignore <login>` warns about it again.
+- `keystead add` asks "Password (Return for none):".
+
+**Server**
+
+- `GET /v1/settings` and `PUT /v1/settings`: each person's settings, sealed with their personal key and bound to them and the version, so the server keeps them for all their devices without reading them. A save based on an older version answers 409. `/v1/health` says `settings`. Removing someone from the team deletes theirs.
+
+**Deploying**
+
+- `deploy/backup.sh` backs up the database, stopping the server for the second or so the copy takes, into a folder of its own with the `compose.yaml` and `.env` the server ran with; `--keep N` keeps the newest N, for cron. `deploy/restore.sh` puts back only the database, keeping the one it replaces. The guide's Backups section uses them.
+
 ## 0.23.0
 
 Update the server and the apps in any order. The server adds one thing: deleting many logins in Recently Deleted for good in one request. Older apps don't use it, and new apps work with older servers, one login at a time.
