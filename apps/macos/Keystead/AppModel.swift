@@ -603,6 +603,12 @@ final class AppModel {
     var demoUnlocksWithPassword: Bool?
     /// Notes shown, in the login pane and its editor, for snapshots.
     var demoShowsNotes = false
+    /// How many sidebar rows take dropped logins, and whether the last drop was taken, for
+    /// snapshots.
+    @ObservationIgnored var demoDropTargets = 0
+    @ObservationIgnored var demoDropTaken = false
+    /// How long the demo's server takes over each login moved, for snapshots of one moving.
+    @ObservationIgnored var demoMoveDelay: Duration = .zero
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -2111,6 +2117,116 @@ final class AppModel {
         return conflictNote(outcome, doing: "it wasn't moved")
     }
 
+    /// Logins dropped on a folder in the sidebar, asked about before they move (see
+    /// DragToFolders.swift).
+    struct LoginMove {
+        let logins: [ItemSummary]
+        /// Where they go; nil is no folder.
+        let folder: String?
+    }
+
+    var askedMove: LoginMove?
+    /// Logins being moved, from the drop until the server has them where they go: their rows
+    /// show it.
+    private(set) var movingIDs: Set<ItemSummary.ID> = []
+    /// Goes up as logins move on screen, ahead of the server, for the list to animate it.
+    private(set) var movesShown = 0
+
+    /// Which of `ids` can go to `folder` (nil: no folder): those you can move that aren't
+    /// there already, and only to a folder you can do more in than view.
+    func movable(_ ids: [ItemSummary.ID], to folder: String?) -> [ItemSummary] {
+        guard folder.map({ folderRoles[$0] != .view }) ?? true else { return [] }
+        let wanted = Set(ids)
+        return items.filter { wanted.contains($0.id) && canMove($0) && $0.folder != folder }
+    }
+
+    /// Moves logins dropped on a folder, asking first if that changes anyone's access but
+    /// yours. False when none of them can go there, so the drag goes back.
+    func askToMove(_ ids: [ItemSummary.ID], to folder: String?) -> Bool {
+        let logins = movable(ids, to: folder)
+        guard !logins.isEmpty else { return false }
+        // Shown at once, while who'd gain or lose them is found out.
+        movingIDs.formUnion(logins.map(\.id))
+        Task { await moveOrAsk(LoginMove(logins: logins, folder: folder)) }
+        return true
+    }
+
+    /// Moves dropped logins at once when nobody but you gains or loses them: the people and
+    /// groups in each one's folder are those in the folder it goes to, with no folder (or a
+    /// level that isn't a folder yet) being nobody's but yours. Otherwise, or if who's in a
+    /// folder can't be found out, asks first.
+    private func moveOrAsk(_ move: LoginMove) async {
+        var found: [String?: Set<String>] = [:]
+        func others(in folder: String?) async throws -> Set<String> {
+            if let known = found[folder] { return known }
+            var people: Set<String> = []
+            if let folder, folders.contains(folder) {
+                let sharing = try await sharing(of: folder)
+                people = Set(sharing.people.filter { !$0.isMe }.map { "person \($0.userId)" }
+                    + sharing.groups.map { "group \($0.groupId)" })
+            }
+            found[folder] = people
+            return people
+        }
+        do {
+            let after = try await others(in: move.folder)
+            var unchanged = true
+            for login in move.logins {
+                if try await others(in: login.folder) != after {
+                    unchanged = false
+                    break
+                }
+            }
+            if unchanged {
+                await self.move(move)
+                return
+            }
+        } catch {}
+        // The question takes over until it's answered.
+        movingIDs.subtract(move.logins.map(\.id))
+        askedMove = move
+    }
+
+    /// Moves logins dropped on a folder there. The list shown stays, as in Mail: those that
+    /// leave it are no longer selected.
+    func move(_ move: LoginMove) async {
+        let ids = Set(move.logins.map(\.id))
+        movingIDs.formUnion(ids)
+        defer { movingIDs.subtract(ids) }
+        // On screen at once, as Mail moves messages, with the server's copy following; the
+        // reload after puts back any it didn't take. Those leaving the list shown are no
+        // longer selected there.
+        items = items.map { var item = $0; if ids.contains(item.id) { item.folder = move.folder }; return item }
+        movesShown += 1
+        let shown = Set(items(matching: "", in: section ?? .allLogins).map(\.id))
+        selectedItemIDs = selectedItemIDs.filter { shown.contains($0) || !ids.contains($0) }
+        var notes: [String] = []
+        do {
+            for login in move.logins {
+                #if DEBUG
+                if isDemo {
+                    try? await Task.sleep(for: demoMoveDelay)
+                    continue
+                }
+                #endif
+                let id = login.id
+                let outcome = try await perform { try $0.moveLogin(itemId: id, toFolder: move.folder) }
+                if let note = conflictNote(outcome, doing: "\u{201C}\(login.name)\u{201D} wasn't moved") {
+                    notes.append(note)
+                }
+            }
+        } catch {
+            notes.append(describe(error))
+        }
+        #if DEBUG
+        // The demo has no vault to reload from.
+        if !isDemo { await reloadLocal() }
+        #else
+        await reloadLocal()
+        #endif
+        if !notes.isEmpty { message = notes.joined(separator: " ") }
+    }
+
     /// A login's history, newest first, fetched fresh (editors and managers).
     func history(of item: ItemSummary) async throws -> [HistoryEntry] {
         #if DEBUG
@@ -2967,7 +3083,11 @@ extension AppModel {
     }
 
     static func demoSharing(_ folder: String) -> Sharing {
-        folder == "Production"
+        // Databases is yours alone, so logins moving between it and No Folder move unasked.
+        if folder == "Production / Databases" {
+            return Sharing(people: [Person(userId: 1, name: "Olivia", role: .manage, isMe: true)], groups: [])
+        }
+        return folder == "Production"
             ? Sharing(
                 people: [Person(userId: 1, name: "Olivia", role: .manage, isMe: true),
                          Person(userId: 2, name: "Mo", role: .edit, isMe: false)],

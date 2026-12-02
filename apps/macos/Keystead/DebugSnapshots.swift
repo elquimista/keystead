@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Debug builds only: with `-snapshot`, steps the main window through its sections and
 /// selections, saves a picture of each (and of any sheet) and how its split view's columns
@@ -465,6 +466,35 @@ enum DebugSnapshots {
                 ("c7-waiting", {}),
                 ("c8-waiting", {}),
                 ("c9-username-notice-gone", {}),
+                // Logins dropped on folders in the sidebar, as AppKit hands a drag over. AWS
+                // root from Production, which Mo and Engineering are in, onto Databases, which
+                // only Olivia is: asked first, then moved; not onto the folder it's in. Bank,
+                // in no folder, onto Databases: moved unasked, as nobody else gains it. AWS
+                // root onto Production: asked, then Cancel. Both onto No Folder: unasked. The
+                // view-only Staging takes none.
+                ("d0-aws-root", {
+                    model.selectInSidebar([.allLogins])
+                    model.selectInList([model.items[0].id])
+                }),
+                ("d1-over-databases", { drag([model.items[0].id], over: .databases, model) }),
+                ("d2-dropped-on-databases", { drag([model.items[0].id], over: .databases, model, drop: true) }),
+                ("d3-moved", { pressInSheet("Move") }),
+                ("d4-onto-its-own-folder", { drag([model.items[0].id], over: .databases, model, drop: true) }),
+                // The server takes 2.5 seconds over each move here: in All Logins, Bank shows
+                // in Databases at once, with a spinner until the server has it there.
+                ("d5-bank-onto-databases", {
+                    model.demoMoveDelay = .milliseconds(2500)
+                    drag([model.items[2].id], over: .databases, model, drop: true)
+                }),
+                ("d5a-bank-moved", {}),
+                ("d6-aws-root-onto-production", { drag([model.items[0].id], over: .production, model, drop: true) }),
+                ("d7-cancelled", { pressInSheet("Cancel") }),
+                // Shown in Databases, both leave its list at once.
+                ("d8-databases", { model.selectInSidebar([.folder("Production / Databases")]) }),
+                ("d9-both-onto-no-folder", {
+                    drag([model.items[0].id, model.items[2].id], over: .noFolder, model, drop: true)
+                }),
+                ("d9a-both-moved", { model.demoMoveDelay = .zero }),
                 // Last, as it adds a login: named, then Return saves it, shown and selected.
                 ("x1-new-login-named", {
                     model.section = .allLogins
@@ -548,6 +578,13 @@ enum DebugSnapshots {
             report += "  focus: \(focus(in: window))\n"
             if model.copiedName != nil {
                 report += "  copied: the \(model.copiedWhat), \(model.copiedClears ? "cleared after 30 seconds" : "kept")\n"
+            }
+            if name.hasPrefix("d") {
+                let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }
+                report += "  drop targets \(model.demoDropTargets), last drop taken \(model.demoDropTaken)"
+                    + ", asked: \(model.askedMove.map { "\($0.logins.count) to \($0.folder ?? "no folder")" } ?? "nothing")"
+                    + ", AWS root in \(place(model.items[0].id)), Bank in \(place(model.items[2].id))"
+                    + ", moving \(model.movingIDs.count)\n"
             }
             report += "  showing: \(showing(model)), search typed: \(searchEditor()?.string.count ?? searchFieldLength())"
                 + "\(model.editingItemID != nil ? ", editing a login" : "")\n"
@@ -993,6 +1030,75 @@ enum DebugSnapshots {
                 charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
         else { return }
         NSApp.sendEvent(event)
+    }
+
+    /// The sidebar rows that take dropped logins, top to bottom in the demo.
+    enum DropRow: Int { case production, databases, noFolder }
+
+    /// Drags logins over a sidebar row that takes them, as AppKit hands a drag to it, and lets
+    /// go if `drop`.
+    @MainActor
+    private static func drag(
+        _ ids: [String], over row: DropRow, _ model: AppModel, drop: Bool = false
+    ) {
+        func targets(in view: NSView) -> [NSView] {
+            let takes = view.registeredDraggedTypes.contains(.init("public.data"))
+                && String(describing: type(of: view)).contains("DraggingDestination")
+            return (takes ? [view] : []) + view.subviews.flatMap(targets)
+        }
+        guard let window = mainWindow(), let frame = window.contentView?.superview else { return }
+        let found = targets(in: frame)
+            .filter { $0.convert($0.bounds, to: nil).minX < 200 }
+            .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+        model.demoDropTargets = found.count
+        guard row.rawValue < found.count else { return }
+        let target = found[row.rawValue]
+        let rect = target.convert(target.bounds, to: nil)
+        // Near its right end, where only a whole-row target takes it.
+        let info = FakeDrag(ids: ids, at: NSPoint(x: rect.maxX - 4, y: rect.midY), in: window)
+        guard let destination = target as NSDraggingDestination? else { return }
+        _ = destination.draggingEntered?(info)
+        _ = destination.draggingUpdated?(info)
+        if drop {
+            if destination.prepareForDragOperation?(info) ?? true {
+                model.demoDropTaken = destination.performDragOperation?(info) ?? false
+            }
+            destination.concludeDragOperation?(info)
+        }
+    }
+
+    /// A drag of logins from the list, as AppKit describes one to where it's dropped.
+    private final class FakeDrag: NSObject, NSDraggingInfo {
+        let draggingPasteboard: NSPasteboard
+        let draggingLocation: NSPoint
+        let draggingDestinationWindow: NSWindow?
+
+        init(ids: [String], at point: NSPoint, in window: NSWindow) {
+            draggingPasteboard = NSPasteboard(name: .init("io.github.elquimista.Keystead.snapshot-drag"))
+            draggingPasteboard.clearContents()
+            if let data = try? JSONEncoder().encode(DraggedLogins(ids: ids)) {
+                draggingPasteboard.setData(data, forType: .init(UTType.keysteadLogins.identifier))
+            }
+            draggingLocation = point
+            draggingDestinationWindow = window
+        }
+
+        var draggingSourceOperationMask: NSDragOperation { [.copy, .move, .generic] }
+        var draggedImageLocation: NSPoint { draggingLocation }
+        var draggedImage: NSImage? { nil }
+        var draggingSource: Any? { nil }
+        var draggingSequenceNumber: Int { 4242 }
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        var draggingFormation: NSDraggingFormation = .default
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+        func enumerateDraggingItems(
+            options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+            classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+            using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+        ) {}
+        var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+        func resetSpringLoading() {}
     }
 
     /// Presses Escape through the app, as the keyboard would: what watches the keys sees it.

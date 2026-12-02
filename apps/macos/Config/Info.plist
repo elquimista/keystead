@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keys Xcode can't make from build settings; it adds the rest (see Base.xcconfig). -->
+<plist version="1.0">
+<dict>
+	<!-- Logins dragged from the list onto a folder in the sidebar: their ids, nothing more. -->
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.elquimista.keystead.logins</string>
+			<key>UTTypeDescription</key>
+			<string>Keystead logins</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

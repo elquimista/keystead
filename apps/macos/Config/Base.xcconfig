@@ -17,6 +17,9 @@ SWIFT_VERSION = 5.0
 // A regular app with a main window and a menu bar icon. People who only want the menu bar
 // icon can hide the Dock icon in Settings (see DockIcon in KeysteadApp.swift).
 GENERATE_INFOPLIST_FILE = YES
+// What build settings can't say, such as the type of logins dragged onto folders; Xcode
+// adds the generated keys to it.
+INFOPLIST_FILE = Config/Info.plist
 INFOPLIST_KEY_CFBundleDisplayName = Keystead
 INFOPLIST_KEY_CFBundleDisplayName[config=Debug] = Keystead Dev
 

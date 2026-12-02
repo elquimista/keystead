@@ -154,6 +154,17 @@ struct VaultView: View {
         }
         // The toolbar's search field, its text level with its magnifier.
         .background(RaisesToolbarSearchText())
+        // Logins dropped on a folder in the sidebar: asked first, as Move To… does.
+        .alert(
+            model.askedMove?.title ?? "",
+            isPresented: Binding(get: { model.askedMove != nil }, set: { if !$0 { model.askedMove = nil } }),
+            presenting: model.askedMove
+        ) { move in
+            Button("Move") { Task { await model.move(move) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { move in
+            Text(move.consequence)
+        }
         .onChange(of: model.folders) {
             // A folder that's gone (renamed, or access removed) can't stay selected.
             model.unselectGoneFolders()
@@ -378,6 +389,7 @@ private struct Sidebar: View {
                 Label("No Folder", systemImage: "tray")
                     .tag(AppModel.Section.noFolder)
                     .help("Your logins in no folder: yours alone, unless you share one")
+                    .modifier(TakesDroppedLogins(model: model, folder: nil))
                 Button {
                     model.sheet = .newFolder(inside: nil)
                 } label: {
@@ -531,6 +543,7 @@ private struct FolderRow: View {
                     menu(for: folder)
                 }
             }
+            .modifier(TakesDroppedLogins(model: model, folder: folder))
     }
 
     @ViewBuilder
@@ -1028,6 +1041,8 @@ private struct LoginList: View {
         }
         // Logins added or deleted slide in and out; typing a search doesn't animate.
         .animation(.snappy(duration: 0.25), value: model.items.count)
+        // Logins dropped on a folder: moved on screen at once, sliding out of a folder's list.
+        .animation(.snappy(duration: 0.25), value: model.movesShown)
         // A list of its own for each sidebar row, as each mailbox in Mail has, rather than
         // one list whose rows change and which stays scrolled to wherever the last one was.
         .id(section)
@@ -1084,8 +1099,17 @@ private struct LoginList: View {
                             .lineLimit(1)
                     }
                 }
+                // Dropped on a folder, until the server has it there.
+                if model.movingIDs.contains(item.id) {
+                    Spacer(minLength: 0)
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("Moving\u{2026}")
+                }
             }
             .padding(.vertical, 3)
+            // Onto a folder in the sidebar; not the new login, which isn't saved yet.
+            .modifier(DragsToFolders(model: model, item: item, selection: selection, enabled: !new))
         }
     }
 

@@ -33,6 +33,15 @@ account back on a new Mac with a Recovery Kit.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
   Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
+- **Dragging to a folder:** drag logins from the list onto a folder in the sidebar, or onto
+  No Folder, as messages onto a mailbox in Mail; a selected login brings the rest of the
+  selection. The folder highlights while the drag is over it. When the move changes who
+  has the logins besides you (the people and groups in their folder and the new one differ),
+  a drop asks first, saying who gains and loses them as Move To… does; otherwise they just
+  move. They move in the list at once, as messages do in Mail, with a spinner on each until
+  the server has it; one the server doesn't take goes back, with a note saying why. The list
+  stays where it was. Logins you can't move don't drag, and folders you can only view don't
+  take them.
 - **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
