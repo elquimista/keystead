@@ -442,6 +442,29 @@ enum DebugSnapshots {
                     ToolbarSearch.begin()
                     pressEscape()
                 }),
+                // In the list, as in quick search: Return copies AWS root's password, ⇧↩ its
+                // username, ⌥↩ its one-time code, each saying so in place of the last; not
+                // with the focus in the sidebar. Copies go to the snapshots' own clipboard.
+                ("c1-aws-root", {
+                    model.selectInSidebar([.allLogins])
+                    model.selectInList([model.items[0].id])
+                    _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow()))
+                }),
+                ("c2-return", { pressReturn(in: middleTable(in: mainWindow())) }),
+                ("c3-shift-return", { pressReturnThroughApp([.shift]) }),
+                ("c4-option-return", { pressReturnThroughApp([.option]) }),
+                ("c5-shift-return-in-sidebar", {
+                    _ = mainWindow()?.makeFirstResponder(sidebarTable())
+                    pressReturnThroughApp([.shift])
+                }),
+                // A username's notice goes after 5 seconds; it isn't cleared, so nothing to wait for.
+                ("c6-username-again", {
+                    _ = mainWindow()?.makeFirstResponder(middleTable(in: mainWindow()))
+                    pressReturnThroughApp([.shift])
+                }),
+                ("c7-waiting", {}),
+                ("c8-waiting", {}),
+                ("c9-username-notice-gone", {}),
                 // Last, as it adds a login: named, then Return saves it, shown and selected.
                 ("x1-new-login-named", {
                     model.section = .allLogins
@@ -523,6 +546,9 @@ enum DebugSnapshots {
             }
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             report += "  focus: \(focus(in: window))\n"
+            if model.copiedName != nil {
+                report += "  copied: the \(model.copiedWhat), \(model.copiedClears ? "cleared after 30 seconds" : "kept")\n"
+            }
             report += "  showing: \(showing(model)), search typed: \(searchEditor()?.string.count ?? searchFieldLength())"
                 + "\(model.editingItemID != nil ? ", editing a login" : "")\n"
             if model.items.count > 1000 {
@@ -943,6 +969,30 @@ enum DebugSnapshots {
             ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
         }
         return (mainWindow()?.contentView.map(tables) ?? []).first { $0.convert($0.bounds, to: nil).minX < 100 }
+    }
+
+    /// Presses Return in a table, as a person would with it focused: its primary action.
+    @MainActor
+    private static func pressReturn(in table: NSTableView?) {
+        guard let table, let window = table.window,
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\r",
+                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        else { return }
+        table.keyDown(with: event)
+    }
+
+    /// Presses Return with modifiers through the app, as the keyboard would.
+    @MainActor
+    private static func pressReturnThroughApp(_ modifiers: NSEvent.ModifierFlags) {
+        guard let window = mainWindow(),
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\r",
+                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        else { return }
+        NSApp.sendEvent(event)
     }
 
     /// Presses Escape through the app, as the keyboard would: what watches the keys sees it.

@@ -10,7 +10,8 @@ account back on a new Mac with a Recovery Kit.
 - **Main window:** on first launch, a welcome screen to join a team with an invite, set
   up a new one with the server's setup code, or recover an account with a Recovery Kit. Then folders and people on the left, logins
   and their details on the right. Double-click a login (or press Return or ⌘C) to copy its
-  password. Each login can be edited (name, URL, username, password and notes; notes
+  password; Shift-Return copies its username and Option-Return its one-time code, as in
+  quick search. Each copy says what it copied at the bottom of the window. Each login can be edited (name, URL, username, password and notes; notes
   stay hidden until shown, like the password), shared with a person or a group, or
   deleted for everyone who can open it. A login's URL is a link only if it's a web
   address (http or https); anything else shows as text. Its description and notes, which

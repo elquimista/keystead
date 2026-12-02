@@ -169,9 +169,8 @@ struct PanelView: View {
                 }
                 .frame(maxHeight: 320)
             }
-            if let copied = model.copiedName {
-                Label("Copied the \(model.copiedWhat) for \(copied). It clears in 30 seconds.",
-                      systemImage: "checkmark.circle.fill")
+            if let copied = model.copiedNotice {
+                Label(copied, systemImage: "checkmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)

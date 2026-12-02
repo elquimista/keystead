@@ -296,10 +296,12 @@ final class AppModel {
     private(set) var approvedNames: [String] = []
     /// The warning about a server at an http:// address was dismissed, until the next unlock.
     private(set) var hidesPlainHTTPNotice = false
-    /// The login whose password is on the clipboard, until it's cleared.
+    /// The login something was last copied from, while the notice about it shows.
     private(set) var copiedName: String?
-    /// What was copied for `copiedName`: "password" or "one-time code".
+    /// What was copied for `copiedName`: "password", "username", "one-time code"...
     private(set) var copiedWhat = "password"
+    /// Whether `copiedWhat` is a secret, cleared from the clipboard after 30 seconds.
+    private(set) var copiedClears = true
     /// Goes up each time the logins are reloaded from this Mac's copy, so views that show
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
@@ -574,7 +576,17 @@ final class AppModel {
     /// Why Keystead locked itself, shown on the lock screen until the next unlock.
     private(set) var lockNote: String?
     private let store = DeviceStore()
-    private let clipboard = SecureClipboard()
+    /// Where copies go: the clipboard, or with `-snapshot` one of the app's own, so testing
+    /// never touches what the user has copied.
+    static let pasteboard: NSPasteboard = {
+        #if DEBUG
+        if CommandLine.arguments.contains("-snapshot") {
+            return NSPasteboard(name: NSPasteboard.Name("io.github.elquimista.Keystead.snapshots"))
+        }
+        #endif
+        return .general
+    }()
+    private let clipboard = SecureClipboard(pasteboard: AppModel.pasteboard)
     private var copiedNoticeTask: Task<Void, Never>?
     /// Whether a newer Keystead is out.
     let updates = Updates()
@@ -1910,7 +1922,11 @@ final class AppModel {
     }
 
     func password(of item: ItemSummary) async throws -> String {
-        try await perform { try $0.password(itemId: item.id) }
+        #if DEBUG
+        // The made-up one the demo's login pages show.
+        if isDemo { return "correct-horse-battery" }
+        #endif
+        return try await perform { try $0.password(itemId: item.id) }
     }
 
     /// Copies a password to this Mac's clipboard only, cleared after 30 seconds.
@@ -1969,15 +1985,24 @@ final class AppModel {
         }
     }
 
-    /// Shows what was copied until the clipboard clears.
-    private func noteCopied(_ what: String, of item: ItemSummary) {
+    /// Says what was copied, in place of what was copied before: a secret until the
+    /// clipboard clears, anything else long enough to read.
+    private func noteCopied(_ what: String, of item: ItemSummary, clears: Bool = true) {
         copiedWhat = what
         copiedName = item.name
+        copiedClears = clears
         copiedNoticeTask?.cancel()
         copiedNoticeTask = Task {
-            try? await Task.sleep(for: SecureClipboard.clearAfter)
+            try? await Task.sleep(for: clears ? SecureClipboard.clearAfter : .seconds(5))
             if !Task.isCancelled { copiedName = nil }
         }
+    }
+
+    /// The notice about the last copy, while it shows.
+    var copiedNotice: String? {
+        guard let copiedName else { return nil }
+        return "Copied the \(copiedWhat) for \(copiedName)."
+            + (copiedClears ? " It clears in 30 seconds." : "")
     }
 
     func dismissMessage() {
@@ -1997,7 +2022,6 @@ final class AppModel {
         clipboard.clearNow()
     }
 
-    /// Copies something that isn't secret, like a username or an invite.
     /// Copies an invite or add-device line the way passwords are copied: to this Mac only,
     /// hidden from clipboard managers, and cleared after 30 seconds. Until it's used,
     /// whoever has it can join the team or add a device.
@@ -2005,9 +2029,21 @@ final class AppModel {
         clipboard.copy(line)
     }
 
-    func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    /// Copies a login's username, which isn't secret, to the clipboard as it is.
+    func copyUsername(of item: ItemSummary) {
+        guard !item.username.isEmpty else {
+            message = "\(item.name) has no username."
+            return
+        }
+        copy(item.username, as: "username", of: item)
+    }
+
+    /// Copies something of a login's that isn't secret, like its URL, to the clipboard as it
+    /// is, saying so in place of what was copied before.
+    func copy(_ text: String, as what: String, of item: ItemSummary) {
+        Self.pasteboard.clearContents()
+        Self.pasteboard.setString(text, forType: .string)
+        noteCopied(what, of: item, clears: false)
     }
 
     // MARK: - Changing things (each throws, so the sheet that asked can show why)

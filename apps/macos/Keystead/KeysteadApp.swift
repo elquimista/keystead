@@ -163,7 +163,7 @@ private struct AppCommands: Commands {
             }
             .disabled(item == nil)
             Button("Copy Username") {
-                if let item { model.copy(item.username) }
+                if let item { model.copyUsername(of: item) }
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(item?.username.isEmpty ?? true)

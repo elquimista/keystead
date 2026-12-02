@@ -170,7 +170,7 @@ final class QuickSearch: NSObject, NSWindowDelegate {
         close()
         switch what {
         case .password: Task { await model.copyPassword(of: item) }
-        case .username: model.copy(item.username)
+        case .username: model.copyUsername(of: item)
         case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
         }
     }

@@ -561,6 +561,64 @@ private struct FolderRow: View {
 /// the row before, is scrolled to the middle of the list, unless another selected one is
 /// already in view. Done on the list's table, as SwiftUI can't read or set where a list is
 /// scrolled to before macOS 15.
+/// ⇧↩ copies the selected login's username and ⌥↩ its one-time code, as in quick search;
+/// ↩ copies its password, as the list's primary action. Only while the list has the focus.
+private struct CopiesWithReturn: NSViewRepresentable {
+    let model: AppModel
+
+    func makeNSView(context: Context) -> Watcher {
+        Watcher(model: model)
+    }
+
+    func updateNSView(_ watcher: Watcher, context: Context) {}
+
+    final class Watcher: BehindList {
+        private let model: AppModel
+        private var monitor: Any?
+
+        init(model: AppModel) {
+            self.model = model
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                // Only plain values cross into the main actor; the event itself isn't Sendable.
+                let returnKey = event.keyCode == 36 || event.keyCode == 76
+                let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                let windowNumber = event.windowNumber
+                guard returnKey, modifiers == .shift || modifiers == .option else { return event }
+                let copied = MainActor.assumeIsolated {
+                    self?.copies(username: modifiers == .shift, in: windowNumber) ?? false
+                }
+                return copied ? nil : event
+            }
+        }
+
+        private func copies(username: Bool, in windowNumber: Int) -> Bool {
+            guard let window, window.windowNumber == windowNumber, let table,
+                  window.firstResponder === table, let item = model.selectedItem
+            else { return false }
+            if username {
+                model.copyUsername(of: item)
+            } else {
+                Task { await model.copyOneTimeCode(of: item) }
+            }
+            return true
+        }
+    }
+}
+
 private struct KeepsListsPlace: NSViewRepresentable {
     let model: AppModel
     let section: AppModel.Section
@@ -913,6 +971,7 @@ private struct LoginList: View {
             rows(items)
         }
         .background(KeepsSelectionOnBlankClicks())
+        .background(CopiesWithReturn(model: model))
         .background(KeepsListsPlace(
             model: model, section: section, selection: selection, rows: items.count,
             query: search.trimmed,
@@ -928,7 +987,7 @@ private struct LoginList: View {
                 .disabled(chosen.allSatisfy { $0.role == .view })
             } else if let item = saved.first(where: { ids.contains($0.id) }) {
                 Button("Copy Password") { Task { await model.copyPassword(of: item) } }
-                Button("Copy Username") { model.copy(item.username) }
+                Button("Copy Username") { model.copyUsername(of: item) }
                     .disabled(item.username.isEmpty)
                 if item.hasOneTimeCode {
                     Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
@@ -1166,7 +1225,7 @@ private struct LoginDetail: View {
                 Group {
                     if !item.url.isEmpty {
                         FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
-                            model.copy(item.url)
+                            model.copy(item.url, as: "URL", of: item)
                         } value: {
                             if let url = webURL(item.url) {
                                 Link(item.url, destination: url)
@@ -1178,7 +1237,7 @@ private struct LoginDetail: View {
                     }
                     if !item.username.isEmpty {
                         FieldRow("Username", copyHelp: "Copy username") {
-                            model.copy(item.username)
+                            model.copyUsername(of: item)
                         } value: {
                             Text(item.username)
                         }
@@ -2905,9 +2964,8 @@ private struct Notices: View {
                 }
                 .notice()
             }
-            if let copied = model.copiedName {
-                Label("Copied the \(model.copiedWhat) for \(copied). It clears in 30 seconds.",
-                      systemImage: "checkmark.circle.fill")
+            if let copied = model.copiedNotice {
+                Label(copied, systemImage: "checkmark.circle.fill")
                     .notice()
             }
             if !model.approvedNames.isEmpty {
