@@ -247,7 +247,7 @@ struct QuickSearchView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            Text(hint)
+            hint
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,11 +261,22 @@ struct QuickSearchView: View {
         .onChange(of: state.model.phase) { searchFocused = true }
     }
 
-    private var hint: String {
+    /// What the keys do. The keys are SF Symbols, made to sit on the text's baseline; the
+    /// font's own ↩ sits higher than its ⇧ and ⌥. Escape is ⎋, as in menus.
+    private var hint: Text {
+        let enter = Image(systemName: "return")
+        let escape = Image(systemName: "escape")
         switch state.model.phase {
-        case .unlocked: "↩ password    ⇧↩ username    ⌥↩ one-time code    ↑↓ choose    esc close"
-        case .locked: "↩ unlock    esc close"
-        default: "esc close"
+        case .unlocked:
+            let shift = Image(systemName: "shift")
+            let option = Image(systemName: "option")
+            let up = Image(systemName: "arrow.up")
+            let down = Image(systemName: "arrow.down")
+            return Text("\(enter) password    \(shift)\(enter) username    \(option)\(enter) one-time code    \(up)\(down) choose    \(escape) close")
+        case .locked:
+            return Text("\(enter) unlock    \(escape) close")
+        default:
+            return Text("\(escape) close")
         }
     }
 
