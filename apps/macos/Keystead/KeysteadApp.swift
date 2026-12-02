@@ -124,7 +124,8 @@ private struct AppCommands: Commands {
                 .disabled(model.updates.isChecking)
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Login…") { model.sheet = .addLogin(folder: nil) }
+            // In the list shown, as + adds it; in All Logins where it can't go there.
+            Button("New Login") { model.startNewLoginHere() }
                 .keyboardShortcut("n")
                 .disabled(model.phase != .unlocked)
             Button("New Folder…") { model.sheet = .newFolder(inside: nil) }

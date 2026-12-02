@@ -1602,7 +1602,12 @@ impl Vault {
     }
 
     /// Adds a login to a folder, or with no folder as yours alone until you share it.
-    pub fn add_login(&self, folder: Option<String>, fields: LoginFields) -> Result<(), CoreError> {
+    /// Returns its id, to show it.
+    pub fn add_login(
+        &self,
+        folder: Option<String>,
+        fields: LoginFields,
+    ) -> Result<String, CoreError> {
         let overview = Overview {
             name: fields.name,
             username: fields.username,
@@ -1616,8 +1621,8 @@ impl Vault {
             otp: fields.one_time_code,
             fields: custom_fields(fields.fields),
         };
-        self.vault()?.add(folder.as_deref(), overview, details)?;
-        Ok(())
+        let id = self.vault()?.add(folder.as_deref(), overview, details)?;
+        Ok(id.to_string())
     }
 
     /// Shares one login with an approved user, without the rest of its folder. Returns

@@ -124,7 +124,7 @@ enum DebugSnapshots {
                     Task {
                         try? await Task.sleep(for: .seconds(0.5))
                         model.editingChanged = true
-                        model.sheet = .addLogin(folder: nil)
+                        model.sheet = .moveLogin(model.items[2])
                     }
                 }),
                 ("6c2a6b-sheet-after-dont-save", { pressInSheet("Don't Save") }),
@@ -183,9 +183,12 @@ enum DebugSnapshots {
                 ("6c13-view-only-login", { model.selectedItemID = model.items[1].id }),
                 ("6c14-access-shared", { model.sheet = .shareLogin(model.items[3]) }),
                 ("6c15-closed", { model.sheet = nil }),
-                ("6d-new-login", { model.sheet = .addLogin(folder: nil) }),
+                // Added in place: at the top of the list, its page ready to fill in; from a
+                // folder, in it; Cancel drops it and the login selected before comes back.
+                ("6d-new-login", { model.startNewLogin(in: nil) }),
+                ("6d1-new-login-in-production", { model.startNewLogin(in: "Production") }),
+                ("6d2-new-login-cancelled", { model.stopEditing() }),
                 ("6e-shared-with-me", {
-                    model.sheet = nil
                     model.section = .sharedWithMe
                     model.selectedItemID = model.items[3].id
                 }),
@@ -305,8 +308,8 @@ enum DebugSnapshots {
                     model.showDemoLevel(true)
                     model.section = .folder("Clients")
                 }),
-                ("6e15f-level-new-login", { model.sheet = .addLogin(folder: "Clients") }),
-                ("6e15g-closed", { model.sheet = nil }),
+                ("6e15f-level-new-login", { model.startNewLogin(in: "Clients") }),
+                ("6e15g-closed", { model.stopEditing() }),
                 ("6e15h-level-new-folder", { model.sheet = .newFolder(inside: "Clients") }),
                 ("6e15i-closed", {
                     model.sheet = nil
@@ -367,6 +370,16 @@ enum DebugSnapshots {
                 ("w9e-mac-password-again", { model.showDemoUnlockSetting(.macPassword) }),
                 ("w10-working", { model.showDemoPhase(.working("Unlocking…")) }),
                 ("w11-back", { model.showDemoPhase(.unlocked) }),
+                // Last, as it adds a login: named, then Return saves it, shown and selected.
+                ("x1-new-login-named", {
+                    model.section = .allLogins
+                    model.startNewLogin(in: nil)
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.5))
+                        typeInNameField("GitHub")
+                    }
+                }),
+                ("x2-new-login-saved", { pressReturn() }),
             ]
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
@@ -761,6 +774,30 @@ enum DebugSnapshots {
         return "  middle list: rows \(rows.location)–\(NSMaxRange(rows) - 1) of \(table.numberOfRows)"
             + " shown, top at \(Int(clip.minY + insets.top)), selected \(selected)"
             + "\(window.firstResponder === table ? ", has the focus" : "")\n"
+    }
+
+    /// Types into the login page's name field, as a person would.
+    private static func typeInNameField(_ text: String) {
+        guard let window = mainWindow(), let content = window.contentView else { return }
+        func fields(in view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+        }
+        // The one in the title's large type.
+        guard let field = fields(in: content).first(where: { $0.isEditable && ($0.font?.pointSize ?? 0) > 16 })
+        else { return }
+        window.makeFirstResponder(field)
+        (field.currentEditor() as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// Presses Return in the main window, for its default button.
+    private static func pressReturn() {
+        guard let window = mainWindow(),
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\r",
+                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        else { return }
+        _ = window.performKeyEquivalent(with: event)
     }
 
     /// Presses ↓ in a table, as a person would with it focused.

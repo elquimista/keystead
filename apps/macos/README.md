@@ -29,18 +29,25 @@ account back on a new Mac with a Recovery Kit.
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
   password it edits; the toolbar keeps its buttons, greyed out. Clicking another login or
-  a sidebar row, or asking for a sheet such as New Login, ends the editing; with changes,
+  a sidebar row, or asking for a sheet such as Move To…, ends the editing; with changes,
   it first asks, as a document's window does on closing, whether to save them: Save, Don't
   Save, or Cancel to go back to the login being edited. In the description and notes,
   Return starts a new line and ⌘Return saves; they grow with their text, and never change
   what's typed (no smart quotes or dashes). The password and notes stay hidden until shown. Save needs only a name, not a
-  password (some sign-ins have none, such as with an emailed code; New Login doesn't ask
-  for one either), and the note under the fields says what's missing when it can't be
+  password (some sign-ins have none, such as with an emailed code), and the note under the fields says what's missing when it can't be
   used, such as a custom field without a name. Shown, an empty password reads "No
   password" in grey, as an empty field's hint does. Change Password on a To Change warning edits it with the
   password field ready. Its folder and who has it change with Move To… and Share….
-- **Generating a password:** Generate, beside the password in the editor and New Login,
-  makes a random one. Its arrow sets how, kept on this Mac: the length (12 to 32 in one
+- **New Login:** in place, as Contacts adds a card: + (or ⌘N, or a folder's right-click
+  menu) puts a "New Login" row at the top of the list, selected, and opens the same page
+  editing does, empty, ready for a name; the row follows the name as it's typed. It goes
+  in the folder shown, or in All Logins with no folder, yours alone until shared; where a
+  new login wouldn't show up (To Change, Password Health, Shared with Me, a folder you can
+  only view), + is greyed out and ⌘N adds it in All Logins. Save adds it and selects it;
+  Cancel, or leaving it untouched, drops it, and leaving it with something typed asks
+  first, as editing does.
+- **Generating a password:** Generate, beside the password while editing, makes a random
+  one, hidden until shown. Its arrow sets how, kept on this Mac: the length (12 to 32 in one
   click, or any from 8 to 256 with Other Length…), and whether digits and symbols go in
   with the letters, the symbols listed (- _ . ! @ # % ^ *). Each kind it uses appears at
   least once, as many sites ask, and look-alikes (l, I, O, 0, 1) are left out.

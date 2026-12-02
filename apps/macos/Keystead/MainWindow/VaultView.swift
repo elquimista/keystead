@@ -49,7 +49,7 @@ struct VaultView: View {
         } detail: {
             // A login being edited stays, whatever's clicked, until it's saved or its changes
             // dropped: what was clicked shows behind the question about them.
-            if let item = model.items.first(where: { $0.id == model.editingItemID }) {
+            if let item = model.editedItem {
                 LoginDetail(model: model, item: item)
                     .id(item.id)
             } else if model.section == .people {
@@ -170,7 +170,8 @@ extension VaultView {
     /// Notes the logins selected in a list being left, to bring back on returning to it.
     fileprivate func rememberSelection(in left: AppModel.Section?) {
         let left = left ?? .allLogins
-        guard Self.listsLogins(left) else { return }
+        // A new login being added keeps what was selected before it as this list's.
+        guard Self.listsLogins(left), model.selectedItemIDs != [AppModel.newLoginID] else { return }
         model.selectedBySection[left] = model.selectedItemIDs
     }
 
@@ -182,7 +183,8 @@ extension VaultView {
     fileprivate func keepOrBringBackSelection() {
         let section = model.section ?? .allLogins
         guard Self.listsLogins(section) else { return }
-        let listed = Set(model.items(matching: search, in: section).map(\.id))
+        var listed = Set(model.items(matching: search, in: section).map(\.id))
+        if let newLogin = model.newLogin { listed.insert(newLogin.id) }
         let kept = model.selectedItemIDs.intersection(listed)
         let chosen = kept.isEmpty ? (model.selectedBySection[section] ?? []).intersection(listed) : kept
         if chosen != model.selectedItemIDs {
@@ -469,8 +471,8 @@ private struct FolderRow: View {
 
     @ViewBuilder
     private func menu(for folder: String) -> some View {
-        Button("New Login in \u{201C}\(node.name)\u{201D}…") {
-            model.sheet = .addLogin(folder: folder)
+        Button("New Login in \u{201C}\(node.name)\u{201D}") {
+            model.startNewLogin(in: folder)
         }
         .disabled(model.folderRoles[folder] == .view)
         Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
@@ -692,7 +694,9 @@ private struct LoginList: View {
     }
 
     var body: some View {
-        let items = model.items(matching: search, in: section)
+        let saved = model.items(matching: search, in: section)
+        // A new login being added comes first, as Contacts puts a new card.
+        let items = (model.newLogin.map { [$0] } ?? []) + saved
         // Rows only, like every other list; what a section is for shows in the login pane
         // until one is picked. The list stays when it's empty, under the empty state: a
         // column without one gets a toolbar background and a line the others don't have.
@@ -704,14 +708,15 @@ private struct LoginList: View {
             model: model, section: section, selection: selection, rows: items.count,
             selectedRows: selection.isEmpty
                 ? [] : items.indices.filter { selection.contains(items[$0].id) }))
+        // The new login has none of these until it's saved.
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             if ids.count > 1 {
-                let chosen = items.filter { ids.contains($0.id) }
+                let chosen = saved.filter { ids.contains($0.id) }
                 Button(AppModel.deleteLoginsTitle(chosen), role: .destructive) {
                     model.sheet = .deleteLogins(chosen)
                 }
                 .disabled(chosen.allSatisfy { $0.role == .view })
-            } else if let item = items.first(where: { ids.contains($0.id) }) {
+            } else if let item = saved.first(where: { ids.contains($0.id) }) {
                 Button("Copy Password") { Task { await model.copyPassword(of: item) } }
                 Button("Copy Username") { model.copy(item.username) }
                     .disabled(item.username.isEmpty)
@@ -732,7 +737,7 @@ private struct LoginList: View {
             }
         } primaryAction: { ids in
             // Double-click or Return copies the password.
-            if ids.count == 1, let item = items.first(where: { ids.contains($0.id) }) {
+            if ids.count == 1, let item = saved.first(where: { ids.contains($0.id) }) {
                 Task { await model.copyPassword(of: item) }
             }
         }
@@ -767,16 +772,16 @@ private struct LoginList: View {
         .toolbar {
             // Always there, so the toolbar keeps one layout in every section; greyed out
             // where a new login wouldn't show up in the list (Password Health, To Change,
-            // Shared with Me) or the folder is view only.
+            // Shared with Me) or the folder is view only. It goes in the folder shown.
             ToolbarItem {
-                let addsHere = section == .allLogins || folder != nil
+                let place = model.newLoginPlace
                 Button {
-                    model.sheet = .addLogin(folder: folder)
+                    if let place { model.startNewLogin(in: place) }
                 } label: {
                     Label("New Login", systemImage: "plus")
                 }
-                .help(addsHere ? "Add a login" : "New logins go in All Logins or a folder")
-                .disabled(!addsHere || folder.map { model.folderRoles[$0] == .view } ?? false)
+                .help(place != nil ? "Add a login here" : "New logins go in All Logins or a folder")
+                .disabled(place == nil)
             }
             if let folder {
                 ToolbarItem {
@@ -793,10 +798,13 @@ private struct LoginList: View {
 
     private func rows(_ items: [ItemSummary]) -> some View {
         ForEach(items) { item in
+            // The new login's row follows what's typed into it, "New Login" until it's named.
+            let new = item.id == AppModel.newLoginID
+            let name = new ? (model.newLoginName.isEmpty ? "New Login" : model.newLoginName) : item.name
             HStack(spacing: 10) {
-                LoginTile(name: item.name, url: item.url, size: 28)
+                LoginTile(name: name, url: new ? model.newLoginURL : item.url, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.name)
+                    Text(name)
                         .lineLimit(1)
                     let subtitle = subtitle(for: item)
                     if !subtitle.isEmpty {
@@ -892,7 +900,7 @@ private struct LoginList: View {
                         : "Logins shared with you show up here once the owner approves you. You "
                             + "can also add your own.")
             } actions: {
-                Button("New Login…") { model.sheet = .addLogin(folder: nil) }
+                Button("New Login") { model.startNewLogin(in: nil) }
                 Button("New Folder…") { model.sheet = .newFolder(inside: nil) }
             }
         } else if section == .noFolder {
@@ -903,7 +911,7 @@ private struct LoginList: View {
                 Text("Logins you add outside folders show up here, yours alone until you share "
                     + "one.")
             } actions: {
-                Button("New Login…") { model.sheet = .addLogin(folder: nil) }
+                Button("New Login") { model.startNewLogin(in: nil) }
             }
         } else {
             ContentUnavailableView {
@@ -911,7 +919,7 @@ private struct LoginList: View {
             } description: {
                 Text(emptyNote)
             } actions: {
-                Button("New Login…") { model.sheet = .addLogin(folder: folder) }
+                Button("New Login") { model.startNewLogin(in: folder) }
             }
         }
     }
@@ -1269,6 +1277,9 @@ private struct LoginEditor: View {
         original != nil && changed && !saving && missing == nil
     }
 
+    /// A login being added, not saved yet: it starts empty, and Save adds it.
+    private var isNew: Bool { item.id == AppModel.newLoginID }
+
     var body: some View {
         Group {
             if original != nil {
@@ -1291,12 +1302,19 @@ private struct LoginEditor: View {
         .onChange(of: original != nil && changed, initial: true) { _, changed in
             model.editingChanged = changed
         }
+        // A new login's row in the list follows its name and site.
+        .onChange(of: name) { if isNew { model.newLoginName = name.trimmed } }
+        .onChange(of: url) { if isNew { model.newLoginURL = url.trimmed } }
         #if DEBUG
         .onChange(of: model.demoShowsNotes, initial: true) { showsNotes = model.demoShowsNotes }
         #endif
         // Asked as a document's window asks when it closes with changes.
         .alert(
-            "Do you want to save the changes you made to \u{201C}\(item.name)\u{201D}?",
+            isNew
+                ? (name.trimmed.isEmpty
+                    ? "Do you want to save this new login?"
+                    : "Do you want to save the new login \u{201C}\(name.trimmed)\u{201D}?")
+                : "Do you want to save the changes you made to \u{201C}\(item.name)\u{201D}?",
             // Each button clears it, with what to do next in hand.
             isPresented: Binding(get: { model.leaving != nil }, set: { _ in })
         ) {
@@ -1312,7 +1330,7 @@ private struct LoginEditor: View {
                 leaving?.back()
             }
         } message: {
-            Text("Your changes will be lost if you don't save them.")
+            Text(isNew ? "It will be lost if you don't save it." : "Your changes will be lost if you don't save them.")
         }
     }
 
@@ -1347,7 +1365,9 @@ private struct LoginEditor: View {
                 .frame(minHeight: loginRowHeight)
             } header: {
                 HStack(spacing: 14) {
-                    LoginTile(name: name.trimmed.isEmpty ? item.name : name, url: url, size: 52)
+                    LoginTile(
+                        name: name.trimmed.isEmpty ? (isNew ? "New Login" : item.name) : name,
+                        url: url, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         // Laid out as the title is while viewing, the field and buttons over
                         // it: the field's border goes around the name, and nothing else moves.
@@ -1368,7 +1388,7 @@ private struct LoginEditor: View {
                                         .padding(.leading, -Self.nameInset)
                                     Button("Cancel") { model.stopEditing() }
                                         .keyboardShortcut(.cancelAction)
-                                        .help("Put everything back as it was")
+                                        .help(isNew ? "Don't add this login" : "Put everything back as it was")
                                     Button("Save") { Task { await save() } }
                                         .keyboardShortcut(typingLines ? .saveWhileTypingLines : .defaultAction)
                                         .buttonStyle(.borderedProminent)
@@ -1400,8 +1420,9 @@ private struct LoginEditor: View {
     /// for a new password.
     private var footnote: String? {
         if let error { return error }
-        if let missing { return missing }
-        if let original, password != original.password {
+        // A new login says what's missing once something's typed, not while it's empty.
+        if let missing, !isNew || changed { return missing }
+        if !isNew, let original, password != original.password {
             return "Change it on the website or service too, if you haven't already."
         }
         return nil
@@ -1409,12 +1430,16 @@ private struct LoginEditor: View {
 
     private func load() async {
         do {
-            let details = try await model.details(of: item)
+            let details = isNew
+                ? LoginDetails(password: "", notes: "", oneTimeCode: "", fields: [])
+                : try await model.details(of: item)
             password = details.password
             notes = details.notes
             oneTimeCode = details.oneTimeCode
             fields = details.fields.map(EditedField.init)
             original = details
+            // Nothing to hide yet in a new login's notes: ready to type, as its other fields.
+            if isNew { showsNotes = true }
             // Once the fields are there.
             DispatchQueue.main.async {
                 if model.editingPassword { passwordFocused = true } else { nameFocused = true }
@@ -1441,13 +1466,19 @@ private struct LoginEditor: View {
     private func save() async -> Bool {
         saving = true
         defer { saving = false }
+        let edited = LoginFields(
+            name: name.trimmed, username: username.trimmed, url: url.trimmed,
+            password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
+            fields: fields.map(\.loginField), description: description.trimmed)
         do {
-            let conflict = try await model.update(
-                item,
-                LoginFields(
-                    name: name.trimmed, username: username.trimmed, url: url.trimmed,
-                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-                    fields: fields.map(\.loginField), description: description.trimmed))
+            // Added where it was started, then shown, selected, in the list.
+            if isNew {
+                let id = try await model.addLogin(folder: item.folder, edited)
+                model.stopEditing()
+                model.selectedItemIDs = [id]
+                return true
+            }
+            let conflict = try await model.update(item, edited)
             // Someone else changed it first: theirs shows, with why, and nothing was saved.
             if let conflict { model.say(conflict) }
             model.stopEditing()

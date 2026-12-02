@@ -9,8 +9,6 @@ struct SheetContent: View {
 
     var body: some View {
         switch sheet {
-        case .addLogin(let folder):
-            AddLoginSheet(model: model, folder: folder)
         case .history(let item):
             HistorySheet(model: model, item: item)
         case .moveLogin(let item):
@@ -743,77 +741,8 @@ private struct OptionalFocus: ViewModifier {
 
 // MARK: - Logins
 
-private struct AddLoginSheet: View {
-    let model: AppModel
-    /// None: the login is yours alone until you share it.
-    @State var folder: String?
-    @State private var name = ""
-    @State private var username = ""
-    @State private var url = ""
-    @State private var password = ""
-    @State private var notes = ""
-    @State private var oneTimeCode = ""
-    @State private var fields: [EditedField] = []
-    @State private var description = ""
-    @State private var typingLines = false
-
-    var body: some View {
-        SheetScaffold(
-            title: "New Login", actionTitle: "Add",
-            // A name is all it needs: some sign-ins have no password.
-            canAct: !name.trimmed.isEmpty, typingLines: typingLines
-        ) {
-            try await model.addLogin(
-                folder: folder,
-                LoginFields(
-                    name: name.trimmed, username: username.trimmed, url: url.trimmed,
-                    password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-                    fields: fields.map(\.loginField), description: description.trimmed))
-            return true
-        } content: {
-            Form {
-                Section {
-                    Picker("Folder", selection: $folder) {
-                        Text("None").tag(String?.none)
-                        if !model.folders.isEmpty {
-                            Divider()
-                        }
-                        ForEach(model.folderChoices, id: \.self) { Text($0).tag(String?.some($0)) }
-                    }
-                } footer: {
-                    Text(folder.map {
-                        model.folderLevels.contains($0)
-                            ? "\u{201C}\($0)\u{201D} becomes a folder of yours, which only you can "
-                                + "see until you share it."
-                            : "Everyone \u{201C}\($0)\u{201D} is shared with will see it."
-                    } ?? "Only you can see it until you share it.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .multilineTextAlignment(.leading)
-                }
-                Section {
-                    TextField("Name", text: $name, prompt: Text("AWS root account"))
-                    TextField("URL", text: $url, prompt: Text("Optional"))
-                    TextField("Username", text: $username, prompt: Text("Optional"))
-                }
-                DescriptionField(description: $description, typing: $typingLines)
-                Section {
-                    LoginPasswordField(title: "Password", password: $password)
-                    OneTimeCodeField(setup: $oneTimeCode)
-                }
-                CustomFieldsEditor(fields: $fields)
-                NotesField(notes: $notes, typing: $typingLines)
-            }
-            // Taller than most windows with everything in it, and longer as notes grow: it
-            // scrolls inside the sheet, which fits a small window, rather than running off it.
-            .sheetForm(height: 440)
-        }
-    }
-}
-
 /// What a login is for: shown and searched like its name, so not for secrets. A few lines,
-/// as New Login and the login being edited take it.
+/// as a login's page edits it.
 struct DescriptionField: View {
     @Binding var description: String
     @Binding var typing: Bool
@@ -830,7 +759,7 @@ struct DescriptionField: View {
     }
 }
 
-/// A custom field as the sheets edit it.
+/// A custom field as a login's page edits it.
 struct EditedField: Identifiable, Equatable {
     let id = UUID()
     var name = ""
@@ -844,31 +773,6 @@ struct EditedField: Identifiable, Equatable {
     }
 
     var loginField: LoginField { LoginField(name: name.trimmed, value: value) }
-}
-
-/// A login's custom fields: a name and a value each, the value always hidden like the
-/// password, and a way to add more.
-private struct CustomFieldsEditor: View {
-    @Binding var fields: [EditedField]
-
-    var body: some View {
-        Section {
-            ForEach($fields) { $field in
-                CustomFieldRow(field: $field) {
-                    fields.removeAll { $0.id == field.id }
-                }
-            }
-            // Flush right, as each row ends.
-            HStack {
-                Spacer()
-                Button("Add Field") { fields.append(EditedField()) }
-            }
-        } header: {
-            Text("Custom Fields")
-        } footer: {
-            FormFooter("Each one, such as a PIN or a recovery code, is hidden like the password.")
-        }
-    }
 }
 
 struct CustomFieldRow: View {
@@ -1040,33 +944,29 @@ struct OneTimeCodeField: View {
 struct NotesField: View {
     @Binding var notes: String
     @Binding var typing: Bool
-    var shown: Binding<Bool>?
+    @Binding var shown: Bool
 
     var body: some View {
         Section {
-            if let shown {
-                // On the first line's baseline, as in the login pane: "Hidden" and the eye
-                // line up, and shown, the eye sits by the first line.
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if shown.wrappedValue {
-                        MultilineField(title: "Notes", text: $notes, typing: $typing)
-                    } else {
-                        Text("Hidden")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Button {
-                        shown.wrappedValue.toggle()
-                    } label: {
-                        Image(systemName: shown.wrappedValue ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(shown.wrappedValue ? "Hide the notes" : "Show the notes to change them")
+            // On the first line's baseline, as in the login pane: "Hidden" and the eye line
+            // up, and shown, the eye sits by the first line.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if shown {
+                    MultilineField(title: "Notes", text: $notes, typing: $typing)
+                } else {
+                    Text("Hidden")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(minHeight: loginRowHeight)
-            } else {
-                MultilineField(title: "Notes", text: $notes, typing: $typing)
+                Button {
+                    shown.toggle()
+                } label: {
+                    Image(systemName: shown ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.borderless)
+                .help(shown ? "Hide the notes" : "Show the notes to change them")
             }
+            .frame(minHeight: loginRowHeight)
         } header: {
             Text("Notes")
         } footer: {

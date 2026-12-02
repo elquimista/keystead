@@ -83,7 +83,6 @@ final class AppModel {
 
     /// The sheet the main window shows, if any.
     enum Sheet: Identifiable {
-        case addLogin(folder: String?)
         case history(ItemSummary)
         case moveLogin(ItemSummary)
         case deleteLogin(ItemSummary)
@@ -130,7 +129,6 @@ final class AppModel {
 
         var id: String {
             switch self {
-            case .addLogin(let folder): "add-\(folder ?? "")"
             case .history(let item): "history-\(item.id)"
             case .moveLogin(let item): "move-\(item.id)"
             case .deleteLogin(let item): "delete-\(item.id)"
@@ -180,8 +178,10 @@ final class AppModel {
             searchTexts = items.map(Self.searchText)
             nameRanks = nil
             // The login being edited is gone (deleted, or access removed, by someone else):
-            // there's nothing left to save, or to ask about.
-            if let editing = editingItemID, !items.contains(where: { $0.id == editing }) {
+            // there's nothing left to save, or to ask about. A new one isn't there yet.
+            if let editing = editingItemID, editing != Self.newLoginID,
+               !items.contains(where: { $0.id == editing })
+            {
                 stopEditing()
             }
         }
@@ -345,6 +345,68 @@ final class AppModel {
         }
     }
 
+    /// A login being added, before it's saved: at the top of the list, selected, its page
+    /// edited in place as any other's, as Contacts adds a card. Gone on Cancel, on leaving it
+    /// unchanged or with Don't Save, and once saved.
+    private(set) var newLogin: ItemSummary?
+    /// The new login's id: not one a saved login can have.
+    static let newLoginID = "new-login"
+    /// What was selected before a new login was started, put back if it's dropped.
+    @ObservationIgnored private var selectedBeforeNewLogin: Set<ItemSummary.ID> = []
+    /// The name and URL typed into the new login so far, for its row in the list, which
+    /// follows them as Contacts' new card does.
+    var newLoginName = ""
+    var newLoginURL = ""
+
+    /// The login the detail pane edits: a saved one, or the new one.
+    var editedItem: ItemSummary? {
+        guard let id = editingItemID else { return nil }
+        if let newLogin, newLogin.id == id { return newLogin }
+        return items.first { $0.id == id }
+    }
+
+    /// Where a login added from the list shown goes: the folder it shows (`.some(nil)` for
+    /// none, as yours alone), or nil where a new one wouldn't show up: To Change, Password
+    /// Health, Shared with Me, several folders, a folder you can only view.
+    var newLoginPlace: String?? {
+        switch section ?? .allLogins {
+        case .allLogins, .noFolder: .some(nil)
+        case .folder(let folder): folderRoles[folder] == .view ? nil : .some(folder)
+        default: nil
+        }
+    }
+
+    /// Starts a new login in `folder`, or with none as yours alone, in the list that shows
+    /// it: this one if it can, or that folder's, or All Logins.
+    func startNewLogin(in folder: String?) {
+        afterEditing { [self] in
+            if newLoginPlace != .some(folder) {
+                // Started from elsewhere: in the folder's own list, which gets back what was
+                // selected there if it's dropped.
+                selectedBySection[section ?? .allLogins] = selectedItemIDs
+                let place: Section = folder.map { .folder($0) } ?? .allLogins
+                section = place
+                let listed = Set(items(matching: "", in: place).map(\.id))
+                selectedItemIDs = (selectedBySection[place] ?? []).intersection(listed)
+            }
+            selectedBeforeNewLogin = selectedItemIDs
+            newLoginName = ""
+            newLoginURL = ""
+            newLogin = ItemSummary(
+                id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
+                sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
+                hasOneTimeCode: false, fields: [], description: "")
+            selectedItemIDs = [Self.newLoginID]
+            editingPassword = false
+            editingItemID = Self.newLoginID
+        }
+    }
+
+    /// New Login (⌘N): in the list shown, or in All Logins where one can't go there.
+    func startNewLoginHere() {
+        startNewLogin(in: newLoginPlace ?? nil)
+    }
+
     /// Does `next` once no login is edited: at once if none is, or the one that is has no
     /// changes (editing just ends); otherwise after its editor asks whether to save them.
     func afterEditing(_ next: @escaping () -> Void) {
@@ -388,6 +450,14 @@ final class AppModel {
         editingPassword = false
         editingChanged = false
         leaving = nil
+        // A new login not saved goes, and what was selected comes back, unless a click
+        // selected something else.
+        if newLogin != nil {
+            newLogin = nil
+            if selectedItemIDs == [Self.newLoginID] {
+                selectedItemIDs = selectedBeforeNewLogin
+            }
+        }
     }
 
     /// The sidebar's selected rows: one, or several folders.
@@ -1942,10 +2012,24 @@ final class AppModel {
 
     // MARK: - Changing things (each throws, so the sheet that asked can show why)
 
-    /// Adds a login to `folder`, or with none as yours alone until you share it.
-    func addLogin(folder: String?, _ fields: LoginFields) async throws {
-        try await perform { try $0.addLogin(folder: folder, fields: fields) }
+    /// Adds a login to `folder`, or with none as yours alone until you share it. Returns
+    /// its id, to show it.
+    @discardableResult
+    func addLogin(folder: String?, _ fields: LoginFields) async throws -> ItemSummary.ID {
+        #if DEBUG
+        if isDemo {
+            let id = UUID().uuidString.lowercased()
+            items.append(ItemSummary(
+                id: id, folder: folder, name: fields.name, username: fields.username,
+                url: fields.url, owner: nil, sharedWith: [], sharedWithGroups: [],
+                sharedWithMe: false, role: .manage, hasOneTimeCode: !fields.oneTimeCode.isEmpty,
+                fields: fields.fields.map(\.name), description: fields.description))
+            return id
+        }
+        #endif
+        let id = try await perform { try $0.addLogin(folder: folder, fields: fields) }
         await reloadLocal()
+        return id
     }
 
     /// A login's password and notes, decrypted for showing or editing.
