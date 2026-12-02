@@ -1054,13 +1054,16 @@ private struct LoginList: View {
                     Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
                 }
                 Divider()
+                // As the Login menu has them.
                 Button("Edit") { model.startEditing(item) }
                     .disabled(item.role == .view)
-                Button("Move To…") { model.sheet = .moveLogin(item) }
-                    .disabled(!model.canMove(item))
                 Button(item.role == .manage ? "Share…" : "Access…") {
                     model.sheet = .shareLogin(item)
                 }
+                Button("History…") { model.sheet = .history(item) }
+                    .disabled(item.role == .view)
+                Button("Move To…") { model.sheet = .moveLogin(item) }
+                    .disabled(!model.canMove(item))
                 Divider()
                 Button("Delete…", role: .destructive) { model.sheet = .deleteLogin(item) }
                     .disabled(item.role == .view)
@@ -1864,9 +1867,10 @@ private struct LoginEditor: View {
     }
 }
 
-/// A login's buttons in the toolbar: Edit, Share (or Access) and More. With no login
-/// selected, or while one is edited in place, they're there all the same, greyed out, so
-/// the toolbar keeps one layout and the list's New Login button stays put.
+/// A login's buttons in the toolbar, each one click away as Mail's are: Edit, Share (or
+/// Access), History, Move To and Delete. With no login selected, or while one is edited in
+/// place, they're there all the same, greyed out, so the toolbar keeps one layout and the
+/// list's New Login button stays put. With several selected, Delete takes them all.
 private struct LoginActions: ToolbarContent {
     let model: AppModel
     let item: ItemSummary?
@@ -1875,6 +1879,10 @@ private struct LoginActions: ToolbarContent {
     private var manages: Bool { (item?.role ?? .manage) == .manage }
     private var editing: Bool { model.editingItemID != nil }
     private var canEdit: Bool { !editing && (item.map { $0.role != .view } ?? false) }
+    /// Logins selected together, which Delete takes.
+    private var several: [ItemSummary] {
+        item == nil && model.selectedItems.count > 1 ? model.selectedItems : []
+    }
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
@@ -1894,21 +1902,32 @@ private struct LoginActions: ToolbarContent {
             }
             .help(manages ? "Share this login" : "Who can open this login")
             .disabled(item == nil || editing)
-            Menu {
+            Button {
+                if let item { model.sheet = .history(item) }
+            } label: {
+                Label("History\u{2026}", systemImage: "clock.arrow.circlepath")
+            }
+            .help("This login's earlier versions")
+            .disabled(!canEdit)
+            Button {
+                if let item { model.sheet = .moveLogin(item) }
+            } label: {
+                Label("Move To\u{2026}", systemImage: "folder")
+            }
+            .help("Move this login to another folder")
+            .disabled(editing || !(item.map(model.canMove) ?? false))
+            Button {
                 if let item {
-                    Button("History…") { model.sheet = .history(item) }
-                        .disabled(item.role == .view)
-                    Button("Move To…") { model.sheet = .moveLogin(item) }
-                        .disabled(!model.canMove(item))
-                    Divider()
-                    Button("Delete…", role: .destructive) { model.sheet = .deleteLogin(item) }
-                        .disabled(item.role == .view)
+                    model.sheet = .deleteLogin(item)
+                } else if !several.isEmpty {
+                    model.sheet = .deleteLogins(several)
                 }
             } label: {
-                Label("More", systemImage: "ellipsis.circle")
+                Label("Delete\u{2026}", systemImage: "trash")
             }
-            .help("History, Move To and Delete")
-            .disabled(item == nil || editing)
+            .help(several.isEmpty ? "Delete this login" : "Delete these logins")
+            .disabled(editing || (item.map { $0.role == .view }
+                ?? (several.isEmpty || several.allSatisfy { $0.role == .view })))
         }
     }
 }
