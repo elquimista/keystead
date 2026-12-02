@@ -326,6 +326,9 @@ enum DebugSnapshots {
                     model.section = .health
                     model.selectedItemID = model.items[0].id
                 }),
+                // AWS root's card links to Bank, which has the same password: following it
+                // shows Bank, here in the same list.
+                ("6e9b2-followed-to-bank", { model.showLogin(model.items[2].id) }),
                 // Database isn't in Password Health: opening it leaves nothing selected.
                 ("6e9c-database-selected", {
                     model.section = .allLogins
@@ -495,6 +498,13 @@ enum DebugSnapshots {
                     drag([model.items[0].id, model.items[2].id], over: .noFolder, model, drop: true)
                 }),
                 ("d9a-both-moved", { model.demoMoveDelay = .zero }),
+                // AWS root's password kept, off To Change: its card says only what Password
+                // Health found, with Change Password alone.
+                ("h1-aws-root-kept", {
+                    model.selectInSidebar([.allLogins])
+                    model.selectInList([model.items[0].id])
+                    Task { try? await model.dismissToChange(of: model.items[0]) }
+                }),
                 // Last, as it adds a login: named, then Return saves it, shown and selected.
                 ("x1-new-login-named", {
                     model.section = .allLogins

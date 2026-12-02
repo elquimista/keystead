@@ -1089,8 +1089,24 @@ private struct LoginList: View {
             HStack(spacing: 10) {
                 LoginTile(name: name, url: new ? model.newLoginURL : item.url, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name)
-                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(name)
+                            .lineLimit(1)
+                        // On Password Health, what's wrong: on the name's line, as Mail puts a
+                        // message's date beside its sender, so the line under it still says
+                        // which login it is.
+                        if section == .health, !model.movingIDs.contains(item.id),
+                           let entry = model.health(for: item)
+                        {
+                            Spacer(minLength: 0)
+                            Text(HealthWords.short(entry))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                                .help(HealthWords.detail(entry))
+                        }
+                    }
                     let subtitle = subtitle(for: item)
                     if !subtitle.isEmpty {
                         Text(subtitle)
@@ -1114,21 +1130,12 @@ private struct LoginList: View {
     }
 
     /// The username, and outside a folder's own list, where the login lives. On To Change,
-    /// who lost access instead.
+    /// who lost access instead; on Password Health, what's wrong shows beside it.
     private func subtitle(for item: ItemSummary) -> String {
         if section == .toChange {
             let entries = model.toChange(for: item)
             let names = ListFormatter.localizedString(byJoining: entries.map(\.userName))
             return "\(names) lost access \(day(entries.first?.since ?? 0))"
-        }
-        if section == .health, let entry = model.health(for: item) {
-            var problems: [String] = []
-            if entry.weak { problems.append("Weak") }
-            if !entry.reusedWith.isEmpty {
-                problems.append("Same as " + ListFormatter.localizedString(byJoining: entry.reusedWith))
-            }
-            if let since = entry.oldSince { problems.append("Set \(day(since))") }
-            return problems.joined(separator: " · ")
         }
         let parts = [item.username, folder == nil ? item.place : ""].filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
@@ -1245,66 +1252,21 @@ private struct LoginDetail: View {
 
     private var viewing: some View {
         Form {
-            Section {
-                Group {
-                    if !item.url.isEmpty {
-                        FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
-                            model.copy(item.url, as: "URL", of: item)
-                        } value: {
-                            if let url = webURL(item.url) {
-                                Link(item.url, destination: url)
-                                    .help("Open in your browser")
-                            } else {
-                                Text(item.url)
-                            }
-                        }
-                    }
-                    if !item.username.isEmpty {
-                        FieldRow("Username", copyHelp: "Copy username") {
-                            model.copyUsername(of: item)
-                        } value: {
-                            Text(item.username)
-                        }
-                    }
-                    FieldRow(
-                        "Password", copyHelp: "Copy password (cleared after 30 seconds)"
-                    ) {
-                        Task { await model.copyPassword(of: item) }
-                    } value: {
-                        // Some sign-ins have none: shown, it says so in grey, as an empty field's
-                        // hint would, so it can't pass for the password itself.
-                        if showsPassword, details?.password.isEmpty ?? false {
-                            Text("No password")
-                                .foregroundStyle(.tertiary)
-                        } else {
-                            Text(showsPassword ? details?.password ?? "" : "••••••••••••")
-                                .font(.system(.body, design: .monospaced))
-                        }
-                    } accessory: { hovering in
-                        RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
-                            await reveal(\.showsPassword)
-                        }
-                    }
-                    if item.hasOneTimeCode {
-                        OneTimeCodeRow(model: model, item: item)
-                    }
-                    // Each as hidden as the password, shown and copied the same way.
-                    ForEach(item.fields, id: \.self) { name in
-                        FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
-                            Task { await model.copyField(name, of: item) }
-                        } value: {
-                            Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
-                                .font(.system(.body, design: .monospaced))
-                        } accessory: { hovering in
-                            RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
-                                await reveal(field: name)
-                            }
-                        }
-                    }
+            // What's wrong with the password, under the title, where a long login can't push
+            // it out of sight; the fields under it.
+            if let facts = PasswordWarning.Facts(model: model, item: item) {
+                Section {
+                    PasswordWarning(model: model, item: item, facts: facts, error: $error)
+                } header: {
+                    LoginHeader(item: item)
                 }
-                .frame(minHeight: loginRowHeight)
-            } header: {
-                LoginHeader(item: item)
+                Section { fields }
+            } else {
+                Section {
+                    fields
+                } header: {
+                    LoginHeader(item: item)
+                }
             }
             // Shown without asking, like the name: secrets go in the notes.
             if !item.description.isEmpty {
@@ -1335,35 +1297,6 @@ private struct LoginDetail: View {
                 .frame(minHeight: loginRowHeight)
             }
             LoginPlace(item: item)
-            let exposures = model.toChange(for: item)
-            if !exposures.isEmpty {
-                Section {
-                    Label {
-                        Text("\(ListFormatter.localizedString(byJoining: exposures.map(\.userName))) "
-                            + "could see this password until losing access \(day(exposures[0].since)), "
-                            + "and may still know it. Change it at the website, then save it here.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    }
-                    HStack {
-                        // Edits it in place, ready to type or generate the new password.
-                        Button("Change Password") { model.startEditing(item, password: true) }
-                        Spacer()
-                        Button("Keep It") {
-                            Task {
-                                do {
-                                    try await model.dismissToChange(of: item)
-                                } catch let failure {
-                                    error = describe(failure)
-                                }
-                            }
-                        }
-                        .help("Take it off To Change without changing the password")
-                    }
-                }
-            }
             if let error {
                 Text(error)
                     .foregroundStyle(.red)
@@ -1383,6 +1316,67 @@ private struct LoginDetail: View {
             showsNotes = false
             shownFields = []
         }
+    }
+
+    /// The login's fields: URL, username, password, one-time code and custom fields.
+    private var fields: some View {
+        Group {
+            if !item.url.isEmpty {
+                FieldRow("URL", copyHelp: "Copy URL", valueCopies: false) {
+                    model.copy(item.url, as: "URL", of: item)
+                } value: {
+                    if let url = webURL(item.url) {
+                        Link(item.url, destination: url)
+                            .help("Open in your browser")
+                    } else {
+                        Text(item.url)
+                    }
+                }
+            }
+            if !item.username.isEmpty {
+                FieldRow("Username", copyHelp: "Copy username") {
+                    model.copyUsername(of: item)
+                } value: {
+                    Text(item.username)
+                }
+            }
+            FieldRow(
+                "Password", copyHelp: "Copy password (cleared after 30 seconds)"
+            ) {
+                Task { await model.copyPassword(of: item) }
+            } value: {
+                // Some sign-ins have none: shown, it says so in grey, as an empty field's
+                // hint would, so it can't pass for the password itself.
+                if showsPassword, details?.password.isEmpty ?? false {
+                    Text("No password")
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Text(showsPassword ? details?.password ?? "" : "••••••••••••")
+                        .font(.system(.body, design: .monospaced))
+                }
+            } accessory: { hovering in
+                RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
+                    await reveal(\.showsPassword)
+                }
+            }
+            if item.hasOneTimeCode {
+                OneTimeCodeRow(model: model, item: item)
+            }
+            // Each as hidden as the password, shown and copied the same way.
+            ForEach(item.fields, id: \.self) { name in
+                FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
+                    Task { await model.copyField(name, of: item) }
+                } value: {
+                    Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
+                        .font(.system(.body, design: .monospaced))
+                } accessory: { hovering in
+                    RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
+                        await reveal(field: name)
+                    }
+                }
+            }
+        }
+        .frame(minHeight: loginRowHeight)
     }
 
     /// A custom field's value, once decrypted.
@@ -1841,6 +1835,149 @@ private struct LoginHeader: View {
         PageHeader(title: item.name, subtitle: item.url.isEmpty ? item.place : host(item.url)) {
             LoginTile(name: item.name, url: item.url, size: 52)
         }
+    }
+}
+
+/// What's wrong with a login's password, under its title, wherever it's opened: people who
+/// lost access may still know it (To Change), and it's weak, reused or old (Password
+/// Health), each login sharing it a link to that login. Change Password edits it in place,
+/// ready to type or generate a new one; Keep It takes it off To Change.
+private struct PasswordWarning: View {
+    /// What there is to say about a login's password, if anything.
+    struct Facts {
+        let exposures: [ToChange]
+        let health: HealthLogin?
+
+        @MainActor
+        init?(model: AppModel, item: ItemSummary) {
+            exposures = model.toChange(for: item)
+            health = model.health(for: item)
+            if exposures.isEmpty && health == nil { return nil }
+        }
+    }
+
+    let model: AppModel
+    let item: ItemSummary
+    let facts: Facts
+    @Binding var error: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .fontWeight(.medium)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(details)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard url.scheme == Self.linkScheme, let id = url.host() else { return .discarded }
+                        model.showLogin(id)
+                        return .handled
+                    })
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 6) {
+                Button("Change Password") { model.startEditing(item, password: true) }
+                if !facts.exposures.isEmpty {
+                    Button("Keep It") {
+                        Task {
+                            do {
+                                try await model.dismissToChange(of: item)
+                            } catch let failure {
+                                error = describe(failure)
+                            }
+                        }
+                    }
+                    .help("Take it off To Change without changing the password")
+                }
+            }
+        }
+    }
+
+    /// Links to other logins in the details; never opened outside the app.
+    private static let linkScheme = "keystead-login"
+
+    private var title: String {
+        if !facts.exposures.isEmpty {
+            let names = ListFormatter.localizedString(byJoining: facts.exposures.map(\.userName))
+            return "\(names) may still know this password"
+        }
+        return "This password is " + (facts.health.map(HealthWords.adjectives) ?? "")
+    }
+
+    private var details: AttributedString {
+        var sentences: [AttributedString] = []
+        if let first = facts.exposures.first {
+            let names = ListFormatter.localizedString(byJoining: facts.exposures.map(\.userName))
+            sentences.append(AttributedString("\(names) could see it until losing access \(day(first.since))."))
+        }
+        if let health = facts.health {
+            if !facts.exposures.isEmpty {
+                sentences.append(AttributedString("It's also \(HealthWords.adjectives(health))."))
+            }
+            if !health.reusedIds.isEmpty {
+                var same = AttributedString("Same password as ")
+                let links = zip(health.reusedWith, health.reusedIds).map { label, id in
+                    var link = AttributedString(label)
+                    link.link = URL(string: "\(Self.linkScheme)://\(id)")
+                    return link
+                }
+                for (index, link) in links.enumerated() {
+                    if index > 0 {
+                        same += AttributedString(index == links.count - 1 ? " and " : ", ")
+                    }
+                    same += link
+                }
+                same += AttributedString(".")
+                sentences.append(same)
+            }
+            if let since = health.oldSince {
+                sentences.append(AttributedString("Set \(day(since))."))
+            }
+        }
+        sentences.append(AttributedString("Change it at the website, then save it here."))
+        var text = AttributedString()
+        for (index, sentence) in sentences.enumerated() {
+            if index > 0 { text += AttributedString(" ") }
+            text += sentence
+        }
+        return text
+    }
+}
+
+/// How Password Health's findings read: in a list row's few words, and in sentences.
+enum HealthWords {
+    /// "weak, reused and over a year old"
+    static func adjectives(_ entry: HealthLogin) -> String {
+        ListFormatter.localizedString(byJoining: [
+            entry.weak ? "weak" : nil,
+            entry.reusedWith.isEmpty ? nil : "reused",
+            entry.oldSince == nil ? nil : "over a year old",
+        ].compactMap { $0 })
+    }
+
+    /// "Weak, reused, old", beside a row's usual line.
+    static func short(_ entry: HealthLogin) -> String {
+        let words = [
+            entry.weak ? "weak" : nil,
+            entry.reusedWith.isEmpty ? nil : "reused",
+            entry.oldSince == nil ? nil : "old",
+        ].compactMap { $0 }.joined(separator: ", ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// The row's tooltip: "Easy to guess. Same as GitHub (Work) and Mail. Set on Mar 3, 2025."
+    static func detail(_ entry: HealthLogin) -> String {
+        var sentences: [String] = []
+        if entry.weak { sentences.append("Easy to guess.") }
+        if !entry.reusedWith.isEmpty {
+            sentences.append("Same as \(ListFormatter.localizedString(byJoining: entry.reusedWith)).")
+        }
+        if let since = entry.oldSince { sentences.append("Set \(day(since)).") }
+        return sentences.joined(separator: " ")
     }
 }
 

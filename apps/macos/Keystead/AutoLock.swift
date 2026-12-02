@@ -30,6 +30,11 @@ final class AutoLock {
 
     init(model: AppModel) {
         self.model = model
+        #if DEBUG
+        // Snapshots step through the demo for minutes without a click or key press, and the
+        // screen may lock meanwhile; locking would empty it partway.
+        if CommandLine.arguments.contains("-snapshot") { return }
+        #endif
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.willSleepNotification,

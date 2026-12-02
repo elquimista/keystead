@@ -3085,6 +3085,122 @@ fn password_health_lists_weak_reused_and_old_passwords_you_can_change() {
     );
 }
 
+#[test]
+fn password_health_tells_apart_logins_with_the_same_name() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    alice.create_folder("Work").unwrap();
+    let shared = "Hn3$wQ8z!Pc5#rT1vY6b";
+    let named = |name: &str, username: &str| {
+        let (mut overview, details) = login(name, shared);
+        overview.username = username.into();
+        (overview, details)
+    };
+    // Two GitHubs in Work, told apart by username, and one in no folder.
+    for (folder, username) in [
+        (Some("Work"), "alice"),
+        (Some("Work"), "alice-bot"),
+        (None, "alice"),
+    ] {
+        let (overview, details) = named("GitHub", username);
+        alice.add(folder, overview, details).unwrap();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let reused =
+        |health: &keystead_client::PasswordHealth| -> Vec<(String, Option<String>, Vec<String>)> {
+            health
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.username.clone(),
+                        row.folder.clone(),
+                        row.reused_with.clone(),
+                    )
+                })
+                .collect()
+        };
+    let s = |text: &str| text.to_owned();
+    // Each name comes with that login's id, in the same order.
+    let health = alice.password_health(now).unwrap();
+    let listed = alice.list().unwrap();
+    for row in &health.rows {
+        let places: Vec<(Option<String>, String)> = row
+            .reused_ids
+            .iter()
+            .map(|id| {
+                let login = listed.iter().find(|login| login.id == *id).unwrap();
+                (login.folder.clone(), login.username.clone())
+            })
+            .collect();
+        let expected: Vec<(Option<String>, String)> = row
+            .reused_with
+            .iter()
+            .map(|label| match label.as_str() {
+                "GitHub (no folder)" => (None, s("alice")),
+                "GitHub (Work, alice)" => (Some(s("Work")), s("alice")),
+                _ => (Some(s("Work")), s("alice-bot")),
+            })
+            .collect();
+        assert_eq!(places, expected);
+    }
+    let mut found = reused(&health);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (
+                s("alice"),
+                None,
+                vec![s("GitHub (Work, alice)"), s("GitHub (Work, alice-bot)")]
+            ),
+            (
+                s("alice"),
+                Some(s("Work")),
+                vec![s("GitHub (Work, alice-bot)"), s("GitHub (no folder)")]
+            ),
+            (
+                s("alice-bot"),
+                Some(s("Work")),
+                vec![s("GitHub (Work, alice)"), s("GitHub (no folder)")]
+            ),
+        ]
+    );
+
+    // Bob's own GitHub, beside one Alice shares with him directly: hers is "from Alice". A
+    // differently named login with the same password goes by its name alone.
+    let (overview, details) = named("GitHub", "alice");
+    let id = alice.add(None, overview, details).unwrap();
+    alice
+        .share_item(id, bob.whoami().user_id, Role::View)
+        .unwrap();
+    bob.sync().unwrap();
+    let (overview, details) = named("GitHub", "bob");
+    bob.add(None, overview, details).unwrap();
+    let (overview, details) = named("Mail", "bob");
+    bob.add(None, overview, details).unwrap();
+    let mut found = reused(&bob.password_health(now).unwrap());
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            // Mail's: the two GitHubs, told apart by where they are.
+            (
+                s("bob"),
+                None,
+                vec![s("GitHub (from Alice)"), s("GitHub (no folder)")]
+            ),
+            // GitHub's: Alice's, and Mail by its name.
+            (s("bob"), None, vec![s("GitHub (from Alice)"), s("Mail")]),
+        ]
+    );
+}
+
 /// Counts what a device key signs: a Mac's asks for Touch ID each time.
 struct CountingSigner {
     key: SoftwareDeviceKey,

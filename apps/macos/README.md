@@ -121,13 +121,19 @@ account back on a new Mac with a Recovery Kit.
   takes away what only the group gave its members, and gives its folders new keys; it
   can't while the group is a folder's only manager.
 - **To Change:** when someone loses access, the passwords they could see that you can
-  change are listed under To Change in the sidebar, with a warning on each login and on the
-  person's page. Saving a new password takes a login off; Keep It (or Keep All, for someone
+  change are listed under To Change in the sidebar, with a warning at the top of each
+  login's page and on the person's page. Saving a new password takes a login off; Keep It (or Keep All, for someone
   who only moved teams) keeps the password as it is. Needs a 0.5.0 server.
 - **Password Health:** in the sidebar, the logins you can change whose password is weak,
   used for other logins too, or unchanged for over a year (old ones need a 0.13.0
-  server). It's worked out on your Mac when you open it, and nothing about the passwords
-  is kept.
+  server). Each row keeps its username and folder, with what's wrong on the name's line,
+  as Mail puts a message's date. It's worked out on your Mac after unlocking and kept
+  current, and nothing about the passwords is kept but whether each is weak. Logins sharing
+  a name are told apart: "Same as GitHub (Work)".
+- **What's wrong with a password** shows at the top of the login's page, wherever it's
+  opened, so a long login can't push it out of sight: who may still know it (To Change)
+  and what Password Health found, in one card, with each login that has the same password
+  a link to it, Change Password, and Keep It for To Change.
 - **Description:** what a login is for, in a few words, as in Passbolt. It shows in the
   login's details without asking and search finds it, like the name, so secrets belong in
   the notes, which stay hidden. Needs a 0.21.0 server. A Passbolt export can't bring

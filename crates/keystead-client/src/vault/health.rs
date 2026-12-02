@@ -28,8 +28,13 @@ pub struct HealthRow {
     pub folder: Option<String>,
     /// Easy to guess: zxcvbn estimates it falls within 10^10 guesses (a score below 3).
     pub weak: bool,
-    /// The other logins you can open that have the same password, by name.
+    /// The other logins you can open that have the same password, by name. Where the name
+    /// alone would pass for this login's or another of them, the folder follows (or whose
+    /// it is, or "no folder"), then the username if that's still not enough: "GitHub
+    /// (Work)", "GitHub (no folder)".
     pub reused_with: Vec<String>,
+    /// Those logins, in the same order, for showing one.
+    pub reused_ids: Vec<ItemId>,
     /// When the password was set, if that's over a year ago (seconds since 1970, UTC).
     pub old_since: Option<i64>,
 }
@@ -109,6 +114,42 @@ impl HealthCheck {
             self.checks[check].weak = Some(weak);
         }
     }
+}
+
+/// How each of `members`, logins with the same password, is named to the others: by its
+/// name, told apart where another of them has it too (see `HealthRow::reused_with`). The same
+/// for each of them, so worked out once per password, by name, however many share it.
+fn reused_labels(rows: &[ItemRow], members: &[usize]) -> HashMap<usize, String> {
+    let place = |row: &ItemRow| {
+        row.folder.clone().unwrap_or_else(|| match &row.owner {
+            Some(owner) => format!("from {owner}"),
+            None => "no folder".to_owned(),
+        })
+    };
+    let mut by_name: HashMap<String, usize> = HashMap::new();
+    let mut by_name_and_place: HashMap<(String, String), usize> = HashMap::new();
+    for &member in members {
+        let row = &rows[member];
+        let name = row.name.to_lowercase();
+        *by_name.entry(name.clone()).or_default() += 1;
+        *by_name_and_place.entry((name, place(row))).or_default() += 1;
+    }
+    members
+        .iter()
+        .map(|&member| {
+            let row = &rows[member];
+            let name = row.name.to_lowercase();
+            if by_name[&name] == 1 {
+                return (member, row.name.clone());
+            }
+            let place = place(row);
+            let mut detail = vec![place.clone()];
+            if !row.username.is_empty() && by_name_and_place[&(name, place)] > 1 {
+                detail.push(row.username.clone());
+            }
+            (member, format!("{} ({})", row.name, detail.join(", ")))
+        })
+        .collect()
 }
 
 impl Vault {
@@ -212,11 +253,17 @@ impl Vault {
             return Err(error);
         }
         let ages = ages.flatten();
-        // Logins by password, as a digest held only for this check.
+        // Logins by password, as a digest held only for this check, and how each one with
+        // a password another shares is named to the others.
         let mut by_password: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
         for check in &checks {
             by_password.entry(check.digest).or_default().push(check.row);
         }
+        let labels: HashMap<usize, String> = by_password
+            .values()
+            .filter(|members| members.len() > 1)
+            .flat_map(|members| reused_labels(&rows, members))
+            .collect();
 
         let mut health = PasswordHealth {
             ages_known: ages.is_some(),
@@ -228,12 +275,13 @@ impl Vault {
             let weak = check.weak.unwrap_or(false);
             self.health_scores.insert(row.id, (check.version, weak));
             health.checked += 1;
-            let mut reused_with: Vec<String> = by_password[&check.digest]
+            let mut reused: Vec<(String, ItemId)> = by_password[&check.digest]
                 .iter()
                 .filter(|&&other| other != index)
-                .map(|&other| rows[other].name.clone())
+                .map(|other| (labels[other].clone(), rows[*other].id))
                 .collect();
-            reused_with.sort();
+            reused.sort_by(|a, b| a.0.cmp(&b.0));
+            let (reused_with, reused_ids): (Vec<String>, Vec<ItemId>) = reused.into_iter().unzip();
             let old_since = ages
                 .as_ref()
                 .and_then(|ages| ages.get(&row.id).copied())
@@ -246,6 +294,7 @@ impl Vault {
                     folder: row.folder.clone(),
                     weak,
                     reused_with,
+                    reused_ids,
                     old_since,
                 });
             }

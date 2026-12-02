@@ -683,8 +683,11 @@ pub struct HealthLogin {
     pub folder: Option<String>,
     /// Easy to guess.
     pub weak: bool,
-    /// The other logins you can open that have the same password, by name.
+    /// The other logins you can open that have the same password, by name, told apart where
+    /// they share one: "GitHub (Work)".
     pub reused_with: Vec<String>,
+    /// Those logins' ids, in the same order.
+    pub reused_ids: Vec<String>,
     /// When the password was set, if over a year ago, in seconds since 1970 (UTC).
     pub old_since: Option<i64>,
 }
@@ -1580,6 +1583,7 @@ impl Vault {
                     folder: row.folder,
                     weak: row.weak,
                     reused_with: row.reused_with,
+                    reused_ids: row.reused_ids.iter().map(ToString::to_string).collect(),
                     old_since: row.old_since,
                 })
                 .collect(),

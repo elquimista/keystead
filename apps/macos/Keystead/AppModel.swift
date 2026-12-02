@@ -778,7 +778,8 @@ final class AppModel {
     /// How many logins are on the To Change list.
     var toChangeCount: Int { toChangeByItem.count }
 
-    /// The last password health check; nil until Password Health is first shown.
+    /// The last password health check, run after unlocking and kept current; nil until the
+    /// first is done.
     private(set) var health: PasswordHealth? {
         didSet {
             healthByItem = Dictionary(
@@ -790,16 +791,27 @@ final class AppModel {
     private(set) var checkingHealth = false
 
     /// Checks the passwords of the logins you can change: weak, reused or over a year old.
-    /// They're opened in memory on this Mac, and nothing about them is kept.
-    func checkHealth() async {
+    /// They're opened in memory on this Mac, and nothing about them is kept. `quietly`, as
+    /// after unlocking or a sync, a failure (such as being offline) keeps the last check
+    /// without saying so; Password Health says.
+    func checkHealth(quietly: Bool = false) async {
         guard vault != nil, !checkingHealth else { return }
         checkingHealth = true
         defer { checkingHealth = false }
         do {
             health = try await perform { try $0.passwordHealth() }
         } catch {
-            message = describe(error)
+            if !quietly { message = describe(error) }
         }
+    }
+
+    /// Shows a login, as a link to it does: in the list shown if it's there, otherwise in All
+    /// Logins.
+    func showLogin(_ id: ItemSummary.ID) {
+        if !items(matching: "", in: section ?? .allLogins).contains(where: { $0.id == id }) {
+            selectInSidebar([.allLogins])
+        }
+        selectInList([id])
     }
 
     /// What's wrong with this login's password, from the last check.
@@ -2689,6 +2701,12 @@ final class AppModel {
 
     /// Takes a login off To Change without changing its password, for everyone listed on it.
     func dismissToChange(of item: ItemSummary) async throws {
+        #if DEBUG
+        if isDemo {
+            toChange.removeAll { $0.itemId == item.id }
+            return
+        }
+        #endif
         for entry in toChange(for: item) {
             try await perform { try $0.dismissToChange(itemId: entry.itemId, userId: entry.userId) }
         }
@@ -2879,10 +2897,9 @@ final class AppModel {
                     + "Keystead and can't be shown. Update Keystead to see them."
             }
             localRevision += 1
-            if section == .health {
-                // A login just saved may have a better password now.
-                Task { await checkHealth() }
-            }
+            // What's wrong with which passwords, for each login's page as well as Password
+            // Health, from unlocking on: a login just saved or synced may have a better one.
+            Task { await checkHealth(quietly: section != .health) }
             let summaries = try await perform { try $0.folderSummaries() }
             update(
                 \.folderIDs,
@@ -3036,11 +3053,13 @@ extension AppModel {
                     HealthLogin(
                         itemId: "00000000-0000-4000-8000-000000000001", name: "AWS root",
                         username: "root", folder: "Production", weak: false,
-                        reusedWith: ["Bank"], oldSince: 1_740_000_000),
+                        reusedWith: ["Bank"], reusedIds: ["00000000-0000-4000-8000-000000000003"],
+                        oldSince: 1_740_000_000),
                     HealthLogin(
                         itemId: "00000000-0000-4000-8000-000000000003", name: "Bank",
                         username: "olivia", folder: nil, weak: true,
-                        reusedWith: ["AWS root"], oldSince: nil),
+                        reusedWith: ["AWS root"], reusedIds: ["00000000-0000-4000-8000-000000000001"],
+                        oldSince: nil),
                 ],
                 checked: 6, agesKnown: true)
             // Pat, removed from the team, could see two of Olivia's logins.
@@ -3075,7 +3094,7 @@ extension AppModel {
                     HealthLogin(
                         itemId: $0.element.id, name: $0.element.name,
                         username: $0.element.username, folder: $0.element.folder, weak: true,
-                        reusedWith: [], oldSince: nil)
+                        reusedWith: [], reusedIds: [], oldSince: nil)
                 },
                 checked: 5000, agesKnown: true)
         }
