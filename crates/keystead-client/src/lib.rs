@@ -21,9 +21,11 @@ pub use vault::{
     FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow,
     HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InviteInfo,
     ItemRow, JoiningDevice, KdbxExport, MemberRow, NewAccount, NewFolder, OLD_AFTER_SECONDS,
-    PasswordHealth, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder,
-    SyncFetch, SyncSummary, ToChangeRow, UndeletedMany, UserRow, Vault, Whoami, claim_recovery,
-    finish_recovery, generate_password, join, recover, recovery_approved, recovery_progress, setup,
+    PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth, PasswordRecipe, RecoveryClaim,
+    RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SyncFetch, SyncSummary,
+    ToChangeRow, UndeletedMany, UserRow, Vault, Whoami, claim_recovery, finish_recovery,
+    generate_password, generate_password_with, join, recover, recovery_approved, recovery_progress,
+    setup,
 };
 
 use keystead_core::encoding::Bytes;

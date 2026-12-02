@@ -84,6 +84,13 @@ enum DebugSnapshots {
                 ("6c1a-change-password", { model.startEditing(model.items[2], password: true) }),
                 ("6c2-closed", { model.stopEditing() }),
                 ("6c2a-edit-with-code", { model.startEditing(model.items[0]) }),
+                // Other Length… from Generate's menu, which a snapshot can't show open.
+                ("6c2a01-other-length", {
+                    NotificationCenter.default.post(name: GenerateButton.demoOtherLength, object: nil)
+                }),
+                ("6c2a02-closed", {
+                    NotificationCenter.default.post(name: GenerateButton.demoOtherLength, object: false)
+                }),
                 ("6c2a1-notes-shown", { model.demoShowsNotes = true }),
                 ("6c2a1b-notes-shown-below", { scrollDetailToBottom() }),
                 ("6c2a1c-notes-hidden-below", {

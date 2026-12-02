@@ -1005,13 +1005,66 @@ fn check_owner(owner: &DirectoryEntry, expected: Owner<'_>, advice: &str) -> Res
     Ok(())
 }
 
-/// A random 24-character password.
-pub fn generate_password() -> String {
-    const CHARACTERS: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_.!@#%^*";
+/// How a generated password is made: how long, and whether digits and symbols go in with
+/// the letters. Look-alikes are left out: no l, I or O, no 0 or 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasswordRecipe {
+    /// Characters, kept within `PASSWORD_LENGTHS`.
+    pub length: usize,
+    pub digits: bool,
+    pub symbols: bool,
+}
+
+impl Default for PasswordRecipe {
+    fn default() -> Self {
+        Self {
+            length: 24,
+            digits: true,
+            symbols: true,
+        }
+    }
+}
+
+/// How long a generated password can be: long enough to hold each kind of character, and
+/// as long as any site is likely to take.
+pub const PASSWORD_LENGTHS: std::ops::RangeInclusive<usize> = 8..=256;
+
+/// The symbols a generated password can have, the ones sites refuse least.
+pub const PASSWORD_SYMBOLS: &str = "-_.!@#%^*";
+
+/// A random password, made as `recipe` says. Each kind of character in it appears at least
+/// once, as many sites ask.
+pub fn generate_password_with(recipe: PasswordRecipe) -> String {
+    let length = recipe
+        .length
+        .clamp(*PASSWORD_LENGTHS.start(), *PASSWORD_LENGTHS.end());
+    let mut kinds: Vec<&[u8]> = vec![b"abcdefghijkmnopqrstuvwxyz", b"ABCDEFGHJKLMNPQRSTUVWXYZ"];
+    if recipe.digits {
+        kinds.push(b"23456789");
+    }
+    if recipe.symbols {
+        kinds.push(PASSWORD_SYMBOLS.as_bytes());
+    }
+    let characters = kinds.concat();
     let mut rng = OsRng;
-    (0..24)
-        .map(|_| CHARACTERS[rng.gen_range(0..CHARACTERS.len())] as char)
-        .collect()
+    loop {
+        let password: Vec<u8> = (0..length)
+            .map(|_| characters[rng.gen_range(0..characters.len())])
+            .collect();
+        // Drawn again until each kind is there, rather than putting one of each in: every
+        // password that has them stays as likely as any other.
+        if kinds
+            .iter()
+            .all(|kind| password.iter().any(|c| kind.contains(c)))
+        {
+            return String::from_utf8(password).expect("generated passwords are ASCII");
+        }
+    }
+}
+
+/// A random 24-character password of letters, digits and symbols.
+pub fn generate_password() -> String {
+    generate_password_with(PasswordRecipe::default())
 }
 
 /// The network half of a sync. It needs nothing from the vault but a copy of its
@@ -5169,6 +5222,48 @@ mod tests {
     use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 
     use super::*;
+
+    #[test]
+    fn generated_passwords_follow_their_recipe() {
+        let lower = |c: char| c.is_ascii_lowercase();
+        let upper = |c: char| c.is_ascii_uppercase();
+        let digit = |c: char| c.is_ascii_digit();
+        let symbol = |c: char| PASSWORD_SYMBOLS.contains(c);
+        assert_eq!(generate_password().chars().count(), 24);
+        // The shortest, many times over: each kind there every time, nothing else.
+        for _ in 0..500 {
+            let password = generate_password_with(PasswordRecipe {
+                length: 8,
+                ..Default::default()
+            });
+            assert_eq!(password.len(), 8);
+            for kind in [lower, upper, digit, symbol] {
+                assert!(password.chars().any(kind), "{password}");
+            }
+            assert!(!password.contains(['l', 'I', 'O', '0', '1']), "{password}");
+        }
+        let letters = generate_password_with(PasswordRecipe {
+            length: 40,
+            digits: false,
+            symbols: false,
+        });
+        assert!(letters.chars().all(|c| lower(c) || upper(c)), "{letters}");
+        let no_symbols = generate_password_with(PasswordRecipe {
+            length: 40,
+            symbols: false,
+            ..Default::default()
+        });
+        assert!(no_symbols.chars().any(digit));
+        assert!(!no_symbols.chars().any(symbol), "{no_symbols}");
+        // Kept within the lengths there are.
+        for (asked, made) in [(0, 8), (3, 8), (256, 256), (10_000, 256)] {
+            let password = generate_password_with(PasswordRecipe {
+                length: asked,
+                ..Default::default()
+            });
+            assert_eq!(password.len(), made);
+        }
+    }
 
     /// A vault that has never talked to a server, to feed entries a server might send.
     fn offline_vault() -> Vault {

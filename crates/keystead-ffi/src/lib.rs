@@ -1877,10 +1877,33 @@ pub fn new_device_id() -> String {
     DeviceId::random().to_string()
 }
 
-/// A random 24-character password.
+/// A random password: `length` characters (see `password_rules`), letters with digits and
+/// symbols if asked for, each kind at least once, look-alikes such as l, O and 0 left out.
 #[uniffi::export]
-pub fn generate_password() -> String {
-    keystead_client::generate_password()
+pub fn generate_password(length: u32, digits: bool, symbols: bool) -> String {
+    keystead_client::generate_password_with(keystead_client::PasswordRecipe {
+        length: length as usize,
+        digits,
+        symbols,
+    })
+}
+
+/// What generated passwords can be: how long, and which symbols they use.
+#[derive(uniffi::Record)]
+pub struct PasswordRules {
+    pub min_length: u32,
+    pub max_length: u32,
+    /// "-_.!@#%^*".
+    pub symbols: String,
+}
+
+#[uniffi::export]
+pub fn password_rules() -> PasswordRules {
+    PasswordRules {
+        min_length: count(*keystead_client::PASSWORD_LENGTHS.start()),
+        max_length: count(*keystead_client::PASSWORD_LENGTHS.end()),
+        symbols: keystead_client::PASSWORD_SYMBOLS.to_owned(),
+    }
 }
 
 /// The shortest passphrase an export takes.
@@ -2085,7 +2108,10 @@ mod tests {
             Err(CoreError::InvalidInput { .. })
         ));
         assert!(new_device_id().parse::<DeviceId>().is_ok());
-        assert_eq!(generate_password().chars().count(), 24);
+        assert_eq!(generate_password(24, true, true).chars().count(), 24);
+        let rules = password_rules();
+        assert_eq!((rules.min_length, rules.max_length), (8, 256));
+        assert_eq!(generate_password(1_000, true, true).chars().count(), 256);
         assert!(matches!(
             parse_invite("keystead join nowhere".into()),
             Err(CoreError::InvalidInput { .. })

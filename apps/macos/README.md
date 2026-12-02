@@ -39,6 +39,11 @@ account back on a new Mac with a Recovery Kit.
   used, such as a custom field without a name. Shown, an empty password reads "No
   password" in grey, as an empty field's hint does. Change Password on a To Change warning edits it with the
   password field ready. Its folder and who has it change with Move To… and Share….
+- **Generating a password:** Generate, beside the password in the editor and New Login,
+  makes a random one. Its arrow sets how, kept on this Mac: the length (12 to 32 in one
+  click, or any from 8 to 256 with Other Length…), and whether digits and symbols go in
+  with the letters, the symbols listed (- _ . ! @ # % ^ *). Each kind it uses appears at
+  least once, as many sites ask, and look-alikes (l, I, O, 0, 1) are left out.
 - **Syncing:** on its own every 5 minutes while unlocked, and when you come back to the app
   after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs
   waits for it and then runs once, and a spinner stands in for the sync button meanwhile.

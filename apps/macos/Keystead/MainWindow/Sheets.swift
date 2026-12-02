@@ -576,12 +576,150 @@ struct LoginPasswordField: View {
             }
             .buttonStyle(.borderless)
             .help(visible ? "Hide password" : "Show password")
-            Button("Generate") {
-                password = generatePassword()
+            GenerateButton { generated in
+                password = generated
                 visible = true
             }
-            .help("Make a random 24-character password")
         }
+    }
+}
+
+/// How Generate makes passwords on this Mac, kept between uses; its menu sets it.
+enum PasswordGenerator {
+    static let lengthKey = "generatedPasswordLength"
+    static let digitsKey = "generatedPasswordDigits"
+    static let symbolsKey = "generatedPasswordSymbols"
+    /// The lengths there are and the symbols used, from the generator itself.
+    static let rules = passwordRules()
+    /// The lengths its menu offers in one click; Other Length… takes any other.
+    static let commonLengths = [12, 16, 20, 24, 32]
+    static let defaultLength = 24
+}
+
+/// Generate, with a menu of how: the password's length and what goes in with the letters,
+/// symbols listed so it's clear which a site will get. Choosing one makes a new password
+/// that way, and it's kept for next time.
+struct GenerateButton: View {
+    let generated: (String) -> Void
+    @AppStorage(PasswordGenerator.lengthKey) private var storedLength = PasswordGenerator.defaultLength
+    @AppStorage(PasswordGenerator.digitsKey) private var digits = true
+    @AppStorage(PasswordGenerator.symbolsKey) private var symbols = true
+    @State private var choosingLength = false
+
+    private var rules: PasswordRules { PasswordGenerator.rules }
+
+    private var length: Int {
+        min(max(storedLength, Int(rules.minLength)), Int(rules.maxLength))
+    }
+
+    /// The common ones, and the one in use if it's another.
+    private var lengths: [Int] {
+        Set(PasswordGenerator.commonLengths + [length]).sorted()
+    }
+
+    var body: some View {
+        Menu {
+            Section("Length") {
+                ForEach(lengths, id: \.self) { choice in
+                    Toggle("\(choice) characters", isOn: Binding(get: { length == choice }) { _ in
+                        storedLength = choice
+                        generate()
+                    })
+                }
+                Button("Other Length\u{2026}") { choosingLength = true }
+            }
+            Section {
+                Toggle("Digits", isOn: Binding(get: { digits }) { on in
+                    digits = on
+                    generate()
+                })
+                Toggle(
+                    "Symbols (\(rules.symbols.map(String.init).joined(separator: " ")))",
+                    isOn: Binding(get: { symbols }) { on in
+                        symbols = on
+                        generate()
+                    })
+            }
+        } label: {
+            Text("Generate")
+        } primaryAction: {
+            generate()
+        }
+        .fixedSize()
+        .help("Make a random \(length)-character password. The arrow sets its length and characters.")
+        .sheet(isPresented: $choosingLength) {
+            PasswordLengthSheet(length: length) { chosen in
+                storedLength = chosen
+                generate()
+            }
+        }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Self.demoOtherLength)) { note in
+            choosingLength = note.object as? Bool ?? true
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// Opens Other Length… for `-snapshot`, as its menu can't be clicked there; `false`
+    /// as the object closes it.
+    static let demoOtherLength = Notification.Name("demoOtherLength")
+    #endif
+
+    private func generate() {
+        generated(generatePassword(length: UInt32(length), digits: digits, symbols: symbols))
+    }
+}
+
+/// Other Length…: any length a generated password can be, typed or stepped.
+private struct PasswordLengthSheet: View {
+    let chosen: (Int) -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(length: Int, chosen: @escaping (Int) -> Void) {
+        self.chosen = chosen
+        _text = State(initialValue: String(length))
+    }
+
+    private var range: ClosedRange<Int> {
+        Int(PasswordGenerator.rules.minLength)...Int(PasswordGenerator.rules.maxLength)
+    }
+
+    /// What's typed, if it's a length there is.
+    private var length: Int? {
+        Int(text.trimmed).flatMap { range.contains($0) ? $0 : nil }
+    }
+
+    var body: some View {
+        SheetScaffold(
+            width: 340, title: "Password Length", actionTitle: "OK", canAct: length != nil,
+            action: {
+                guard let length else { return false }
+                chosen(length)
+                return true
+            }
+        ) {
+            HStack {
+                Text("Characters:")
+                TextField("Characters", text: $text)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 56)
+                    .focused($focused)
+                Stepper(
+                    "Characters",
+                    value: Binding(
+                        get: { min(max(Int(text.trimmed) ?? range.lowerBound, range.lowerBound), range.upperBound) },
+                        set: { text = String($0) }),
+                    in: range
+                )
+                .labelsHidden()
+                Text("\(range.lowerBound) to \(range.upperBound)")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { focused = true }
     }
 }
 
