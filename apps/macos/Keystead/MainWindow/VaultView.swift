@@ -136,6 +136,8 @@ struct VaultView: View {
         .overlay(alignment: .bottom) {
             Notices(model: model)
         }
+        // The toolbar's search field, its text level with its magnifier.
+        .background(RaisesToolbarSearchText())
         .onChange(of: model.folders) {
             // A folder that's gone (renamed, or access removed) can't stay selected.
             model.unselectGoneFolders()
