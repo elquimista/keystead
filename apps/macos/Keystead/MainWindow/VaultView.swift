@@ -368,6 +368,19 @@ private struct Sidebar: View {
     let model: AppModel
 
     var body: some View {
+        // You, Sync and Lock under the list, set off by a line across the sidebar, as Xcode
+        // sets off its navigator's filter bar. The list ends above it, so folders that don't
+        // all fit scroll there rather than under you.
+        VStack(spacing: 0) {
+            list
+            if let identity = model.identity {
+                Divider()
+                footer(identity)
+            }
+        }
+    }
+
+    private var list: some View {
         // Several folders can be selected together, with ⌘- or ⇧-click, as Mail's mailboxes
         // can; other rows go alone.
         List(selection: Binding(get: { model.sidebarSelection }, set: model.selectInSidebar)) {
@@ -412,58 +425,59 @@ private struct Sidebar: View {
                     .tag(AppModel.Section.groups)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if let identity = model.identity {
+    }
+
+    private func footer(_ identity: Identity) -> some View {
+        HStack(spacing: 8) {
+            // You, as People shows you; a click opens your page there. The server is
+            // in the tooltip and Settings › Account, not cut off here.
+            Button {
+                model.section = .people
+                model.selectedUserID = identity.userId
+            } label: {
                 HStack(spacing: 8) {
-                    // You, as People shows you; a click opens your page there. The server is
-                    // in the tooltip and Settings › Account, not cut off here.
-                    Button {
-                        model.section = .people
-                        model.selectedUserID = identity.userId
-                    } label: {
-                        HStack(spacing: 8) {
-                            Avatar(name: identity.name, size: 28)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(identity.name)
-                                    .lineLimit(1)
-                                Text(identity.isOwner ? "Owner" : "Member")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
+                    Avatar(name: identity.name, size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(identity.name)
+                            .lineLimit(1)
+                        Text(identity.isOwner ? "Owner" : "Member")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .help("Signed in to \(host(identity.server)). Show your page in People")
-                    // Syncing happens on its own; this shows it, and syncs now on a click. Out
-                    // of the toolbar, which stays for what's selected; also in the Vault menu.
-                    if model.isSyncing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 16, height: 16)
-                            .help("Syncing…")
-                    } else {
-                        Button {
-                            Task { await model.refresh() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Syncs on its own every few minutes. Sync now (⌘R)")
-                    }
-                    Button {
-                        model.lock()
-                    } label: {
-                        Image(systemName: "lock")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Lock \(appName) (⇧⌘L)")
+                    Spacer(minLength: 0)
                 }
-                .padding(10)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("Signed in to \(host(identity.server)). Show your page in People")
+            // Syncing happens on its own; this shows it, and syncs now on a click. Out
+            // of the toolbar, which stays for what's selected; also in the Vault menu.
+            if model.isSyncing {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
+                    .help("Syncing…")
+            } else {
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("Syncs on its own every few minutes. Sync now (⌘R)")
+            }
+            Button {
+                model.lock()
+            } label: {
+                Image(systemName: "lock")
+            }
+            .buttonStyle(.borderless)
+            .help("Lock \(appName) (⇧⌘L)")
         }
+        .padding(10)
+        // A shade darker than the list, so it reads as a place of its own.
+        .background(Color.black.opacity(0.08))
     }
 }
 

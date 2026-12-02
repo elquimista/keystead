@@ -317,6 +317,10 @@ enum DebugSnapshots {
                     model.section = .allLogins
                     model.showDemoLevel(false)
                 }),
+                // More folders than fit: they scroll above the line over you, Sync and Lock,
+                // never under them.
+                ("6e15j-many-folders", { model.showDemoManyFolders(true) }),
+                ("6e15k-few-folders-again", { model.showDemoManyFolders(false) }),
                 ("6e9-to-change", {
                     model.section = .toChange
                     model.selectedItemID = model.items[0].id

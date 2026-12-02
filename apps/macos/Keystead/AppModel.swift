@@ -629,6 +629,24 @@ final class AppModel {
         jobProgress = progress
     }
 
+    /// Adds a dozen folders, more than the sidebar has room for, or takes them away.
+    func showDemoManyFolders(_ shown: Bool) {
+        let extra = (1...12).map { "Client \($0)" }
+        if shown {
+            folders = (folders + extra).sorted()
+            for folder in extra {
+                folderIDs[folder] = "demo-folder-\(folder)"
+                folderRoles[folder] = .manage
+            }
+        } else {
+            folders.removeAll { extra.contains($0) }
+            for folder in extra {
+                folderIDs[folder] = nil
+                folderRoles[folder] = nil
+            }
+        }
+    }
+
     /// Adds Clients / Acme, so Clients is a level that isn't a folder; or takes it away.
     func showDemoLevel(_ shown: Bool) {
         let acme = "Clients / Acme"
