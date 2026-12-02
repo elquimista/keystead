@@ -609,6 +609,9 @@ final class AppModel {
     @ObservationIgnored var demoDropTaken = false
     /// How long the demo's server takes over each login moved, for snapshots of one moving.
     @ObservationIgnored var demoMoveDelay: Duration = .zero
+    /// How long the demo's password health check takes, for snapshots of opening Password
+    /// Health while one runs.
+    @ObservationIgnored var demoHealthDelay: Duration = .zero
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -795,6 +798,16 @@ final class AppModel {
     /// after unlocking or a sync, a failure (such as being offline) keeps the last check
     /// without saying so; Password Health says.
     func checkHealth(quietly: Bool = false) async {
+        #if DEBUG
+        // The demo's results are made up; only how long a check takes is, for snapshots.
+        if isDemo {
+            guard !checkingHealth else { return }
+            checkingHealth = true
+            try? await Task.sleep(for: demoHealthDelay)
+            checkingHealth = false
+            return
+        }
+        #endif
         guard vault != nil, !checkingHealth else { return }
         checkingHealth = true
         defer { checkingHealth = false }

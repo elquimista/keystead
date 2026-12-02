@@ -197,9 +197,13 @@ struct VaultView: View {
             if forSearch && model.section == .allLogins {
                 // Into a search's results: the selection stays, as typing does.
             } else if model.section == .health {
+                // Shown at once, as any row is, from the check run after unlocking and each
+                // sync; a fresh one follows behind it. With none yet, the list says it's
+                // checking, and only then are failures shown.
+                let shown = model.health != nil
+                if shown { keepOrBringBackSelection() }
                 Task {
-                    await model.checkHealth()
-                    // Its list comes from the check; with none yet, nothing to compare.
+                    await model.checkHealth(quietly: shown)
                     if model.health != nil { keepOrBringBackSelection() }
                 }
             } else if model.section == .recentlyDeleted {

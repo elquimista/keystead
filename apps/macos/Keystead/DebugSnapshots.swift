@@ -498,6 +498,20 @@ enum DebugSnapshots {
                     drag([model.items[0].id, model.items[2].id], over: .noFolder, model, drop: true)
                 }),
                 ("d9a-both-moved", { model.demoMoveDelay = .zero }),
+                // Opening Password Health while a check takes 2.5 seconds: AWS root, left
+                // selected there, comes back at once, not Domain registrar (which isn't in it)
+                // staying until the check ends.
+                ("h0-health-aws-root", {
+                    model.selectInSidebar([.health])
+                    model.selectInList([model.items[0].id])
+                }),
+                ("h0a-all-logins", { model.selectInSidebar([.allLogins]) }),
+                ("h0a2-domain-registrar", {
+                    model.demoHealthDelay = .milliseconds(2500)
+                    model.selectInList([model.items[3].id])
+                }),
+                ("h0b-health-while-checking", { model.selectInSidebar([.health]) }),
+                ("h0c-checked", { model.demoHealthDelay = .zero }),
                 // AWS root's password kept, off To Change: its card says only what Password
                 // Health found, with Change Password alone.
                 ("h1-aws-root-kept", {
@@ -588,6 +602,10 @@ enum DebugSnapshots {
             report += "  focus: \(focus(in: window))\n"
             if model.copiedName != nil {
                 report += "  copied: the \(model.copiedWhat), \(model.copiedClears ? "cleared after 30 seconds" : "kept")\n"
+            }
+            if name.hasPrefix("h0") {
+                let selected = model.selectedItemIDs.compactMap { id in model.items.first { $0.id == id }?.name }
+                report += "  checking health: \(model.checkingHealth), selected: \(selected.sorted())\n"
             }
             if name.hasPrefix("d") {
                 let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }
