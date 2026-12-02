@@ -339,7 +339,8 @@ An item version has two encrypted parts:
 - **Overview** (decrypted at unlock, searchable): `{"name", "username", "url", "tags"}`,
   plus `"one_time_code": true` when the details hold a one-time code setup, so lists can
   offer the code without opening every item, `"fields"`, the names of its custom fields
-  in order, so apps can show a row for each, and `"description"` (both format 5).
+  in order, so apps can show a row for each, and `"description"` (both format 5), and
+  `"password_label"` (format 6).
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -355,6 +356,13 @@ Passbolt's descriptions do. It's in the overview, so apps show it without asking
 search it like the name, unlike the notes, which stay in the details: secrets belong in
 the notes. Exports write it as an unprotected KeePass field named `Description`, and
 imports read one back; a protected field of that name stays a custom field.
+
+**A password's name** (0.25.0 and later): `password_label` is what a login calls its
+password where "Password" doesn't fit, such as "Passcode", "Passphrase" or "PIN", at most
+40 characters. Apps name the password with it wherever they show it, and it's the login's
+password all the same: copied, checked by Password Health and tracked by To Change as any
+other. It's left out for "Password": clients trim it and keep "Password", in any case, as
+no name.
 
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
@@ -410,6 +418,10 @@ An item whose details hold custom fields, or whose overview has a description, i
 format 4, for the same reason: apps from before 0.21.0 can't open it, where they would
 otherwise save it without the `fields` or `description` they don't know. Removing the
 last field and the description takes it back to format 4, 3 or 2.
+
+An item whose overview has a `password_label` is **format 6**, laid out and signed like
+format 5, for the same reason with apps from before 0.25.0. Calling the password
+"Password" again takes it back to format 5, 4, 3 or 2.
 
 Clients that meet a format newer than theirs leave the item out and say how many there are,
 rather than failing.
@@ -774,7 +786,8 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 `Health` is `{"status", "version", "item_format"}`. `item_format` is the newest item
 format the server stores; servers older than 0.2.0 leave it out and store only format 1,
 so clients check it before saving. Servers with groups (0.4.0 and later) say 3, with
-one-time codes (0.6.0 and later) 4, and with custom fields (0.21.0 and later) 5. Later
+one-time codes (0.6.0 and later) 4, with custom fields (0.21.0 and later) 5, and with
+password names (0.25.0 and later) 6. Later
 servers add `membership` (see Signed members and
 Signed roles), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
 key) and `settings` (see Personal settings); a field left out means the server doesn't do

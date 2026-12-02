@@ -200,6 +200,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 one_time_code: String::new(),
                 fields: Vec::new(),
                 description: String::new(),
+                password_label: String::new(),
             },
         )
         .unwrap();
@@ -240,6 +241,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 one_time_code: String::new(),
                 fields: Vec::new(),
                 description: String::new(),
+                password_label: String::new(),
             },
         )
         .unwrap();
@@ -251,6 +253,36 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         .unwrap();
     assert_eq!(bank.folder, None);
     assert!(bank.shared_with.is_empty() && !bank.shared_with_me);
+    assert!(bank.password_label.is_empty());
+
+    // Its password can have a name of its own, kept with it, and go back to "Password".
+    assert!(owner.server_names_passwords().unwrap());
+    let named = |label: &str| LoginFields {
+        name: "Bank".into(),
+        username: String::new(),
+        url: String::new(),
+        password: "own".into(),
+        notes: "PIN 1234".into(),
+        one_time_code: String::new(),
+        fields: Vec::new(),
+        description: String::new(),
+        password_label: label.into(),
+    };
+    let label = |vault: &Vault| {
+        vault
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "Bank")
+            .unwrap()
+            .password_label
+    };
+    owner.update_login(bank.id.clone(), named(" PIN ")).unwrap();
+    assert_eq!(label(&owner), "PIN");
+    owner
+        .update_login(bank.id.clone(), named("Password"))
+        .unwrap();
+    assert_eq!(label(&owner), "");
     member.sync().unwrap();
     assert_eq!(member.items().unwrap().len(), 1);
     assert_eq!(
@@ -285,10 +317,11 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 one_time_code: String::new(),
                 fields: Vec::new(),
                 description: String::new(),
+                password_label: String::new(),
             },
         )
         .unwrap();
-    assert!(matches!(saved, SaveOutcome::Saved { version: 3 }));
+    assert!(matches!(saved, SaveOutcome::Saved { version: 5 }));
     owner.sync().unwrap();
     let edited = owner
         .items()
@@ -305,7 +338,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
     // Deleting it removes it for both of them.
     assert!(matches!(
         owner.delete_login(shared.id.clone()).unwrap(),
-        SaveOutcome::Saved { version: 4 }
+        SaveOutcome::Saved { version: 6 }
     ));
     assert!(
         owner
@@ -353,6 +386,7 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 one_time_code: String::new(),
                 fields: Vec::new(),
                 description: String::new(),
+                password_label: String::new(),
             },
         )
         .unwrap();
@@ -426,6 +460,7 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 one_time_code: String::new(),
                 fields: Vec::new(),
                 description: String::new(),
+                password_label: String::new(),
             },
         )
         .unwrap();

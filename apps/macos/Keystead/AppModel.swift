@@ -397,7 +397,7 @@ final class AppModel {
             newLogin = ItemSummary(
                 id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
-                hasOneTimeCode: false, fields: [], description: "")
+                hasOneTimeCode: false, fields: [], description: "", passwordLabel: "")
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -2049,7 +2049,7 @@ final class AppModel {
     func copyPassword(of item: ItemSummary) async {
         do {
             clipboard.copy(try await password(of: item))
-            noteCopied("password", of: item)
+            noteCopied(item.passwordWord, of: item)
         } catch {
             message = describe(error)
         }
@@ -2175,7 +2175,8 @@ final class AppModel {
                 id: id, folder: folder, name: fields.name, username: fields.username,
                 url: fields.url, owner: nil, sharedWith: [], sharedWithGroups: [],
                 sharedWithMe: false, role: .manage, hasOneTimeCode: !fields.oneTimeCode.isEmpty,
-                fields: fields.fields.map(\.name), description: fields.description))
+                fields: fields.fields.map(\.name), description: fields.description,
+                passwordLabel: fields.passwordLabel))
             return id
         }
         #endif
@@ -2201,6 +2202,14 @@ final class AppModel {
 
     /// Saves all of a login's fields. Returns a note if someone else changed it first, in
     /// which case nothing was saved.
+    /// Whether the server stores a name for a login's password (0.25.0 and later).
+    func serverNamesPasswords() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverNamesPasswords() }) ?? false
+    }
+
     func update(_ item: ItemSummary, _ fields: LoginFields) async throws -> String? {
         let id = item.id
         let outcome = try await perform { try $0.updateLogin(itemId: id, fields: fields) }
@@ -3026,6 +3035,24 @@ final class AppModel {
     }
 }
 
+extension ItemSummary {
+    /// What this login calls its password: "Password", or a name of its own, such as
+    /// "Passcode" or "PIN".
+    var passwordName: String { passwordLabel.isEmpty ? "Password" : passwordLabel }
+
+    /// That name inside a sentence: "password", "passcode", "PIN".
+    var passwordWord: String { Self.inSentence(passwordName) }
+
+    /// A field's name inside a sentence: each word lowercased, unless it's in capitals, as
+    /// PIN is.
+    static func inSentence(_ name: String) -> String {
+        name.split(separator: " ", omittingEmptySubsequences: false).map { word in
+            word.count > 1 && word == word.uppercased() && word != word.lowercased()
+                ? String(word) : word.lowercased()
+        }.joined(separator: " ")
+    }
+}
+
 extension HealthLogin {
     /// What Password Health found wrong with this login's password, ignored or not.
     var problems: [HealthProblem] {
@@ -3111,23 +3138,25 @@ extension AppModel {
                     name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
-                    description: "Root of the company's AWS organization. Use only to fix IAM."),
+                    description: "Root of the company's AWS organization. Use only to fix IAM.",
+                    passwordLabel: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
-                    role: .view, hasOneTimeCode: false, fields: [], description: ""),
+                    role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
-                    description: "The company's current account."),
+                    description: "The company's current account.", passwordLabel: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
-                    role: .edit, hasOneTimeCode: false, fields: [], description: ""),
+                    role: .edit, hasOneTimeCode: false, fields: [], description: "",
+                    passwordLabel: "Passcode"),
             ]
             model.groups = [
                 GroupSummary(
@@ -3191,7 +3220,7 @@ extension AppModel {
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
-                    description: "")
+                    description: "", passwordLabel: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(

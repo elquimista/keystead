@@ -455,3 +455,33 @@ fn health_ignore_hides_what_is_found_now_until_unignored() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_logins_password_can_have_a_name_of_its_own() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (mut overview, details) = login("Backup disk", "correct horse battery");
+    overview.password_label = "Passphrase".into();
+    commands::add(&alice, None, overview, details).unwrap();
+    let (overview, details) = commands::show(&alice, "Backup disk", None).unwrap();
+    assert_eq!(overview.password_name(), "Passphrase");
+    assert_eq!(details.password, "correct horse battery");
+
+    // Empty, it's "Password" again; other fields stay.
+    commands::update(
+        &alice,
+        "Backup disk",
+        None,
+        commands::Changes {
+            password_label: Some(String::new()),
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (overview, details) = commands::show(&alice, "Backup disk", None).unwrap();
+    assert_eq!(overview.password_name(), "Password");
+    assert_eq!(details.password, "correct horse battery");
+    let history = commands::history(&alice, "Backup disk", None).unwrap();
+    assert_eq!(history[0].changes, ["password's name"]);
+}

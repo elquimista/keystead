@@ -139,6 +139,10 @@ enum Command {
         /// What it's for: shown and searched like the name. Keep secrets in custom fields
         #[arg(long)]
         description: Option<String>,
+        /// What it calls its password, such as Passcode, Passphrase or PIN (needs a 0.25.0
+        /// server)
+        #[arg(long, value_name = "NAME")]
+        password_name: Option<String>,
         /// Generate a random password instead of asking for one
         #[arg(long)]
         generate: bool,
@@ -218,6 +222,10 @@ enum Command {
         /// What it's for: shown and searched like the name; empty to remove it
         #[arg(long)]
         description: Option<String>,
+        /// What it calls its password, such as Passcode, Passphrase or PIN; empty for
+        /// Password again (a name needs a 0.25.0 server)
+        #[arg(long, value_name = "NAME")]
+        password_name: Option<String>,
         #[arg(long)]
         notes: Option<String>,
         /// Also ask for a new password when changing other fields
@@ -1240,6 +1248,7 @@ fn run(cli: Cli) -> Result<()> {
             username,
             url,
             description,
+            password_name,
             generate,
             otp,
             fields,
@@ -1257,6 +1266,7 @@ fn run(cli: Cli) -> Result<()> {
                 username: username.unwrap_or_default(),
                 url: url.unwrap_or_default(),
                 description: description.unwrap_or_default(),
+                password_label: password_name.unwrap_or_default(),
                 ..Overview::default()
             };
             commands::add(&home, folder.as_deref(), overview, details)?;
@@ -1382,6 +1392,7 @@ fn run(cli: Cli) -> Result<()> {
             username,
             url,
             description,
+            password_name,
             notes,
             password: new_password,
             generate,
@@ -1394,6 +1405,7 @@ fn run(cli: Cli) -> Result<()> {
                 || username.is_some()
                 || url.is_some()
                 || description.is_some()
+                || password_name.is_some()
                 || notes.is_some()
                 || otp.is_some()
                 || no_otp
@@ -1416,6 +1428,7 @@ fn run(cli: Cli) -> Result<()> {
                 username,
                 url,
                 description,
+                password_label: password_name,
                 notes,
                 otp,
                 password,

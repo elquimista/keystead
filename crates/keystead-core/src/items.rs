@@ -11,7 +11,9 @@
 //! Items saved by Keystead 0.1 are format 1: encrypted with their folder key directly,
 //! with no key of their own. They still open, and become format 2 when next saved. Format 3
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
-//! older apps keep opening them.
+//! older apps keep opening them. Formats 4 to 6 hold what older apps would drop when saving
+//! (a one-time code; custom fields or a description; a name for the password), so those
+//! apps leave such items out instead.
 
 use std::fmt;
 
@@ -116,10 +118,10 @@ fn escrow_aad(folder: FolderId, generation: u32, me: UserId) -> Vec<u8> {
     )
 }
 
-/// The newest item format this build writes: 5 for items with custom fields or a
-/// description, 4 for items with a one-time code, 3 for items shared with a group, 2 for
-/// the rest.
-pub const ITEM_FORMAT: u8 = 5;
+/// The newest item format this build writes: 6 for items whose password has a name of its
+/// own, 5 for items with custom fields or a description, 4 for items with a one-time code,
+/// 3 for items shared with a group, 2 for the rest.
+pub const ITEM_FORMAT: u8 = 6;
 
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +146,34 @@ pub struct Overview {
     /// [`EncryptedItem::seal`] keeps it in step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// What the login calls its password, such as "Passcode", "Passphrase" or "PIN", or
+    /// empty for "Password" (format 6). Apps name the password with it wherever they show
+    /// it; it's the login's password all the same. [`EncryptedItem::seal`] trims it, and
+    /// keeps "Password" as empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password_label: String,
+}
+
+impl Overview {
+    /// What to call the password: its label, or "Password".
+    pub fn password_name(&self) -> &str {
+        if self.password_label.is_empty() {
+            "Password"
+        } else {
+            &self.password_label
+        }
+    }
+}
+
+/// `label` as it's kept: trimmed, and empty for "Password" in any case, which needs no
+/// format 6.
+fn kept_password_label(label: &str) -> String {
+    let label = label.trim();
+    if label.eq_ignore_ascii_case("password") {
+        String::new()
+    } else {
+        label.to_owned()
+    }
 }
 
 /// The sensitive fields of an item. Wiped from memory when dropped.
@@ -288,7 +318,8 @@ impl EncryptedItem {
     ///
     /// An item with a one-time code is format 4, which apps from before 0.6.0 can't open:
     /// they would otherwise drop the code when saving the login. One with custom fields or
-    /// a description is format 5, for the same reason with apps from before 0.21.0.
+    /// a description is format 5, for the same reason with apps from before 0.21.0, and one
+    /// whose password has a name of its own format 6, with apps from before 0.25.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -298,7 +329,10 @@ impl EncryptedItem {
         details: &Details,
     ) -> Result<Self, Error> {
         let has_code = !details.otp.is_empty();
-        let format = if !details.fields.is_empty() || !overview.description.is_empty() {
+        let password_label = kept_password_label(&overview.password_label);
+        let format = if !password_label.is_empty() {
+            6
+        } else if !details.fields.is_empty() || !overview.description.is_empty() {
             5
         } else if has_code {
             4
@@ -312,6 +346,7 @@ impl EncryptedItem {
                 .iter()
                 .map(|field| field.name.clone())
                 .collect(),
+            password_label,
             ..overview.clone()
         };
         Self::seal_format(format, at, key, keys, author_keys, &overview, details)
@@ -786,6 +821,7 @@ mod tests {
                 description: String::new(),
                 one_time_code: false,
                 fields: Vec::new(),
+                password_label: String::new(),
             },
             details: Details {
                 password: "correct horse battery staple".into(),
@@ -1204,6 +1240,57 @@ mod tests {
             item.open_overview(&key).unwrap().description,
             "The team's AWS root account"
         );
+    }
+
+    #[test]
+    fn a_named_password_makes_format_6() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let named = Overview {
+            password_label: "  Passphrase ".into(),
+            ..f.overview.clone()
+        };
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &named, &details).unwrap();
+        assert_eq!(item.format, 6);
+        item.verify(&f.alice.public()).unwrap();
+        let opened = item.open_overview(&key).unwrap();
+        assert_eq!(opened.password_label, "Passphrase", "trimmed");
+        assert_eq!(opened.password_name(), "Passphrase");
+        // The format is signed: calling it 5, so an app from before names would open and
+        // save it without one, breaks the signature.
+        let mut relabeled = item.clone();
+        relabeled.format = 5;
+        assert!(relabeled.verify(&f.alice.public()).is_err());
+
+        // Named "Password", in any case, it's kept as no name, in the format it had before.
+        let plain_name = Overview {
+            password_label: "password".into(),
+            ..f.overview.clone()
+        };
+        let at = ItemVersion { version: 3, ..at };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &plain_name,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 2);
+        let opened = item.open_overview(&key).unwrap();
+        assert!(opened.password_label.is_empty());
+        assert_eq!(opened.password_name(), "Password");
     }
 
     #[test]

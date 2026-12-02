@@ -611,6 +611,9 @@ pub struct Changes {
     pub url: Option<String>,
     /// Empty to remove it.
     pub description: Option<String>,
+    /// What the login calls its password, such as "Passcode"; empty or "Password" for
+    /// "Password".
+    pub password_label: Option<String>,
     pub notes: Option<String>,
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
@@ -644,6 +647,9 @@ pub fn update(
     }
     if let Some(description) = changes.description {
         overview.description = description;
+    }
+    if let Some(label) = changes.password_label {
+        overview.password_label = label;
     }
     if let Some(notes) = changes.notes {
         details.notes = notes;

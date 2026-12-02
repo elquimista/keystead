@@ -73,6 +73,11 @@ const NEEDS_0_22_DEVICE_KEY: &str = "the server is older than Keystead 0.22.0 an
 /// store them.
 const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
                           fields or descriptions; update it to 0.21.0 or later";
+/// The longest a password's name may be: a few words.
+pub const MAX_PASSWORD_LABEL: usize = 40;
+/// Naming a login's password came with item format 6, in 0.25.0.
+const NEEDS_0_25: &str = "the server is older than Keystead 0.25.0 and can't store a name \
+                          for a password; update it to 0.25.0 or later";
 /// Recently deleted came with 0.9.0; an older server forgets a deleted login at once.
 const NEEDS_0_9: &str = "the server is older than Keystead 0.9.0 and keeps nothing of deleted \
                          logins; update it to 0.9.0 or later";
@@ -524,6 +529,8 @@ pub struct ItemRow {
     pub fields: Vec<String>,
     /// What it's for, searched like the name.
     pub description: String,
+    /// What it calls its password, such as "Passcode", or empty for "Password".
+    pub password_label: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -612,7 +619,8 @@ pub struct HistoryRow {
     /// not a version from before the login was shared with them directly).
     pub readable: bool,
     /// What this version changed from the one before: "name", "username", "website",
-    /// "description", "password", "notes", "one-time code" and "custom fields", or
+    /// "description", "password", "password's name", "notes", "one-time code" and "custom
+    /// fields", or
     /// "created". Empty if none of those did,
     /// for example when only who has it changed, or if the version before isn't known.
     pub changes: Vec<String>,
@@ -3146,6 +3154,7 @@ impl Vault {
                 has_one_time_code: overview.one_time_code,
                 fields: overview.fields.clone(),
                 description: overview.description.clone(),
+                password_label: overview.password_label.clone(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -4845,15 +4854,33 @@ impl Vault {
         Ok(())
     }
 
-    /// `overview` as it's kept: its description trimmed. Servers before 0.21.0 can't store
-    /// one.
+    /// `overview` as it's kept: its description and its password's name trimmed, and
+    /// "Password" as no name. Servers before 0.21.0 can't store a description, nor before
+    /// 0.25.0 a name.
     fn prepare_overview(&self, overview: &Overview) -> Result<Overview> {
         let mut overview = overview.clone();
         overview.description = overview.description.trim().to_owned();
         if !overview.description.is_empty() && self.server_health()?.item_format < 5 {
             bail!(NEEDS_0_21);
         }
+        overview.password_label = overview.password_label.trim().to_owned();
+        if overview.password_label.eq_ignore_ascii_case("password") {
+            overview.password_label.clear();
+        }
+        if overview.password_label.chars().count() > MAX_PASSWORD_LABEL {
+            bail!("a password's name can be at most {MAX_PASSWORD_LABEL} characters");
+        }
+        if !overview.password_label.is_empty() && self.server_health()?.item_format < 6 {
+            bail!(NEEDS_0_25);
+        }
         Ok(overview)
+    }
+
+    /// Whether the server stores logins whose password has a name (0.25.0 and later), as
+    /// far as it last said.
+    pub fn server_names_passwords(&self) -> bool {
+        self.server_health()
+            .is_ok_and(|health| health.item_format >= 6)
     }
 
     /// `details` as it's kept: its one-time code checked, and its custom fields named.
@@ -5219,6 +5246,10 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
         (
             "password",
             before_details.password != after_details.password,
+        ),
+        (
+            "password's name",
+            before_overview.password_label != after_overview.password_label,
         ),
         ("notes", before_details.notes != after_details.notes),
         ("one-time code", before_details.otp != after_details.otp),

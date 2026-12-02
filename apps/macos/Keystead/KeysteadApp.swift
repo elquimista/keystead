@@ -158,7 +158,7 @@ private struct AppCommands: Commands {
         }
         CommandMenu("Login") {
             let item = model.selectedItem
-            Button("Copy Password") {
+            Button("Copy \(item?.passwordName ?? "Password")") {
                 if let item { Task { await model.copyPassword(of: item) } }
             }
             .disabled(item == nil)

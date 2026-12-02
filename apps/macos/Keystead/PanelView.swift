@@ -261,6 +261,6 @@ private struct ItemRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Copy password")
+        .help("Copy \(item.passwordWord)")
     }
 }

@@ -545,6 +545,11 @@ struct LoginPasswordField: View {
     @Binding var password: String
     /// Focuses the password, as Change Password… does.
     var focus: FocusState<Bool>.Binding?
+    /// What the login calls its password, chosen from the label's menu, as Contacts labels
+    /// a phone number; without it, the label is plain text.
+    var name: Binding<String>? = nil
+    /// The server keeps such a name (0.25.0 and later).
+    var canName = true
     @State private var visible = false
 
     var body: some View {
@@ -552,7 +557,11 @@ struct LoginPasswordField: View {
         // password's fit: beside a label of its own, it would get half the row. One too long
         // for it ends in "…", short of the label.
         HStack {
-            Text(title)
+            if let name {
+                PasswordNameMenu(name: name, enabled: canName)
+            } else {
+                Text(title)
+            }
             Group {
                 if visible {
                     // Some sign-ins have none: an emailed code, a passkey.
@@ -578,6 +587,60 @@ struct LoginPasswordField: View {
             GenerateButton { generated in
                 password = generated
             }
+        }
+    }
+}
+
+/// The password row's label while editing: a menu of what a login may call its password,
+/// as Contacts' label menu beside a phone number. Custom… takes any other name.
+struct PasswordNameMenu: View {
+    @Binding var name: String
+    let enabled: Bool
+    @State private var naming = false
+    @State private var custom = ""
+
+    static let common = ["Password", "Passcode", "Passphrase", "PIN"]
+    /// Client-side, the longest a name may be (keystead-client's MAX_PASSWORD_LABEL).
+    static let longest = 40
+
+    /// The common names, and this login's own if it's another.
+    private var names: [String] {
+        Self.common.contains(name) ? Self.common : Self.common + [name]
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(names, id: \.self) { choice in
+                Toggle(choice, isOn: Binding(get: { name == choice }) { _ in name = choice })
+            }
+            Divider()
+            Button("Custom\u{2026}") {
+                custom = Self.common.contains(name) ? "" : name
+                naming = true
+            }
+        } label: {
+            Text(name)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        // A borderless menu insets its title 3 points; the other rows' labels start at the
+        // row's edge, measured on screen.
+        .padding(.leading, -3)
+        .disabled(!enabled)
+        .help(enabled
+            ? "What this login calls its password"
+            : "Naming the password needs your server on 0.25.0 or later")
+        .alert("Custom Name", isPresented: $naming) {
+            TextField("Name", text: $custom, prompt: Text("Wi-Fi key"))
+            Button("Cancel", role: .cancel) {}
+            Button("OK") {
+                let chosen = String(custom.trimmed.prefix(Self.longest))
+                if !chosen.isEmpty {
+                    name = chosen.caseInsensitiveCompare("password") == .orderedSame ? "Password" : chosen
+                }
+            }
+        } message: {
+            Text("What this login calls its password.")
         }
     }
 }

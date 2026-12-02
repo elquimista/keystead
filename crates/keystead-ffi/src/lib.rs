@@ -409,6 +409,9 @@ pub struct LoginFields {
     pub fields: Vec<LoginField>,
     /// What it's for, searchable; secrets belong in the notes.
     pub description: String,
+    /// What it calls its password, such as "Passcode", or empty for "Password". Needs a
+    /// 0.25.0 server (`server_names_passwords`).
+    pub password_label: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -642,6 +645,8 @@ pub struct ItemSummary {
     pub fields: Vec<String>,
     /// What it's for: shown without asking, and searched like the name.
     pub description: String,
+    /// What it calls its password, such as "Passcode", or empty for "Password".
+    pub password_label: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1115,8 +1120,15 @@ impl Vault {
                 has_one_time_code: row.has_one_time_code,
                 fields: row.fields,
                 description: row.description,
+                password_label: row.password_label,
             })
             .collect())
+    }
+
+    /// Whether the server stores logins whose password has a name of its own (0.25.0 and
+    /// later), as it last said.
+    pub fn server_names_passwords(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_names_passwords())
     }
 
     /// How many logins a newer Keystead wrote, in a format this build can't open; `items`
@@ -1194,6 +1206,7 @@ impl Vault {
         overview.username = fields.username;
         overview.url = fields.url;
         overview.description = fields.description;
+        overview.password_label = fields.password_label;
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -1703,6 +1716,7 @@ impl Vault {
             username: fields.username,
             url: fields.url,
             description: fields.description,
+            password_label: fields.password_label,
             ..Overview::default()
         };
         let details = Details {

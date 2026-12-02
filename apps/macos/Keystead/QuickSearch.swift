@@ -272,7 +272,11 @@ struct QuickSearchView: View {
             let option = Image(systemName: "option")
             let up = Image(systemName: "arrow.up")
             let down = Image(systemName: "arrow.down")
-            return Text("\(enter) password    \(shift)\(enter) username    \(option)\(enter) one-time code    \(up)\(down) choose    \(escape) close")
+            // As the login picked names its password: "passcode", "PIN".
+            let results = state.results
+            let password = results.indices.contains(state.selection)
+                ? results[state.selection].passwordWord : "password"
+            return Text("\(enter) \(password)    \(shift)\(enter) username    \(option)\(enter) one-time code    \(up)\(down) choose    \(escape) close")
         case .locked:
             return Text("\(enter) unlock    \(escape) close")
         default:

@@ -523,6 +523,14 @@ enum DebugSnapshots {
                     model.selectInList([model.items[0].id])
                     Task { try? await model.dismissToChange(of: model.items[0]) }
                 }),
+                // Domain registrar calls its password a passcode: its page, its Login menu item
+                // and its editor's label menu say so.
+                ("p1-passcode", {
+                    model.selectInSidebar([.allLogins])
+                    model.selectInList([model.items[3].id])
+                }),
+                ("p2-passcode-editing", { model.startEditing(model.items[3]) }),
+                ("p3-passcode-closed", { model.stopEditing() }),
                 // Bank's PIN-style password can only be weak: still on To Change, its card has
                 // Keep It and Ignore under Change Password.
                 ("i1-bank-in-health", {

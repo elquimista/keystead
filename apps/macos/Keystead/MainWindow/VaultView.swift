@@ -1047,7 +1047,7 @@ private struct LoginList: View {
                 }
                 .disabled(chosen.allSatisfy { $0.role == .view })
             } else if let item = saved.first(where: { ids.contains($0.id) }) {
-                Button("Copy Password") { Task { await model.copyPassword(of: item) } }
+                Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
                 Button("Copy Username") { model.copyUsername(of: item) }
                     .disabled(item.username.isEmpty)
                 if item.hasOneTimeCode {
@@ -1414,8 +1414,9 @@ private struct LoginDetail: View {
                     Text(item.username)
                 }
             }
+            // Named as the login names it: "Passcode", "PIN".
             FieldRow(
-                "Password", copyHelp: "Copy password (cleared after 30 seconds)"
+                item.passwordName, copyHelp: "Copy \(item.passwordWord) (cleared after 30 seconds)"
             ) {
                 Task { await model.copyPassword(of: item) }
             } value: {
@@ -1429,7 +1430,7 @@ private struct LoginDetail: View {
                         .font(.system(.body, design: .monospaced))
                 }
             } accessory: { hovering in
-                RevealButton(what: "password", shown: showsPassword, emphasized: hovering) {
+                RevealButton(what: item.passwordWord, shown: showsPassword, emphasized: hovering) {
                     await reveal(\.showsPassword)
                 }
             }
@@ -1589,6 +1590,10 @@ private struct LoginEditor: View {
     @State private var username: String
     @State private var url: String
     @State private var description: String
+    /// What the login calls its password: "Password", or a name of its own.
+    @State private var passwordName: String
+    /// The server keeps such a name (0.25.0 and later); until it's known, as if it does.
+    @State private var canNamePassword = true
     @State private var password = ""
     @State private var notes = ""
     @State private var oneTimeCode = ""
@@ -1612,11 +1617,12 @@ private struct LoginEditor: View {
         _username = State(initialValue: item.username)
         _url = State(initialValue: item.url)
         _description = State(initialValue: item.description)
+        _passwordName = State(initialValue: item.passwordName)
     }
 
     private var changed: Bool {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
-            || description.trimmed != item.description
+            || description.trimmed != item.description || passwordName != item.passwordName
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -1659,7 +1665,10 @@ private struct LoginEditor: View {
         }
         // The toolbar keeps its buttons, greyed out until Cancel or Save.
         .toolbar { LoginActions(model: model, item: item) }
-        .task { await load() }
+        .task {
+            await load()
+            canNamePassword = await model.serverNamesPasswords()
+        }
         // So a click elsewhere knows whether to ask about them.
         .onChange(of: original != nil && changed, initial: true) { _, changed in
             model.editingChanged = changed
@@ -1710,7 +1719,9 @@ private struct LoginEditor: View {
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                     }
-                    LoginPasswordField(title: "Password", password: $password, focus: $passwordFocused)
+                    LoginPasswordField(
+                        title: passwordName, password: $password, focus: $passwordFocused,
+                        name: $passwordName, canName: canNamePassword)
                     OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
                     ForEach($fields) { $field in
                         CustomFieldRow(field: $field) {
@@ -1831,7 +1842,8 @@ private struct LoginEditor: View {
         let edited = LoginFields(
             name: name.trimmed, username: username.trimmed, url: url.trimmed,
             password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
-            fields: fields.map(\.loginField), description: description.trimmed)
+            fields: fields.map(\.loginField), description: description.trimmed,
+            passwordLabel: passwordName == "Password" ? "" : passwordName)
         do {
             // Added where it was started, then shown, selected, in the list.
             if isNew {
@@ -1983,8 +1995,8 @@ private struct PasswordWarning: View {
                             }
                         }
                     }
-                    .help("Stop warning that this password is \(HealthWords.adjectives(facts.problems)), "
-                        + "on each of your Macs")
+                    .help("Stop warning that this \(item.passwordWord) is "
+                        + "\(HealthWords.adjectives(facts.problems)), on each of your Macs")
                 }
             }
         }
@@ -1996,9 +2008,9 @@ private struct PasswordWarning: View {
     private var title: String {
         if !facts.exposures.isEmpty {
             let names = ListFormatter.localizedString(byJoining: facts.exposures.map(\.userName))
-            return "\(names) may still know this password"
+            return "\(names) may still know this \(item.passwordWord)"
         }
-        return "This password is " + HealthWords.adjectives(facts.problems)
+        return "This \(item.passwordWord) is " + HealthWords.adjectives(facts.problems)
     }
 
     private var details: AttributedString {
@@ -2070,7 +2082,7 @@ private struct IgnoredHealthNote: View {
     }
 
     private var note: String {
-        "You\u{2019}re ignoring that this password is \(HealthWords.adjectives(entry.ignored))."
+        "You\u{2019}re ignoring that this \(item.passwordWord) is \(HealthWords.adjectives(entry.ignored))."
             + (model.health?.ignoredOnlyHere == true
                 ? " Only on this Mac until your server is on 0.24.0." : "")
     }

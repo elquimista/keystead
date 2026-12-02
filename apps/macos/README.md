@@ -150,6 +150,12 @@ account back on a new Mac with a Recovery Kit.
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
   Needs a 0.21.0 server; an older app skips logins with them, saying a newer Keystead
   saved them.
+- **A password's name:** while editing, the password row's label is a menu, as Contacts
+  labels a phone number: Password, Passcode, Passphrase, PIN, or Custom… for any other.
+  The login's page, its Copy menu item, the copied notice, the warning card and quick
+  search then call the password that. It's still the login's password: Return copies it,
+  and Password Health checks it. Needs a 0.25.0 server (the menu is greyed out before);
+  an older app skips such logins, saying a newer Keystead saved them.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   type or paste the secret key the site shows into One-time code secret, or use its QR code
   button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR

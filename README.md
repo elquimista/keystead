@@ -151,6 +151,15 @@ keystead show Bank --field PIN       # one's value
 keystead edit Bank --remove-field PIN
 ```
 
+Where a login calls its password something else, such as a passcode or a PIN, it can say
+so (needs a 0.25.0 server; apps before 0.25.0 skip such logins, saying a newer Keystead
+saved them):
+
+```sh
+keystead edit "Backup disk" --password-name Passphrase
+keystead edit "Backup disk" --password-name ""    # "Password" again
+```
+
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its
 editors and managers:
 
