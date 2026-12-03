@@ -2169,6 +2169,23 @@ pub fn tile_picture(image: Vec<u8>) -> Result<Vec<u8>, CoreError> {
     })
 }
 
+/// Whose account this Mac keeps, and on which server, for the lock screen.
+#[derive(uniffi::Record)]
+pub struct LockedAccount {
+    pub name: String,
+    pub server: String,
+}
+
+/// The account in the profile at `profile_path`, read without unlocking (neither its name
+/// nor its server is secret), so the lock screen can say whose it is; None without one.
+#[uniffi::export]
+pub fn locked_account(profile_path: String) -> Option<LockedAccount> {
+    let (name, server) =
+        keystead_client::profile::Profile::account_label(std::path::Path::new(&profile_path))
+            .ok()?;
+    Some(LockedAccount { name, server })
+}
+
 /// A website icon's name by its contents, as `ItemSummary.tile_image_id` gives it.
 #[uniffi::export]
 pub fn tile_image_id(png: Vec<u8>) -> String {

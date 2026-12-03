@@ -215,7 +215,12 @@ fn an_owner_sets_up_invites_approves_and_shares() {
     );
 
     // The member unlocks again later, from the saved profile, and sees the shared login.
+    // Locked, the lock screen can say whose account it is and where, without unlocking.
     drop(member);
+    let account = keystead_ffi::locked_account(server.profile("member")).unwrap();
+    assert_eq!(account.name, "Mo");
+    assert!(account.server.starts_with("http"));
+    assert!(keystead_ffi::locked_account(server.profile("nobody")).is_none());
     let member = Vault::open(server.profile("member"), member_secret, member_signer).unwrap();
     assert_eq!(member.sync().unwrap().rejected, 0);
     assert_eq!(member.folders().unwrap(), ["Production"]);

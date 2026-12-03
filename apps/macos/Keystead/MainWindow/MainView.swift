@@ -26,10 +26,22 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        // Locked, and while unlocking, on the lock screen's own backdrop.
+        .modifier(LockBackdrop(on: showsLockBackdrop))
         .sheet(item: $model.sheet) { sheet in
             SheetContent(sheet: sheet, model: model)
                 // Each sheet glides to its new height as it loads or moves to its next step.
                 .windowFollowsHeight()
+        }
+    }
+}
+
+extension MainView {
+    private var showsLockBackdrop: Bool {
+        switch model.phase {
+        case .locked: true
+        case .working(let what): what == AppModel.unlockingStatus
+        default: false
         }
     }
 }
@@ -685,76 +697,101 @@ private struct WaitingCard: View {
     }
 }
 
+/// The lock screen, as the Mac's login window is: you, your name and the way in, on what's
+/// behind the window, blurred (as Control Center shows it) across the whole window, title
+/// bar included. Which app and server it's for sit at the bottom.
 struct LockedView: View {
     let model: AppModel
     /// The Keystead password, when this Mac unlocks with one; it empties on each try.
     @State private var password = ""
     /// Goes up each time the password field should take the focus.
     @State private var focusRequests = 0
+    /// Whose account this Mac keeps, read without unlocking; nil until read, or without one.
+    @State private var account: LockedAccount?
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 80, height: 80)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(.gray.gradient, in: Circle())
-                        .overlay { Circle().strokeBorder(.background, lineWidth: 2.5) }
-                        .offset(x: 4, y: 4)
-                }
-            VStack(spacing: 4) {
+        VStack(spacing: 12) {
+            if let account {
+                Avatar(name: account.name, size: 96)
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                Text(account.name)
+                    .font(.title.weight(.semibold))
+            } else {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 96, height: 96)
                 Text("\(appName) Is Locked")
-                    .font(.title2.weight(.semibold))
-                Text(model.lockNote ?? "Unlock to see your logins.")
+                    .font(.title.weight(.semibold))
+            }
+            // Why it locked itself, when it did.
+            if let note = model.lockNote {
+                Text(note)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if case .keysteadPassword(let touchID) = model.unlockSetting {
-                // Over a remote connection, the password, never the Mac's: remote apps can
-                // type that for you. One field with its arrow, as the login window has it:
-                // Return or the arrow unlocks, and a wrong password shakes it.
-                PasswordField(
-                    password: $password, checking: model.checkingPassword,
-                    focusRequests: focusRequests, submit: unlockWithPassword
-                )
-                .modifier(Shake(times: CGFloat(model.wrongPasswords)))
-                .animation(.linear(duration: 0.4), value: model.wrongPasswords)
-                .padding(.top, 4)
-                .onAppear { focusRequests += 1 }
-                if touchID {
-                    Button {
-                        Task { await model.unlock(askForPassword: false) }
-                    } label: {
-                        Label("Use Touch ID", systemImage: "touchid")
+            Group {
+                if case .keysteadPassword(let touchID) = model.unlockSetting {
+                    // Over a remote connection, the password, never the Mac's: remote apps
+                    // can type that for you. One field with its arrow, as the login window
+                    // has it: Return or the arrow unlocks, and a wrong password shakes it.
+                    VStack(spacing: 10) {
+                        PasswordField(
+                            password: $password, checking: model.checkingPassword,
+                            focusRequests: focusRequests, submit: unlockWithPassword
+                        )
+                        .modifier(Shake(times: CGFloat(model.wrongPasswords)))
+                        .animation(.linear(duration: 0.4), value: model.wrongPasswords)
+                        .onAppear { focusRequests += 1 }
+                        if touchID {
+                            Button {
+                                Task { await model.unlock(askForPassword: false) }
+                            } label: {
+                                Label("Use Touch ID", systemImage: "touchid")
+                            }
+                            .buttonStyle(.link)
+                        }
                     }
-                    .buttonStyle(.link)
+                } else {
+                    Button {
+                        Task { await model.unlock() }
+                    } label: {
+                        Label("Unlock with Touch ID", systemImage: "touchid")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
                 }
-            } else {
-                Button {
-                    Task { await model.unlock() }
-                } label: {
-                    Label("Unlock with Touch ID", systemImage: "touchid")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .padding(.top, 4)
             }
+            .padding(.top, 8)
             // Not when it locked itself: the message is then what that stopped, like a sync.
             if model.lockNote == nil, let message = model.message {
                 Text(message)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
+                    .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 6) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                Text(account.map { "\(appName) \u{00B7} \(Self.host(of: $0.server))" } ?? appName)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 22)
+        }
+        .task { account = await model.lockedAccount() }
+    }
+
+    /// A server's address as people read it: its host, as keys.example.com.
+    private static func host(of server: String) -> String {
+        URL(string: server)?.host() ?? server
     }
 
     private func unlockWithPassword() {
@@ -913,4 +950,100 @@ private struct Shake: GeometryEffect {
 
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// The lock screen's backdrop and see-through title bar, while `on`: what's behind the
+/// window, blurred, to its top edge. One for the window, so going from locked to unlocking
+/// keeps it.
+private struct LockBackdrop: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if on {
+                    DesktopBlur()
+                        .ignoresSafeArea()
+                }
+            }
+            .background(SeeThroughTitleBar(on: on))
+    }
+}
+
+/// What's behind the window, blurred, as Control Center shows it. It stays blurred while
+/// the window isn't the active one, and with Reduce Transparency macOS draws it plain.
+private struct DesktopBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .fullScreenUI
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// Lets the content show through the title bar while `on`, title and line hidden, as the
+/// lock screen needs: its backdrop runs to the window's top edge. Puts the title and line
+/// back when it's off.
+private struct SeeThroughTitleBar: NSViewRepresentable {
+    let on: Bool
+
+    final class Coordinator {
+        weak var window: NSWindow?
+        var restore: (() -> Void)?
+
+        func apply(_ on: Bool) {
+            guard let window else { return }
+            if on, restore == nil {
+                let transparent = window.titlebarAppearsTransparent
+                let visibility = window.titleVisibility
+                let separator = window.titlebarSeparatorStyle
+                // The full-size content view stays: the unlocked window's toolbar has it too.
+                window.styleMask.insert(.fullSizeContentView)
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.titlebarSeparatorStyle = .none
+                restore = { [weak window] in
+                    window?.titlebarAppearsTransparent = transparent
+                    window?.titleVisibility = visibility
+                    window?.titlebarSeparatorStyle = separator
+                }
+            } else if !on, let restore {
+                restore()
+                self.restore = nil
+            }
+        }
+    }
+
+    final class WindowWatcher: NSView {
+        var moved: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { moved?(window) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowWatcher()
+        let coordinator = context.coordinator
+        let on = self.on
+        view.moved = { window in
+            coordinator.window = window
+            coordinator.apply(on)
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.apply(on)
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.apply(false)
+    }
 }

@@ -277,6 +277,13 @@ account back on a new Mac with a Recovery Kit.
   it here and confirming with Touch ID sends the account across, sealed so only that Mac
   can open it, and it adds itself. Needs a 0.8.0 server; without another device, the
   Recovery Kit still works.
+- **The lock screen** is laid out as the Mac's login window: your picture (your initials),
+  your name and the way in, Unlock with Touch ID or the password field with its arrow, with
+  "Keystead · your server" at the bottom. The window lets what's behind it show through,
+  blurred, as Control Center does, title bar and all, and on to Unlocking…: your desktop
+  picture where the desktop is behind it, other windows elsewhere; with Reduce
+  Transparency, plain. Your name and server come from the profile, which keeps them
+  unencrypted, so they show before unlocking.
 - **Auto-lock:** locks after 5 minutes without using Keystead, whatever else happens on the
   Mac (Settings › Security: 1 to 60 minutes, or never), and at once when the screen locks,
   the Mac or its display sleeps, or another user takes over the screen. Locking this way

@@ -300,6 +300,21 @@ impl Profile {
         serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))
     }
 
+    /// Whose account the profile at `path` is, and its server, read without unlocking:
+    /// neither is secret (a Mac's login window shows its user too), and the lock screen
+    /// shows them. Only those two are read.
+    pub fn account_label(path: &Path) -> Result<(String, String)> {
+        #[derive(Deserialize)]
+        struct Label {
+            name: String,
+            server: String,
+        }
+        let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let label: Label =
+            serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
+        Ok((label.name, label.server))
+    }
+
     /// Writes the profile atomically, readable only by the current user. Compact JSON:
     /// it's about 1 KB per login, and nobody reads it but Keystead.
     pub fn save(&self, path: &Path) -> Result<()> {

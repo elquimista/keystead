@@ -1465,7 +1465,7 @@ final class AppModel {
             // Touch ID and the Mac password ask over the working screen, as before.
             if password == nil {
                 lockNote = nil
-                phase = .working("Unlocking…")
+                phase = .working(Self.unlockingStatus)
             } else {
                 checkingPassword = true
             }
@@ -1473,7 +1473,7 @@ final class AppModel {
                 reason: "unlock Keystead", password: password, askForPassword: askForPassword)
             checkingPassword = false
             lockNote = nil
-            phase = .working("Unlocking…")
+            phase = .working(Self.unlockingStatus)
             let (vault, signer) = try await openVault(with: approval)
             try await finishUnlocking(vault, signer: signer)
             if awayWhileUnlocking {
@@ -1502,6 +1502,9 @@ final class AppModel {
     /// How many times a wrong Keystead password was typed on the lock screen: each one
     /// shakes the field.
     private(set) var wrongPasswords = 0
+
+    /// What the window says while unlocking, on the lock screen's backdrop.
+    static let unlockingStatus = "Unlocking\u{2026}"
 
     /// Unlocking is under way; and whether the screen locked or the Mac slept meanwhile,
     /// which locks again as soon as it's done.
@@ -2270,6 +2273,16 @@ final class AppModel {
         }
         #endif
         return try await perform { try $0.details(itemId: item.id) }
+    }
+
+    /// Whose account this Mac keeps, and its server, read from its profile without
+    /// unlocking, for the lock screen; nil without one.
+    func lockedAccount() async -> LockedAccount? {
+        #if DEBUG
+        if isDemo { return LockedAccount(name: "Olivia", server: "https://keys.example.com") }
+        #endif
+        let path = store.profileURL.path
+        return await Task.detached { Keystead.lockedAccount(profilePath: path) }.value
     }
 
     /// Whether the server stores a login's website icon (0.27.0 and later).
