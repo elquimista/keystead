@@ -2354,23 +2354,20 @@ final class AppModel {
         return try await perform { try $0.history(itemId: id) }
     }
 
-    /// The password of a version in the history last fetched.
-    func historyPassword(of item: ItemSummary, version: UInt64) async throws -> String {
+    /// A version from the history last fetched, every field as it was.
+    func historyVersion(of item: ItemSummary, version: UInt64) async throws -> HistoryVersion {
         #if DEBUG
-        if isDemo { return "older-password-\(version)" }
+        if isDemo { return Self.demoHistoryVersion(version) }
         #endif
         let id = item.id
-        return try await perform { try $0.historyPassword(itemId: id, version: version) }
+        return try await perform { try $0.historyVersion(itemId: id, version: version) }
     }
 
-    /// Copies an earlier password the way current ones are copied.
-    func copyHistoryPassword(of item: ItemSummary, version: UInt64) async {
-        do {
-            clipboard.copy(try await historyPassword(of: item, version: version))
-            noteCopied("password from version \(version)", of: item)
-        } catch {
-            message = describe(error)
-        }
+    /// Copies a secret from an earlier version the way current ones are copied: cleared
+    /// from the clipboard after 30 seconds.
+    func copyFromHistory(_ value: String, as what: String, of item: ItemSummary) {
+        clipboard.copy(value)
+        noteCopied(what, of: item)
     }
 
     /// Brings back an earlier version as a new one. Returns a note if someone else changed
@@ -3333,6 +3330,21 @@ extension AppModel {
         oneTimeCodes: 9, customFields: 14, fieldsIntoNotes: false)
 
     /// AWS root's history.
+    /// AWS root as it was in each of the demo's versions.
+    static func demoHistoryVersion(_ version: UInt64) -> HistoryVersion {
+        HistoryVersion(
+            name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
+            description: "Root of the company's AWS organization. Use only to fix IAM.",
+            passwordLabel: "", password: "older-password-\(version)",
+            notes: version >= 4 ? "Rotate every quarter. The MFA device is in the office safe."
+                : "Rotate every quarter.",
+            hasOneTimeCode: version >= 2,
+            fields: [
+                LoginField(name: "Account ID", value: "1234-5678-9012"),
+                LoginField(name: "Root MFA serial", value: "arn:aws:iam::123456789012:mfa/root"),
+            ])
+    }
+
     static let demoHistory = [
         HistoryEntry(
             version: 5, author: "Olivia", savedAt: 1_795_600_000, current: true, readable: true,

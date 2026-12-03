@@ -169,10 +169,13 @@ account back on a new Mac with a Recovery Kit.
   Its details then show the current code with the seconds it has left; copying it works
   like copying the password. Logins with codes need a 0.6.0 server, and apps before 0.6.0
   can't open them.
-- **History:** History… (in a login's "⋯" toolbar menu) lists its earlier versions (the server keeps the last
-  10): who saved each, when, and what it changed. Each one's password can be shown or
-  copied, and Restore… saves it as a new version. Editors and managers only; needs a
-  0.7.0 server.
+- **History:** History… (the clock in the toolbar, ⌘Y, or the right-click menu) shows a
+  login's versions as 1Password shows an item's: on the left, newest first, when each was
+  saved, by whom and what it changed (the server keeps the last 10 earlier ones); on the
+  right, every field of the one picked, laid out as the login's page lays them out and
+  hidden as there, with what that version changed marked and scrolled to. Its secrets can
+  be shown or copied, cleared after 30 seconds, and Restore This Version… saves it as a
+  new version. Editors and managers only; needs a 0.7.0 server.
 - **Importing:** File › Import from Passbolt or KeePass… reads a Passbolt export (KDBX,
   with its passphrase; a wrong one shakes the sheet and empties the field, as a wrong
   password does, and after three the note says the file may be damaged, which a KeePass

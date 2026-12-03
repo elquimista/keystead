@@ -439,9 +439,27 @@ pub struct HistoryEntry {
     pub current: bool,
     /// You can open it; versions from before a login was shared with you directly can't be.
     pub readable: bool,
-    /// What it changed from the version before: "name", "username", "website", "password",
-    /// "notes", "one-time code", or "created".
+    /// What it changed from the version before: "name", "username", "website",
+    /// "description", "password", "password's name", "notes", "one-time code", "custom
+    /// fields", or "created".
     pub changes: Vec<String>,
+}
+
+/// A version from a login's history, every field as it was then.
+#[derive(uniffi::Record)]
+pub struct HistoryVersion {
+    pub name: String,
+    pub username: String,
+    pub url: String,
+    pub description: String,
+    /// What it called its password, such as "Passcode", or empty for "Password".
+    pub password_label: String,
+    pub password: String,
+    pub notes: String,
+    /// It had one-time codes.
+    pub has_one_time_code: bool,
+    /// Its custom fields, in order.
+    pub fields: Vec<LoginField>,
 }
 
 /// A folder made inside another.
@@ -1231,12 +1249,26 @@ impl Vault {
             .collect())
     }
 
-    /// The password of a version from the history last fetched.
-    pub fn history_password(&self, item_id: String, version: u64) -> Result<String, CoreError> {
-        let (_, details) = self
+    /// A version from the history last fetched, every field as it was, for showing it.
+    pub fn history_version(
+        &self,
+        item_id: String,
+        version: u64,
+    ) -> Result<HistoryVersion, CoreError> {
+        let (overview, details) = self
             .vault()?
             .history_version(item_id_from(&item_id)?, version)?;
-        Ok(details.password.clone())
+        Ok(HistoryVersion {
+            name: overview.name,
+            username: overview.username,
+            url: overview.url,
+            description: overview.description,
+            password_label: overview.password_label,
+            password: details.password.clone(),
+            notes: details.notes.clone(),
+            has_one_time_code: !details.otp.is_empty(),
+            fields: login_fields(&details.fields),
+        })
     }
 
     /// Brings back a version from the history last fetched, as a new version.

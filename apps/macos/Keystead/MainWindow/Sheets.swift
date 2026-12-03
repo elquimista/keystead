@@ -1036,45 +1036,57 @@ struct NotesField: View {
     }
 }
 
-/// A login's earlier versions: who saved each, when, and what it changed, with their
-/// passwords and a way to bring one back.
+/// A login's history, as 1Password shows an item's: its versions on the left, newest first,
+/// with when each was saved, by whom and what it changed; on the right, every field of the
+/// one picked, laid out as the login's page lays them out and hidden as there, with what that
+/// version changed marked. Restore This Version… brings the one picked back as a new
+/// version.
 private struct HistorySheet: View {
     let model: AppModel
     let item: ItemSummary
+    @Environment(\.dismiss) private var dismiss
     @State private var entries: [HistoryEntry]?
     @State private var loadError: String?
-    /// Passwords shown so far, by version.
-    @State private var shown: [UInt64: String] = [:]
+    /// The version picked on the left, and its fields once opened.
+    @State private var picked: UInt64?
+    @State private var opened: (version: UInt64, fields: HistoryVersion)?
+    @State private var openError: String?
+    /// Secrets of the version picked shown so far: "password", "notes", or a custom field's
+    /// name after "field:".
+    @State private var shown: Set<String> = []
     @State private var restoring: HistoryEntry?
     @State private var note: String?
     @State private var error: String?
 
+    private var pickedEntry: HistoryEntry? {
+        entries?.first { $0.version == picked }
+    }
+
     var body: some View {
-        SheetScaffold(
-            width: 560, title: "History of \u{201C}\(item.name)\u{201D}", actionTitle: "Done",
-            showsCancel: false
-        ) {
-            true
-        } content: {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("History of \u{201C}\(item.name)\u{201D}")
+                .font(.title3.weight(.semibold))
             if let loadError {
                 Label(loadError, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let entries {
-                Form {
-                    Section {
-                        ForEach(entries, id: \.version) { entry in
-                            row(entry)
-                        }
-                    } footer: {
-                        FormFooter("The server keeps the last 10 earlier versions. Restoring one "
-                            + "saves it as a new version; if its password differs, change it at the "
-                            + "website too.")
-                    }
+                HStack(spacing: 0) {
+                    versionList(entries)
+                        .frame(width: 240)
+                    Divider()
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // Six versions fit; more scroll.
-                .sheetForm(height: entries.count > 6 ? 500 : nil)
-                .animation(.snappy(duration: 0.25), value: entries.map(\.version))
+                // Short enough for the window's first size, 580 points tall; the fields scroll.
+                .frame(height: 340)
+                .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
+                Text("The server keeps the last 10 earlier versions. Restoring one saves it as a new "
+                    + "version; if its password differs, change it at the website too.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 ProgressView()
                     .controlSize(.small)
@@ -1090,8 +1102,21 @@ private struct HistorySheet: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            HStack {
+                Spacer()
+                // Always there, greyed out for the current version and those that can't be
+                // opened here.
+                Button("Restore This Version\u{2026}") { restoring = pickedEntry }
+                    .disabled(!canRestore)
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
         }
+        .padding(20)
+        .frame(width: 760)
+        .onExitCommand { dismiss() }
         .task { await load() }
+        .onChange(of: picked) { Task { await open() } }
         .confirmationDialog(
             "Restore version \(restoring?.version ?? 0)?",
             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })
@@ -1100,99 +1125,270 @@ private struct HistorySheet: View {
                 if let entry = restoring { Task { await restore(entry) } }
             }
         } message: {
-            Text("Its name, URL, username, password, notes and one-time code become the "
-                + "login's current ones, as a new version. Who has the login stays the same.")
+            Text("Everything in it, from its name to its notes, becomes the login's current "
+                + "fields, as a new version. Who has the login stays the same.")
         }
     }
 
-    /// Who saved it beside what they changed, when, and its version; then, for earlier
-    /// versions you can open, the password and a way to bring it back.
-    private func row(_ entry: HistoryEntry) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Avatar(name: entry.author, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(changes(entry))
-                        .fontWeight(.medium)
-                        .foregroundStyle(entry.readable ? .primary : .secondary)
-                    Spacer(minLength: 8)
-                    if entry.current {
-                        Badge("Current")
-                    } else {
-                        Text("Version \(entry.version)")
+    private var canRestore: Bool {
+        guard let entry = pickedEntry else { return false }
+        return entry.readable && !entry.current && item.role != .view
+    }
+
+    // MARK: The versions
+
+    private func versionList(_ entries: [HistoryEntry]) -> some View {
+        List(selection: $picked) {
+            ForEach(entries, id: \.version) { entry in
+                HStack(alignment: .top, spacing: 8) {
+                    Avatar(name: entry.author, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.current ? "Now" : day(entry))
+                            .fontWeight(.medium)
+                        Text(changes(entry))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Text(saved(entry))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if !entry.readable {
-                    Text("It's from before this login was shared with you.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if !entry.current {
-                    HStack(spacing: 6) {
-                        Text(shown[entry.version] ?? "••••••••••••")
-                            .font(.system(.callout, design: .monospaced))
-                            .foregroundStyle(shown[entry.version] == nil ? .secondary : .primary)
-                            .textSelection(.enabled)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        RevealButton(what: "this version's password", shown: shown[entry.version] != nil,
-                                     emphasized: true) { await reveal(entry) }
-                        Button {
-                            Task { await model.copyHistoryPassword(of: item, version: entry.version) }
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Copy this version's password (cleared after 30 seconds)")
-                        Spacer(minLength: 8)
-                        Button("Restore…") { restoring = entry }
-                    }
-                    .padding(.top, 6)
-                }
+                .padding(.vertical, 2)
+                .opacity(entry.readable ? 1 : 0.5)
+                .tag(entry.version)
             }
         }
-        .padding(.vertical, 2)
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
     }
 
-    /// "Mo · Nov 20, 2026 at 4:46 PM".
+    /// "Nov 21, 2026", or its version number when the server didn't say (before 0.7.0).
+    private func day(_ entry: HistoryEntry) -> String {
+        entry.savedAt.map {
+            Date(timeIntervalSince1970: TimeInterval($0)).formatted(date: .abbreviated, time: .omitted)
+        } ?? "Version \(entry.version)"
+    }
+
+    /// "Mo · Nov 21, 2026 at 5:26 PM · Version 4".
     private func saved(_ entry: HistoryEntry) -> String {
         let date = entry.savedAt.map {
             Date(timeIntervalSince1970: TimeInterval($0)).formatted(date: .abbreviated, time: .shortened)
         }
-        return [entry.author, date].compactMap { $0 }.joined(separator: " · ")
+        return [entry.author, date, "Version \(entry.version)"].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func changes(_ entry: HistoryEntry) -> String {
-        if !entry.readable { return "Can't be opened here" }
+        if !entry.readable { return "From before it was shared with you" }
         if entry.changes == ["created"] { return "Created" }
-        if entry.changes.isEmpty { return "No change to its fields, for example sharing it" }
+        if entry.changes.isEmpty { return "Shared or moved" }
         let names = entry.changes.map { $0 == "website" ? "URL" : $0 }
         return "Changed the " + ListFormatter.localizedString(byJoining: names)
     }
 
+    // MARK: The version picked
+
+    @ViewBuilder
+    private var detail: some View {
+        if let entry = pickedEntry {
+            if !entry.readable {
+                ContentUnavailableView(
+                    "Can't Be Opened Here", systemImage: "lock",
+                    description: Text("This version is from before this login was shared with you."))
+            } else if let opened, opened.version == entry.version {
+                fields(entry, opened.fields)
+            } else if let openError {
+                Label(openError, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .padding()
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    /// Where each change shows, in the order the fields do: the first is scrolled to.
+    private static let changeOrder = [
+        "name", "website", "username", "password", "password's name", "one-time code",
+        "custom fields", "description", "notes",
+    ]
+
+    private func fields(_ entry: HistoryEntry, _ version: HistoryVersion) -> some View {
+        let changed = Set(entry.changes)
+        let passwordName = version.passwordLabel.isEmpty ? "Password" : version.passwordLabel
+        let first = Self.changeOrder.first { changed.contains($0) }
+        return ScrollViewReader { proxy in
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.current ? "As it is now" : changes(entry))
+                        .fontWeight(.medium)
+                    Text(saved(entry))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                // A field empty in this version shows only if this version emptied it.
+                plainRow("Name", version.name, changed: changed.contains("name"))
+                    .id("name")
+                if !version.url.isEmpty || changed.contains("website") {
+                    plainRow("URL", version.url, changed: changed.contains("website"))
+                        .id("website")
+                }
+                if !version.username.isEmpty || changed.contains("username") {
+                    plainRow("Username", version.username, changed: changed.contains("username")) {
+                        model.copy(version.username, as: "username from version \(entry.version)", of: item)
+                    }
+                    .id("username")
+                }
+                secretRow(
+                    passwordName, key: "password", value: version.password,
+                    changed: changed.contains("password") || changed.contains("password's name"),
+                    what: "\(ItemSummary.inSentence(passwordName)) from version \(entry.version)")
+                    .id("password")
+                if version.hasOneTimeCode || changed.contains("one-time code") {
+                    plainRow(
+                        "One-time code", version.hasOneTimeCode ? "Set up" : "None",
+                        changed: changed.contains("one-time code"))
+                        .id("one-time code")
+                }
+                ForEach(Array(version.fields.enumerated()), id: \.element.name) { index, field in
+                    secretRow(
+                        field.name, key: "field:\(field.name)", value: field.value,
+                        changed: changed.contains("custom fields"),
+                        what: "\(field.name) from version \(entry.version)")
+                        .id(index == 0 ? "custom fields" : "field:\(field.name)")
+                }
+            }
+            if !version.description.isEmpty || changed.contains("description") {
+                Section {
+                    Text(version.description.isEmpty ? "None" : version.description)
+                        .foregroundStyle(version.description.isEmpty ? .tertiary : .primary)
+                        .textSelection(.enabled)
+                        .id("description")
+                } header: {
+                    sectionHeader("Description", changed: changed.contains("description"))
+                }
+            }
+            Section {
+                HStack(alignment: .firstTextBaseline) {
+                    if shown.contains("notes") {
+                        Text(version.notes.isEmpty ? "No notes" : version.notes)
+                            .foregroundStyle(version.notes.isEmpty ? .tertiary : .primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Hidden")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    RevealButton(what: "notes", shown: shown.contains("notes")) { toggle("notes") }
+                }
+                .id("notes")
+            } header: {
+                sectionHeader("Notes", changed: changed.contains("notes"))
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        // What this version changed in view, wherever it is on the page.
+        .onAppear {
+            if let first { proxy.scrollTo(first == "password's name" ? "password" : first, anchor: .center) }
+        }
+        }
+    }
+
+    /// A field as the login's page shows it, marked if this version changed it.
+    private func plainRow(
+        _ label: String, _ value: String, changed: Bool, copy: (() -> Void)? = nil
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+            if changed { Badge("Changed") }
+            Spacer(minLength: 8)
+            Text(value.isEmpty ? "None" : value)
+                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            if let copy {
+                Button(action: copy) { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless)
+                    .help("Copy")
+            }
+        }
+        .frame(minHeight: loginRowHeight)
+    }
+
+    /// A secret, hidden until its eye shows it, copied as the login's page copies one.
+    private func secretRow(
+        _ label: String, key: String, value: String, changed: Bool, what: String
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+            if changed { Badge("Changed") }
+            Spacer(minLength: 8)
+            if shown.contains(key) {
+                Text(value.isEmpty ? "None" : value)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            } else {
+                Text("••••••••••••")
+                    .font(.system(.body, design: .monospaced))
+            }
+            RevealButton(what: ItemSummary.inSentence(label), shown: shown.contains(key)) { toggle(key) }
+            Button {
+                model.copyFromHistory(value, as: what, of: item)
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .buttonStyle(.borderless)
+            .help("Copy (cleared after 30 seconds)")
+            .disabled(value.isEmpty)
+        }
+        .frame(minHeight: loginRowHeight)
+    }
+
+    private func sectionHeader(_ title: String, changed: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+            if changed { Badge("Changed") }
+        }
+    }
+
+    private func toggle(_ key: String) {
+        if shown.contains(key) { shown.remove(key) } else { shown.insert(key) }
+    }
+
+    // MARK: Loading and restoring
+
     private func load() async {
         do {
-            entries = try await model.history(of: item)
+            let loaded = try await model.history(of: item)
+            entries = loaded
             loadError = nil
+            // The version before the current one, the likeliest to look at; or the only one.
+            if picked == nil || !loaded.contains(where: { $0.version == picked }) {
+                picked = loaded.first { !$0.current && $0.readable }?.version ?? loaded.first?.version
+            }
         } catch {
             loadError = describe(error)
         }
     }
 
-    private func reveal(_ entry: HistoryEntry) async {
-        if shown[entry.version] != nil {
-            shown[entry.version] = nil
-            return
-        }
+    /// Opens the version picked, hiding what was shown of the one before.
+    private func open() async {
+        shown = []
+        openError = nil
+        guard let entry = pickedEntry, entry.readable else { return }
+        let version = entry.version
         do {
-            shown[entry.version] = try await model.historyPassword(of: item, version: entry.version)
+            let fields = try await model.historyVersion(of: item, version: version)
+            if picked == version { opened = (version, fields) }
         } catch let failure {
-            error = describe(failure)
+            if picked == version { openError = describe(failure) }
         }
     }
 
@@ -1203,8 +1399,9 @@ private struct HistorySheet: View {
             } else {
                 note = "Brought back version \(entry.version) as a new version."
             }
-            shown = [:]
+            opened = nil
             await load()
+            await open()
         } catch let failure {
             error = describe(failure)
         }

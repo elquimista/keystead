@@ -283,6 +283,28 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         .update_login(bank.id.clone(), named("Password"))
         .unwrap();
     assert_eq!(label(&owner), "");
+
+    // Its history opens each version whole: the one named PIN, with its notes.
+    let history = owner.history(bank.id.clone()).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|entry| entry.version)
+            .collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+    assert_eq!(history[1].changes, ["password's name"]);
+    let named_version = owner.history_version(bank.id.clone(), 2).unwrap();
+    assert_eq!(
+        (
+            named_version.name.as_str(),
+            named_version.password_label.as_str(),
+            named_version.password.as_str(),
+            named_version.notes.as_str(),
+            named_version.has_one_time_code,
+        ),
+        ("Bank", "PIN", "own", "PIN 1234", false)
+    );
     member.sync().unwrap();
     assert_eq!(member.items().unwrap().len(), 1);
     assert_eq!(
