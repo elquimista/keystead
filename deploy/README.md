@@ -459,6 +459,12 @@ only a 0.25.0 server stores. Apps before 0.25.0 leave out logins with one, sayin
 Keystead saved them, so update everyone's apps before people start naming passwords.
 Until the server is updated, 0.25.0 apps grey out the name.
 
+**Updating to 0.26.0.** Update the server first, then the apps. A login's tile can have a
+colour and a symbol or emoji of its own, which is a new item format (7) that only a 0.26.0
+server stores. Apps before 0.26.0 leave out logins with one, saying a newer Keystead saved
+them, so update everyone's apps before people start choosing them. Until the server is
+updated, 0.26.0 apps don't let a tile be changed.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

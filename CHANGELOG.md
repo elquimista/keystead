@@ -2,6 +2,24 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.26.0
+
+Update the server first, then the apps. A login's tile can now have a colour and a symbol or emoji of its own, which is a new login format that only a 0.26.0 server stores. Until yours is, 0.26.0 apps don't let a tile be changed. Apps before 0.26.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start choosing them.
+
+**Mac app**
+
+- A login's tile can have a colour and an icon of its own. While editing, click the tile beside the name: a popover, as Reminders chooses a list's icon, offers twelve colours (Automatic, picked from the website as before, first), then the letter, one of 39 symbols or an emoji from the Mac's emoji picker; Reset goes back to the default. Everyone who has the login sees it, wherever its tile shows. History lists "icon" when it changes.
+
+**CLI**
+
+- `keystead add` and `keystead edit` take `--color` and `--icon`, such as `--color indigo --icon database`, or `--icon` with an emoji; empty goes back to the default.
+
+**Server**
+
+- Stores logins in format 7, the format of a login whose tile has a colour or icon, and says `item_format` 7 in `/v1/health`.
+
+A login keeps the colour and symbol as names every Keystead app knows, not anything of the Mac's own, so apps on other systems can show the same choice their own way (see "A tile's colour and icon" in docs/format.md).
+
 ## 0.25.1
 
 Only the Mac app changes. The server and the CLI are the same as 0.25.0, so updating them is optional.
