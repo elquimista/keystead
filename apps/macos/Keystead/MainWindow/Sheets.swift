@@ -1054,8 +1054,10 @@ private struct HistorySheet: View {
     /// Secrets of the version picked shown so far: "password", "notes", or a custom field's
     /// name after "field:".
     @State private var shown: Set<String> = []
+    /// The version asked about before restoring it.
     @State private var restoring: HistoryEntry?
-    @State private var note: String?
+    /// The version being restored, until the server has it.
+    @State private var restoringNow: UInt64?
     @State private var error: String?
 
     private var pickedEntry: HistoryEntry? {
@@ -1092,22 +1094,24 @@ private struct HistorySheet: View {
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: 120)
             }
-            if let note {
-                Label(note, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 8) {
+                // While it's saved, as other sheets show a save under way.
+                if let restoringNow {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Restoring version \(restoringNow)\u{2026}")
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 // Always there, greyed out for the current version and those that can't be
                 // opened here.
                 Button("Restore This Version\u{2026}") { restoring = pickedEntry }
-                    .disabled(!canRestore)
+                    .disabled(!canRestore || restoringNow != nil)
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
@@ -1117,6 +1121,11 @@ private struct HistorySheet: View {
         .onExitCommand { dismiss() }
         .task { await load() }
         .onChange(of: picked) { Task { await open() } }
+        #if DEBUG
+        .onChange(of: model.demoRestoresPicked) {
+            if model.demoRestoresPicked, let entry = pickedEntry { Task { await restore(entry) } }
+        }
+        #endif
         .confirmationDialog(
             "Restore version \(restoring?.version ?? 0)?",
             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })
@@ -1392,16 +1401,17 @@ private struct HistorySheet: View {
         }
     }
 
+    /// Restores a version, then closes, as Pages goes back to the document after restoring
+    /// one of its versions: the login's page shows it. If someone saved another version first,
+    /// nothing was saved, and the main window says so. If it fails, the sheet stays, saying why.
     private func restore(_ entry: HistoryEntry) async {
+        error = nil
+        restoringNow = entry.version
+        defer { restoringNow = nil }
         do {
-            if let conflict = try await model.restore(item, version: entry.version) {
-                note = conflict
-            } else {
-                note = "Brought back version \(entry.version) as a new version."
-            }
-            opened = nil
-            await load()
-            await open()
+            let conflict = try await model.restore(item, version: entry.version)
+            dismiss()
+            if let conflict { model.say(conflict) }
         } catch let failure {
             error = describe(failure)
         }

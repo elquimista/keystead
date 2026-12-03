@@ -139,6 +139,16 @@ enum DebugSnapshots {
                     model.stopEditing()
                 }),
                 ("6c2c-history", { model.sheet = .history(model.items[0]) }),
+                // Restoring version 4, as Restore in its question would: a spinner says it's
+                // under way, and the sheet closes once it's saved.
+                ("6c2c-history-restoring", {
+                    model.demoRestoreDelay = .seconds(2.5)
+                    model.demoRestoresPicked = true
+                }),
+                ("6c2c-history-restored", {
+                    model.demoRestoreDelay = .zero
+                    model.demoRestoresPicked = false
+                }),
                 ("6c2c0-import-passphrase", {
                     model.sheet = .importLogins(URL(fileURLWithPath: "/Users/Shared/Team export.kdbx"))
                 }),
@@ -1279,7 +1289,10 @@ enum DebugSnapshots {
         func buttons(in view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
         }
-        guard let sheet = mainWindow()?.attachedSheet, let content = sheet.contentView else { return }
+        // The sheet on top: one a sheet put up asks over it.
+        var sheet = mainWindow()?.attachedSheet
+        while let over = sheet?.attachedSheet { sheet = over }
+        guard let content = sheet?.contentView else { return }
         buttons(in: content).first { $0.title == title }?.performClick(nil)
     }
 

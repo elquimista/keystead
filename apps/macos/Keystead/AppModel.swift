@@ -613,6 +613,11 @@ final class AppModel {
     /// Whether the demo's server is older than 0.24.0, keeping ignored findings on this Mac
     /// only, for snapshots.
     @ObservationIgnored var demoSettingsOnlyHere = false
+    /// How long the demo's server takes to restore a version, for snapshots of one under way.
+    @ObservationIgnored var demoRestoreDelay: Duration = .zero
+    /// Restores the version History has picked, as its question's Restore would, for
+    /// snapshots: SwiftUI's buttons aren't AppKit ones a snapshot can press.
+    var demoRestoresPicked = false
 
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
@@ -2373,6 +2378,12 @@ final class AppModel {
     /// Brings back an earlier version as a new one. Returns a note if someone else changed
     /// the login first, in which case nothing was saved.
     func restore(_ item: ItemSummary, version: UInt64) async throws -> String? {
+        #if DEBUG
+        if isDemo {
+            try? await Task.sleep(for: demoRestoreDelay)
+            return nil
+        }
+        #endif
         let id = item.id
         let outcome = try await perform { try $0.restoreVersion(itemId: id, version: version) }
         await reloadLocal()
