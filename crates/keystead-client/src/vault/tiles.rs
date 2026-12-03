@@ -4,14 +4,14 @@
 //! [`crate::icons`]), so the apps can fetch several sites at once and save each login as
 //! its icon arrives.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use keystead_core::api::Role;
 use keystead_core::ids::ItemId;
 
 use super::{EditOutcome, Vault};
-use crate::icons::site_of;
+use crate::icons::{main_site_of, site_of};
 
 /// A site whose icon some logins can take, fetched once for them all.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,25 +74,50 @@ impl Vault {
                 }
             }
         }
-        // One pass over every login for icons already kept, rather than one per site.
+        // Icons already kept for each site, or for the domain it was registered under
+        // (example.com's for status.example.com): one pass over every login for them all.
         if !jobs.is_empty() {
-            for item in self.openable_items() {
-                let Some(overview) = self
-                    .item_key(item)
-                    .ok()
-                    .and_then(|key| item.open_overview(&key).ok())
-                else {
-                    continue;
-                };
-                if overview.tile_image.is_empty() {
-                    continue;
-                }
-                if let Some(&index) = site_of(&overview.url).and_then(|site| by_site.get(&site)) {
-                    jobs[index].saved.get_or_insert(overview.tile_image.0);
-                }
+            let mains: Vec<Option<String>> =
+                jobs.iter().map(|job| main_site_of(&job.url)).collect();
+            let wanted = jobs
+                .iter()
+                .map(|job| job.site.clone())
+                .chain(mains.iter().flatten().cloned())
+                .collect();
+            let kept = self.kept_icons(&wanted);
+            for (job, main) in jobs.iter_mut().zip(mains) {
+                job.saved = kept
+                    .get(&job.site)
+                    .or_else(|| main.and_then(|main| kept.get(&main)))
+                    .cloned();
             }
         }
         Ok(jobs)
+    }
+
+    /// The icon a login here keeps for each of `sites` (as [`site_of`] names them), the
+    /// first found for each: one pass over every login.
+    pub(super) fn kept_icons(&self, sites: &HashSet<String>) -> HashMap<String, Vec<u8>> {
+        let mut kept = HashMap::new();
+        if sites.is_empty() {
+            return kept;
+        }
+        for item in self.openable_items() {
+            let Some(overview) = self
+                .item_key(item)
+                .ok()
+                .and_then(|key| item.open_overview(&key).ok())
+            else {
+                continue;
+            };
+            if overview.tile_image.is_empty() {
+                continue;
+            }
+            if let Some(site) = site_of(&overview.url).filter(|site| sites.contains(site)) {
+                kept.entry(site).or_insert(overview.tile_image.0);
+            }
+        }
+        kept
     }
 
     /// Puts a picture on a login's tile, `png` as [`crate::icons::fetch_website_icon`] or

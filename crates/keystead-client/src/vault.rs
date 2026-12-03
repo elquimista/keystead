@@ -4933,18 +4933,20 @@ impl Vault {
     }
 
     /// The website icon a login here already keeps for the same site as `url` (see
-    /// [`crate::icons::site_of`]), so it isn't fetched again; None if none does.
+    /// [`crate::icons::site_of`]), or else for the domain that site was registered under
+    /// (see [`crate::icons::main_site_of`]: example.com's for status.example.com), so it
+    /// isn't fetched again; None if none does.
     pub fn saved_website_icon(&self, url: &str) -> Option<Vec<u8>> {
         let site = crate::icons::site_of(url)?;
-        self.openable_items().find_map(|item| {
-            let overview = self
-                .item_key(item)
-                .ok()
-                .and_then(|key| item.open_overview(&key).ok())?;
-            (!overview.tile_image.is_empty()
-                && crate::icons::site_of(&overview.url).as_deref() == Some(site.as_str()))
-            .then_some(overview.tile_image.0)
-        })
+        let main = crate::icons::main_site_of(url);
+        let mut kept = self.kept_icons(
+            &[Some(site.clone()), main.clone()]
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
+        kept.remove(&site)
+            .or_else(|| main.and_then(|main| kept.remove(&main)))
     }
 
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and later),

@@ -64,27 +64,69 @@ fn with_scheme(url: &str) -> Option<String> {
 /// A bare address that gives no icon is tried again with "www.", the same site: some sites,
 /// as linkedin.com, answer anything but a browser at their bare address with a page of
 /// their own, and serve their real page and icons only at www.
+///
+/// A subdomain that gives none, as status.example.com often won't, falls back to the
+/// domain the site was registered under, example.com, the same way: its owner's main site
+/// (see [`main_site_of`]).
 pub fn fetch_website_icon(url: &str) -> Result<Vec<u8>> {
     let home = home_page(url)?;
     let host = home.host_str().unwrap_or_default().to_owned();
     let agent = agent();
-    if let Some(icon) = icon_at(&agent, &home) {
-        return Ok(icon);
+    // The address, then with "www."; then the main site, then with "www.".
+    let mut addresses = vec![home.clone()];
+    addresses.extend(with_www(&home));
+    if let Some(main) = main_site(&home) {
+        let www = with_www(&main);
+        addresses.push(main);
+        addresses.extend(www);
     }
-    if let Some(icon) = with_www(&home).and_then(|www| icon_at(&agent, &www)) {
-        return Ok(icon);
+    for address in &addresses {
+        if let Some(icon) = icon_at(&agent, address) {
+            return Ok(icon);
+        }
     }
     bail!("couldn't get an icon from {host}")
 }
 
-/// The same address with "www." in front of its host, for a bare domain name such as
-/// example.com; None for one that has it, an IP address or this computer.
+/// The domain the site `url` is on was registered under, as the Public Suffix List says,
+/// when it's on a subdomain of it: example.com for status.example.com, example.co.uk for
+/// shop.example.co.uk. None when it's that domain already (but for "www."), and for a
+/// name under a suffix many owners share, as alice.github.io or myapp.herokuapp.com are,
+/// an IP address or this computer: nothing above them is the same owner's.
+pub fn main_site_of(url: &str) -> Option<String> {
+    let home = home_page(url).ok()?;
+    main_site(&home)?.host_str().map(str::to_owned)
+}
+
+fn main_site(home: &Url) -> Option<Url> {
+    let Some(url::Host::Domain(host)) = home.host() else {
+        return None;
+    };
+    let host = host.to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return None;
+    }
+    let registered = psl::domain_str(&host)?;
+    if host == registered || host.strip_prefix("www.") == Some(registered) {
+        return None;
+    }
+    let mut main = home.clone();
+    main.set_host(Some(registered)).ok()?;
+    Some(main)
+}
+
+/// The same address with "www." in front of its host, for a domain as registered, such as
+/// example.com; None for a subdomain, one with "www." already, an IP address or this
+/// computer.
 fn with_www(home: &Url) -> Option<Url> {
     let Some(url::Host::Domain(host)) = home.host() else {
         return None;
     };
     let host = host.to_ascii_lowercase();
-    if host.starts_with("www.") || !host.contains('.') || host.ends_with(".localhost") {
+    if host.starts_with("www.") || host == "localhost" || host.ends_with(".localhost") {
+        return None;
+    }
+    if psl::domain_str(&host) != Some(host.as_str()) {
         return None;
     }
     let mut www = home.clone();
@@ -380,10 +422,39 @@ mod tests {
             www("https://linkedin.com/").as_deref(),
             Some("https://www.linkedin.com/")
         );
+        assert_eq!(
+            www("https://example.co.uk/").as_deref(),
+            Some("https://www.example.co.uk/")
+        );
         assert_eq!(www("https://www.linkedin.com/"), None);
+        // A subdomain isn't bare: its main site is tried instead.
+        assert_eq!(www("https://status.example.com/"), None);
         assert_eq!(www("https://127.0.0.1:8080/"), None);
         assert_eq!(www("http://localhost:8080/"), None);
         assert_eq!(www("http://app.localhost/"), None);
+    }
+
+    #[test]
+    fn a_subdomain_falls_back_to_the_domain_it_was_registered_under() {
+        let main = |url: &str| main_site_of(url);
+        assert_eq!(main("status.example.com").as_deref(), Some("example.com"));
+        assert_eq!(
+            main("https://jenkins.ci.internal.example.com/job/1").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(main("shop.example.co.uk").as_deref(), Some("example.co.uk"));
+        // Already the main site.
+        assert_eq!(main("example.com"), None);
+        assert_eq!(main("https://www.example.com/login"), None);
+        assert_eq!(main("example.co.uk"), None);
+        // Under a suffix many owners share: nothing above is theirs.
+        assert_eq!(main("alice.github.io"), None);
+        assert_eq!(main("myapp.herokuapp.com"), None);
+        // Nothing to fall back to.
+        assert_eq!(main("http://127.0.0.1:8080"), None);
+        assert_eq!(main("http://localhost:8080"), None);
+        assert_eq!(main("http://app.localhost"), None);
+        assert_eq!(main("intranet"), None);
     }
 
     #[test]

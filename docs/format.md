@@ -393,12 +393,15 @@ square of at most 16 KB, shown on the login's tile in place of `tile_icon`: the 
 site the login's URL is on, or a picture someone chose for it (pasted, dropped or picked
 from a file), drawn the same way. Nothing records which; to apps, a login's picture is its
 site's icon, so logins for the same site (the same host, but for a leading `www.`) take
-it from one that has it rather than fetching. A device fetches a site's icon once, when
+it from one that has it rather than fetching, and a login on a subdomain with none, such
+as status.example.com, takes that of the domain it was registered under, example.com. A device fetches a site's icon once, when
 someone asks for it, from that site only, and any its home page redirects to, as a browser
 would (the icons the page it lands on names, the largest first, Apple's touch icons
 included, then the site's own `/apple-touch-icon.png` and `/favicon.ico`, then the
 `/favicon.ico` of each site the redirects went by, nearest first; a bare address that
-gives none is tried again with `www.`), over https:// with no cookies. Either way the
+gives none is tried again with `www.`; a subdomain that gives none falls back to the
+domain it was registered under, as the Public Suffix List says, never one many owners
+share such as github.io), over https:// with no cookies. Either way the
 device decodes the picture with limits and draws it again as that PNG, keeping nothing of
 the original; then it's kept in the login like everything else, encrypted, so nobody
 fetches it again. No icon service is asked, and the server never learns which sites

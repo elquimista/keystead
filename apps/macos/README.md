@@ -166,14 +166,15 @@ account back on a new Mac with a Recovery Kit.
   Symbols, so apps on other systems can draw the same choice their own way.
   Use Site Icon, at the top of the popover, takes the icon another of your logins keeps
   for the same site, or else fetches it from the login's own site only (following its
-  redirects, as gmail.com's go to mail.google.com, and trying www. when the bare address
-  gives nothing), once, and keeps it in the login, encrypted, shown on white as Safari
-  shows its favourites. With one, Get from Website fetches a fresh copy. For a site that
-  won't give its icon (some refuse anything but a browser), the square beside the buttons
-  is an image well, as a picture in Contacts is: drop a picture on it, or click it and
-  paste; Choose Image… picks one from a file. It's drawn the same way, and to Use Site Icon
-  it's that site's icon from then on. Picking a symbol, an emoji or the letter, or Reset,
-  puts it away. Needs a 0.27.0 server.
+  redirects, as gmail.com's go to mail.google.com, trying www. when the bare address gives
+  nothing, and for a subdomain such as status.example.com with none, example.com's), once,
+  and keeps it in the login, encrypted, shown on white as Safari shows its favourites.
+  With one, Get from Website fetches a fresh copy. For a site that won't give its icon
+  (some refuse anything but a browser), the square beside the buttons is an image well, as
+  a picture in Contacts is: drop a picture on it, or click it and paste; Choose Image…
+  picks one from a file. It's drawn the same way, and to Use Site Icon it's that site's
+  icon from then on. Picking a symbol, an emoji or the letter, or Reset, puts it away.
+  Needs a 0.27.0 server.
   For several logins at once, the Icon submenu (Login menu or right-click, as Mail's Flag
   submenu) has Use Site Icons, Paste Image (the copied picture on each of them) and Reset
   Icons; the pane shown with several selected has them in an Icon pull-down, and a picture

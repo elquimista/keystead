@@ -5103,3 +5103,48 @@ fn a_website_icon_is_found_through_redirects_and_on_big_pages() {
         keystead_client::icons::fetch_website_icon(&format!("http://127.0.0.1:{big}")).unwrap();
     assert_eq!(colour_of(&icon), [30, 90, 220, 255]);
 }
+
+#[test]
+fn a_subdomain_takes_its_main_sites_saved_icon_unless_it_has_its_own() {
+    use std::io::Cursor;
+
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let square = |colour: [u8; 4]| {
+        let mut icon = image::RgbaImage::new(64, 64);
+        for pixel in icon.pixels_mut() {
+            *pixel = image::Rgba(colour);
+        }
+        let mut png = Vec::new();
+        icon.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    };
+    let (main_icon, own_icon) = (square([20, 120, 220, 255]), square([220, 30, 30, 255]));
+    let mut add = |name: &str, url: &str, image: Option<&[u8]>| {
+        let (mut overview, details) = login(name, "pw");
+        overview.url = url.into();
+        if let Some(image) = image {
+            overview.tile_image = image.to_vec().into();
+        }
+        alice.add(None, overview, details).unwrap()
+    };
+    add("Example", "https://www.example.com", Some(&main_icon));
+    let status = add("Status", "https://status.example.com/incidents", None);
+    add("Shop", "https://shop.example.com", Some(&own_icon));
+    add("Pages", "https://github.io", Some(&main_icon));
+    let alice_pages = add("Alice's pages", "https://alice.github.io", None);
+
+    // status.example.com has none of its own: example.com's, without fetching.
+    assert_eq!(
+        alice.saved_website_icon("https://status.example.com/x"),
+        Some(main_icon.clone())
+    );
+    let jobs = alice.website_icon_jobs(&[status, alice_pages]).unwrap();
+    assert_eq!(jobs[0].saved, Some(main_icon.clone()));
+    // shop.example.com keeps its own, which wins.
+    assert_eq!(alice.saved_website_icon("shop.example.com"), Some(own_icon));
+    // github.io is a suffix many share: nothing above alice.github.io is Alice's.
+    assert_eq!(jobs[1].site, "alice.github.io");
+    assert_eq!(jobs[1].saved, None);
+}

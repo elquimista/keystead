@@ -51,6 +51,8 @@ totp-rs = { version = "5.7", features = ["otpauth", "zeroize"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 url = "2"
+# The Public Suffix List, for the domain a site was registered under (website icons).
+psl = "2"
 uniffi = "0.32"
 ureq = { version = "2", features = ["json"] }
 uuid = { version = "1", features = ["serde", "v4"] }
