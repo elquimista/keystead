@@ -412,6 +412,12 @@ pub struct LoginFields {
     /// What it calls its password, such as "Passcode", or empty for "Password". Needs a
     /// 0.25.0 server (`server_names_passwords`).
     pub password_label: String,
+    /// Its tile's colour, one of `tile_colors`, or empty for the automatic one. Needs a
+    /// 0.26.0 server (`server_takes_tiles`), as does `tile_icon`.
+    pub tile_color: String,
+    /// What its tile shows: `symbol:` and one of `tile_symbols`, `emoji:` and an emoji, or
+    /// empty for its letter.
+    pub tile_icon: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -665,6 +671,11 @@ pub struct ItemSummary {
     pub description: String,
     /// What it calls its password, such as "Passcode", or empty for "Password".
     pub password_label: String,
+    /// Its tile's colour, by name, or empty for the automatic one.
+    pub tile_color: String,
+    /// What its tile shows: `symbol:` and a name, `emoji:` and an emoji, or empty for its
+    /// letter. A name this app doesn't know shows as the automatic colour or the letter.
+    pub tile_icon: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1139,8 +1150,16 @@ impl Vault {
                 fields: row.fields,
                 description: row.description,
                 password_label: row.password_label,
+                tile_color: row.tile_color,
+                tile_icon: row.tile_icon,
             })
             .collect())
+    }
+
+    /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and
+    /// later), as it last said.
+    pub fn server_takes_tiles(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_tiles())
     }
 
     /// Whether the server stores logins whose password has a name of its own (0.25.0 and
@@ -1225,6 +1244,8 @@ impl Vault {
         overview.url = fields.url;
         overview.description = fields.description;
         overview.password_label = fields.password_label;
+        overview.tile_color = fields.tile_color;
+        overview.tile_icon = fields.tile_icon;
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -1749,6 +1770,8 @@ impl Vault {
             url: fields.url,
             description: fields.description,
             password_label: fields.password_label,
+            tile_color: fields.tile_color,
+            tile_icon: fields.tile_icon,
             ..Overview::default()
         };
         let details = Details {
@@ -2045,6 +2068,25 @@ pub fn password_rules() -> PasswordRules {
         max_length: count(*keystead_client::PASSWORD_LENGTHS.end()),
         symbols: keystead_client::PASSWORD_SYMBOLS.to_owned(),
     }
+}
+
+/// The colours a login's tile can be, by name, in the order apps offer them.
+#[uniffi::export]
+pub fn tile_colors() -> Vec<String> {
+    keystead_core::items::TILE_COLORS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+/// The symbols a login's tile can show, by name, in the order apps offer them. Each app maps
+/// them to an icon set of its own platform.
+#[uniffi::export]
+pub fn tile_symbols() -> Vec<String> {
+    keystead_core::items::TILE_SYMBOLS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 /// The shortest passphrase an export takes.

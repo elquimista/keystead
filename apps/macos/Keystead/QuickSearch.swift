@@ -332,7 +332,7 @@ struct QuickSearchView: View {
 
     private func row(_ item: ItemSummary, selected: Bool) -> some View {
         HStack(spacing: 10) {
-            LoginTile(name: item.name, url: item.url, size: 30)
+            LoginTile(item, size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .foregroundStyle(selected ? .white : .primary)

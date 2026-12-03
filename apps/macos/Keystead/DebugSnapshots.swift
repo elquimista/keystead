@@ -604,8 +604,21 @@ enum DebugSnapshots {
             }),
             ("m7-closed", { MovePanel.current?.close() }),
         ]
+        // A login's tile: editing Bank, its colour and icon picker open from the tile.
+        let tileSteps: [(String, () -> Void)] = [
+            ("t1-tile-picker", {
+                model.selectInSidebar([.allLogins])
+                model.selectInList([model.items[2].id])
+                model.demoShowsTilePicker = true
+                model.startEditing(model.items[2])
+            }),
+            ("t2-tile-picker-closed", {
+                model.stopEditing()
+                model.demoShowsTilePicker = false
+            }),
+        ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
-            steps.insert(contentsOf: moveSteps, at: at)
+            steps.insert(contentsOf: moveSteps + tileSteps, at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.
@@ -713,6 +726,11 @@ enum DebugSnapshots {
             if let panel = NSApp.windows.first(where: { $0 is MovePanelWindow && $0.isVisible }) {
                 save(panel, to: directory.appending(path: "\(name)-move.png"))
             }
+            if let popover = NSApp.windows.first(where: {
+                $0.isVisible && String(describing: type(of: $0)).contains("Popover")
+            }) {
+                save(popover, to: directory.appending(path: "\(name)-popover.png"))
+            }
             if name.hasPrefix("m") {
                 let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }
                 let matches = MovePanel.current?.state.matches.map(\.destination.name) ?? []
@@ -744,6 +762,11 @@ enum DebugSnapshots {
                 try? png.write(to: directory.appending(path: "9-printed-kit.png"))
             }
         }
+        // Every symbol a login's tile can show has an SF Symbol here, and macOS has it.
+        let unmapped = tileSymbols().filter { TileLook.symbolTable[$0] == nil }
+        let missing = TileLook.symbolTable.filter { NSImage(systemSymbolName: $0.value, accessibilityDescription: nil) == nil }
+        report += "tile symbols: \(tileSymbols().count), without an SF Symbol: \(unmapped), "
+            + "SF Symbols macOS lacks: \(missing.keys.sorted())\n"
         report += "quick search shortcut registered: "
             + "\(QuickSearch.shared?.isShortcutRegistered ?? false)\n"
         try? report.write(to: directory.appending(path: "report.txt"), atomically: true, encoding: .utf8)

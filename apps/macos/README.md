@@ -156,6 +156,14 @@ account back on a new Mac with a Recovery Kit.
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
   Needs a 0.21.0 server; an older app skips logins with them, saying a newer Keystead
   saved them.
+- **A login's tile:** each login shows as a tile, by default its first letter on a colour
+  picked from its website. While editing, clicking the tile opens a popover, as Reminders
+  chooses a list's icon: one of twelve colours, or Automatic, then the letter, one of 39
+  symbols, or an emoji (Emoji… opens the Mac's emoji picker); Reset goes back to the
+  default. Everyone who has the login sees it. Needs a 0.26.0 server (the tile isn't
+  clickable before); an older app skips such logins, saying a newer Keystead saved them.
+  The login keeps names every Keystead app knows, drawn here as system colours and SF
+  Symbols, so apps on other systems can draw the same choice their own way.
 - **A password's name:** while editing, the password row's label is a menu, as Contacts
   labels a phone number: Password, Passcode, Passphrase, PIN, or Custom… for any other.
   The login's page, its Copy menu item, the copied notice, the warning card and quick

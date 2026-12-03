@@ -457,6 +457,42 @@ fn now() -> i64 {
         .map_or(0, |since| since.as_secs() as i64)
 }
 
+/// `color` as a tile's colour: one of the names there are, or empty for the automatic one.
+pub fn tile_color(color: &str) -> Result<String> {
+    let color = color.trim().to_lowercase();
+    if color.is_empty() || keystead_core::items::TILE_COLORS.contains(&color.as_str()) {
+        Ok(color)
+    } else {
+        bail!(
+            "there's no colour called {color:?}; choose one of {}",
+            keystead_core::items::TILE_COLORS.join(", ")
+        )
+    }
+}
+
+/// `icon` as what a tile shows: a symbol's name (symbol:database, or database), an emoji
+/// (emoji:🛰️, or just the emoji), or empty for the login's letter.
+pub fn tile_icon(icon: &str) -> Result<String> {
+    let icon = icon.trim();
+    if icon.is_empty() {
+        return Ok(String::new());
+    }
+    let symbols = keystead_core::items::TILE_SYMBOLS;
+    let name = icon.strip_prefix("symbol:").unwrap_or(icon).to_lowercase();
+    if symbols.contains(&name.as_str()) {
+        return Ok(format!("symbol:{name}"));
+    }
+    let emoji = icon.strip_prefix("emoji:").unwrap_or(icon);
+    // An emoji is no ASCII; anything else is a symbol name that isn't one.
+    if !emoji.is_ascii() && emoji.chars().count() <= 8 {
+        return Ok(format!("emoji:{emoji}"));
+    }
+    bail!(
+        "there's no symbol called {name:?}; choose one of {}, or give an emoji",
+        symbols.join(", ")
+    )
+}
+
 /// Ignores what Password Health finds wrong with a login's password now, on each of your
 /// devices, whatever its password is from then on. Returns what it ignored, none if there
 /// was nothing, and where that was saved.
@@ -614,6 +650,10 @@ pub struct Changes {
     /// What the login calls its password, such as "Passcode"; empty or "Password" for
     /// "Password".
     pub password_label: Option<String>,
+    /// Its tile's colour, by name; empty for the automatic one.
+    pub tile_color: Option<String>,
+    /// What its tile shows, `symbol:` or `emoji:` and what; empty for its letter.
+    pub tile_icon: Option<String>,
     pub notes: Option<String>,
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
@@ -650,6 +690,12 @@ pub fn update(
     }
     if let Some(label) = changes.password_label {
         overview.password_label = label;
+    }
+    if let Some(color) = changes.tile_color {
+        overview.tile_color = color;
+    }
+    if let Some(icon) = changes.tile_icon {
+        overview.tile_icon = icon;
     }
     if let Some(notes) = changes.notes {
         details.notes = notes;

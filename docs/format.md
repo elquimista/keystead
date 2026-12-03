@@ -339,8 +339,8 @@ An item version has two encrypted parts:
 - **Overview** (decrypted at unlock, searchable): `{"name", "username", "url", "tags"}`,
   plus `"one_time_code": true` when the details hold a one-time code setup, so lists can
   offer the code without opening every item, `"fields"`, the names of its custom fields
-  in order, so apps can show a row for each, and `"description"` (both format 5), and
-  `"password_label"` (format 6).
+  in order, so apps can show a row for each, and `"description"` (both format 5),
+  `"password_label"` (format 6), and `"tile_color"` and `"tile_icon"` (format 7).
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -363,6 +363,28 @@ password where "Password" doesn't fit, such as "Passcode", "Passphrase" or "PIN"
 password all the same: copied, checked by Password Health and tracked by To Change as any
 other. It's left out for "Password": clients trim it and keep "Password", in any case, as
 no name.
+
+**A tile's colour and icon** (0.26.0 and later): apps show each login as a tile, by
+default the first letter of its name on a colour picked from its website. `tile_color`
+names another colour, and `tile_icon` what the tile shows instead of the letter:
+`symbol:` and a symbol's name, or `emoji:` and an emoji. Both are names every app knows, not
+anything of one platform's own, so apps on any system show the same choice, each drawn its
+own platform's way:
+
+- Colours: `blue`, `indigo`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `mint`,
+  `teal`, `brown`, `gray`, each drawn as the platform's own shade of it, in light and dark.
+- Symbols: `key`, `lock`, `shield`, `server`, `database`, `drive`, `cloud`, `globe`,
+  `router`, `wifi`, `mail`, `chat`, `card`, `bank`, `money`, `cart`, `briefcase`, `person`,
+  `people`, `home`, `building`, `terminal`, `code`, `computer`, `laptop`, `phone`,
+  `printer`, `camera`, `game`, `tools`, `document`, `chart`, `calendar`, `airplane`, `car`,
+  `music`, `video`, `star`, `heart`. The Mac draws them as SF Symbols, which Apple licenses
+  for its own platforms only; other apps draw them with Microsoft's Fluent System Icons
+  (MIT), which has each of them. A symbol joins this list only once every app's icon set has
+  it.
+
+An app draws a colour or symbol it doesn't know, from a newer app, as the automatic colour
+or the letter, and keeps it as it is when it saves the login, so these lists can grow
+without a new format. Either left out is the default. Each is at most 64 bytes.
 
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
@@ -422,6 +444,10 @@ last field and the description takes it back to format 4, 3 or 2.
 An item whose overview has a `password_label` is **format 6**, laid out and signed like
 format 5, for the same reason with apps from before 0.25.0. Calling the password
 "Password" again takes it back to format 5, 4, 3 or 2.
+
+An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid out and
+signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
+letter on the automatic colour takes it back to the format it would otherwise be.
 
 Clients that meet a format newer than theirs leave the item out and say how many there are,
 rather than failing.
@@ -786,8 +812,9 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 `Health` is `{"status", "version", "item_format"}`. `item_format` is the newest item
 format the server stores; servers older than 0.2.0 leave it out and store only format 1,
 so clients check it before saving. Servers with groups (0.4.0 and later) say 3, with
-one-time codes (0.6.0 and later) 4, with custom fields (0.21.0 and later) 5, and with
-password names (0.25.0 and later) 6. Later
+one-time codes (0.6.0 and later) 4, with custom fields (0.21.0 and later) 5, with
+password names (0.25.0 and later) 6, and with tile colours and icons (0.26.0 and later) 7.
+Later
 servers add `membership` (see Signed members and
 Signed roles), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
 key) and `settings` (see Personal settings); a field left out means the server doesn't do

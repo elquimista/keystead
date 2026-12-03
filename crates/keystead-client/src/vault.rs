@@ -73,6 +73,11 @@ const NEEDS_0_22_DEVICE_KEY: &str = "the server is older than Keystead 0.22.0 an
 /// store them.
 const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
                           fields or descriptions; update it to 0.21.0 or later";
+/// Tiles with a colour or icon came with item format 7, in 0.26.0.
+const NEEDS_0_26: &str = "the server is older than Keystead 0.26.0 and can't store a login's \
+                          colour or icon; update it to 0.26.0 or later";
+/// The longest a tile's colour or icon may be, as names and an emoji go.
+const MAX_TILE_VALUE: usize = 64;
 /// The longest a password's name may be: a few words.
 pub const MAX_PASSWORD_LABEL: usize = 40;
 /// Naming a login's password came with item format 6, in 0.25.0.
@@ -531,6 +536,11 @@ pub struct ItemRow {
     pub description: String,
     /// What it calls its password, such as "Passcode", or empty for "Password".
     pub password_label: String,
+    /// Its tile's colour, by name, or empty for the automatic one.
+    pub tile_color: String,
+    /// What its tile shows: `symbol:` and a name, `emoji:` and an emoji, or empty for its
+    /// letter.
+    pub tile_icon: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -619,8 +629,8 @@ pub struct HistoryRow {
     /// not a version from before the login was shared with them directly).
     pub readable: bool,
     /// What this version changed from the one before: "name", "username", "website",
-    /// "description", "password", "password's name", "notes", "one-time code" and "custom
-    /// fields", or
+    /// "description", "password", "password's name", "icon", "notes", "one-time code" and
+    /// "custom fields", or
     /// "created". Empty if none of those did,
     /// for example when only who has it changed, or if the version before isn't known.
     pub changes: Vec<String>,
@@ -3155,6 +3165,8 @@ impl Vault {
                 fields: overview.fields.clone(),
                 description: overview.description.clone(),
                 password_label: overview.password_label.clone(),
+                tile_color: overview.tile_color.clone(),
+                tile_icon: overview.tile_icon.clone(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -4873,7 +4885,25 @@ impl Vault {
         if !overview.password_label.is_empty() && self.server_health()?.item_format < 6 {
             bail!(NEEDS_0_25);
         }
+        // Kept as they are otherwise: a name a newer app chose stays when this one saves.
+        overview.tile_color = overview.tile_color.trim().to_owned();
+        overview.tile_icon = overview.tile_icon.trim().to_owned();
+        if overview.tile_color.len() > MAX_TILE_VALUE || overview.tile_icon.len() > MAX_TILE_VALUE {
+            bail!("a tile's colour or icon is too long");
+        }
+        if (!overview.tile_color.is_empty() || !overview.tile_icon.is_empty())
+            && self.server_health()?.item_format < 7
+        {
+            bail!(NEEDS_0_26);
+        }
         Ok(overview)
+    }
+
+    /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and later),
+    /// as far as it last said.
+    pub fn server_takes_tiles(&self) -> bool {
+        self.server_health()
+            .is_ok_and(|health| health.item_format >= 7)
     }
 
     /// Whether the server stores logins whose password has a name (0.25.0 and later), as
@@ -5250,6 +5280,11 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
         (
             "password's name",
             before_overview.password_label != after_overview.password_label,
+        ),
+        (
+            "icon",
+            before_overview.tile_color != after_overview.tile_color
+                || before_overview.tile_icon != after_overview.tile_icon,
         ),
         ("notes", before_details.notes != after_details.notes),
         ("one-time code", before_details.otp != after_details.otp),

@@ -485,3 +485,40 @@ fn a_logins_password_can_have_a_name_of_its_own() {
     let history = commands::history(&alice, "Backup disk", None).unwrap();
     assert_eq!(history[0].changes, ["password's name"]);
 }
+
+#[test]
+fn a_logins_tile_can_have_a_colour_and_an_icon() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (mut overview, details) = login("Production DB", "pw");
+    overview.tile_color = commands::tile_color("Indigo").unwrap();
+    overview.tile_icon = commands::tile_icon("database").unwrap();
+    commands::add(&alice, None, overview, details).unwrap();
+    let (overview, _) = commands::show(&alice, "Production DB", None).unwrap();
+    assert_eq!(
+        (overview.tile_color.as_str(), overview.tile_icon.as_str()),
+        ("indigo", "symbol:database")
+    );
+    // An emoji, given as it is; a name there isn't is refused.
+    assert_eq!(commands::tile_icon("🛰️").unwrap(), "emoji:🛰️");
+    assert!(commands::tile_icon("rocketship").is_err());
+    assert!(commands::tile_color("chartreuse").is_err());
+
+    // Empty, it's the letter on the automatic colour again; History says the icon changed.
+    commands::update(
+        &alice,
+        "Production DB",
+        None,
+        commands::Changes {
+            tile_color: Some(String::new()),
+            tile_icon: Some(String::new()),
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (overview, _) = commands::show(&alice, "Production DB", None).unwrap();
+    assert!(overview.tile_color.is_empty() && overview.tile_icon.is_empty());
+    let history = commands::history(&alice, "Production DB", None).unwrap();
+    assert_eq!(history[0].changes, ["icon"]);
+}

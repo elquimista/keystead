@@ -1123,7 +1123,9 @@ private struct LoginList: View {
             let new = item.id == AppModel.newLoginID
             let name = new ? (model.newLoginName.isEmpty ? "New Login" : model.newLoginName) : item.name
             HStack(spacing: 10) {
-                LoginTile(name: name, url: new ? model.newLoginURL : item.url, size: 28)
+                LoginTile(
+                    name: name, url: new ? model.newLoginURL : item.url, size: 28,
+                    color: item.tileColor, icon: item.tileIcon)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name)
@@ -1575,6 +1577,12 @@ private struct LoginEditor: View {
     @State private var description: String
     /// What the login calls its password: "Password", or a name of its own.
     @State private var passwordName: String
+    /// The tile's colour and icon, as the login keeps them (see `TileLook`).
+    @State private var tileColor: String
+    @State private var tileIcon: String
+    @State private var showsTilePicker = false
+    /// The server keeps them (0.26.0 and later); until it's known, as if it does.
+    @State private var canTile = true
     /// The server keeps such a name (0.25.0 and later); until it's known, as if it does.
     @State private var canNamePassword = true
     @State private var password = ""
@@ -1601,11 +1609,17 @@ private struct LoginEditor: View {
         _url = State(initialValue: item.url)
         _description = State(initialValue: item.description)
         _passwordName = State(initialValue: item.passwordName)
+        _tileColor = State(initialValue: item.tileColor)
+        _tileIcon = State(initialValue: item.tileIcon)
+        #if DEBUG
+        _showsTilePicker = State(initialValue: model.demoShowsTilePicker)
+        #endif
     }
 
     private var changed: Bool {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
             || description.trimmed != item.description || passwordName != item.passwordName
+            || tileColor != item.tileColor || tileIcon != item.tileIcon
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -1651,6 +1665,7 @@ private struct LoginEditor: View {
         .task {
             await load()
             canNamePassword = await model.serverNamesPasswords()
+            canTile = await model.serverTakesTiles()
         }
         // So a click elsewhere knows whether to ask about them.
         .onChange(of: original != nil && changed, initial: true) { _, changed in
@@ -1721,9 +1736,31 @@ private struct LoginEditor: View {
                 .frame(minHeight: loginRowHeight)
             } header: {
                 HStack(spacing: 14) {
-                    LoginTile(
-                        name: name.trimmed.isEmpty ? (isNew ? "New Login" : item.name) : name,
-                        url: url, size: 52)
+                    // A click chooses its colour and icon, as Reminders' list icon does.
+                    Button {
+                        showsTilePicker = true
+                    } label: {
+                        LoginTile(
+                            name: name.trimmed.isEmpty ? (isNew ? "New Login" : item.name) : name,
+                            url: url, size: 52, color: tileColor, icon: tileIcon)
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "chevron.down.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.white, Color.accentColor)
+                                    .offset(x: 4, y: 4)
+                                    .opacity(canTile ? 1 : 0)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canTile)
+                    .help(canTile
+                        ? "Choose this login\u{2019}s colour and icon"
+                        : "Colours and icons need your server on 0.26.0 or later")
+                    .popover(isPresented: $showsTilePicker, arrowEdge: .bottom) {
+                        TilePicker(
+                            name: name.trimmed.isEmpty ? item.name : name,
+                            color: $tileColor, icon: $tileIcon)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         // Laid out as the title is while viewing, the field and buttons over
                         // it: the field's border goes around the name, and nothing else moves.
@@ -1826,7 +1863,8 @@ private struct LoginEditor: View {
             name: name.trimmed, username: username.trimmed, url: url.trimmed,
             password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
             fields: fields.map(\.loginField), description: description.trimmed,
-            passwordLabel: passwordName == "Password" ? "" : passwordName)
+            passwordLabel: passwordName == "Password" ? "" : passwordName,
+            tileColor: tileColor, tileIcon: tileIcon)
         do {
             // Added where it was started, then shown, selected, in the list.
             if isNew {
@@ -1985,7 +2023,7 @@ private struct LoginHeader: View {
 
     var body: some View {
         PageHeader(title: item.name, subtitle: item.url.isEmpty ? item.place : host(item.url)) {
-            LoginTile(name: item.name, url: item.url, size: 52)
+            LoginTile(item, size: 52)
         }
     }
 }

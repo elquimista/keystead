@@ -11,9 +11,9 @@
 //! Items saved by Keystead 0.1 are format 1: encrypted with their folder key directly,
 //! with no key of their own. They still open, and become format 2 when next saved. Format 3
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
-//! older apps keep opening them. Formats 4 to 6 hold what older apps would drop when saving
-//! (a one-time code; custom fields or a description; a name for the password), so those
-//! apps leave such items out instead.
+//! older apps keep opening them. Formats 4 to 7 hold what older apps would drop when saving
+//! (a one-time code; custom fields or a description; a name for the password; a tile's
+//! colour or icon), so those apps leave such items out instead.
 
 use std::fmt;
 
@@ -118,10 +118,65 @@ fn escrow_aad(folder: FolderId, generation: u32, me: UserId) -> Vec<u8> {
     )
 }
 
-/// The newest item format this build writes: 6 for items whose password has a name of its
-/// own, 5 for items with custom fields or a description, 4 for items with a one-time code,
-/// 3 for items shared with a group, 2 for the rest.
-pub const ITEM_FORMAT: u8 = 6;
+/// The newest item format this build writes: 7 for items whose tile has a colour or icon
+/// chosen for it, 6 for items whose password has a name of its own, 5 for items with custom
+/// fields or a description, 4 for items with a one-time code, 3 for items shared with a
+/// group, 2 for the rest.
+pub const ITEM_FORMAT: u8 = 7;
+
+/// The colours a login's tile can be, by name: each app draws a name in its own platform's
+/// shade of that colour, in light and dark. An app draws one it doesn't know, from a newer
+/// app, as the automatic colour, and keeps it as it is when it saves the login.
+pub const TILE_COLORS: &[&str] = &[
+    "blue", "indigo", "purple", "pink", "red", "orange", "yellow", "green", "mint", "teal",
+    "brown", "gray",
+];
+
+/// The symbols a login's tile can show, by name. Each app maps them to an icon set it may
+/// use: SF Symbols on the Mac, Microsoft's Fluent icons elsewhere; each is in both. An app
+/// draws one it doesn't know, from a newer app, as the login's letter, and keeps it as it is
+/// when it saves the login.
+pub const TILE_SYMBOLS: &[&str] = &[
+    "key",
+    "lock",
+    "shield",
+    "server",
+    "database",
+    "drive",
+    "cloud",
+    "globe",
+    "router",
+    "wifi",
+    "mail",
+    "chat",
+    "card",
+    "bank",
+    "money",
+    "cart",
+    "briefcase",
+    "person",
+    "people",
+    "home",
+    "building",
+    "terminal",
+    "code",
+    "computer",
+    "laptop",
+    "phone",
+    "printer",
+    "camera",
+    "game",
+    "tools",
+    "document",
+    "chart",
+    "calendar",
+    "airplane",
+    "car",
+    "music",
+    "video",
+    "star",
+    "heart",
+];
 
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +207,14 @@ pub struct Overview {
     /// keeps "Password" as empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password_label: String,
+    /// The colour of the login's tile, one of [`TILE_COLORS`], or empty for one picked from
+    /// its website (format 7).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tile_color: String,
+    /// What the login's tile shows: `symbol:` and one of [`TILE_SYMBOLS`], `emoji:` and an
+    /// emoji, or empty for the first letter of its name (format 7).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tile_icon: String,
 }
 
 impl Overview {
@@ -318,8 +381,9 @@ impl EncryptedItem {
     ///
     /// An item with a one-time code is format 4, which apps from before 0.6.0 can't open:
     /// they would otherwise drop the code when saving the login. One with custom fields or
-    /// a description is format 5, for the same reason with apps from before 0.21.0, and one
-    /// whose password has a name of its own format 6, with apps from before 0.25.0.
+    /// a description is format 5, for the same reason with apps from before 0.21.0, one
+    /// whose password has a name of its own format 6, with apps from before 0.25.0, and one
+    /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -330,7 +394,11 @@ impl EncryptedItem {
     ) -> Result<Self, Error> {
         let has_code = !details.otp.is_empty();
         let password_label = kept_password_label(&overview.password_label);
-        let format = if !password_label.is_empty() {
+        let tile_color = overview.tile_color.trim().to_owned();
+        let tile_icon = overview.tile_icon.trim().to_owned();
+        let format = if !tile_color.is_empty() || !tile_icon.is_empty() {
+            7
+        } else if !password_label.is_empty() {
             6
         } else if !details.fields.is_empty() || !overview.description.is_empty() {
             5
@@ -347,6 +415,8 @@ impl EncryptedItem {
                 .map(|field| field.name.clone())
                 .collect(),
             password_label,
+            tile_color,
+            tile_icon,
             ..overview.clone()
         };
         Self::seal_format(format, at, key, keys, author_keys, &overview, details)
@@ -822,6 +892,8 @@ mod tests {
                 one_time_code: false,
                 fields: Vec::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
             details: Details {
                 password: "correct horse battery staple".into(),
@@ -1291,6 +1363,63 @@ mod tests {
         let opened = item.open_overview(&key).unwrap();
         assert!(opened.password_label.is_empty());
         assert_eq!(opened.password_name(), "Password");
+    }
+
+    #[test]
+    fn a_tiles_colour_or_icon_makes_format_7() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let tiled = Overview {
+            tile_color: " indigo ".into(),
+            tile_icon: "symbol:database".into(),
+            ..f.overview.clone()
+        };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &tiled, &details).unwrap();
+        assert_eq!(item.format, 7);
+        item.verify(&f.alice.public()).unwrap();
+        let opened = item.open_overview(&key).unwrap();
+        assert_eq!(
+            (opened.tile_color.as_str(), opened.tile_icon.as_str()),
+            ("indigo", "symbol:database")
+        );
+        // The format is signed: an app from before tiles can't be handed it as format 6.
+        let mut relabeled = item.clone();
+        relabeled.format = 6;
+        assert!(relabeled.verify(&f.alice.public()).is_err());
+
+        // An emoji alone does it too, and one a newer app might write is kept as it is.
+        let emoji = Overview {
+            tile_icon: "emoji:🛰️".into(),
+            ..f.overview.clone()
+        };
+        let at = ItemVersion { version: 3, ..at };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &emoji, &details).unwrap();
+        assert_eq!(item.format, 7);
+        assert_eq!(item.open_overview(&key).unwrap().tile_icon, "emoji:🛰️");
+
+        // Back to the letter on the automatic colour, it's the format it was before.
+        let at = ItemVersion { version: 4, ..at };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &f.overview,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 2);
     }
 
     #[test]

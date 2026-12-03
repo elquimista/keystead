@@ -201,6 +201,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 fields: Vec::new(),
                 description: String::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
         )
         .unwrap();
@@ -242,6 +244,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 fields: Vec::new(),
                 description: String::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
         )
         .unwrap();
@@ -267,6 +271,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         fields: Vec::new(),
         description: String::new(),
         password_label: label.into(),
+        tile_color: String::new(),
+        tile_icon: String::new(),
     };
     let label = |vault: &Vault| {
         vault
@@ -340,6 +346,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 fields: Vec::new(),
                 description: String::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
         )
         .unwrap();
@@ -409,6 +417,8 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 fields: Vec::new(),
                 description: String::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
         )
         .unwrap();
@@ -483,6 +493,8 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 fields: Vec::new(),
                 description: String::new(),
                 password_label: String::new(),
+                tile_color: String::new(),
+                tile_icon: String::new(),
             },
         )
         .unwrap();

@@ -143,6 +143,14 @@ enum Command {
         /// server)
         #[arg(long, value_name = "NAME")]
         password_name: Option<String>,
+        /// Its tile's colour: blue, indigo, purple, pink, red, orange, yellow, green, mint,
+        /// teal, brown or gray (needs a 0.26.0 server)
+        #[arg(long)]
+        color: Option<String>,
+        /// What its tile shows: a symbol, such as database or wifi, or an emoji (needs a
+        /// 0.26.0 server)
+        #[arg(long)]
+        icon: Option<String>,
         /// Generate a random password instead of asking for one
         #[arg(long)]
         generate: bool,
@@ -226,6 +234,14 @@ enum Command {
         /// Password again (a name needs a 0.25.0 server)
         #[arg(long, value_name = "NAME")]
         password_name: Option<String>,
+        /// Its tile's colour, such as indigo; empty for the automatic one (needs a 0.26.0
+        /// server)
+        #[arg(long)]
+        color: Option<String>,
+        /// What its tile shows: a symbol, such as database or wifi, or an emoji; empty for its
+        /// letter (needs a 0.26.0 server)
+        #[arg(long)]
+        icon: Option<String>,
         #[arg(long)]
         notes: Option<String>,
         /// Also ask for a new password when changing other fields
@@ -1249,10 +1265,16 @@ fn run(cli: Cli) -> Result<()> {
             url,
             description,
             password_name,
+            color,
+            icon,
             generate,
             otp,
             fields,
         } => {
+            let tile_color = color
+                .map(|color| commands::tile_color(&color))
+                .transpose()?;
+            let tile_icon = icon.map(|icon| commands::tile_icon(&icon)).transpose()?;
             let password = password(generate)?;
             let otp = one_time_code(otp)?.unwrap_or_default();
             let details = Details {
@@ -1267,6 +1289,8 @@ fn run(cli: Cli) -> Result<()> {
                 url: url.unwrap_or_default(),
                 description: description.unwrap_or_default(),
                 password_label: password_name.unwrap_or_default(),
+                tile_color: tile_color.unwrap_or_default(),
+                tile_icon: tile_icon.unwrap_or_default(),
                 ..Overview::default()
             };
             commands::add(&home, folder.as_deref(), overview, details)?;
@@ -1393,6 +1417,8 @@ fn run(cli: Cli) -> Result<()> {
             url,
             description,
             password_name,
+            color,
+            icon,
             notes,
             password: new_password,
             generate,
@@ -1406,6 +1432,8 @@ fn run(cli: Cli) -> Result<()> {
                 || url.is_some()
                 || description.is_some()
                 || password_name.is_some()
+                || color.is_some()
+                || icon.is_some()
                 || notes.is_some()
                 || otp.is_some()
                 || no_otp
@@ -1413,6 +1441,11 @@ fn run(cli: Cli) -> Result<()> {
                 || !remove_fields.is_empty();
             // Without other fields, edit changes the password, as it always has. Asked for
             // first, then the code, then the custom fields, as piped lines come.
+            // Checked before anything is asked for.
+            let tile_color = color
+                .map(|color| commands::tile_color(&color))
+                .transpose()?;
+            let tile_icon = icon.map(|icon| commands::tile_icon(&icon)).transpose()?;
             let password = if new_password || generate || !other_fields {
                 Some(password(generate)?)
             } else {
@@ -1429,6 +1462,8 @@ fn run(cli: Cli) -> Result<()> {
                 url,
                 description,
                 password_label: password_name,
+                tile_color,
+                tile_icon,
                 notes,
                 otp,
                 password,

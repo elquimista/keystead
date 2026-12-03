@@ -1,24 +1,55 @@
 import SwiftUI
 
 /// A login's tile: the first letter of its name on a colour picked from its website, or
-/// from its name without one, so logins for the same site look alike. Drawn here, never
-/// fetched: no server learns which sites you have logins for.
+/// from its name without one, so logins for the same site look alike; or the colour and
+/// symbol or emoji chosen for it (see `TileLook`). Drawn here, never fetched: no server
+/// learns which sites you have logins for.
 struct LoginTile: View {
     let name: String
     let url: String
     var size: CGFloat = 28
     /// Grey, for a deleted login.
     var muted = false
+    /// The colour chosen for it, by name, and what it shows: as a login keeps them.
+    var color = ""
+    var icon = ""
+
+    init(name: String, url: String, size: CGFloat = 28, muted: Bool = false, color: String = "", icon: String = "") {
+        self.name = name
+        self.url = url
+        self.size = size
+        self.muted = muted
+        self.color = color
+        self.icon = icon
+    }
+
+    /// The login's tile, as it chose it.
+    init(_ item: ItemSummary, size: CGFloat = 28) {
+        self.init(name: item.name, url: item.url, size: size, color: item.tileColor, icon: item.tileIcon)
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        let fill = muted ? Color.gray
+            : TileLook.color(named: color) ?? Self.color(for: Self.colorKey(name: name, url: url))
         shape
-            .fill((muted ? Color.gray : Self.color(for: Self.colorKey(name: name, url: url))).gradient)
+            .fill(fill.gradient)
             .overlay {
-                Text(Self.initial(of: name))
-                    .font(.system(size: size * 0.48, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+                switch TileLook.icon(icon) {
+                case .symbol(let symbol):
+                    Image(systemName: symbol)
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+                case .emoji(let emoji):
+                    Text(emoji)
+                        .font(.system(size: size * 0.58))
+                case .letter:
+                    Text(Self.initial(of: name))
+                        .font(.system(size: size * 0.48, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+                }
             }
             .overlay {
                 shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5)
@@ -58,6 +89,66 @@ struct LoginTile: View {
     /// Colours white letters read well on, in light and dark.
     private static let palette: [Color] = [
         .blue, .indigo, .purple, .pink, .red, .orange, .green, .teal, .brown, .gray,
+    ]
+}
+
+/// How a tile's chosen colour and icon look on the Mac. A login keeps names that every
+/// Keystead app knows (the core's `tile_colors` and `tile_symbols`), not anything of the Mac's
+/// own: here each colour is the system's colour of that name, and each symbol an SF Symbol;
+/// Windows and Linux map them to Fluent icons. A name this app doesn't know, from a newer
+/// one, shows as the automatic colour or the letter.
+enum TileLook {
+    enum Icon: Equatable {
+        case letter
+        case symbol(String)
+        case emoji(String)
+    }
+
+    /// The colours, by name, in the order they're offered.
+    static let colors: [(name: String, color: Color)] = tileColors().compactMap { name in
+        colorTable[name].map { (name, $0) }
+    }
+
+    /// The symbols, by name, in the order they're offered, with their SF Symbol.
+    static let symbols: [(name: String, symbol: String)] = tileSymbols().compactMap { name in
+        symbolTable[name].map { (name, $0) }
+    }
+
+    static func color(named name: String) -> Color? { colorTable[name] }
+
+    static func icon(_ value: String) -> Icon {
+        if value.hasPrefix("symbol:"), let symbol = symbolTable[String(value.dropFirst(7))] {
+            return .symbol(symbol)
+        }
+        if value.hasPrefix("emoji:"), !value.dropFirst(6).isEmpty {
+            return .emoji(String(value.dropFirst(6)))
+        }
+        return .letter
+    }
+
+    private static let colorTable: [String: Color] = [
+        "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink, "red": .red,
+        "orange": .orange, "yellow": .yellow, "green": .green, "mint": .mint, "teal": .teal,
+        "brown": .brown, "gray": .gray,
+    ]
+
+    /// Every name in the core's list has one (checked by the demo's snapshots).
+    static let symbolTable: [String: String] = [
+        "key": "key.fill", "lock": "lock.fill", "shield": "shield.fill",
+        "server": "server.rack", "database": "cylinder.split.1x2.fill",
+        "drive": "externaldrive.fill", "cloud": "cloud.fill", "globe": "globe",
+        "router": "wifi.router.fill", "wifi": "wifi", "mail": "envelope.fill",
+        "chat": "bubble.left.and.bubble.right.fill", "card": "creditcard.fill",
+        "bank": "building.columns.fill", "money": "banknote.fill", "cart": "cart.fill",
+        "briefcase": "briefcase.fill", "person": "person.fill", "people": "person.2.fill",
+        "home": "house.fill", "building": "building.2.fill", "terminal": "terminal.fill",
+        "code": "chevron.left.forwardslash.chevron.right", "computer": "desktopcomputer",
+        "laptop": "laptopcomputer", "phone": "iphone", "printer": "printer.fill",
+        "camera": "camera.fill", "game": "gamecontroller.fill",
+        "tools": "wrench.and.screwdriver.fill", "document": "doc.fill",
+        "chart": "chart.bar.fill", "calendar": "calendar", "airplane": "airplane",
+        "car": "car.fill", "music": "music.note", "video": "play.rectangle.fill",
+        "star": "star.fill", "heart": "heart.fill",
     ]
 }
 
@@ -143,5 +234,126 @@ struct ActionRow: View {
             Button(button, role: role, action: action)
                 .disabled(disabled)
         }
+    }
+}
+
+/// Chooses a login's tile, as Reminders' List Info chooses a list's: a colour, Automatic
+/// first (picked from its website, as an untouched login's is), then its letter or a
+/// symbol, or an emoji from the Mac's emoji picker. Reset goes back to the letter on the
+/// automatic colour.
+struct TilePicker: View {
+    let name: String
+    @Binding var color: String
+    @Binding var icon: String
+    @State private var emoji = ""
+    @FocusState private var emojiFocused: Bool
+
+    private static let columns = 10
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                swatch(name: "", label: "Automatic") {
+                    Circle().fill(AngularGradient(
+                        colors: [.red, .orange, .yellow, .green, .blue, .purple, .red],
+                        center: .center))
+                }
+                ForEach(TileLook.colors, id: \.name) { choice in
+                    swatch(name: choice.name, label: choice.name.capitalized) {
+                        Circle().fill(choice.color.gradient)
+                    }
+                }
+            }
+            Divider()
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: Self.columns),
+                spacing: 8
+            ) {
+                iconButton("", label: "Letter") {
+                    Text(LoginTile.initial(of: name))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                }
+                ForEach(TileLook.symbols, id: \.name) { choice in
+                    iconButton("symbol:\(choice.name)", label: choice.name.capitalized) {
+                        Image(systemName: choice.symbol)
+                            .font(.system(size: 14))
+                    }
+                }
+            }
+            Divider()
+            HStack(spacing: 8) {
+                // Typed, pasted or picked from the emoji picker: the last one goes on the tile.
+                TextField("Emoji", text: $emoji, prompt: Text("Emoji"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+                    .focused($emojiFocused)
+                    .onChange(of: emoji) { take(emoji) }
+                Button("Emoji\u{2026}") {
+                    emojiFocused = true
+                    NSApp.orderFrontCharacterPalette(nil)
+                }
+                .help("Choose an emoji for the tile")
+                Spacer()
+                Button("Reset") {
+                    color = ""
+                    icon = ""
+                }
+                .help("The letter on a colour picked from its website")
+                .disabled(color.isEmpty && icon.isEmpty)
+            }
+        }
+        .padding(14)
+        .fixedSize()
+    }
+
+    private func swatch<Fill: View>(name: String, label: String, @ViewBuilder fill: () -> Fill) -> some View {
+        Button {
+            color = name
+        } label: {
+            ZStack {
+                fill()
+                if color == name {
+                    Circle().strokeBorder(.white, lineWidth: 2).padding(3)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(color == name ? .isSelected : [])
+    }
+
+    private func iconButton<Glyph: View>(_ value: String, label: String, @ViewBuilder glyph: () -> Glyph) -> some View {
+        let picked = icon == value
+        return Button {
+            icon = value
+        } label: {
+            ZStack {
+                if picked {
+                    RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.25))
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                }
+                glyph()
+                    .foregroundStyle(picked ? .primary : .secondary)
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    /// The last emoji typed, if any, goes on the tile; the field empties for the next.
+    private func take(_ text: String) {
+        guard let last = text.last(where: { character in
+            character.unicodeScalars.contains { $0.properties.isEmojiPresentation }
+                || character.unicodeScalars.count > 1 && character.unicodeScalars.contains { $0.properties.isEmoji }
+        }) else { return }
+        icon = "emoji:\(last)"
+        DispatchQueue.main.async { emoji = "" }
     }
 }

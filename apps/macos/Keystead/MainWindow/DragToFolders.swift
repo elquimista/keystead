@@ -54,7 +54,7 @@ private struct DragPreview: View {
     var body: some View {
         HStack(spacing: 8) {
             if logins.count == 1, let login = logins.first {
-                LoginTile(name: login.name, url: login.url, size: 24)
+                LoginTile(login, size: 24)
                 Text(login.name)
             } else {
                 Image(systemName: "key.horizontal")

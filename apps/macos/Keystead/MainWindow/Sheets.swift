@@ -2531,7 +2531,7 @@ private struct DeleteLoginsSheet: View {
     /// A login, with where it is, or that it stays.
     private func row(_ item: ItemSummary) -> some View {
         HStack(spacing: 8) {
-            LoginTile(name: item.name, url: item.url, size: 18)
+            LoginTile(item, size: 18)
             Text(item.name)
                 .lineLimit(1)
                 .truncationMode(.middle)

@@ -395,7 +395,8 @@ final class AppModel {
             newLogin = ItemSummary(
                 id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
-                hasOneTimeCode: false, fields: [], description: "", passwordLabel: "")
+                hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+                tileColor: "", tileIcon: "")
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -613,6 +614,8 @@ final class AppModel {
     /// Whether the demo's server is older than 0.24.0, keeping ignored findings on this Mac
     /// only, for snapshots.
     @ObservationIgnored var demoSettingsOnlyHere = false
+    /// The editor opens with its tile's colour and icon picker showing, for snapshots.
+    @ObservationIgnored var demoShowsTilePicker = false
     /// How long the demo's server takes to restore a version, for snapshots of one under way.
     @ObservationIgnored var demoRestoreDelay: Duration = .zero
     /// Restores the version History has picked, as its question's Restore would, for
@@ -2179,7 +2182,8 @@ final class AppModel {
                 url: fields.url, owner: nil, sharedWith: [], sharedWithGroups: [],
                 sharedWithMe: false, role: .manage, hasOneTimeCode: !fields.oneTimeCode.isEmpty,
                 fields: fields.fields.map(\.name), description: fields.description,
-                passwordLabel: fields.passwordLabel))
+                passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
+                tileIcon: fields.tileIcon))
             return id
         }
         #endif
@@ -2206,6 +2210,14 @@ final class AppModel {
     /// Saves all of a login's fields. Returns a note if someone else changed it first, in
     /// which case nothing was saved.
     /// Whether the server stores a name for a login's password (0.25.0 and later).
+    /// Whether the server stores a login's tile colour and icon (0.26.0 and later).
+    func serverTakesTiles() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverTakesTiles() }) ?? false
+    }
+
     func serverNamesPasswords() async -> Bool {
         #if DEBUG
         if isDemo { return true }
@@ -3143,24 +3155,26 @@ extension AppModel {
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
-                    passwordLabel: ""),
+                    passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud"),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
-                    role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: ""),
+                    role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+                    tileColor: "indigo", tileIcon: "symbol:database"),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
-                    description: "The company's current account.", passwordLabel: ""),
+                    description: "The company's current account.", passwordLabel: "",
+                    tileColor: "green", tileIcon: "symbol:bank"),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
                     role: .edit, hasOneTimeCode: false, fields: [], description: "",
-                    passwordLabel: "Passcode"),
+                    passwordLabel: "Passcode", tileColor: "", tileIcon: ""),
             ]
             model.groups = [
                 GroupSummary(
@@ -3224,7 +3238,7 @@ extension AppModel {
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
-                    description: "", passwordLabel: "")
+                    description: "", passwordLabel: "", tileColor: "", tileIcon: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(

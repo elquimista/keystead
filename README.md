@@ -160,6 +160,15 @@ keystead edit "Backup disk" --password-name Passphrase
 keystead edit "Backup disk" --password-name ""    # "Password" again
 ```
 
+A login's tile, in the apps, can have a colour and a symbol or emoji of its own (needs a
+0.26.0 server; apps before 0.26.0 skip such logins):
+
+```sh
+keystead edit "Production DB" --color indigo --icon database
+keystead edit Starlink --icon 🛰️
+keystead edit "Production DB" --color "" --icon ""   # its letter on the automatic colour
+```
+
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its
 editors and managers:
 

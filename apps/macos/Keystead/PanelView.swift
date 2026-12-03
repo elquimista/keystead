@@ -238,7 +238,7 @@ private struct ItemRowView: View {
     var body: some View {
         Button(action: copy) {
             HStack(spacing: 10) {
-                LoginTile(name: item.name, url: item.url, size: 26)
+                LoginTile(item, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name)
                         .lineLimit(1)
