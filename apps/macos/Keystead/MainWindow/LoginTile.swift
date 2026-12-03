@@ -64,14 +64,18 @@ struct LoginTile: View {
         return String(first).uppercased()
     }
 
-    /// The site's domain, its last two labels ("accounts.google.com" and "google.com" match),
-    /// or the name.
+    /// The site's whole host name, such as "accounts.google.com", or the name without one.
+    /// Every part counts but a leading "www.", the same site with or without it: a host's
+    /// last two parts aren't its site where a country's domain has two ("bank.co.uk" and
+    /// "shop.co.uk" would match), so "mail.google.com" and "accounts.google.com" get colours
+    /// of their own too.
     static func colorKey(name: String, url: String) -> String {
         let trimmed = url.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty,
             let host = URL(string: trimmed.contains("://") ? trimmed : "https://\(trimmed)")?.host()
         {
-            return host.lowercased().split(separator: ".").suffix(2).joined(separator: ".")
+            let lowered = host.lowercased()
+            return lowered.hasPrefix("www.") ? String(lowered.dropFirst(4)) : lowered
         }
         return name.lowercased()
     }
