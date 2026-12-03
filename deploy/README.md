@@ -472,6 +472,13 @@ apps before people start using website icons. Until the server is updated, 0.27.
 don't fetch icons and say to update it. Icons are fetched by each Mac from the login's own
 site; the server never fetches anything.
 
+**Updating to 0.28.0.** Update the server first, then the apps. People can give themselves
+a picture that everyone in the team sees, which only a 0.28.0 server keeps (a new table,
+added when it starts); until the server is updated, 0.28.0 apps don't offer it. Logins are
+unchanged, so apps before 0.28.0 keep working with it and show initials. Pictures aren't
+encrypted, as names aren't: each is signed by its owner, and apps check that before showing
+it.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

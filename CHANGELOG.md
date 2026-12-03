@@ -2,6 +2,23 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.28.0
+
+Update the server first, then the apps. People can now give themselves a picture that everyone in the team sees, which only a 0.28.0 server keeps; until yours is, 0.28.0 apps don't offer it. Logins are unchanged, so apps before 0.28.0 keep working with a 0.28.0 server; they just show initials.
+
+**Mac app**
+
+- Your picture: click your picture in the sidebar (or on your page in People, or in Settings › Account) for a popover. Drop or paste a picture on the round well, choose one from a file, use your Mac's own picture, or remove it for your initials again. Everyone in the team sees it beside your name, in People, groups and sharing, and on your lock screen. Each picture is signed with its owner's keys and checked against the team directory before it shows, so the server can't put a picture on anyone.
+- The lock screen is laid out as the Mac's login window: your picture and name, then Unlock with Touch ID or the password field, with "Keystead · your server" at the bottom. The window lets what's behind it show through, blurred, as Control Center does, right up to its top edge and on through Unlocking…. Your name, server and picture show before unlocking, right after launch too.
+- Your own picture on a login's tile: the square in the tile popover takes a picture dropped or pasted on it, and Choose Image… picks one from a file, for sites that won't give their icon. For several logins at once, the Icon submenu has Paste Image, and the pane shown with several selected has the submenu in an Icon pull-down; a picture dragged onto that pane goes on all of them.
+- Use Website Icon(s) is now Use Site Icon(s): it takes the icon another of your logins keeps for the site, your own picture included, or else fetches it. With an icon, the popover's Get from Website fetches a fresh copy; Get It Again, which it replaces, handed back the saved one instead.
+- More sites give their icon: one that redirects elsewhere, as gmail.com does by way of mail.google.com, gets the icon of a site it passes through; a big home page is read in part rather than not at all; a bare address that gives nothing is tried again with www. (linkedin.com); and a subdomain without an icon takes its main site's, so status.example.com shows example.com's. The Public Suffix List says what the main site is, so a name such as alice.github.io never takes GitHub's.
+- The login list shows a login's saved website icon, which only its page did before.
+
+**Server**
+
+- Keeps each person's picture as they signed it (`GET /v1/avatars`, `PUT /v1/avatar`) and says `avatars` in `/v1/health`. Removing someone from the team deletes theirs.
+
 ## 0.27.0
 
 Update the server first, then the apps. A login can now keep its website's icon, which is a new login format that only a 0.27.0 server stores. Until yours is, 0.27.0 apps don't fetch icons and say to update it. Apps before 0.27.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start using website icons.
