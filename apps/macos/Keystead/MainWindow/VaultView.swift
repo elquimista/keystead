@@ -127,12 +127,33 @@ struct VaultView: View {
                     ContentUnavailableView {
                         Label("\(several.count) Logins Selected", systemImage: "key.horizontal")
                     } description: {
-                        Text("Pick one to see it, or delete them all at once.")
-                    } actions: {
-                        Button(AppModel.deleteLoginsTitle(several)) {
-                            model.sheet = .deleteLogins(several)
+                        if let change = model.iconChange {
+                            Text("\(change.kind == .websiteIcons ? "Getting website icons" : "Resetting icons")"
+                                + "\u{2026} \(change.done) of \(change.total)")
+                        } else {
+                            Text("Pick one to see it, or change them all at once.")
                         }
-                        .disabled(several.allSatisfy { $0.role == .view })
+                    } actions: {
+                        if let change = model.iconChange {
+                            VStack(spacing: 12) {
+                                ProgressView(value: Double(change.done), total: Double(max(change.total, 1)))
+                                    .frame(width: 220)
+                                Button(change.stopping ? "Stopping\u{2026}" : "Stop") {
+                                    model.stopChangingIcons()
+                                }
+                                .disabled(change.stopping)
+                                .fixedSize()
+                            }
+                        } else {
+                            Button("Use Website Icons") { model.useWebsiteIcons(several) }
+                                .disabled(!several.contains(where: model.canUseWebsiteIcon))
+                            Button("Reset Icons") { model.resetIcons(several) }
+                                .disabled(!several.contains(where: model.canResetIcon))
+                            Button(AppModel.deleteLoginsTitle(several)) {
+                                model.sheet = .deleteLogins(several)
+                            }
+                            .disabled(several.allSatisfy { $0.role == .view })
+                        }
                     }
                 }
                 .toolbar { LoginActions(model: model, item: nil) }
@@ -1125,7 +1146,8 @@ private struct LoginList: View {
             HStack(spacing: 10) {
                 LoginTile(
                     name: name, url: new ? model.newLoginURL : item.url, size: 28,
-                    color: item.tileColor, icon: item.tileIcon)
+                    color: item.tileColor, icon: item.tileIcon,
+                    imageID: new ? "" : item.tileImageId, itemID: item.id)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name)
@@ -1157,12 +1179,18 @@ private struct LoginList: View {
                             .lineLimit(1)
                     }
                 }
-                // Dropped on a folder, until the server has it there.
+                // Dropped on a folder, until the server has it there; or waiting for its
+                // icon to change, with several.
                 if model.movingIDs.contains(item.id) {
                     Spacer(minLength: 0)
                     ProgressView()
                         .controlSize(.small)
                         .help("Moving\u{2026}")
+                } else if model.iconChange?.waiting.contains(item.id) == true {
+                    Spacer(minLength: 0)
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("Changing its icon\u{2026}")
                 }
             }
             .padding(.vertical, 3)
@@ -1953,6 +1981,19 @@ struct LoginMenuItems: View {
         .disabled(item == nil || item?.role == .view)
         Button("Move To\u{2026}") { model.askWhereToMove(logins) }
             .disabled(!logins.contains(where: model.canMove) || editing)
+        // As Mail's Flag submenu: for one login or all those selected.
+        Menu("Icon") {
+            Button(logins.count > 1 ? "Use Website Icons" : "Use Website Icon") {
+                model.useWebsiteIcons(logins)
+            }
+            .disabled(!logins.contains(where: model.canUseWebsiteIcon))
+            Button(logins.count > 1 ? "Reset Icons" : "Reset Icon") {
+                model.resetIcons(logins)
+            }
+            .disabled(!logins.contains(where: model.canResetIcon))
+        }
+        .disabled(editing || model.iconChange != nil
+            || !logins.contains { model.canUseWebsiteIcon($0) || model.canResetIcon($0) })
         Divider()
         if logins.count > 1 {
             Button(AppModel.deleteLoginsTitle(logins), role: .destructive) {

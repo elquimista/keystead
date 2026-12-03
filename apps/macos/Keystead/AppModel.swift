@@ -619,7 +619,7 @@ final class AppModel {
     /// The tile picker fetches the website's icon, as Use Website Icon would, for snapshots.
     var demoUsesWebsiteIcon = false
     /// The demo's website icon: a made-up mark, drawn here as a site's icon would be.
-    static let demoWebsiteIcon: Data = {
+    nonisolated static let demoWebsiteIcon: Data = {
         let size = 64
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             NSColor(srgbRed: 0.15, green: 0.45, blue: 0.95, alpha: 1).setFill()
@@ -637,6 +637,9 @@ final class AppModel {
     }()
     /// How long the demo's server takes to restore a version, for snapshots of one under way.
     @ObservationIgnored var demoRestoreDelay: Duration = .zero
+    /// How long the demo takes to fetch a site's icon or reset a tile, for snapshots of
+    /// several changing.
+    @ObservationIgnored var demoIconDelay: Duration = .milliseconds(300)
     /// Restores the version History has picked, as its question's Restore would, for
     /// snapshots: SwiftUI's buttons aren't AppKit ones a snapshot can press.
     var demoRestoresPicked = false
@@ -644,6 +647,17 @@ final class AppModel {
     /// Shows the demo as if this Mac unlocked as `setting` says.
     func showDemoUnlockSetting(_ setting: UnlockSetting) {
         unlockSetting = setting
+    }
+
+    /// Puts the demo's logins back as they were, for snapshots after changing them.
+    func showDemoItems(_ items: [ItemSummary]) {
+        self.items = items
+    }
+
+    /// Gives a demo login a saved website icon, or takes it away, for snapshots.
+    func showDemoWebsiteIcon(_ shown: Bool, on itemID: ItemSummary.ID) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[index].tileImageId = shown ? "demo" : ""
     }
 
     func showDemoCheckingPassword(_ checking: Bool) {
@@ -1711,6 +1725,9 @@ final class AppModel {
         stopEditing()
         autoSyncTask?.cancel()
         autoSyncTask = nil
+        // Icons being changed stop: those saved keep theirs, and nothing more is said.
+        iconChangeTask?.cancel()
+        iconChange = nil
         vault = nil
         signer = nil
         lockNote = nil
@@ -2228,10 +2245,6 @@ final class AppModel {
         return try await perform { try $0.details(itemId: item.id) }
     }
 
-    /// Saves all of a login's fields. Returns a note if someone else changed it first, in
-    /// which case nothing was saved.
-    /// Whether the server stores a name for a login's password (0.25.0 and later).
-    /// Whether the server stores a login's tile colour and icon (0.26.0 and later).
     /// Whether the server stores a login's website icon (0.27.0 and later).
     func serverTakesWebsiteIcons() async -> Bool {
         #if DEBUG
@@ -2262,6 +2275,273 @@ final class AppModel {
         return data?.isEmpty == false ? data : nil
     }
 
+    /// Several logins' icons changing at once, from the Icon menu: how far it's got, and
+    /// which logins are still waiting, for their rows' spinners.
+    struct IconChange: Equatable {
+        enum Kind { case websiteIcons, reset }
+        let kind: Kind
+        let total: Int
+        var done = 0
+        var waiting: Set<ItemSummary.ID>
+        /// Stop was clicked: what's under way finishes, then nothing more is saved.
+        var stopping = false
+    }
+
+    private(set) var iconChange: IconChange?
+    @ObservationIgnored private var iconChangeTask: Task<Void, Never>?
+
+    /// Whether a login can take its website's icon from the Icon menu: you can change it, it
+    /// has a website, and it doesn't keep its icon yet. Get It Again in the tile popover
+    /// fetches one it keeps afresh.
+    func canUseWebsiteIcon(_ login: ItemSummary) -> Bool {
+        login.role != .view && login.tileImageId.isEmpty
+            && !login.url.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Whether a login's tile can go back to its letter: you can change it, and it has a
+    /// colour, symbol, emoji or website icon of its own.
+    func canResetIcon(_ login: ItemSummary) -> Bool {
+        login.role != .view
+            && !(login.tileColor.isEmpty && login.tileIcon.isEmpty && login.tileImageId.isEmpty)
+    }
+
+    /// Gives these logins their website's icon, as Use Website Icon in the tile popover does:
+    /// each site fetched once, from the site only, a few sites at a time, and each login
+    /// saved as its icon arrives, so its tile changes then. Ones that can't take one (see
+    /// `canUseWebsiteIcon`) stay as they are. One note at the end names any site that gave
+    /// no icon.
+    func useWebsiteIcons(_ logins: [ItemSummary]) {
+        // Not while another is under way, even before it shows.
+        guard iconChangeTask == nil, logins.contains(where: canUseWebsiteIcon) else { return }
+        iconChangeTask = Task { await getWebsiteIcons(logins.filter(canUseWebsiteIcon).map(\.id)) }
+    }
+
+    /// Puts these logins' tiles back to their letter on the automatic colour, as Reset in the
+    /// tile popover does.
+    func resetIcons(_ logins: [ItemSummary]) {
+        // Not while another is under way, even before it shows.
+        guard iconChangeTask == nil, logins.contains(where: canResetIcon) else { return }
+        iconChangeTask = Task { await resetTiles(logins.filter(canResetIcon).map(\.id)) }
+    }
+
+    /// Stops changing icons: the logins already changed keep their new icon.
+    func stopChangingIcons() {
+        guard iconChange != nil else { return }
+        iconChange?.stopping = true
+        iconChangeTask?.cancel()
+    }
+
+    /// How many sites are fetched at once.
+    private static let websiteIconsAtOnce = 4
+
+    private func getWebsiteIcons(_ ids: [ItemSummary.ID]) async {
+        defer { iconChangeTask = nil }
+        guard await serverTakesWebsiteIcons() else {
+            message = "Website icons need your team\u{2019}s server on Keystead 0.27.0 or later. "
+                + "Ask whoever runs it to update it."
+            return
+        }
+        let jobs: [WebsiteIconJob]
+        do {
+            jobs = try await websiteIconJobs(ids)
+        } catch {
+            message = describe(error)
+            return
+        }
+        let total = jobs.reduce(0) { $0 + $1.itemIds.count }
+        guard total > 0 else { return }
+        iconChange = IconChange(kind: .websiteIcons, total: total, waiting: Set(jobs.flatMap(\.itemIds)))
+        defer { iconChange = nil }
+        // Only plain values go to the tasks fetching.
+        let fetches = jobs.map { (url: $0.url, saved: $0.saved) }
+        var demoDelay = Duration.zero
+        #if DEBUG
+        if isDemo { demoDelay = demoIconDelay }
+        #endif
+        var got = 0
+        var sitesWithout: [String] = []
+        var changedFirst = 0
+        var problem: String?
+        await withTaskGroup(of: (Int, Data?).self) { group in
+            var started = 0
+            func start() {
+                guard started < fetches.count else { return }
+                let index = started
+                let fetch = fetches[index]
+                group.addTask { (index, await Self.websiteIcon(fetch.url, saved: fetch.saved, demoDelay: demoDelay)) }
+                started += 1
+            }
+            for _ in 0..<Self.websiteIconsAtOnce { start() }
+            arriving: while let (index, icon) = await group.next() {
+                let job = jobs[index]
+                if Task.isCancelled { break }
+                if icon == nil { sitesWithout.append(job.site) }
+                for id in job.itemIds {
+                    if let icon {
+                        if Task.isCancelled { break arriving }
+                        do {
+                            switch try await saveWebsiteIcon(icon, to: id) {
+                            case .saved:
+                                got += 1
+                                show(icon, on: id)
+                            case .conflict:
+                                changedFirst += 1
+                            }
+                        } catch {
+                            problem = describe(error)
+                            break arriving
+                        }
+                    }
+                    iconChange?.done += 1
+                    iconChange?.waiting.remove(id)
+                }
+                start()
+            }
+            group.cancelAll()
+        }
+        // Locked meanwhile: nothing to reload or say.
+        guard stillUnlocked else { return }
+        await reloadAfterIcons()
+        var notes: [String] = []
+        if !sitesWithout.isEmpty {
+            let sites = Self.sites(sitesWithout)
+            notes.append(got == 0
+                ? "Couldn\u{2019}t get \(sitesWithout.count == 1 ? "an icon" : "icons") from \(sites)."
+                : "Got \(got == 1 ? "a website icon for 1 login" : "website icons for \(got) logins"), "
+                    + "but none from \(sites).")
+        }
+        if changedFirst > 0 { notes.append(Self.changedFirstNote(changedFirst, kept: "icon")) }
+        if let problem { notes.append(problem) }
+        if !notes.isEmpty { message = notes.joined(separator: " ") }
+    }
+
+    private func resetTiles(_ ids: [ItemSummary.ID]) async {
+        defer { iconChangeTask = nil }
+        iconChange = IconChange(kind: .reset, total: ids.count, waiting: Set(ids))
+        defer { iconChange = nil }
+        var changedFirst = 0
+        var problem: String?
+        for id in ids {
+            if Task.isCancelled { break }
+            do {
+                switch try await resetTile(of: id) {
+                case .saved: showLetter(on: id)
+                case .conflict: changedFirst += 1
+                }
+            } catch {
+                problem = describe(error)
+                break
+            }
+            iconChange?.done += 1
+            iconChange?.waiting.remove(id)
+        }
+        // Locked meanwhile: nothing to reload or say.
+        guard stillUnlocked else { return }
+        await reloadAfterIcons()
+        var notes: [String] = []
+        if changedFirst > 0 { notes.append(Self.changedFirstNote(changedFirst, kept: "icon")) }
+        if let problem { notes.append(problem) }
+        if !notes.isEmpty { message = notes.joined(separator: " ") }
+    }
+
+    /// The icon for a site: the one a login already keeps, or fetched from the site, off the
+    /// main thread and outside the vault. Nil if the site gave none or couldn't be reached.
+    private nonisolated static func websiteIcon(_ url: String, saved: Data?, demoDelay: Duration) async -> Data? {
+        if let saved { return saved }
+        #if DEBUG
+        if demoDelay > .zero {
+            // AWS slower, so a snapshot catches one icon got and one still coming.
+            try? await Task.sleep(for: url.contains("aws") ? demoDelay * 3 : demoDelay)
+            // The demo's AWS has no icon, to show the note naming it.
+            return url.contains("aws") ? nil : demoWebsiteIcon
+        }
+        #endif
+        return try? await Task.detached { try fetchWebsiteIcon(url: url) }.value
+    }
+
+    private func websiteIconJobs(_ ids: [ItemSummary.ID]) async throws -> [WebsiteIconJob] {
+        #if DEBUG
+        if isDemo {
+            var jobs: [WebsiteIconJob] = []
+            for login in items where ids.contains(login.id) {
+                let site = URL(string: login.url)?.host() ?? login.url
+                if let index = jobs.firstIndex(where: { $0.site == site }) {
+                    jobs[index].itemIds.append(login.id)
+                } else {
+                    jobs.append(WebsiteIconJob(site: site, url: login.url, saved: nil, itemIds: [login.id]))
+                }
+            }
+            return jobs
+        }
+        #endif
+        return try await perform { try $0.websiteIconJobs(itemIds: ids) }
+    }
+
+    private func saveWebsiteIcon(_ icon: Data, to id: ItemSummary.ID) async throws -> SaveOutcome {
+        #if DEBUG
+        if isDemo { return .saved(version: 2) }
+        #endif
+        return try await perform { try $0.setWebsiteIcon(itemId: id, png: icon) }
+    }
+
+    private func resetTile(of id: ItemSummary.ID) async throws -> SaveOutcome {
+        #if DEBUG
+        if isDemo {
+            try? await Task.sleep(for: demoIconDelay)
+            return .saved(version: 2)
+        }
+        #endif
+        return try await perform { try $0.resetTile(itemId: id) }
+    }
+
+    /// A login's new website icon on its tile at once, before the list is read again.
+    private func show(_ icon: Data, on id: ItemSummary.ID) {
+        let imageID = tileImageId(png: icon)
+        TileImages.shared.keep(icon, as: imageID)
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].tileImageId = imageID
+        items[index].tileIcon = ""
+    }
+
+    /// A login's letter back on its tile at once, before the list is read again.
+    private func showLetter(on id: ItemSummary.ID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].tileColor = ""
+        items[index].tileIcon = ""
+        items[index].tileImageId = ""
+    }
+
+    /// Whether the vault is still open, as it may not be after waiting for something.
+    private var stillUnlocked: Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return vault != nil
+    }
+
+    private func reloadAfterIcons() async {
+        #if DEBUG
+        // The demo has no vault to reload from.
+        if isDemo { return }
+        #endif
+        await reloadLocal()
+    }
+
+    /// Sites named in a note: all of them up to three, else the first two and how many more.
+    static func sites(_ sites: [String]) -> String {
+        sites.count <= 3
+            ? ListFormatter.localizedString(byJoining: sites)
+            : "\(sites.prefix(2).joined(separator: ", ")) and \(sites.count - 2) other sites"
+    }
+
+    /// For logins someone saved a newer version of first, so they kept what they had.
+    private static func changedFirstNote(_ count: Int, kept what: String) -> String {
+        count == 1
+            ? "One login kept its \(what) because someone saved a newer version first; you now have theirs."
+            : "\(count) logins kept their \(what) because someone saved a newer version first; you now have theirs."
+    }
+
+    /// Whether the server stores a login's tile colour and icon (0.26.0 and later).
     func serverTakesTiles() async -> Bool {
         #if DEBUG
         if isDemo { return true }
@@ -2269,6 +2549,7 @@ final class AppModel {
         return (try? await perform { try $0.serverTakesTiles() }) ?? false
     }
 
+    /// Whether the server stores a name for a login's password (0.25.0 and later).
     func serverNamesPasswords() async -> Bool {
         #if DEBUG
         if isDemo { return true }
@@ -2276,6 +2557,8 @@ final class AppModel {
         return (try? await perform { try $0.serverNamesPasswords() }) ?? false
     }
 
+    /// Saves all of a login's fields. Returns a note if someone else changed it first, in
+    /// which case nothing was saved.
     func update(_ item: ItemSummary, _ fields: LoginFields) async throws -> String? {
         let id = item.id
         let outcome = try await perform { try $0.updateLogin(itemId: id, fields: fields) }

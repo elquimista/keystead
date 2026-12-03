@@ -619,9 +619,36 @@ enum DebugSnapshots {
                 model.demoShowsTilePicker = false
                 model.demoUsesWebsiteIcon = false
             }),
+            // Once saved, the list shows the website icon too, as the login's page does.
+            ("t3-website-icon-in-list", { model.showDemoWebsiteIcon(true, on: model.items[2].id) }),
+            ("t4-website-icon-gone", { model.showDemoWebsiteIcon(false, on: model.items[2].id) }),
+        ]
+        // Several logins' icons at once, from the Icon menu or the pane: AWS root's site has
+        // no icon in the demo, so the note names it. Then reset, and the demo as it was.
+        var itemsBefore: [ItemSummary] = []
+        let iconSteps: [(String, () -> Void)] = [
+            ("ic1-several-selected", {
+                itemsBefore = model.items
+                model.selectInSidebar([.allLogins])
+                model.selectInList(Set(model.items.map(\.id)))
+            }),
+            ("ic2-getting-icons", {
+                model.demoIconDelay = .milliseconds(800)
+                model.useWebsiteIcons(model.items)
+            }),
+            ("ic3-got-icons", {}),
+            ("ic4-resetting-icons", {
+                model.dismissMessage()
+                model.resetIcons(model.items)
+            }),
+            ("ic5-reset", {}),
+            ("ic6-as-before", {
+                model.showDemoItems(itemsBefore)
+                model.demoIconDelay = .milliseconds(300)
+            }),
         ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
-            steps.insert(contentsOf: moveSteps + tileSteps, at: at)
+            steps.insert(contentsOf: moveSteps + tileSteps + iconSteps, at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.
@@ -739,15 +766,29 @@ enum DebugSnapshots {
                 let matches = MovePanel.current?.state.matches.map(\.destination.name) ?? []
                 report += "  move panel: \(model.moveAsked?.count ?? 0) logins, matches \(matches)"
                     + ", Bank in \(place(model.items[2].id)), asked: \(model.askedMove != nil)\n"
-                // The Login menu as it'd open now: each item, and "(off)" where greyed out.
-                if let menu = NSApp.mainMenu?.items.first(where: { $0.title == "Login" })?.submenu {
+            }
+            if name.hasPrefix("m") || name.hasPrefix("ic") {
+                // The Login menu as it'd open now: each item, "(off)" where greyed out, and
+                // a submenu's items in brackets.
+                func described(_ menu: NSMenu) -> String {
                     // As macOS asks just before opening it.
                     menu.delegate?.menuNeedsUpdate?(menu)
                     menu.update()
-                    let items = menu.items.filter { !$0.isSeparatorItem }
-                        .map { $0.title + ($0.isEnabled ? "" : " (off)") }
-                    report += "  Login menu: \(items.joined(separator: ", "))\n"
+                    return menu.items.filter { !$0.isSeparatorItem }.map { item in
+                        item.title + (item.isEnabled ? "" : " (off)")
+                            + (item.submenu.map { " [\(described($0))]" } ?? "")
+                    }
+                    .joined(separator: ", ")
                 }
+                if let menu = NSApp.mainMenu?.items.first(where: { $0.title == "Login" })?.submenu {
+                    report += "  Login menu: \(described(menu))\n"
+                }
+            }
+            if name.hasPrefix("ic") {
+                let change = model.iconChange.map { "\($0.done) of \($0.total), waiting \($0.waiting.count)" }
+                let tiles = model.items.map { "\($0.name): \($0.tileImageId.isEmpty ? $0.tileIcon : "website")" }
+                report += "  icons: \(change ?? "none"); \(tiles.joined(separator: ", "))"
+                    + "; message: \(model.message ?? "none")\n"
             }
         }
         if model.users.count > 1 {

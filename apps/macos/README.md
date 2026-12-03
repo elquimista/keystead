@@ -169,6 +169,12 @@ account back on a new Mac with a Recovery Kit.
   its favourites; a login for the same site takes it from one that has it rather than
   fetching. Picking a symbol, an emoji or the letter, or Reset, puts it away. Needs a 0.27.0
   server.
+  For several logins at once, the Icon submenu (Login menu or right-click, as Mail's Flag
+  submenu) has Use Website Icons and Reset Icons; the pane shown with several selected has
+  them too. Each site is fetched once, a few at a time, and each tile changes as its icon
+  arrives, with a progress bar and Stop; logins you can only view, without a website or
+  already showing its icon are left as they are, and one note names any site that gave no
+  icon.
 - **A password's name:** while editing, the password row's label is a menu, as Contacts
   labels a phone number: Password, Passcode, Passphrase, PIN, or Custom… for any other.
   The login's page, its Copy menu item, the copied notice, the warning card and quick

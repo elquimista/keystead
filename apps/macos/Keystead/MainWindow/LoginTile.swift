@@ -21,7 +21,7 @@ struct LoginTile: View {
 
     init(
         name: String, url: String, size: CGFloat = 28, muted: Bool = false, color: String = "",
-        icon: String = "", image: NSImage? = nil
+        icon: String = "", image: NSImage? = nil, imageID: String = "", itemID: String = ""
     ) {
         self.name = name
         self.url = url
@@ -30,13 +30,15 @@ struct LoginTile: View {
         self.color = color
         self.icon = icon
         self.image = image
+        self.imageID = imageID
+        self.itemID = itemID
     }
 
     /// The login's tile, as it chose it, its website icon loaded when it keeps one.
     init(_ item: ItemSummary, size: CGFloat = 28) {
-        self.init(name: item.name, url: item.url, size: size, color: item.tileColor, icon: item.tileIcon)
-        imageID = item.tileImageId
-        itemID = item.id
+        self.init(
+            name: item.name, url: item.url, size: size, color: item.tileColor, icon: item.tileIcon,
+            imageID: item.tileImageId, itemID: item.id)
     }
 
     var body: some View {
@@ -171,6 +173,12 @@ final class TileImages {
         if let data = await model.tileImage(of: itemID), let image = NSImage(data: data) {
             images[imageID] = image
         }
+    }
+
+    /// Keeps an icon just saved in a login, so its tile shows it without opening the login.
+    func keep(_ data: Data, as imageID: String) {
+        guard images[imageID] == nil, let image = NSImage(data: data) else { return }
+        images[imageID] = image
     }
 
     func forget() {

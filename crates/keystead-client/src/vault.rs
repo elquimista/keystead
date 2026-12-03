@@ -48,6 +48,7 @@ mod health;
 mod membership;
 mod recovery;
 mod settings;
+mod tiles;
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
 use recovery::RecoveryDuties;
@@ -56,6 +57,7 @@ pub use recovery::{
     claim_recovery, finish_recovery, recovery_approved, recovery_progress,
 };
 pub use settings::SettingsSaved;
+pub use tiles::{WebsiteIconJob, tile_image_id};
 
 /// What an older server answers for something it doesn't have yet: 404 on the whole route.
 const NEEDS_0_2: &str = "the server is older than Keystead 0.2.0 and can't do this yet; \
@@ -3173,7 +3175,7 @@ impl Vault {
                 password_label: overview.password_label.clone(),
                 tile_color: overview.tile_color.clone(),
                 tile_icon: overview.tile_icon.clone(),
-                tile_image_id: image_id(overview.tile_image.as_slice()),
+                tile_image_id: tile_image_id(overview.tile_image.as_slice()),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -5299,20 +5301,6 @@ enum People<'a> {
     Drop(UserId),
     AddGroup(&'a GroupEntry, Role),
     DropGroup(GroupId),
-}
-
-/// Opens an item with whichever of its folder's keys it was saved with, or directly.
-/// Names a website icon by its contents: the first 8 bytes of its SHA-256, in hex. Empty
-/// for none.
-fn image_id(image: &[u8]) -> String {
-    if image.is_empty() {
-        return String::new();
-    }
-    let digest = <sha2::Sha256 as sha2::Digest>::digest(image);
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// How long a deleted login can be brought back.

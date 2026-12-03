@@ -293,6 +293,41 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         .unwrap();
     assert_eq!(label(&owner), "");
 
+    // Several logins' tiles at once: AWS root has a website to get an icon from, Bank none.
+    let aws = owner
+        .items()
+        .unwrap()
+        .into_iter()
+        .find(|item| item.name == "AWS root")
+        .unwrap();
+    let jobs = owner
+        .website_icon_jobs(vec![bank.id.clone(), aws.id.clone()])
+        .unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].site, "aws.amazon.com");
+    assert_eq!(jobs[0].item_ids, std::slice::from_ref(&aws.id));
+    assert!(jobs[0].saved.is_none());
+    let png = b"\x89PNG\r\n\x1a\na drawn icon".to_vec();
+    let tile_image_id = |vault: &Vault| {
+        vault
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "AWS root")
+            .unwrap()
+            .tile_image_id
+    };
+    assert!(matches!(
+        owner.set_website_icon(aws.id.clone(), png.clone()).unwrap(),
+        SaveOutcome::Saved { .. }
+    ));
+    assert_eq!(tile_image_id(&owner), keystead_ffi::tile_image_id(png));
+    assert!(matches!(
+        owner.reset_tile(aws.id.clone()).unwrap(),
+        SaveOutcome::Saved { .. }
+    ));
+    assert_eq!(tile_image_id(&owner), "");
+
     // Its history opens each version whole: the one named PIN, with its notes.
     let history = owner.history(bank.id.clone()).unwrap();
     assert_eq!(

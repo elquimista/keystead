@@ -4915,3 +4915,99 @@ fn a_websites_icon_is_fetched_from_the_site_once_and_kept_in_the_login() {
     overview.tile_image = b"GIF89a".to_vec().into();
     assert!(alice.add(None, overview, details).is_err());
 }
+
+#[test]
+fn several_logins_take_their_websites_icons_each_site_once_and_reset() {
+    use std::io::Cursor;
+
+    use keystead_client::{EditOutcome, WebsiteIconJob};
+
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let mut icon = image::RgbaImage::new(64, 64);
+    for pixel in icon.pixels_mut() {
+        *pixel = image::Rgba([20, 120, 220, 255]);
+    }
+    let mut png = Vec::new();
+    icon.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+    let mut add = |name: &str, url: &str, tile: Option<(&str, &str)>, image: Option<&[u8]>| {
+        let (mut overview, details) = login(name, "pw");
+        overview.url = url.into();
+        if let Some((color, icon)) = tile {
+            overview.tile_color = color.into();
+            overview.tile_icon = icon.into();
+        }
+        if let Some(image) = image {
+            overview.tile_image = image.to_vec().into();
+        }
+        alice.add(None, overview, details).unwrap()
+    };
+    let alpha = add(
+        "Alpha",
+        "https://www.alpha.example/login",
+        Some(("orange", "symbol:cloud")),
+        None,
+    );
+    let alpha_too = add("Alpha admin", "alpha.example/admin", None, None);
+    let beta = add("Beta", "https://beta.example", None, None);
+    let beta_kept = add("Beta kept", "https://beta.example/x", None, Some(&png));
+    let no_site = add("No site", "", None, None);
+
+    // Alpha's two logins share one fetch; Beta's icon is already kept by another login;
+    // the one that has its icon and the one with no website aren't asked about.
+    let jobs = alice
+        .website_icon_jobs(&[alpha, beta_kept, alpha_too, no_site, beta])
+        .unwrap();
+    assert_eq!(
+        jobs,
+        vec![
+            WebsiteIconJob {
+                site: "alpha.example".into(),
+                url: "https://www.alpha.example/login".into(),
+                saved: None,
+                item_ids: vec![alpha, alpha_too],
+            },
+            WebsiteIconJob {
+                site: "beta.example".into(),
+                url: "https://beta.example".into(),
+                saved: Some(png.clone()),
+                item_ids: vec![beta],
+            },
+        ]
+    );
+
+    // The icon takes the symbol's place; the colour stays. Again, nothing new is saved.
+    let EditOutcome::Saved { version } = alice.set_website_icon(alpha, &png).unwrap() else {
+        panic!("not saved");
+    };
+    let (overview, _) = alice.open_item(alpha).unwrap();
+    assert_eq!(overview.tile_image.as_slice(), png.as_slice());
+    assert_eq!(
+        (overview.tile_color.as_str(), overview.tile_icon.as_str()),
+        ("orange", "")
+    );
+    assert!(matches!(
+        alice.set_website_icon(alpha, &png).unwrap(),
+        EditOutcome::Saved { version: again } if again == version
+    ));
+    assert!(alice.website_icon_jobs(&[alpha]).unwrap().is_empty());
+
+    // Reset: the letter on the automatic colour; with nothing to reset, nothing is saved.
+    let EditOutcome::Saved { version: reset } = alice.reset_tile(alpha).unwrap() else {
+        panic!("not reset");
+    };
+    assert!(reset > version);
+    let (overview, _) = alice.open_item(alpha).unwrap();
+    assert!(overview.tile_image.is_empty());
+    assert_eq!(
+        (overview.tile_color.as_str(), overview.tile_icon.as_str()),
+        ("", "")
+    );
+    let EditOutcome::Saved { version: first } = alice.reset_tile(no_site).unwrap() else {
+        panic!("not saved");
+    };
+    assert_eq!(first, 1);
+    assert_eq!(alice.history(no_site).unwrap().len(), 1);
+}

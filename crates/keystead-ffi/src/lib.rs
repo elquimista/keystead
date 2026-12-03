@@ -95,6 +95,18 @@ pub trait JobProgress: Send + Sync {
     fn advanced(&self, done: u64, total: u64) -> bool;
 }
 
+/// A site whose icon some logins can take, fetched once for them all.
+#[derive(uniffi::Record)]
+pub struct WebsiteIconJob {
+    /// Its whole host, without a leading "www.", for saying which site had no icon.
+    pub site: String,
+    /// The website to fetch the icon from.
+    pub url: String,
+    /// The icon a login here already keeps for the site, so it needn't be fetched.
+    pub saved: Option<Vec<u8>>,
+    pub item_ids: Vec<String>,
+}
+
 #[derive(uniffi::Record)]
 pub struct Identity {
     pub name: String,
@@ -1185,6 +1197,47 @@ impl Vault {
         Ok(self.vault()?.server_takes_website_icons())
     }
 
+    /// Which of these logins can take their website's icon, by site, each to be fetched
+    /// once (with [`fetch_website_icon`]) unless a login here already keeps it: the ones
+    /// you can edit, with a website, that don't keep its icon yet.
+    pub fn website_icon_jobs(
+        &self,
+        item_ids: Vec<String>,
+    ) -> Result<Vec<WebsiteIconJob>, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self
+            .vault()?
+            .website_icon_jobs(&ids)?
+            .into_iter()
+            .map(|job| WebsiteIconJob {
+                site: job.site,
+                url: job.url,
+                saved: job.saved,
+                item_ids: job.item_ids.iter().map(ToString::to_string).collect(),
+            })
+            .collect())
+    }
+
+    /// Gives a login its website's icon, as fetched, in place of any symbol or emoji; its
+    /// colour stays.
+    pub fn set_website_icon(
+        &self,
+        item_id: String,
+        png: Vec<u8>,
+    ) -> Result<SaveOutcome, CoreError> {
+        let item_id = item_id_from(&item_id)?;
+        Ok(self.vault()?.set_website_icon(item_id, &png)?.into())
+    }
+
+    /// Puts a login's tile back to its letter on the automatic colour.
+    pub fn reset_tile(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
+        let item_id = item_id_from(&item_id)?;
+        Ok(self.vault()?.reset_tile(item_id)?.into())
+    }
+
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and
     /// later), as it last said.
     pub fn server_takes_tiles(&self) -> Result<bool, CoreError> {
@@ -2101,6 +2154,19 @@ pub fn password_rules() -> PasswordRules {
         max_length: count(*keystead_client::PASSWORD_LENGTHS.end()),
         symbols: keystead_client::PASSWORD_SYMBOLS.to_owned(),
     }
+}
+
+/// Fetches the icon of the website `url` is on, from that site only, and draws it as a
+/// login keeps it. Needs no vault, so several sites can be fetched at once.
+#[uniffi::export]
+pub fn fetch_website_icon(url: String) -> Result<Vec<u8>, CoreError> {
+    Ok(keystead_client::icons::fetch_website_icon(&url)?)
+}
+
+/// A website icon's name by its contents, as `ItemSummary.tile_image_id` gives it.
+#[uniffi::export]
+pub fn tile_image_id(png: Vec<u8>) -> String {
+    keystead_client::tile_image_id(&png)
 }
 
 /// The colours a login's tile can be, by name, in the order apps offer them.
