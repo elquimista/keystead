@@ -2,6 +2,18 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.25.1
+
+Only the Mac app changes. The server and the CLI are the same as 0.25.0, so updating them is optional.
+
+**Mac app**
+
+- A login's toolbar has History, Move To and Delete as buttons beside Edit and Share, each one click away, instead of in a More menu. With several logins selected, Move To and Delete take them all.
+- Move To opens a panel over the window, as MailMate files a message: type a few letters of a folder's name and the best match is picked ("pd" finds "Production / Databases" by its words' first letters), then Return moves the logins there. It moves them as dragging onto a folder does: at once, asking first only when that changes who has them besides you.
+- The Login menu and a login's right-click menu have the same items, in the same order, greyed out the same way; the right-click menu gains History. Login › Move To was greyed out with one login selected; it works again.
+- History shows a login's versions beside the one picked, as 1Password's item history does: when each was saved, by whom and what it changed on the left, and every field of the one picked on the right, hidden as on the login's page, with what that version changed marked and scrolled into view. One Restore This Version button acts on it, shows that it's under way, and closes History once it's done.
+- File › Import from Passbolt or KeePass… is Import Logins…, beside Export Logins…; the Open panel says which files it takes.
+
 ## 0.25.0
 
 Update the server first, then the apps. A login can now give its password a name of its own, such as Passcode or PIN, which is a new login format that only a 0.25.0 server stores. Until yours is, 0.25.0 apps grey out the name. Apps before 0.25.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start naming passwords.
