@@ -9,6 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use keystead_core::api::{Exposure, GroupInfo, KeyLink, Role, Roles, ViaGroup};
+use keystead_core::avatars::Avatar;
 use keystead_core::directory::{DirectoryEntry, SignedBefore};
 use keystead_core::encoding::{Bytes, Key32};
 use keystead_core::folders::{FolderEntry, verify_folder_entries};
@@ -121,6 +122,15 @@ pub struct GroupRecord {
     pub chain: Vec<KeyLink>,
 }
 
+/// Whose account a profile is, its server and its picture (empty for none), for the lock
+/// screen (see [`Profile::account_label`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountLabel {
+    pub name: String,
+    pub server: String,
+    pub avatar: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
     pub server: String,
@@ -189,6 +199,12 @@ pub struct Profile {
     /// (see `keystead_core::settings`). Sealed, like everything else here.
     #[serde(default, skip_serializing_if = "SettingsRecord::is_empty")]
     pub settings: SettingsRecord,
+    /// Everyone's picture as the server last gave them (0.28.0 and later), each checked
+    /// against its owner's directory entry; one taken away is kept, empty, for its version.
+    /// Not secret, as names aren't, so the lock screen shows this account's before
+    /// unlocking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avatars: Vec<Avatar>,
 }
 
 /// This account's personal settings as this device has them: the server's latest version
@@ -289,6 +305,7 @@ impl Profile {
             seen: Seen::default(),
             escrow_off_at: None,
             settings: SettingsRecord::default(),
+            avatars: Vec::new(),
         }
     }
 
@@ -300,19 +317,32 @@ impl Profile {
         serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))
     }
 
-    /// Whose account the profile at `path` is, and its server, read without unlocking:
-    /// neither is secret (a Mac's login window shows its user too), and the lock screen
-    /// shows them. Only those two are read.
-    pub fn account_label(path: &Path) -> Result<(String, String)> {
+    /// Whose account the profile at `path` is, its server and its picture, read without
+    /// unlocking: none of them is secret (a Mac's login window shows its user too), and the
+    /// lock screen shows them. Only those are read.
+    pub fn account_label(path: &Path) -> Result<AccountLabel> {
         #[derive(Deserialize)]
         struct Label {
             name: String,
             server: String,
+            user_id: UserId,
+            #[serde(default)]
+            avatars: Vec<Avatar>,
         }
         let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let label: Label =
             serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
-        Ok((label.name, label.server))
+        let avatar = label
+            .avatars
+            .into_iter()
+            .find(|avatar| avatar.user_id == label.user_id)
+            .map(|avatar| avatar.png.0)
+            .unwrap_or_default();
+        Ok(AccountLabel {
+            name: label.name,
+            server: label.server,
+            avatar,
+        })
     }
 
     /// Writes the profile atomically, readable only by the current user. Compact JSON:

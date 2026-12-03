@@ -4,6 +4,7 @@
 //! implementation. The server only ever handles the encrypted forms defined here.
 
 pub mod api;
+pub mod avatars;
 pub mod directory;
 pub mod encoding;
 pub mod folders;

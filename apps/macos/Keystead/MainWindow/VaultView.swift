@@ -420,6 +420,8 @@ private struct Sidebar: View {
 
     private func footer(_ identity: Identity) -> some View {
         HStack(spacing: 8) {
+            // Your picture: a click opens the popover to change it.
+            MyPicture(model: model, size: 28)
             // You, as People shows you; a click opens your page there. The server is
             // in the tooltip and Settings › Account, not cut off here.
             Button {
@@ -427,7 +429,6 @@ private struct Sidebar: View {
                 model.selectedUserID = identity.userId
             } label: {
                 HStack(spacing: 8) {
-                    Avatar(name: identity.name, size: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(identity.name)
                             .lineLimit(1)
@@ -2736,7 +2737,7 @@ private struct PeopleList: View {
         List(selection: selection) {
             ForEach(shown) { user in
                 HStack(spacing: 10) {
-                    Avatar(name: user.name, size: 28)
+                    Avatar(user, size: 28)
                         .opacity(user.removed ? 0.5 : 1)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(user.userId == model.identity?.userId ? "\(user.name) (you)" : user.name)
@@ -2932,7 +2933,12 @@ private struct PersonDetail: View {
 
     private var header: some View {
         PageHeader(title: user.name, subtitle: isMe ? "You · \(status(of: user))" : status(of: user)) {
-            Avatar(name: user.name, size: 52)
+            // Yours opens the picture popover, to change it.
+            if isMe {
+                MyPicture(model: model, size: 52)
+            } else {
+                Avatar(user, size: 52)
+            }
         }
     }
 
@@ -3293,7 +3299,9 @@ private struct GroupDetail: View {
             Section {
                 ForEach(group.members) { member in
                     HStack(spacing: 10) {
-                        Avatar(name: member.name, size: 24)
+                        Avatar(
+                            name: member.name, size: 24, avatarID: model.avatarID(of: member.userId),
+                            userID: member.userId)
                         Text(member.isMe ? "\(member.name) (you)" : member.name)
                         if member.isManager {
                             Text("Manager")

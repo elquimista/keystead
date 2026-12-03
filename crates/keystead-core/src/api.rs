@@ -76,6 +76,9 @@ pub struct Health {
     /// (`/v1/settings`, 0.24.0 and later).
     #[serde(default)]
     pub settings: bool,
+    /// Whether the server keeps people's pictures (`/v1/avatars`, 0.28.0 and later).
+    #[serde(default)]
+    pub avatars: bool,
 }
 
 fn item_format_1() -> u8 {
@@ -600,6 +603,22 @@ pub struct PutSettingsRequest {
     pub base_version: u64,
     pub version: u64,
     pub sealed: Sealed,
+}
+
+/// `GET /v1/avatars` (0.28.0 and later): everyone's picture, as each last set it. Check each
+/// against its owner's directory entry before showing it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Avatars {
+    pub avatars: Vec<crate::avatars::Avatar>,
+}
+
+/// `PUT /v1/avatar` (0.28.0 and later): the caller's picture as `avatar.version`, set over
+/// `base_version`, the one they last had. As with settings, the server takes it only if
+/// that's still the latest and the version is one more.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PutAvatarRequest {
+    pub base_version: u64,
+    pub avatar: crate::avatars::Avatar,
 }
 
 /// `GET /v1/password-ages` (0.13.0 and later): when the password of each live item the

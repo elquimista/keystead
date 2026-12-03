@@ -5148,3 +5148,63 @@ fn a_subdomain_takes_its_main_sites_saved_icon_unless_it_has_its_own() {
     assert_eq!(jobs[1].site, "alice.github.io");
     assert_eq!(jobs[1].saved, None);
 }
+
+#[test]
+fn a_persons_picture_reaches_everyone_signed_and_goes_when_taken_away() {
+    use std::io::Cursor;
+
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        alice_secret,
+        ..
+    } = team(&fixture);
+    assert!(alice.server_takes_avatars());
+    let mut photo = image::RgbaImage::new(200, 150);
+    for pixel in photo.pixels_mut() {
+        *pixel = image::Rgba([240, 150, 60, 255]);
+    }
+    let mut bytes = Vec::new();
+    photo
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .unwrap();
+    let png = keystead_client::icons::avatar_png(&bytes).unwrap();
+    let alice_id = alice.whoami().user_id;
+
+    // Alice sets hers; Bob's next sync brings it, checked against her approved keys.
+    alice.set_avatar(&png).unwrap();
+    assert_eq!(alice.avatar(alice_id), Some(png.clone()));
+    assert_eq!(bob.avatar(alice_id), None);
+    bob.sync().unwrap();
+    assert_eq!(bob.avatar(alice_id), Some(png.clone()));
+    let row = bob
+        .known_users()
+        .into_iter()
+        .find(|user| user.user_id == alice_id)
+        .unwrap();
+    assert_eq!(row.avatar_id, keystead_client::tile_image_id(&png));
+
+    // Her other Mac gets it too, and sets a new one over it, version after version.
+    let mut laptop = another_device(&fixture, &mut alice, &alice_secret, "Laptop");
+    laptop.sync().unwrap();
+    assert_eq!(laptop.avatar(alice_id), Some(png.clone()));
+    let other = keystead_client::icons::avatar_png(&{
+        let mut plain = Vec::new();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 90, 220, 255]))
+            .write_to(&mut Cursor::new(&mut plain), image::ImageFormat::Png)
+            .unwrap();
+        plain
+    })
+    .unwrap();
+    laptop.set_avatar(&other).unwrap();
+    // The first Mac still has version 1, so its next change goes over the laptop's.
+    alice.remove_avatar().unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.avatar(alice_id), None);
+    assert!(
+        bob.known_users()
+            .iter()
+            .all(|user| user.avatar_id.is_empty())
+    );
+}

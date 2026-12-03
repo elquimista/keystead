@@ -662,8 +662,32 @@ enum DebugSnapshots {
                 model.demoIconDelay = .milliseconds(300)
             }),
         ]
+        // Your picture: its popover from the sidebar, a picture set there (made up, as Use
+        // My Mac's Picture would), everyone's in People (Mo has one), and yours on the lock
+        // screen. Then taken away again.
+        let pictureSteps: [(String, () -> Void)] = [
+            ("av1-picture-popover", {
+                model.selectInSidebar([.allLogins])
+                model.demoShowsPicturePopover = true
+            }),
+            ("av2-picture-set", { model.demoSetsPicture = true }),
+            ("av3-people-pictures", {
+                model.demoShowsPicturePopover = false
+                model.demoSetsPicture = false
+                model.selectInSidebar([.people])
+            }),
+            ("av4-locked-with-picture", {
+                model.showDemoUnlockSetting(.macPassword)
+                model.showDemoPhase(.locked)
+            }),
+            ("av5-back", {
+                model.showDemoPhase(.unlocked)
+                model.showDemoAvatar(nil)
+                model.selectInSidebar([.allLogins])
+            }),
+        ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
-            steps.insert(contentsOf: moveSteps + tileSteps + iconSteps, at: at)
+            steps.insert(contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps, at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.

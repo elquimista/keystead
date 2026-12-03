@@ -219,7 +219,7 @@ struct PictureWell: View {
 
 /// An editable AppKit image view, kept empty: it takes a picture dropped or pasted on it
 /// the way an image well does, focus ring and all, and hands it on.
-private struct PictureTaker: NSViewRepresentable {
+struct PictureTaker: NSViewRepresentable {
     let enabled: Bool
     let take: (NSImage?) -> Void
 
@@ -348,17 +348,35 @@ enum TileLook {
 struct Avatar: View {
     let name: String
     var size: CGFloat = 28
+    /// Their picture, when it's at hand already, as on the lock screen.
+    var image: NSImage?
+    /// Their picture by its contents, loaded from the vault when shown; empty for none.
+    var avatarID = ""
+    var userID: Int64?
 
     var body: some View {
-        Circle()
-            .fill(Color.gray.gradient)
-            .overlay {
-                Text(Self.initials(of: name))
-                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        if let picture = image ?? (avatarID.isEmpty ? nil : Pictures.shared.images[avatarID]) {
+            Image(nsImage: picture)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay { Circle().strokeBorder(.black.opacity(0.1), lineWidth: 0.5) }
+                .accessibilityHidden(true)
+        } else {
+            Circle()
+                .fill(Color.gray.gradient)
+                .overlay {
+                    Text(Self.initials(of: name))
+                        .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+                .task(id: avatarID) {
+                    if !avatarID.isEmpty, let userID { await Pictures.shared.load(avatarID, of: userID) }
+                }
+        }
     }
 
     /// The first letter of the first and last words: "Olivia Park" is "OP", "Mo" is "M".

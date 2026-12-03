@@ -1764,7 +1764,7 @@ private struct HelpRecoverSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Avatar(name: user.name, size: 28)
+                Avatar(user, size: 28)
                 Text("Help \(user.name) Recover")
                     .font(.title3.weight(.semibold))
             }
@@ -2817,7 +2817,7 @@ private struct PeopleWithAccess: View {
         Section {
             ForEach(people) { person in
                 AccessRow(name: person.name, note: person.isMe ? "(you)" : nil) {
-                    Avatar(name: person.name, size: 24)
+                    Avatar(name: person.name, userID: person.userId, size: 24)
                 } trailing: {
                     if busy == person.userId {
                         ProgressView().controlSize(.small)

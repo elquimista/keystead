@@ -5,6 +5,7 @@
 //! everything the server sends. The API is specified in `docs/format.md`.
 
 mod accounts;
+mod avatars;
 mod error;
 mod groups;
 mod settings;
@@ -310,6 +311,13 @@ const MIGRATIONS: &[&str] = &[
          version INTEGER NOT NULL,
          sealed TEXT NOT NULL
      );",
+    // 21 (0.28.0): each person's picture, as they last set it and signed it: not secret,
+    // as their name isn't.
+    "CREATE TABLE avatars (
+         user_id INTEGER PRIMARY KEY REFERENCES users (id),
+         version INTEGER NOT NULL,
+         body TEXT NOT NULL
+     );",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -527,6 +535,11 @@ pub fn router(state: AppState) -> Router {
             get(settings::settings).put(settings::put_settings),
         )
         .route(
+            "/v1/avatars",
+            get(avatars::avatars.layer(middleware::from_fn(tagged))),
+        )
+        .route("/v1/avatar", put(avatars::put_avatar))
+        .route(
             "/v1/directory",
             get(accounts::directory.layer(middleware::from_fn(tagged))),
         )
@@ -630,6 +643,7 @@ async fn health() -> Json<Health> {
         escrow: 2,
         invite_keys: true,
         settings: true,
+        avatars: true,
     })
 }
 

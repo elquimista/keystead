@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use keystead_core::api::Avatars;
 use keystead_core::api::{
     AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest,
     ApprovalRequest, ClaimDeviceTransferRequest, ClaimedAccountSecret, Conflict,
@@ -20,6 +21,7 @@ use keystead_core::api::{
     ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest,
     SyncEntry, SyncPage, UpdateGroupRequest,
 };
+use keystead_core::avatars::Avatar;
 use keystead_core::directory::DirectoryEntry;
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
@@ -44,6 +46,7 @@ use crate::http::{Client, Failure, Fresh, check_server_address, private_connecti
 use crate::import::ImportedLogin;
 use crate::profile::{FolderRecord, GroupRecord, OWNER, Profile, group_revision};
 
+mod avatars;
 mod health;
 mod membership;
 mod recovery;
@@ -491,6 +494,9 @@ pub struct UserRow {
     /// For the owner: they joined with an invite's key, but it doesn't prove the keys the
     /// server lists for them. Approve them only if the fingerprint they read out matches.
     pub invite_mismatch: bool,
+    /// Their picture, by its contents (see [`tile_image_id`]), so an app can draw each once
+    /// ([`Vault::avatar`] gets it). Empty for none.
+    pub avatar_id: String,
 }
 
 /// Someone who can open a folder or a login, with their role.
@@ -1121,6 +1127,7 @@ struct SyncTags {
     groups: Option<String>,
     exposures: Option<String>,
     roles: Option<String>,
+    avatars: Option<String>,
 }
 
 /// What a sync's fetch brought, in the order it asks.
@@ -1133,6 +1140,8 @@ struct Fetched {
     /// This account's settings; `None` inside from a server before 0.24.0, which doesn't
     /// keep them.
     settings: Option<Option<PersonalSettings>>,
+    /// Everyone's picture; `None` inside from a server before 0.28.0, which keeps none.
+    avatars: Option<Fresh<Option<Vec<Avatar>>>>,
     pages: Vec<SyncPage>,
     /// What stopped the fetch, if anything did.
     failure: Option<anyhow::Error>,
@@ -1188,6 +1197,19 @@ impl SyncFetch {
             Err(error) => return Err(error.into()),
         };
         self.fetched.settings = Some(settings);
+        // Servers before 0.28.0 don't keep people's pictures.
+        let avatars = match self
+            .connection
+            .call(|client| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()))?
+        {
+            Ok(list) => changed(list, |list| Some(list.avatars)),
+            Err(Failure::Status { code: 404, .. }) => Fresh::Changed {
+                value: None,
+                tag: None,
+            },
+            Err(error) => return Err(error.into()),
+        };
+        self.fetched.avatars = Some(avatars);
         let mut cursor = self.cursor;
         // Where the last page stopped inside a folder too big for one page.
         let mut resume: Option<String> = None;
@@ -1568,6 +1590,7 @@ impl Vault {
             groups,
             exposures,
             settings,
+            avatars,
             pages,
             failure,
         } = fetched;
@@ -1609,6 +1632,14 @@ impl Vault {
             Some(Some(settings)) => self.take_settings(settings)?,
             Some(None) => self.server_keeps_settings = Some(false),
             None => {}
+        }
+        if let Some(Fresh::Changed {
+            value: Some(avatars),
+            tag,
+        }) = avatars
+        {
+            self.take_avatars(avatars);
+            tags.avatars = tag;
         }
         let mut last = None;
         for page in pages {
@@ -1671,6 +1702,10 @@ impl Vault {
                 recovering: entry.recovering,
                 keys_replaced: entry.revision > 0,
                 invite_mismatch: self.invite_mismatch(entry),
+                avatar_id: self
+                    .avatar(entry.user_id)
+                    .map(|png| tile_image_id(&png))
+                    .unwrap_or_default(),
             })
             .collect()
     }

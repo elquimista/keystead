@@ -676,6 +676,50 @@ final class AppModel {
         unlockSetting = setting
     }
 
+    /// The demo's pictures, by person: Mo has one.
+    @ObservationIgnored var demoAvatars: [Int64: Data] = [2: AppModel.demoMoPicture]
+    /// The picture popover takes the demo picture, as Use My Mac's Picture would, for
+    /// snapshots.
+    var demoSetsPicture = false
+    /// Your picture in the sidebar opens its popover, for snapshots.
+    var demoShowsPicturePopover = false
+
+    /// Gives the demo's owner a picture, or takes it away.
+    func showDemoAvatar(_ png: Data?) {
+        let me: Int64 = 1
+        demoAvatars[me] = png
+        if let png { Pictures.shared.keep(png, as: tileImageId(png: png)) }
+        users = users.map { user in
+            var user = user
+            if user.userId == me { user.avatarId = png.map { tileImageId(png: $0) } ?? "" }
+            return user
+        }
+    }
+
+    /// Mo's made-up picture in the demo.
+    nonisolated static let demoMoPicture: Data = {
+        let size = 128
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            NSGradient(colors: [
+                NSColor(srgbRed: 0.3, green: 0.75, blue: 0.55, alpha: 1),
+                NSColor(srgbRed: 0.1, green: 0.45, blue: 0.6, alpha: 1),
+            ])?.draw(in: rect, angle: -70)
+            let config = NSImage.SymbolConfiguration(pointSize: 80, weight: .regular)
+                .applying(.init(paletteColors: [.white.withAlphaComponent(0.9)]))
+            if let symbol = NSImage(systemSymbolName: "person.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+            {
+                symbol.draw(in: NSRect(
+                    x: rect.midX - symbol.size.width / 2, y: 4,
+                    width: symbol.size.width, height: symbol.size.height))
+            }
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return Data() }
+        return png
+    }()
+
     /// Puts the demo's logins back as they were, for snapshots after changing them.
     func showDemoItems(_ items: [ItemSummary]) {
         self.items = items
@@ -1773,6 +1817,7 @@ final class AppModel {
         toChange = []
         health = nil
         TileImages.shared.forget()
+        Pictures.shared.forget()
         recentlyDeleted = []
         invites = []
         devices = []
@@ -1836,6 +1881,7 @@ final class AppModel {
         update(\.users, to: try await perform { try $0.knownUsers() })
         await reloadLocal()
         TileImages.shared.model = self
+        Pictures.shared.model = self
         phase = .unlocked
         startAutoSync()
         await refresh()
@@ -2275,11 +2321,61 @@ final class AppModel {
         return try await perform { try $0.details(itemId: item.id) }
     }
 
+    /// Whether the server keeps people's pictures (0.28.0 and later).
+    func serverTakesAvatars() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverTakesAvatars() }) ?? false
+    }
+
+    /// Someone's picture by its contents, as the people list says; empty without one.
+    func avatarID(of userID: Int64) -> String {
+        users.first { $0.userId == userID }?.avatarId ?? ""
+    }
+
+    /// Someone's picture, a PNG, for drawing it; nil without one.
+    func avatar(of userID: Int64) async -> Data? {
+        #if DEBUG
+        if isDemo { return demoAvatars[userID] }
+        #endif
+        return try? await perform { try $0.avatar(userId: userID) }
+    }
+
+    /// Sets your picture for everyone in the team: drawn by the shared client as everyone
+    /// sees it (its middle, 128 pixels square), then signed and saved.
+    func setAvatar(_ picture: NSImage) async throws {
+        guard let data = Self.pngData(of: picture) else { throw AppError("That picture can\u{2019}t be read.") }
+        let png = try await Task.detached { try avatarPicture(image: data) }.value
+        #if DEBUG
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(300))
+            showDemoAvatar(png)
+            return
+        }
+        #endif
+        try await perform { try $0.setAvatar(png: png) }
+        Pictures.shared.keep(png, as: tileImageId(png: png))
+        update(\.users, to: try await perform { try $0.knownUsers() })
+    }
+
+    /// Takes your picture away, for everyone in the team: your initials again.
+    func removeAvatar() async throws {
+        #if DEBUG
+        if isDemo {
+            showDemoAvatar(nil)
+            return
+        }
+        #endif
+        try await perform { try $0.removeAvatar() }
+        update(\.users, to: try await perform { try $0.knownUsers() })
+    }
+
     /// Whose account this Mac keeps, and its server, read from its profile without
     /// unlocking, for the lock screen; nil without one.
     func lockedAccount() async -> LockedAccount? {
         #if DEBUG
-        if isDemo { return LockedAccount(name: "Olivia", server: "https://keys.example.com") }
+        if isDemo { return LockedAccount(name: "Olivia", server: "https://keys.example.com", avatar: demoAvatars[1]) }
         #endif
         let path = store.profileURL.path
         return await Task.detached { Keystead.lockedAccount(profilePath: path) }.value
@@ -3582,7 +3678,8 @@ extension AppModel {
     ) -> User {
         User(
             userId: id, name: name, approved: approved, isOwner: owner, removed: removed,
-            escrow: escrow, recovering: false, keysReplaced: false, inviteMismatch: inviteMismatch)
+            escrow: escrow, recovering: false, keysReplaced: false, inviteMismatch: inviteMismatch,
+            avatarId: id == 2 ? tileImageId(png: demoMoPicture) : "")
     }
 
     /// With `-slowDemo`, demo loads take as long as a slow server's, to see sheets as
@@ -3598,6 +3695,7 @@ extension AppModel {
         model.isDemo = true
         model.phase = .unlocked
         TileImages.shared.model = model
+        Pictures.shared.model = model
         model.hasSynced = true
         model.identity = Identity(
             name: "Olivia", userId: 1, fingerprint: "ab12-cd34-ef56-7890-abcd-1f2e-3d4c-5b6a",

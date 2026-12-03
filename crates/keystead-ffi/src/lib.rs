@@ -229,6 +229,9 @@ pub struct User {
     /// For the owner: they joined with an invite's key, but it doesn't prove the keys the
     /// server lists for them. Approve them only if the fingerprint they read out matches.
     pub invite_mismatch: bool,
+    /// Their picture by its contents, so an app draws each once (`avatar` gets it); empty
+    /// for none.
+    pub avatar_id: String,
 }
 
 /// What someone may do with a folder or a login.
@@ -709,6 +712,7 @@ impl From<keystead_client::UserRow> for User {
             recovering: user.recovering,
             keys_replaced: user.keys_replaced,
             invite_mismatch: user.invite_mismatch,
+            avatar_id: user.avatar_id,
         }
     }
 }
@@ -1219,6 +1223,26 @@ impl Vault {
                 item_ids: job.item_ids.iter().map(ToString::to_string).collect(),
             })
             .collect())
+    }
+
+    /// Whether the server keeps people's pictures (0.28.0 and later), as it last said.
+    pub fn server_takes_avatars(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_avatars())
+    }
+
+    /// Someone's picture, a PNG, if they have one whose signature checked out.
+    pub fn avatar(&self, user_id: i64) -> Result<Option<Vec<u8>>, CoreError> {
+        Ok(self.vault()?.avatar(keystead_core::ids::UserId(user_id)))
+    }
+
+    /// Sets your picture for everyone in the team, as [`avatar_picture`] drew it.
+    pub fn set_avatar(&self, png: Vec<u8>) -> Result<(), CoreError> {
+        Ok(self.vault()?.set_avatar(&png)?)
+    }
+
+    /// Takes your picture away, for everyone in the team.
+    pub fn remove_avatar(&self) -> Result<(), CoreError> {
+        Ok(self.vault()?.remove_avatar()?)
     }
 
     /// Puts a picture on a login's tile, its website's icon as fetched or one of your own
@@ -2169,21 +2193,38 @@ pub fn tile_picture(image: Vec<u8>) -> Result<Vec<u8>, CoreError> {
     })
 }
 
-/// Whose account this Mac keeps, and on which server, for the lock screen.
+/// Whose account this Mac keeps, on which server, and their picture, for the lock screen.
 #[derive(uniffi::Record)]
 pub struct LockedAccount {
     pub name: String,
     pub server: String,
+    /// Their picture, a PNG; None without one.
+    pub avatar: Option<Vec<u8>>,
 }
 
-/// The account in the profile at `profile_path`, read without unlocking (neither its name
-/// nor its server is secret), so the lock screen can say whose it is; None without one.
+/// The account in the profile at `profile_path`, read without unlocking (neither its name,
+/// its server nor its picture is secret), so the lock screen can say whose it is; None
+/// without one.
 #[uniffi::export]
 pub fn locked_account(profile_path: String) -> Option<LockedAccount> {
-    let (name, server) =
+    let label =
         keystead_client::profile::Profile::account_label(std::path::Path::new(&profile_path))
             .ok()?;
-    Some(LockedAccount { name, server })
+    Some(LockedAccount {
+        name: label.name,
+        server: label.server,
+        avatar: (!label.avatar.is_empty()).then_some(label.avatar),
+    })
+}
+
+/// Draws a picture someone chose for themselves (pasted, dropped, picked from a file or
+/// their Mac's own) as everyone sees it: its middle cropped square, 128 pixels, a PNG,
+/// nothing of the original kept. Fails for something that isn't a picture this can read.
+#[uniffi::export]
+pub fn avatar_picture(image: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+    keystead_client::icons::avatar_png(&image).map_err(|error| CoreError::InvalidInput {
+        message: format!("{error:#}"),
+    })
 }
 
 /// A website icon's name by its contents, as `ItemSummary.tile_image_id` gives it.

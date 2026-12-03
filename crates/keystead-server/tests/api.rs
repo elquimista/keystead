@@ -15,10 +15,12 @@ use keystead_core::api::{
     RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
     SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
 };
+use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::api::{
     DeletedItems, FolderEntryRequest, Health, Invites, PersonalSettings, PurgeItemsRequest,
     PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
+use keystead_core::avatars::Avatar;
 use keystead_core::directory::{DirectoryEntry, InviteProof};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
@@ -1371,7 +1373,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 20);
+    assert_eq!(version, 21);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -4064,4 +4066,74 @@ async fn each_person_keeps_their_own_settings_one_version_after_another() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn each_person_sets_their_own_picture_and_everyone_gets_them() {
+    let server = Server::new().await;
+    let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
+    assert!(decode::<Health>(body).avatars);
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    approve(&server, &alice, &bob).await;
+
+    let list = async |person: &Person| -> Vec<Avatar> {
+        let (status, body) = person.call(&server, Method::GET, "/v1/avatars", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        decode::<Avatars>(body).avatars
+    };
+    let put = async |person: &Person, avatar: Avatar, base_version: u64| {
+        person
+            .call(
+                &server,
+                Method::PUT,
+                "/v1/avatar",
+                json(&PutAvatarRequest {
+                    base_version,
+                    avatar,
+                }),
+            )
+            .await
+    };
+    let png = b"\x89PNG Alice".to_vec();
+
+    // Nobody has one yet. Alice sets hers, and Bob gets it as she signed it.
+    assert!(list(&bob).await.is_empty());
+    let avatar = Avatar::sign(&alice.keys, alice.user_id, 0, 1, png.clone());
+    let (status, body) = put(&alice, avatar.clone(), 0).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(list(&bob).await, std::slice::from_ref(&avatar));
+
+    // Not over a version she no longer has, nor as a version that doesn't follow it, nor
+    // as Bob, nor something that isn't a picture.
+    let again = Avatar::sign(&alice.keys, alice.user_id, 0, 1, png.clone());
+    assert_eq!(put(&alice, again, 0).await.0, StatusCode::CONFLICT);
+    let skipping = Avatar::sign(&alice.keys, alice.user_id, 0, 3, png.clone());
+    assert_eq!(put(&alice, skipping, 1).await.0, StatusCode::BAD_REQUEST);
+    let hers = Avatar::sign(&bob.keys, alice.user_id, 0, 2, png.clone());
+    assert_eq!(put(&bob, hers, 1).await.0, StatusCode::FORBIDDEN);
+    let not_a_picture = Avatar::sign(&alice.keys, alice.user_id, 0, 2, b"GIF89a".to_vec());
+    assert_eq!(
+        put(&alice, not_a_picture, 1).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Taking it away is a version too; Bob sets his own.
+    let gone = Avatar::sign(&alice.keys, alice.user_id, 0, 2, Vec::new());
+    assert_eq!(put(&alice, gone.clone(), 1).await.0, StatusCode::NO_CONTENT);
+    let his = Avatar::sign(&bob.keys, bob.user_id, 0, 1, b"\x89PNG Bob".to_vec());
+    assert_eq!(put(&bob, his.clone(), 0).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(list(&alice).await, [gone, his]);
+
+    // Removed from the team, Bob's picture goes.
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::DELETE,
+            &format!("/v1/users/{}", bob.user_id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(list(&alice).await.len(), 1);
 }

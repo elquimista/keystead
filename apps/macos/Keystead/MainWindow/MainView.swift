@@ -712,7 +712,7 @@ struct LockedView: View {
     var body: some View {
         VStack(spacing: 12) {
             if let account {
-                Avatar(name: account.name, size: 96)
+                Avatar(name: account.name, size: 96, image: account.avatar.flatMap(NSImage.init(data:)))
                     .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
                 Text(account.name)
                     .font(.title.weight(.semibold))
@@ -993,10 +993,26 @@ private struct SeeThroughTitleBar: NSViewRepresentable {
     final class Coordinator {
         weak var window: NSWindow?
         var restore: (() -> Void)?
+        private var on = false
 
+        /// Sets it so now, and again once SwiftUI has finished with the window: taking the
+        /// unlocked window's toolbar away puts its title back after this runs.
         func apply(_ on: Bool) {
+            self.on = on
+            enforce()
+            DispatchQueue.main.async { [weak self] in self?.enforce() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.enforce() }
+        }
+
+        private func enforce() {
             guard let window else { return }
-            if on, restore == nil {
+            if on, restore != nil, window.titleVisibility != .hidden || !window.titlebarAppearsTransparent {
+                // SwiftUI put the title back: hide it again, keeping what to restore.
+                window.styleMask.insert(.fullSizeContentView)
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.titlebarSeparatorStyle = .none
+            } else if on, restore == nil {
                 let transparent = window.titlebarAppearsTransparent
                 let visibility = window.titleVisibility
                 let separator = window.titlebarSeparatorStyle

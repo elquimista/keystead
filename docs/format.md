@@ -1322,6 +1322,42 @@ say so. A server with an older version than a device has seen (restored from a b
 gets the device's settings saved on top of what it has. Settings that don't open, sealed
 with the personal key an account had before a recovery, count as none.
 
+### A person's picture
+
+From 0.28.0 each person may give themselves a picture, which everyone in the team sees
+beside their name. A picture isn't secret, as a name isn't: the server keeps it as it comes
+and anyone in the team may fetch it. `Avatar` is
+
+```json
+{ "user_id": 2, "version": 3, "png": "<base64url>", "revision": 0, "signature": "<base64url>" }
+```
+
+`png` is a PNG 128 pixels square of at most 64 KB, drawn again by the device from whatever
+picture the person chose (its middle cropped square), nothing of the original kept; empty
+when they took their picture away. `version` is 1 for their first picture and one more each
+time they change it or take it away. `signature` is their Ed25519 signature, with their
+keys at their directory entry's `revision`, over
+
+```
+transcript("keystead/avatar/v1", user id, revision, version, SHA-256(png))
+```
+
+so the server can't put a picture on someone, nor change one. Apps keep a picture only if
+it verifies against its owner's approved directory entry (see Directory), at the revision
+the entry has now, and never take an older version than one they have: an earlier picture
+was signed too. A picture signed with keys someone had before a recovery counts as none
+until they set one again.
+
+`GET /v1/avatars` gives `Avatars`, `{"avatars": [Avatar, ...]}`, everyone's as each last set
+it, with a tag (see `/v1/sync`) so a device gets the list only when it changed.
+`PUT /v1/avatar` takes `PutAvatarRequest`, `{"base_version", "avatar"}`: the caller's own
+picture (403 for anyone else's), a PNG within the size or empty (400 otherwise), as
+`base_version + 1` over the version the server has, 0 for none, and 409 if another of their
+devices set it first: that device gets the list and sets its picture again over the newer
+version. Removing someone from the team deletes theirs. Devices keep everyone's verified
+pictures in their local copy, unencrypted, so a lock screen can show its owner's before
+unlocking. A server before 0.28.0 answers 404, and apps don't offer pictures.
+
 ## Not in this format yet
 
 - Signed roles on single items. In a folder roles are signed (see Signed roles), and a

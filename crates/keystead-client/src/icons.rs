@@ -15,6 +15,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use image::imageops::{FilterType, overlay};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
+use keystead_core::avatars::{AVATAR_SIZE, MAX_AVATAR};
 use keystead_core::items::{MAX_TILE_IMAGE, TILE_IMAGE_SIZE};
 use url::Url;
 
@@ -411,9 +412,62 @@ pub fn tile_png(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(png)
 }
 
+/// A picture someone chose for themselves, as everyone sees it beside their name: decoded
+/// with limits, its middle cropped square, as a person's picture is drawn round, and drawn
+/// again [`AVATAR_SIZE`] pixels square as a PNG. Nothing of the original file is kept.
+pub fn avatar_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().context("not a picture this can read")?;
+    let side = image.width().min(image.height());
+    if side < MIN_ICON {
+        bail!("too small to draw");
+    }
+    let square = image.crop_imm(
+        (image.width() - side) / 2,
+        (image.height() - side) / 2,
+        side,
+        side,
+    );
+    let drawn = square
+        .resize_exact(AVATAR_SIZE, AVATAR_SIZE, FilterType::Lanczos3)
+        .to_rgba8();
+    let mut png = Vec::new();
+    drawn.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)?;
+    if png.len() > MAX_AVATAR {
+        bail!("too big to keep");
+    }
+    Ok(png)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_persons_picture_is_its_middle_drawn_square() {
+        // A wide picture: red in its middle, blue at its sides.
+        let mut wide = RgbaImage::new(300, 100);
+        for (x, _, pixel) in wide.enumerate_pixels_mut() {
+            *pixel = if (100..200).contains(&x) {
+                image::Rgba([220, 30, 30, 255])
+            } else {
+                image::Rgba([30, 30, 220, 255])
+            };
+        }
+        let mut bytes = Vec::new();
+        wide.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        let png = avatar_png(&bytes).unwrap();
+        let drawn = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(drawn.dimensions(), (AVATAR_SIZE, AVATAR_SIZE));
+        assert_eq!(drawn.get_pixel(2, 64).0[0..3], [220, 30, 30]);
+        assert!(avatar_png(b"not a picture").is_err());
+    }
 
     #[test]
     fn a_bare_address_is_tried_again_with_www() {

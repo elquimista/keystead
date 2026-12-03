@@ -302,7 +302,7 @@ private struct AccountSettings: View {
                         title: identity.name,
                         subtitle: "\(identity.isOwner ? "Owner" : "Member") of \(host(identity.server))"
                     ) {
-                        Avatar(name: identity.name, size: 44)
+                        MyPicture(model: model, size: 44)
                     }
                 } footer: {
                     SettingsFooter("Your fingerprint proves your keys are yours. Read it out when "

@@ -277,6 +277,13 @@ account back on a new Mac with a Recovery Kit.
   it here and confirming with Touch ID sends the account across, sealed so only that Mac
   can open it, and it adds itself. Needs a 0.8.0 server; without another device, the
   Recovery Kit still works.
+- **Your picture:** click your picture in the sidebar (or on your page in People, or in
+  Settings › Account) for a popover: a round well a picture can be dropped or pasted on,
+  Choose Image…, Use My Mac's Picture (the one the Mac's login window shows, if Keystead
+  can read it) and Remove, for your initials again. Keystead draws it 128 pixels square
+  from the picture's middle and signs it with your keys; everyone in the team sees it
+  beside your name, in People, groups and sharing, and on your lock screen, checked
+  against your approved keys first. Needs a 0.28.0 server.
 - **The lock screen** is laid out as the Mac's login window: your picture (your initials),
   your name and the way in, Unlock with Touch ID or the password field with its arrow, with
   "Keystead · your server" at the bottom. The window lets what's behind it show through,
