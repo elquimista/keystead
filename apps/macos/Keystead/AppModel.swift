@@ -637,6 +637,33 @@ final class AppModel {
     }()
     /// How long the demo's server takes to restore a version, for snapshots of one under way.
     @ObservationIgnored var demoRestoreDelay: Duration = .zero
+    /// The tile picker takes a pasted picture, as the square would, for snapshots.
+    var demoPastesPicture = false
+    /// The pane shown with several selected looks as it does while a picture is dragged
+    /// over it, for snapshots.
+    var demoShowsDropTarget = false
+    /// A made-up picture of the user's own, as one pasted for a site that won't give its icon.
+    nonisolated static let demoPicture: Data = {
+        let size = 64
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            NSColor(srgbRed: 0.1, green: 0.38, blue: 0.95, alpha: 1).setFill()
+            rect.fill()
+            let config = NSImage.SymbolConfiguration(pointSize: 34, weight: .semibold)
+                .applying(.init(paletteColors: [.white]))
+            if let symbol = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+            {
+                let box = symbol.size
+                symbol.draw(in: NSRect(
+                    x: rect.midX - box.width / 2, y: rect.midY - box.height / 2,
+                    width: box.width, height: box.height))
+            }
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return Data() }
+        return png
+    }()
     /// How long the demo takes to fetch a site's icon or reset a tile, for snapshots of
     /// several changing.
     @ObservationIgnored var demoIconDelay: Duration = .milliseconds(300)
@@ -2265,6 +2292,44 @@ final class AppModel {
         return try await perform { try $0.websiteIcon(url: url) }
     }
 
+    /// The icon of the website `url` is on, fetched afresh from the site even if a login
+    /// already keeps one, for Get from Website. Needs no vault.
+    func freshWebsiteIcon(for url: String) async throws -> Data {
+        #if DEBUG
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(400))
+            return Self.demoWebsiteIcon
+        }
+        #endif
+        return try await Task.detached { try fetchWebsiteIcon(url: url) }.value
+    }
+
+    /// A picture of the user's own, as PNG data, drawn as a login keeps it (by the shared
+    /// client, off the main thread). Needs no vault.
+    func pictureForTile(from data: Data) async throws -> Data {
+        try await Task.detached { try tilePicture(image: data) }.value
+    }
+
+    /// A picture as PNG data for the client to draw on a tile, no bigger than 512 points on
+    /// its longer side, so a huge screenshot stays quick. Nil if it has no size.
+    static func pngData(of image: NSImage) -> Data? {
+        let size = image.size
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let scale = min(1, 512 / max(size.width, size.height))
+        let width = max(1, Int((size.width * scale).rounded()))
+        let height = max(1, Int((size.height * scale).rounded()))
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
     /// The website icon a login keeps, for drawing its tile; nil for none or if it can't be
     /// opened.
     func tileImage(of itemID: String) async -> Data? {
@@ -2278,7 +2343,7 @@ final class AppModel {
     /// Several logins' icons changing at once, from the Icon menu: how far it's got, and
     /// which logins are still waiting, for their rows' spinners.
     struct IconChange: Equatable {
-        enum Kind { case websiteIcons, reset }
+        enum Kind { case websiteIcons, picture, reset }
         let kind: Kind
         let total: Int
         var done = 0
@@ -2291,7 +2356,7 @@ final class AppModel {
     @ObservationIgnored private var iconChangeTask: Task<Void, Never>?
 
     /// Whether a login can take its website's icon from the Icon menu: you can change it, it
-    /// has a website, and it doesn't keep its icon yet. Get It Again in the tile popover
+    /// has a website, and it doesn't keep its icon yet. Get from Website in the tile popover
     /// fetches one it keeps afresh.
     func canUseWebsiteIcon(_ login: ItemSummary) -> Bool {
         login.role != .view && login.tileImageId.isEmpty
@@ -2305,7 +2370,36 @@ final class AppModel {
             && !(login.tileColor.isEmpty && login.tileIcon.isEmpty && login.tileImageId.isEmpty)
     }
 
-    /// Gives these logins their website's icon, as Use Website Icon in the tile popover does:
+    /// Whether a login can have a picture put on its tile: you can change it.
+    func canPutPicture(_ login: ItemSummary) -> Bool {
+        login.role != .view
+    }
+
+    /// Paste Image: puts the picture that's copied on these logins' tiles, one picture for
+    /// them all, as for several logins of a site that won't give its icon.
+    func pasteImage(on logins: [ItemSummary]) {
+        guard let picture = NSImage(pasteboard: Self.pasteboard) else {
+            message = "There\u{2019}s no picture to paste. Copy one first: from a web page, "
+                + "Preview or a screenshot."
+            return
+        }
+        usePicture(picture, on: logins)
+    }
+
+    /// Puts a picture, pasted or dropped, on these logins' tiles: drawn once as a login
+    /// keeps it, then saved in each one you can change.
+    func usePicture(_ picture: NSImage, on logins: [ItemSummary]) {
+        // Not while another is under way, even before it shows.
+        guard iconChangeTask == nil, logins.contains(where: canPutPicture) else { return }
+        guard let data = Self.pngData(of: picture) else {
+            message = "That picture can\u{2019}t be read."
+            return
+        }
+        let ids = logins.filter(canPutPicture).map(\.id)
+        iconChangeTask = Task { await putPicture(data, on: ids) }
+    }
+
+    /// Gives these logins their site's icon, as Use Site Icon in the tile popover does:
     /// each site fetched once, from the site only, a few sites at a time, and each login
     /// saved as its icon arrives, so its tile changes then. Ones that can't take one (see
     /// `canUseWebsiteIcon`) stay as they are. One note at the end names any site that gave
@@ -2315,6 +2409,11 @@ final class AppModel {
         guard iconChangeTask == nil, logins.contains(where: canUseWebsiteIcon) else { return }
         iconChangeTask = Task { await getWebsiteIcons(logins.filter(canUseWebsiteIcon).map(\.id)) }
     }
+
+    /// What Use Site Icons does, for its tooltip: a site's icon is the one any of your logins
+    /// keeps for it, pasted or fetched, so a site that won't give its icon needs it only once.
+    static let useSiteIconsHelp = "Uses the icon another of your logins keeps for each site, "
+        + "or else fetches it from the website"
 
     /// Puts these logins' tiles back to their letter on the automatic colour, as Reset in the
     /// tile popover does.
@@ -2337,7 +2436,7 @@ final class AppModel {
     private func getWebsiteIcons(_ ids: [ItemSummary.ID]) async {
         defer { iconChangeTask = nil }
         guard await serverTakesWebsiteIcons() else {
-            message = "Website icons need your team\u{2019}s server on Keystead 0.27.0 or later. "
+            message = "Site icons need your team\u{2019}s server on Keystead 0.27.0 or later. "
                 + "Ask whoever runs it to update it."
             return
         }
@@ -2380,7 +2479,7 @@ final class AppModel {
                     if let icon {
                         if Task.isCancelled { break arriving }
                         do {
-                            switch try await saveWebsiteIcon(icon, to: id) {
+                            switch try await saveTileImage(icon, to: id) {
                             case .saved:
                                 got += 1
                                 show(icon, on: id)
@@ -2407,9 +2506,53 @@ final class AppModel {
             let sites = Self.sites(sitesWithout)
             notes.append(got == 0
                 ? "Couldn\u{2019}t get \(sitesWithout.count == 1 ? "an icon" : "icons") from \(sites)."
-                : "Got \(got == 1 ? "a website icon for 1 login" : "website icons for \(got) logins"), "
+                : "Got \(got == 1 ? "a site icon for 1 login" : "site icons for \(got) logins"), "
                     + "but none from \(sites).")
         }
+        if changedFirst > 0 { notes.append(Self.changedFirstNote(changedFirst, kept: "icon")) }
+        if let problem { notes.append(problem) }
+        if !notes.isEmpty { message = notes.joined(separator: " ") }
+    }
+
+    private func putPicture(_ data: Data, on ids: [ItemSummary.ID]) async {
+        defer { iconChangeTask = nil }
+        guard await serverTakesWebsiteIcons() else {
+            message = "Pictures on tiles need your team\u{2019}s server on Keystead 0.27.0 or later. "
+                + "Ask whoever runs it to update it."
+            return
+        }
+        let png: Data
+        do {
+            png = try await pictureForTile(from: data)
+        } catch {
+            message = "That picture can\u{2019}t be used: \(describe(error))."
+            return
+        }
+        iconChange = IconChange(kind: .picture, total: ids.count, waiting: Set(ids))
+        defer { iconChange = nil }
+        var changedFirst = 0
+        var problem: String?
+        for id in ids {
+            if Task.isCancelled { break }
+            #if DEBUG
+            if isDemo { try? await Task.sleep(for: demoIconDelay) }
+            #endif
+            do {
+                switch try await saveTileImage(png, to: id) {
+                case .saved: show(png, on: id)
+                case .conflict: changedFirst += 1
+                }
+            } catch {
+                problem = describe(error)
+                break
+            }
+            iconChange?.done += 1
+            iconChange?.waiting.remove(id)
+        }
+        // Locked meanwhile: nothing to reload or say.
+        guard stillUnlocked else { return }
+        await reloadAfterIcons()
+        var notes: [String] = []
         if changedFirst > 0 { notes.append(Self.changedFirstNote(changedFirst, kept: "icon")) }
         if let problem { notes.append(problem) }
         if !notes.isEmpty { message = notes.joined(separator: " ") }
@@ -2477,11 +2620,11 @@ final class AppModel {
         return try await perform { try $0.websiteIconJobs(itemIds: ids) }
     }
 
-    private func saveWebsiteIcon(_ icon: Data, to id: ItemSummary.ID) async throws -> SaveOutcome {
+    private func saveTileImage(_ icon: Data, to id: ItemSummary.ID) async throws -> SaveOutcome {
         #if DEBUG
         if isDemo { return .saved(version: 2) }
         #endif
-        return try await perform { try $0.setWebsiteIcon(itemId: id, png: icon) }
+        return try await perform { try $0.setTileImage(itemId: id, png: icon) }
     }
 
     private func resetTile(of id: ItemSummary.ID) async throws -> SaveOutcome {

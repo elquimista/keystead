@@ -232,9 +232,9 @@ pub struct Overview {
     /// emoji, or empty for the first letter of its name (format 7).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tile_icon: String,
-    /// Its website's icon, a PNG [`TILE_IMAGE_SIZE`] pixels square fetched from the site
-    /// once and kept here, shown on its tile in place of `tile_icon`; empty for none
-    /// (format 8).
+    /// Its website's icon, fetched from the site once, or a picture someone chose for it: a
+    /// PNG [`TILE_IMAGE_SIZE`] pixels square kept here, shown on its tile in place of
+    /// `tile_icon`; empty for none (format 8).
     #[serde(default, skip_serializing_if = "Bytes::is_empty")]
     pub tile_image: Bytes,
     /// Keys a newer app added, kept as they are (format 8 and later).

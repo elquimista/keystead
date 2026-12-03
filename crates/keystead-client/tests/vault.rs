@@ -4979,7 +4979,7 @@ fn several_logins_take_their_websites_icons_each_site_once_and_reset() {
     );
 
     // The icon takes the symbol's place; the colour stays. Again, nothing new is saved.
-    let EditOutcome::Saved { version } = alice.set_website_icon(alpha, &png).unwrap() else {
+    let EditOutcome::Saved { version } = alice.set_tile_image(alpha, &png).unwrap() else {
         panic!("not saved");
     };
     let (overview, _) = alice.open_item(alpha).unwrap();
@@ -4989,7 +4989,7 @@ fn several_logins_take_their_websites_icons_each_site_once_and_reset() {
         ("orange", "")
     );
     assert!(matches!(
-        alice.set_website_icon(alpha, &png).unwrap(),
+        alice.set_tile_image(alpha, &png).unwrap(),
         EditOutcome::Saved { version: again } if again == version
     ));
     assert!(alice.website_icon_jobs(&[alpha]).unwrap().is_empty());

@@ -388,17 +388,21 @@ An app draws a colour or symbol it doesn't know, from a newer app, as the automa
 or the letter, and keeps it as it is when it saves the login, so these lists can grow
 without a new format. Either left out is the default. Each is at most 64 bytes.
 
-**A website's icon** (0.27.0 and later): `tile_image` is the icon of the site the login's
-URL is on, a PNG 64 pixels square of at most 16 KB, shown on its tile in place of
-`tile_icon`. A device fetches it once, when someone asks for it, from that site only, and
-any its home page redirects to, as a browser would (the icons the page it lands on names,
-the largest first, Apple's touch icons included, then the site's own
-`/apple-touch-icon.png` and `/favicon.ico`, then the `/favicon.ico` of each site the
-redirects went by, nearest first), over https:// with no cookies, decodes it with limits and draws it again
-as that PNG; then it's kept in the login like everything else, encrypted, so nobody
-fetches it again, and logins for the same site (the same host, but for a leading `www.`)
-take it from one that has it rather than fetching. No icon service is asked, and the server
-never learns which sites logins are for.
+**A website's icon, or a picture** (0.27.0 and later): `tile_image` is a PNG 64 pixels
+square of at most 16 KB, shown on the login's tile in place of `tile_icon`: the icon of the
+site the login's URL is on, or a picture someone chose for it (pasted, dropped or picked
+from a file), drawn the same way. Nothing records which; to apps, a login's picture is its
+site's icon, so logins for the same site (the same host, but for a leading `www.`) take
+it from one that has it rather than fetching. A device fetches a site's icon once, when
+someone asks for it, from that site only, and any its home page redirects to, as a browser
+would (the icons the page it lands on names, the largest first, Apple's touch icons
+included, then the site's own `/apple-touch-icon.png` and `/favicon.ico`, then the
+`/favicon.ico` of each site the redirects went by, nearest first; a bare address that
+gives none is tried again with `www.`), over https:// with no cookies. Either way the
+device decodes the picture with limits and draws it again as that PNG, keeping nothing of
+the original; then it's kept in the login like everything else, encrypted, so nobody
+fetches it again. No icon service is asked, and the server never learns which sites
+logins are for.
 
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name

@@ -614,10 +614,13 @@ enum DebugSnapshots {
             }),
             // Use Website Icon: fetched (made up, in the demo), on the tile at once.
             ("t1b-website-icon", { model.demoUsesWebsiteIcon = true }),
+            // A picture of your own, pasted on the square: on the tile at once.
+            ("t1c-picture-pasted", { model.demoPastesPicture = true }),
             ("t2-tile-picker-closed", {
                 model.stopEditing()
                 model.demoShowsTilePicker = false
                 model.demoUsesWebsiteIcon = false
+                model.demoPastesPicture = false
             }),
             // Once saved, the list shows the website icon too, as the login's page does.
             ("t3-website-icon-in-list", { model.showDemoWebsiteIcon(true, on: model.items[2].id) }),
@@ -642,6 +645,18 @@ enum DebugSnapshots {
                 model.resetIcons(model.items)
             }),
             ("ic5-reset", {}),
+            // A picture dragged over the pane, then one pasted on all those you can change,
+            // from the snapshots' own clipboard.
+            ("ic5b-drop-target", { model.demoShowsDropTarget = true }),
+            ("ic5c-pasting-picture", {
+                model.demoShowsDropTarget = false
+                AppModel.pasteboard.clearContents()
+                if let picture = NSImage(data: AppModel.demoPicture) {
+                    AppModel.pasteboard.writeObjects([picture])
+                }
+                model.pasteImage(on: model.items)
+            }),
+            ("ic5d-picture-pasted", {}),
             ("ic6-as-before", {
                 model.showDemoItems(itemsBefore)
                 model.demoIconDelay = .milliseconds(300)

@@ -122,40 +122,7 @@ struct VaultView: View {
                 LoginDetail(model: model, item: item)
                     .id(item.id)
             } else if !model.selectedItems.isEmpty {
-                let several = model.selectedItems
-                NothingSelected {
-                    ContentUnavailableView {
-                        Label("\(several.count) Logins Selected", systemImage: "key.horizontal")
-                    } description: {
-                        if let change = model.iconChange {
-                            Text("\(change.kind == .websiteIcons ? "Getting website icons" : "Resetting icons")"
-                                + "\u{2026} \(change.done) of \(change.total)")
-                        } else {
-                            Text("Pick one to see it, or change them all at once.")
-                        }
-                    } actions: {
-                        if let change = model.iconChange {
-                            VStack(spacing: 12) {
-                                ProgressView(value: Double(change.done), total: Double(max(change.total, 1)))
-                                    .frame(width: 220)
-                                Button(change.stopping ? "Stopping\u{2026}" : "Stop") {
-                                    model.stopChangingIcons()
-                                }
-                                .disabled(change.stopping)
-                                .fixedSize()
-                            }
-                        } else {
-                            Button("Use Website Icons") { model.useWebsiteIcons(several) }
-                                .disabled(!several.contains(where: model.canUseWebsiteIcon))
-                            Button("Reset Icons") { model.resetIcons(several) }
-                                .disabled(!several.contains(where: model.canResetIcon))
-                            Button(AppModel.deleteLoginsTitle(several)) {
-                                model.sheet = .deleteLogins(several)
-                            }
-                            .disabled(several.allSatisfy { $0.role == .view })
-                        }
-                    }
-                }
+                SeveralSelected(model: model, logins: model.selectedItems)
                 .toolbar { LoginActions(model: model, item: nil) }
             } else {
                 NothingSelected {
@@ -1930,6 +1897,113 @@ private struct LoginEditor: View {
     }
 }
 
+/// The pane shown with several logins selected: how many, the Icon pull-down (as the Icon
+/// submenu) and Delete; a picture dragged onto it goes on all of them. While their icons
+/// change, how far it's got, with Stop.
+private struct SeveralSelected: View {
+    let model: AppModel
+    let logins: [ItemSummary]
+    @State private var dropTargeted = false
+
+    private var dropping: Bool {
+        #if DEBUG
+        if model.demoShowsDropTarget { return true }
+        #endif
+        return dropTargeted && logins.contains(where: model.canPutPicture)
+    }
+
+    var body: some View {
+        NothingSelected {
+            ContentUnavailableView {
+                Label("\(logins.count) Logins Selected", systemImage: "key.horizontal")
+            } description: {
+                if let change = model.iconChange {
+                    Text("\(Self.doing(change.kind))\u{2026} \(change.done) of \(change.total)")
+                } else if dropping {
+                    let taking = logins.filter(model.canPutPicture).count
+                    Text(taking == logins.count
+                        ? "Drop the picture to use it for all \(taking)."
+                        : "Drop the picture to use it for the \(taking) you can change.")
+                } else {
+                    Text("Pick one to see it, or change them all at once.")
+                }
+            } actions: {
+                if let change = model.iconChange {
+                    VStack(spacing: 12) {
+                        ProgressView(value: Double(change.done), total: Double(max(change.total, 1)))
+                            .frame(width: 220)
+                        Button(change.stopping ? "Stopping\u{2026}" : "Stop") {
+                            model.stopChangingIcons()
+                        }
+                        .disabled(change.stopping)
+                        .fixedSize()
+                    }
+                } else if !dropping {
+                    // Side by side at their own widths, not stretched apart.
+                    HStack(spacing: 10) {
+                        Menu("Icon") { IconMenuItems(model: model, logins: logins) }
+                            .fixedSize()
+                            .disabled(!logins.contains(where: model.canPutPicture))
+                        Button(AppModel.deleteLoginsTitle(logins)) {
+                            model.sheet = .deleteLogins(logins)
+                        }
+                        .fixedSize()
+                        .disabled(logins.allSatisfy { $0.role == .view })
+                    }
+                }
+            }
+        }
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(14)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { providers in
+            guard model.iconChange == nil, logins.contains(where: model.canPutPicture) else { return false }
+            return PictureDrops.load(providers) { picture in model.usePicture(picture, on: logins) }
+        }
+    }
+
+    private static func doing(_ kind: AppModel.IconChange.Kind) -> String {
+        switch kind {
+        case .websiteIcons: "Getting site icons"
+        case .picture: "Putting the picture on them"
+        case .reset: "Resetting icons"
+        }
+    }
+}
+
+/// The Icon submenu's items, in the Login menu, the right-click menu and the pane shown with
+/// several selected: for one login or all those selected.
+struct IconMenuItems: View {
+    let model: AppModel
+    let logins: [ItemSummary]
+
+    var body: some View {
+        Button(logins.count > 1 ? "Use Site Icons" : "Use Site Icon") {
+            model.useWebsiteIcons(logins)
+        }
+        .disabled(!logins.contains(where: model.canUseWebsiteIcon))
+        .help(AppModel.useSiteIconsHelp)
+        // Always there: it says so if nothing copied is a picture, as the menu bar's menus
+        // aren't asked again when the clipboard changes.
+        Button("Paste Image") { model.pasteImage(on: logins) }
+            .disabled(!logins.contains(where: model.canPutPicture))
+            .help(logins.count > 1
+                ? "Puts the picture you copied on each of their tiles"
+                : "Puts the picture you copied on its tile")
+        Divider()
+        Button(logins.count > 1 ? "Reset Icons" : "Reset Icon") {
+            model.resetIcons(logins)
+        }
+        .disabled(!logins.contains(where: model.canResetIcon))
+    }
+}
+
 /// What can be done with logins: the Login menu's items, and the same ones, in the same
 /// order and greyed out the same way, in a login's right-click menu. Each item is for one
 /// login, except Move To and Delete, which take several.
@@ -1982,18 +2056,8 @@ struct LoginMenuItems: View {
         Button("Move To\u{2026}") { model.askWhereToMove(logins) }
             .disabled(!logins.contains(where: model.canMove) || editing)
         // As Mail's Flag submenu: for one login or all those selected.
-        Menu("Icon") {
-            Button(logins.count > 1 ? "Use Website Icons" : "Use Website Icon") {
-                model.useWebsiteIcons(logins)
-            }
-            .disabled(!logins.contains(where: model.canUseWebsiteIcon))
-            Button(logins.count > 1 ? "Reset Icons" : "Reset Icon") {
-                model.resetIcons(logins)
-            }
-            .disabled(!logins.contains(where: model.canResetIcon))
-        }
-        .disabled(editing || model.iconChange != nil
-            || !logins.contains { model.canUseWebsiteIcon($0) || model.canResetIcon($0) })
+        Menu("Icon") { IconMenuItems(model: model, logins: logins) }
+            .disabled(editing || model.iconChange != nil || !logins.contains(where: model.canPutPicture))
         Divider()
         if logins.count > 1 {
             Button(AppModel.deleteLoginsTitle(logins), role: .destructive) {

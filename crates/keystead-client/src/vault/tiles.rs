@@ -95,10 +95,11 @@ impl Vault {
         Ok(jobs)
     }
 
-    /// Gives a login its website's icon, `png` as [`crate::icons::fetch_website_icon`]
-    /// drew it, in place of any symbol or emoji, as the apps' tile popover does; its
-    /// colour stays. Saves nothing new if it already shows that icon.
-    pub fn set_website_icon(&mut self, item_id: ItemId, png: &[u8]) -> Result<EditOutcome> {
+    /// Puts a picture on a login's tile, `png` as [`crate::icons::fetch_website_icon`] or
+    /// [`crate::icons::tile_png`] drew it (its website's icon or one of your own), in place
+    /// of any symbol or emoji, as the apps' tile popover does; its colour stays. Saves
+    /// nothing new if it already shows that picture.
+    pub fn set_tile_image(&mut self, item_id: ItemId, png: &[u8]) -> Result<EditOutcome> {
         self.sync()?;
         let (mut overview, details) = self.open_item(item_id)?;
         if overview.tile_image.as_slice() == png && overview.tile_icon.is_empty() {

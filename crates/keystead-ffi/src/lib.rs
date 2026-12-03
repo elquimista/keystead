@@ -1221,15 +1221,11 @@ impl Vault {
             .collect())
     }
 
-    /// Gives a login its website's icon, as fetched, in place of any symbol or emoji; its
-    /// colour stays.
-    pub fn set_website_icon(
-        &self,
-        item_id: String,
-        png: Vec<u8>,
-    ) -> Result<SaveOutcome, CoreError> {
+    /// Puts a picture on a login's tile, its website's icon as fetched or one of your own
+    /// as [`tile_picture`] drew it, in place of any symbol or emoji; its colour stays.
+    pub fn set_tile_image(&self, item_id: String, png: Vec<u8>) -> Result<SaveOutcome, CoreError> {
         let item_id = item_id_from(&item_id)?;
-        Ok(self.vault()?.set_website_icon(item_id, &png)?.into())
+        Ok(self.vault()?.set_tile_image(item_id, &png)?.into())
     }
 
     /// Puts a login's tile back to its letter on the automatic colour.
@@ -2161,6 +2157,16 @@ pub fn password_rules() -> PasswordRules {
 #[uniffi::export]
 pub fn fetch_website_icon(url: String) -> Result<Vec<u8>, CoreError> {
     Ok(keystead_client::icons::fetch_website_icon(&url)?)
+}
+
+/// Draws a picture someone chose for a tile (pasted, dropped or picked from a file) as a
+/// login keeps it: 64 pixels square, a PNG of at most 16 KB, nothing of the original kept.
+/// Fails for something that isn't a picture this can read, or one too small to draw.
+#[uniffi::export]
+pub fn tile_picture(image: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+    keystead_client::icons::tile_png(&image).map_err(|error| CoreError::InvalidInput {
+        message: format!("{error:#}"),
+    })
 }
 
 /// A website icon's name by its contents, as `ItemSummary.tile_image_id` gives it.

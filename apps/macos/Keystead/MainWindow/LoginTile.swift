@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A login's tile: the first letter of its name on a colour picked from its website, or
 /// from its name without one, so logins for the same site look alike; or the colour and
@@ -184,6 +185,102 @@ final class TileImages {
     func forget() {
         images = [:]
         loading = []
+    }
+}
+
+/// The tile popover's square, an image well as a picture in Contacts or Finder's Get Info
+/// is: a picture dropped on it, or pasted (click it, then ⌘V), goes on the tile.
+struct PictureWell: View {
+    let image: Data?
+    let enabled: Bool
+    let take: (NSImage?) -> Void
+
+    var body: some View {
+        ZStack {
+            if let image, let picture = NSImage(data: image) {
+                RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.25))
+                RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                Image(nsImage: picture)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(5)
+            } else {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [3]))
+                Image(systemName: "photo")
+                    .foregroundStyle(.tertiary)
+            }
+            PictureTaker(enabled: enabled, take: take)
+        }
+        .frame(width: 30, height: 30)
+        .help(enabled ? "Drop a picture here, or click and paste one" : "")
+    }
+}
+
+/// An editable AppKit image view, kept empty: it takes a picture dropped or pasted on it
+/// the way an image well does, focus ring and all, and hands it on.
+private struct PictureTaker: NSViewRepresentable {
+    let enabled: Bool
+    let take: (NSImage?) -> Void
+
+    final class Coordinator: NSObject {
+        var take: (NSImage?) -> Void = { _ in }
+
+        @objc func changed(_ sender: NSImageView) {
+            let picture = sender.image
+            sender.image = nil
+            take(picture)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        view.imageFrameStyle = .none
+        view.isEditable = enabled
+        view.target = context.coordinator
+        view.action = #selector(Coordinator.changed(_:))
+        view.setAccessibilityLabel("Picture for the tile")
+        return view
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) {
+        view.isEditable = enabled
+        context.coordinator.take = take
+    }
+}
+
+/// A picture from what's dropped: an image itself (from a web page or Preview), or an
+/// image file (from Finder).
+enum PictureDrops {
+    /// Hands the first picture among `providers` to `use`, on the main thread. Returns
+    /// whether there's one to try.
+    static func load(_ providers: [NSItemProvider], use: @escaping @MainActor (NSImage) -> Void) -> Bool {
+        guard let provider = providers.first else { return false }
+        if provider.canLoadObject(ofClass: NSImage.self) {
+            _ = provider.loadObject(ofClass: NSImage.self) { object, _ in
+                guard let picture = object as? NSImage else { return }
+                let box = PictureBox(picture)
+                DispatchQueue.main.async { use(box.picture) }
+            }
+            return true
+        }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, let picture = NSImage(contentsOf: url) else { return }
+                let box = PictureBox(picture)
+                DispatchQueue.main.async { use(box.picture) }
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Carries a picture to the main thread: it's only read there.
+    private final class PictureBox: @unchecked Sendable {
+        let picture: NSImage
+        init(_ picture: NSImage) { self.picture = picture }
     }
 }
 
@@ -412,43 +509,46 @@ struct TilePicker: View {
         .fixedSize()
         #if DEBUG
         .onChange(of: model.demoUsesWebsiteIcon) {
-            if model.demoUsesWebsiteIcon { Task { await fetch() } }
+            if model.demoUsesWebsiteIcon { Task { await fetch(fresh: false) } }
+        }
+        .onChange(of: model.demoPastesPicture) {
+            if model.demoPastesPicture, let picture = NSImage(data: AppModel.demoPicture) {
+                Task { await use(picture) }
+            }
         }
         #endif
     }
 
-    /// The website's icon: fetched from the site once and kept in the login, so everyone
-    /// who has it sees it without fetching. Picking a symbol, an emoji or the letter puts
-    /// it away.
+    /// The tile's picture: the site's icon (the one another of your logins keeps for the
+    /// site, or else fetched from the site once), or one of your own, dropped or pasted on
+    /// the square or chosen from a file. It's kept in the login, so everyone who has it sees
+    /// it without fetching. With one, Get from Website fetches a fresh copy of the site's.
+    /// Picking a symbol, an emoji or the letter puts it away.
     private var websiteRow: some View {
         HStack(spacing: 10) {
-            ZStack {
-                if let image, let picture = NSImage(data: image) {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.25))
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5)
-                    Image(nsImage: picture)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .padding(5)
-                } else {
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [3]))
-                    Image(systemName: "globe")
-                        .foregroundStyle(.tertiary)
-                }
+            PictureWell(image: image, enabled: canUseWebsiteIcon && !fetching) { picture in
+                Task { await use(picture) }
             }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Button(image == nil ? "Use Website Icon" : "Get It Again") {
-                    Task { await fetch() }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Button(image == nil ? "Use Site Icon" : "Get from Website") {
+                        Task { await fetch(fresh: image != nil) }
+                    }
+                    .disabled(!canUseWebsiteIcon || site == nil || fetching)
+                    .help(help)
+                    Button("Choose Image\u{2026}") { choose() }
+                        .disabled(!canUseWebsiteIcon || fetching)
+                        .help(canUseWebsiteIcon
+                            ? "Puts a picture from a file on the tile"
+                            : "Pictures on tiles need your server on 0.27.0 or later")
                 }
-                .disabled(!canUseWebsiteIcon || site == nil || fetching)
-                .help(help)
-                if let problem {
-                    Text(problem)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                // What went wrong, else how else to give it a picture: one line either way.
+                Text(problem ?? (image == nil
+                    ? "Or drop or paste a picture on the square."
+                    : "Drop or paste another picture on the square to replace it."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if fetching {
                 ProgressView()
@@ -466,17 +566,61 @@ struct TilePicker: View {
     }
 
     private var help: String {
-        if !canUseWebsiteIcon { return "Website icons need your server on 0.27.0 or later" }
+        if !canUseWebsiteIcon { return "Site icons need your server on 0.27.0 or later" }
         guard let site else { return "Give the login a URL first" }
-        return "Fetches \(site)\u{2019}s icon from \(site) only, once, and keeps it with the login"
+        return image == nil
+            ? "Uses the icon another of your logins keeps for \(site), or else fetches it from "
+                + "\(site), and keeps it with this login"
+            : "Fetches a fresh copy of \(site)\u{2019}s icon from \(site)"
     }
 
-    private func fetch() async {
+    /// A picture of your own, dropped or pasted on the square or chosen from a file: drawn
+    /// as the login will keep it. Nil, from Delete on the square, takes the picture away.
+    private func use(_ picture: NSImage?) async {
+        guard let picture else {
+            image = nil
+            return
+        }
+        problem = nil
+        guard let data = AppModel.pngData(of: picture) else {
+            problem = "That picture can\u{2019}t be read."
+            return
+        }
+        fetching = true
+        defer { fetching = false }
+        do {
+            image = try await model.pictureForTile(from: data)
+            icon = ""
+        } catch {
+            problem = "That picture can\u{2019}t be used: \(describe(error))."
+        }
+    }
+
+    /// Choose Image…: the Open panel, for a picture from a file.
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a picture for the tile."
+        panel.prompt = "Choose"
+        let use = { (picture: NSImage) in Task { await self.use(picture) } }
+        panel.begin { response in
+            guard response == .OK, let url = panel.url, let picture = NSImage(contentsOf: url) else { return }
+            use(picture)
+        }
+    }
+
+    /// Use Site Icon, or with `fresh`, Get from Website: from the site even if a login
+    /// already keeps its icon, this one included.
+    private func fetch(fresh: Bool) async {
         fetching = true
         problem = nil
         defer { fetching = false }
         do {
-            image = try await model.websiteIcon(for: url)
+            if fresh {
+                image = try await model.freshWebsiteIcon(for: url)
+            } else {
+                image = try await model.websiteIcon(for: url)
+            }
             icon = ""
         } catch {
             problem = describe(error)

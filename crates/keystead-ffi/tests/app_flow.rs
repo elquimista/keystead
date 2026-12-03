@@ -318,7 +318,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
             .tile_image_id
     };
     assert!(matches!(
-        owner.set_website_icon(aws.id.clone(), png.clone()).unwrap(),
+        owner.set_tile_image(aws.id.clone(), png.clone()).unwrap(),
         SaveOutcome::Saved { .. }
     ));
     assert_eq!(tile_image_id(&owner), keystead_ffi::tile_image_id(png));
@@ -327,6 +327,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         SaveOutcome::Saved { .. }
     ));
     assert_eq!(tile_image_id(&owner), "");
+    // A picture of your own is drawn the same way; something else isn't one.
+    assert!(keystead_ffi::tile_picture(b"not a picture".to_vec()).is_err());
 
     // Its history opens each version whole: the one named PIN, with its notes.
     let history = owner.history(bank.id.clone()).unwrap();

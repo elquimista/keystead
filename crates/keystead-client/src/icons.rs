@@ -60,13 +60,45 @@ fn with_scheme(url: &str) -> Option<String> {
 /// sign-in page, is followed as a browser would. If what it lands on names no icon, the
 /// `/favicon.ico` of each site it passed through is tried, nearest the login's own first,
 /// so gmail.com gets Gmail's icon rather than the sign-in page's.
+///
+/// A bare address that gives no icon is tried again with "www.", the same site: some sites,
+/// as linkedin.com, answer anything but a browser at their bare address with a page of
+/// their own, and serve their real page and icons only at www.
 pub fn fetch_website_icon(url: &str) -> Result<Vec<u8>> {
     let home = home_page(url)?;
     let host = home.host_str().unwrap_or_default().to_owned();
     let agent = agent();
+    if let Some(icon) = icon_at(&agent, &home) {
+        return Ok(icon);
+    }
+    if let Some(icon) = with_www(&home).and_then(|www| icon_at(&agent, &www)) {
+        return Ok(icon);
+    }
+    bail!("couldn't get an icon from {host}")
+}
+
+/// The same address with "www." in front of its host, for a bare domain name such as
+/// example.com; None for one that has it, an IP address or this computer.
+fn with_www(home: &Url) -> Option<Url> {
+    let Some(url::Host::Domain(host)) = home.host() else {
+        return None;
+    };
+    let host = host.to_ascii_lowercase();
+    if host.starts_with("www.") || !host.contains('.') || host.ends_with(".localhost") {
+        return None;
+    }
+    let mut www = home.clone();
+    www.set_host(Some(&format!("www.{host}"))).ok()?;
+    Some(www)
+}
+
+/// The icon a site's home page at `home` leads to, as [`fetch_website_icon`] says; None if
+/// nothing there gives one.
+fn icon_at(agent: &ureq::Agent, home: &Url) -> Option<Vec<u8>> {
+    let home = home.clone();
     let mut visited = Vec::new();
     // A page that can't be read still leaves the files every site keeps to try.
-    let (page_url, page) = match get(&agent, home.clone(), MAX_PAGE, &mut visited) {
+    let (page_url, page) = match get(agent, home.clone(), MAX_PAGE, &mut visited) {
         Ok((page_url, page, _)) => (page_url, page),
         Err(_) => (home.clone(), Vec::new()),
     };
@@ -100,14 +132,14 @@ pub fn fetch_website_icon(url: &str) -> Result<Vec<u8>> {
             continue;
         }
         tried.push(candidate.url.clone());
-        let Ok((_, bytes, true)) = get(&agent, candidate.url, MAX_ICON, &mut Vec::new()) else {
+        let Ok((_, bytes, true)) = get(agent, candidate.url, MAX_ICON, &mut Vec::new()) else {
             continue;
         };
         if let Ok(png) = tile_png(&bytes) {
-            return Ok(png);
+            return Some(png);
         }
     }
-    bail!("couldn't get an icon from {host}")
+    None
 }
 
 /// The site's home page: its host's root over https://, or http:// to this computer.
@@ -308,8 +340,9 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
     found
 }
 
-/// An icon as a tile keeps it: decoded with limits, fitted into a square of
-/// [`TILE_IMAGE_SIZE`] pixels on a clear background, and written as a PNG.
+/// A website's icon, or any picture someone puts on a tile, as a tile keeps it: decoded
+/// with limits, fitted into a square of [`TILE_IMAGE_SIZE`] pixels on a clear background,
+/// and written as a PNG. Nothing of the original file is kept.
 pub fn tile_png(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
@@ -339,6 +372,19 @@ pub fn tile_png(bytes: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_address_is_tried_again_with_www() {
+        let www = |url: &str| with_www(&Url::parse(url).unwrap()).map(String::from);
+        assert_eq!(
+            www("https://linkedin.com/").as_deref(),
+            Some("https://www.linkedin.com/")
+        );
+        assert_eq!(www("https://www.linkedin.com/"), None);
+        assert_eq!(www("https://127.0.0.1:8080/"), None);
+        assert_eq!(www("http://localhost:8080/"), None);
+        assert_eq!(www("http://app.localhost/"), None);
+    }
 
     #[test]
     fn a_site_is_its_whole_host_but_for_www() {
