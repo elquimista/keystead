@@ -176,7 +176,7 @@ account back on a new Mac with a Recovery Kit.
   hidden as there, with what that version changed marked and scrolled to. Its secrets can
   be shown or copied, cleared after 30 seconds, and Restore This Version… saves it as a
   new version. Editors and managers only; needs a 0.7.0 server.
-- **Importing:** File › Import from Passbolt or KeePass… reads a Passbolt export (KDBX,
+- **Importing:** File › Import Logins… reads a Passbolt export (KDBX,
   with its passphrase; a wrong one shakes the sheet and empties the field, as a wrong
   password does, and after three the note says the file may be damaged, which a KeePass
   file damaged at its start or end can't be told from), or a KeePass or KeePassXC file,

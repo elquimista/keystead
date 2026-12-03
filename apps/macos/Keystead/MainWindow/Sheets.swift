@@ -1504,8 +1504,8 @@ private struct AddDeviceSheet: View {
 func chooseFileToImport() -> URL? {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "kdbx") ?? .data]
-    panel.message = "Choose a Passbolt export, or a KeePass or KeePassXC file. In Passbolt, "
-        + "choose Export and the KDBX format."
+    panel.message = "Choose a KeePass file (.kdbx): one from KeePass or KeePassXC, or a Passbolt "
+        + "export (in Passbolt, choose Export and the KDBX format)."
     return panel.runModal() == .OK ? panel.url : nil
 }
 

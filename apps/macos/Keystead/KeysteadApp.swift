@@ -132,7 +132,9 @@ private struct AppCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model.phase != .unlocked)
             Divider()
-            Button("Import from Passbolt or KeePass…") {
+            // Named for what it brings in, as Export Logins… and Passwords' Import Passwords…
+            // are; the Open panel says which files it takes.
+            Button("Import Logins…") {
                 if let file = chooseFileToImport() { model.sheet = .importLogins(file) }
             }
                 .disabled(model.phase != .unlocked)
