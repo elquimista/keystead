@@ -157,53 +157,10 @@ private struct AppCommands: Commands {
             Divider()
         }
         CommandMenu("Login") {
-            let item = model.selectedItem
-            Button("Copy \(item?.passwordName ?? "Password")") {
-                if let item { Task { await model.copyPassword(of: item) } }
-            }
-            .disabled(item == nil)
-            Button("Copy Username") {
-                if let item { model.copyUsername(of: item) }
-            }
-            .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(item?.username.isEmpty ?? true)
-            Button("Copy One-Time Code") {
-                if let item { Task { await model.copyOneTimeCode(of: item) } }
-            }
-            .keyboardShortcut("c", modifiers: [.command, .option])
-            .disabled(!(item?.hasOneTimeCode ?? false))
-            Divider()
-            Button("Edit") {
-                if let item { model.startEditing(item) }
-            }
-            .keyboardShortcut("e")
-            .disabled(item == nil || item?.role == .view || model.editingItemID != nil)
-            Button(item?.role == .manage || item == nil ? "Share…" : "Access…") {
-                if let item { model.sheet = .shareLogin(item) }
-            }
-            .disabled(item == nil)
-            Button("History…") {
-                if let item { model.sheet = .history(item) }
-            }
-            .keyboardShortcut("y")
-            .disabled(item == nil || item?.role == .view)
-            Button("Move To…") {
-                if let item { model.sheet = .moveLogin(item) }
-            }
-            .disabled(item.map { !model.canMove($0) } ?? true)
-            Divider()
-            if model.selectedItems.count > 1 {
-                let several = model.selectedItems
-                Button(AppModel.deleteLoginsTitle(several)) {
-                    model.sheet = .deleteLogins(several)
-                }
-                .disabled(several.allSatisfy { $0.role == .view })
-            } else {
-                Button("Delete…") {
-                    if let item { model.sheet = .deleteLogin(item) }
-                }
-                .disabled(item == nil || item?.role == .view)
-            }
+            // The same items as a login's right-click menu (see LoginMenuItems).
+            LoginMenuItems(
+                model: model, logins: model.selectedItem.map { [$0] } ?? model.selectedItems,
+                inMenuBar: true)
         }
         CommandMenu("Vault") {
             Button("Sync") { Task { await model.refresh() } }

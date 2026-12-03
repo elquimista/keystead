@@ -84,7 +84,6 @@ final class AppModel {
     /// The sheet the main window shows, if any.
     enum Sheet: Identifiable {
         case history(ItemSummary)
-        case moveLogin(ItemSummary)
         case deleteLogin(ItemSummary)
         /// Several selected logins, deleted at once.
         case deleteLogins([ItemSummary])
@@ -130,7 +129,6 @@ final class AppModel {
         var id: String {
             switch self {
             case .history(let item): "history-\(item.id)"
-            case .moveLogin(let item): "move-\(item.id)"
             case .deleteLogin(let item): "delete-\(item.id)"
             case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
             case .shareLogin(let item): "share-login-\(item.id)"
@@ -2223,17 +2221,15 @@ final class AppModel {
         item.role != .view && item.owner == nil && !(item.folder == nil && item.sharedWithMe)
     }
 
-    /// Moves a login to another folder, or out of folders as yours (`nil`), and shows it
-    /// there. Returns a note if someone else changed it first.
-    func move(_ item: ItemSummary, to folder: String?) async throws -> String? {
-        let id = item.id
-        let outcome = try await perform { try $0.moveLogin(itemId: id, toFolder: folder) }
-        await reloadLocal()
-        if case .saved = outcome {
-            section = folder.map { .folder($0) } ?? .allLogins
-            selectedItemID = id
-        }
-        return conflictNote(outcome, doing: "it wasn't moved")
+    /// Logins Move To was chosen for: the Move panel shows over the main window while set,
+    /// asking where they go (see MovePanel.swift).
+    var moveAsked: [ItemSummary]?
+
+    /// Opens the Move panel for those of `logins` you can move, if any.
+    func askWhereToMove(_ logins: [ItemSummary]) {
+        let movable = logins.filter(canMove)
+        guard !movable.isEmpty, editingItemID == nil else { return }
+        moveAsked = movable
     }
 
     /// Logins dropped on a folder in the sidebar, asked about before they move (see

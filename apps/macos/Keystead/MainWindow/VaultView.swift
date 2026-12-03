@@ -154,7 +154,10 @@ struct VaultView: View {
         }
         // The toolbar's search field, its text level with its magnifier.
         .background(RaisesToolbarSearchText())
-        // Logins dropped on a folder in the sidebar: asked first, as Move To… does.
+        // Move To's panel, over the window.
+        .background(MovePanelPresenter(model: model, logins: model.moveAsked))
+        // Logins dropped on a folder in the sidebar, or moved with Move To, when that changes
+        // who has them: asked first.
         .alert(
             model.askedMove?.title ?? "",
             isPresented: Binding(get: { model.askedMove != nil }, set: { if !$0 { model.askedMove = nil } }),
@@ -1040,33 +1043,10 @@ private struct LoginList: View {
                 ? [] : items.indices.filter { selection.contains(items[$0].id) }))
         // The new login has none of these until it's saved.
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
-            if ids.count > 1 {
-                let chosen = saved.filter { ids.contains($0.id) }
-                Button(AppModel.deleteLoginsTitle(chosen), role: .destructive) {
-                    model.sheet = .deleteLogins(chosen)
-                }
-                .disabled(chosen.allSatisfy { $0.role == .view })
-            } else if let item = saved.first(where: { ids.contains($0.id) }) {
-                Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
-                Button("Copy Username") { model.copyUsername(of: item) }
-                    .disabled(item.username.isEmpty)
-                if item.hasOneTimeCode {
-                    Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
-                }
-                Divider()
-                // As the Login menu has them.
-                Button("Edit") { model.startEditing(item) }
-                    .disabled(item.role == .view)
-                Button(item.role == .manage ? "Share…" : "Access…") {
-                    model.sheet = .shareLogin(item)
-                }
-                Button("History…") { model.sheet = .history(item) }
-                    .disabled(item.role == .view)
-                Button("Move To…") { model.sheet = .moveLogin(item) }
-                    .disabled(!model.canMove(item))
-                Divider()
-                Button("Delete…", role: .destructive) { model.sheet = .deleteLogin(item) }
-                    .disabled(item.role == .view)
+            // The Login menu's items, for the logins clicked.
+            let chosen = saved.filter { ids.contains($0.id) }
+            if !chosen.isEmpty {
+                LoginMenuItems(model: model, logins: chosen)
             }
         } primaryAction: { ids in
             // Double-click or Return copies the password.
@@ -1867,10 +1847,77 @@ private struct LoginEditor: View {
     }
 }
 
+/// What can be done with logins: the Login menu's items, and the same ones, in the same
+/// order and greyed out the same way, in a login's right-click menu. Each item is for one
+/// login, except Move To and Delete, which take several.
+struct LoginMenuItems: View {
+    let model: AppModel
+    /// The one login selected or clicked, or several.
+    let logins: [ItemSummary]
+    /// In the menu bar, with the items' keyboard shortcuts, which a right-click menu
+    /// leaves out, as Finder's does.
+    var inMenuBar = false
+
+    private var item: ItemSummary? { logins.count == 1 ? logins[0] : nil }
+    private var editing: Bool { model.editingItemID != nil }
+
+    private func shortcut(_ key: KeyEquivalent, _ modifiers: EventModifiers = .command) -> KeyboardShortcut? {
+        inMenuBar ? KeyboardShortcut(key, modifiers: modifiers) : nil
+    }
+
+    var body: some View {
+        // Copy Password can't show ⌘C: the Edit menu's Copy has it.
+        Button("Copy \(item?.passwordName ?? "Password")") {
+            if let item { Task { await model.copyPassword(of: item) } }
+        }
+        .disabled(item == nil)
+        Button("Copy Username") {
+            if let item { model.copyUsername(of: item) }
+        }
+        .keyboardShortcut(shortcut("c", [.command, .shift]))
+        .disabled(item?.username.isEmpty ?? true)
+        Button("Copy One-Time Code") {
+            if let item { Task { await model.copyOneTimeCode(of: item) } }
+        }
+        .keyboardShortcut(shortcut("c", [.command, .option]))
+        .disabled(!(item?.hasOneTimeCode ?? false))
+        Divider()
+        Button("Edit") {
+            if let item { model.startEditing(item) }
+        }
+        .keyboardShortcut(shortcut("e"))
+        .disabled(item == nil || item?.role == .view || editing)
+        Button(item?.role == .manage || item == nil ? "Share\u{2026}" : "Access\u{2026}") {
+            if let item { model.sheet = .shareLogin(item) }
+        }
+        .disabled(item == nil)
+        Button("History\u{2026}") {
+            if let item { model.sheet = .history(item) }
+        }
+        .keyboardShortcut(shortcut("y"))
+        .disabled(item == nil || item?.role == .view)
+        Button("Move To\u{2026}") { model.askWhereToMove(logins) }
+            .disabled(!logins.contains(where: model.canMove) || editing)
+        Divider()
+        if logins.count > 1 {
+            Button(AppModel.deleteLoginsTitle(logins), role: .destructive) {
+                model.sheet = .deleteLogins(logins)
+            }
+            .disabled(logins.allSatisfy { $0.role == .view })
+        } else {
+            Button("Delete\u{2026}", role: .destructive) {
+                if let item { model.sheet = .deleteLogin(item) }
+            }
+            .disabled(item == nil || item?.role == .view)
+        }
+    }
+}
+
 /// A login's buttons in the toolbar, each one click away as Mail's are: Edit, Share (or
 /// Access), History, Move To and Delete. With no login selected, or while one is edited in
 /// place, they're there all the same, greyed out, so the toolbar keeps one layout and the
-/// list's New Login button stays put. With several selected, Delete takes them all.
+/// list's New Login button stays put. With several selected, Move To and Delete take them
+/// all.
 private struct LoginActions: ToolbarContent {
     let model: AppModel
     let item: ItemSummary?
@@ -1910,12 +1957,12 @@ private struct LoginActions: ToolbarContent {
             .help("This login's earlier versions")
             .disabled(!canEdit)
             Button {
-                if let item { model.sheet = .moveLogin(item) }
+                model.askWhereToMove(item.map { [$0] } ?? several)
             } label: {
                 Label("Move To\u{2026}", systemImage: "folder")
             }
-            .help("Move this login to another folder")
-            .disabled(editing || !(item.map(model.canMove) ?? false))
+            .help(several.isEmpty ? "Move this login to another folder" : "Move these logins to another folder")
+            .disabled(editing || !(item.map(model.canMove) ?? several.contains(where: model.canMove)))
             Button {
                 if let item {
                     model.sheet = .deleteLogin(item)

@@ -31,14 +31,15 @@ account back on a new Mac with a Recovery Kit.
   you edit it: every row is the same height either way, and the name's field sits where
   its title was.
 - **Login menu:** what can be done with the selected login, greyed out when its role
-  doesn't allow it: Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit (⌘E), Share… or
-  Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it asks first).
+  doesn't allow it: Copy Password, Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit
+  (⌘E), Share… or Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it
+  asks first). With several selected, Move To… and Delete take them all. A login's
+  right-click menu has the same items, in the same order, greyed out the same way.
 - **Dragging to a folder:** drag logins from the list onto a folder in the sidebar, or onto
   No Folder, as messages onto a mailbox in Mail; a selected login brings the rest of the
   selection. The folder highlights while the drag is over it. When the move changes who
   has the logins besides you (the people and groups in their folder and the new one differ),
-  a drop asks first, saying who gains and loses them as Move To… does; otherwise they just
-  move. They move in the list at once, as messages do in Mail, with a spinner on each until
+  a drop asks first, saying who gains and loses them; otherwise they just move. They move in the list at once, as messages do in Mail, with a spinner on each until
   the server has it; one the server doesn't take goes back, with a note saying why. The list
   stays where it was. Logins you can't move don't drag, and folders you can only view don't
   take them.
@@ -46,7 +47,7 @@ account back on a new Mac with a Recovery Kit.
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
   password it edits; the toolbar keeps its buttons, greyed out. Clicking another login or
-  a sidebar row, or asking for a sheet such as Move To…, ends the editing; with changes,
+  a sidebar row, or asking for a sheet such as History…, ends the editing; with changes,
   it first asks, as a document's window does on closing, whether to save them: Save, Don't
   Save, or Cancel to go back to the login being edited. In the description and notes,
   Return starts a new line and ⌘Return saves; they grow with their text, and never change
@@ -73,10 +74,15 @@ account back on a new Mac with a Recovery Kit.
   waits for it and then runs once, and a spinner stands in for the sync button meanwhile.
   If the server sends older copies of logins, folders or groups than this Mac has already
   seen, as one restored from a backup does, the Mac keeps its own and says so.
-- **Moving logins:** Move To… (in a login's "⋯" toolbar menu or right-click menu) moves it to
-  another folder you can add to, or out of folders as yours. Whoever had it only through
-  the old folder loses it, and its password goes on their To Change list; people and
-  groups it's shared with directly keep it. Needs a 0.12.0 server.
+- **Moving logins:** Move To… (the folder in the toolbar, the Login menu or the right-click
+  menu, for one login or several) opens a panel over the window, as MailMate files a
+  message: type a few letters of a folder's name and the best match is picked, "pd" for
+  "Production / Databases" by its words' first letters, "data" too, with the letters typed
+  underlined. Return or a double-click moves the logins there, or to No Folder as yours;
+  ↑↓ picks another, Escape or a click elsewhere closes it. As with dragging, it asks first
+  only when that changes who has them besides you. Whoever had a login only through the
+  old folder loses it, and its password goes on their To Change list; people and groups
+  it's shared with directly keep it. Needs a 0.12.0 server.
 - **Renaming and deleting folders:** a folder's managers rename it or delete it from its
   right-click menu. Renaming renames the folders inside it they manage too, and everyone
   sees the new name; any server works. Deleting asks first, saying how many logins go

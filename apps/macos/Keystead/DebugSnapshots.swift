@@ -125,7 +125,7 @@ enum DebugSnapshots {
                     Task {
                         try? await Task.sleep(for: .seconds(0.5))
                         model.editingChanged = true
-                        model.sheet = .moveLogin(model.items[2])
+                        model.sheet = .history(model.items[2])
                     }
                 }),
                 ("6c2a6b-sheet-after-dont-save", { pressInSheet("Don't Save") }),
@@ -151,7 +151,6 @@ enum DebugSnapshots {
                     model.showDemoProgress(nil)
                 }),
                 ("6c2c1b-export", { model.sheet = .exportLogins }),
-                ("6c2c2-move", { model.sheet = .moveLogin(model.items[0]) }),
                 ("6c2d-closed", { model.sheet = nil }),
                 // AWS root: in a folder, and also shared with Mo.
                 ("6c3-delete-login", { model.sheet = .deleteLogin(model.items[0]) }),
@@ -567,6 +566,37 @@ enum DebugSnapshots {
                 ("x2-new-login-saved", { pressReturn() }),
             ]
         }
+        // Its own list: one literal with all of them is more than the type checker takes.
+        let moveSteps: [(String, () -> Void)] = [
+            // Move To, as MailMate files a message: the panel over the window lists where
+            // Bank can go; "pd" picks Production / Databases by its words' first letters,
+            // and Return moves it there, unasked, as nobody but Olivia has either. "nf"
+            // brings it back to No Folder.
+            ("m1-move-panel", {
+                model.selectInSidebar([.allLogins])
+                model.selectInList([model.items[2].id])
+                model.askWhereToMove([model.items[2]])
+            }),
+            ("m2-move-typed", { MovePanel.current?.state.query = "pd" }),
+            ("m3-moved", { MovePanel.current?.activate() }),
+            ("m4-move-back", {
+                model.askWhereToMove([model.items[2]])
+                Task {
+                    try? await Task.sleep(for: .seconds(0.5))
+                    MovePanel.current?.state.query = "nf"
+                }
+            }),
+            ("m5-moved-back", { MovePanel.current?.activate() }),
+            // Several at once: AWS root and Bank, from the right-click menu's Move To.
+            ("m6-move-several", {
+                model.selectInList([model.items[0].id, model.items[2].id])
+                model.askWhereToMove([model.items[0], model.items[2]])
+            }),
+            ("m7-closed", { MovePanel.current?.close() }),
+        ]
+        if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
+            steps.insert(contentsOf: moveSteps, at: at)
+        }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.
         if model.items.count > 1000 {
@@ -669,6 +699,24 @@ enum DebugSnapshots {
             }
             if let panel = NSApp.windows.first(where: { $0 is QuickSearchPanel && $0.isVisible }) {
                 save(panel, to: directory.appending(path: "\(name)-quick-search.png"))
+            }
+            if let panel = NSApp.windows.first(where: { $0 is MovePanelWindow && $0.isVisible }) {
+                save(panel, to: directory.appending(path: "\(name)-move.png"))
+            }
+            if name.hasPrefix("m") {
+                let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }
+                let matches = MovePanel.current?.state.matches.map(\.destination.name) ?? []
+                report += "  move panel: \(model.moveAsked?.count ?? 0) logins, matches \(matches)"
+                    + ", Bank in \(place(model.items[2].id)), asked: \(model.askedMove != nil)\n"
+                // The Login menu as it'd open now: each item, and "(off)" where greyed out.
+                if let menu = NSApp.mainMenu?.items.first(where: { $0.title == "Login" })?.submenu {
+                    // As macOS asks just before opening it.
+                    menu.delegate?.menuNeedsUpdate?(menu)
+                    menu.update()
+                    let items = menu.items.filter { !$0.isSeparatorItem }
+                        .map { $0.title + ($0.isEnabled ? "" : " (off)") }
+                    report += "  Login menu: \(items.joined(separator: ", "))\n"
+                }
             }
         }
         if model.users.count > 1 {
