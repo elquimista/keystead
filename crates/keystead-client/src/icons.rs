@@ -1,7 +1,8 @@
 //! A website's icon for a login's tile, fetched by this device from the login's own site,
 //! once, when someone asks for it; the login then keeps it, encrypted, so nobody fetches it
-//! again. Only that site learns anything, and only what it would from a visit: no icon
-//! service is asked, and the team's server never sees which sites the logins are for.
+//! again. Only that site, and any its home page redirects to, learn anything, and only what
+//! they would from a visit: no icon service is asked, and the team's server never sees
+//! which sites the logins are for.
 //!
 //! Only https:// is used (or http:// to this computer, for tests), redirects included, with
 //! no cookies, and every answer is capped in size. What comes back is decoded with limits
@@ -50,23 +51,46 @@ fn with_scheme(url: &str) -> Option<String> {
     })
 }
 
-/// Fetches the icon of the site `url` is on, from that site only: the icons its home page
-/// names, the largest first (Apple's touch icons included), then `/favicon.ico`. Returns it
-/// as a PNG [`TILE_IMAGE_SIZE`] pixels square, at most [`MAX_TILE_IMAGE`] bytes.
+/// Fetches the icon of the site `url` is on, from that site and where it redirects: the
+/// icons its home page names, the largest first (Apple's touch icons included), then
+/// `/apple-touch-icon.png` and `/favicon.ico`. Returns it as a PNG [`TILE_IMAGE_SIZE`]
+/// pixels square, at most [`MAX_TILE_IMAGE`] bytes.
+///
+/// A home page that redirects elsewhere, as gmail.com's goes by mail.google.com to Google's
+/// sign-in page, is followed as a browser would. If what it lands on names no icon, the
+/// `/favicon.ico` of each site it passed through is tried, nearest the login's own first,
+/// so gmail.com gets Gmail's icon rather than the sign-in page's.
 pub fn fetch_website_icon(url: &str) -> Result<Vec<u8>> {
     let home = home_page(url)?;
     let host = home.host_str().unwrap_or_default().to_owned();
     let agent = agent();
-    // A page that can't be read still leaves /favicon.ico to try.
-    let (page_url, page) = match get(&agent, home.clone(), MAX_PAGE) {
-        Ok(found) => found,
+    let mut visited = Vec::new();
+    // A page that can't be read still leaves the files every site keeps to try.
+    let (page_url, page) = match get(&agent, home.clone(), MAX_PAGE, &mut visited) {
+        Ok((page_url, page, _)) => (page_url, page),
         Err(_) => (home.clone(), Vec::new()),
     };
     let mut candidates = icon_links(&String::from_utf8_lossy(&page), &page_url);
     // Largest first; an Apple touch icon is 180 pixels when it doesn't say.
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.size));
+    // The files a site keeps, at its own address and where it landed if that's the same
+    // site (www.example.com for example.com).
+    let mut own = vec![home.clone()];
+    if page_url.origin() != home.origin() && site_of(page_url.as_str()) == site_of(home.as_str()) {
+        own.push(page_url.clone());
+    }
     for fallback in ["/apple-touch-icon.png", "/favicon.ico"] {
-        if let Ok(url) = page_url.join(fallback) {
+        for base in &own {
+            if let Ok(url) = base.join(fallback) {
+                candidates.push(Candidate { url, size: 0 });
+            }
+        }
+    }
+    // Each site the home page's redirects went by, and the one it landed on: only its
+    // favicon.ico, the one file every site keeps for itself, as a touch icon is often its
+    // parent's (mail.google.com's is Google's).
+    for passed in visited.iter().chain([&page_url]) {
+        if let Ok(url) = passed.join("/favicon.ico") {
             candidates.push(Candidate { url, size: 0 });
         }
     }
@@ -76,7 +100,7 @@ pub fn fetch_website_icon(url: &str) -> Result<Vec<u8>> {
             continue;
         }
         tried.push(candidate.url.clone());
-        let Ok((_, bytes)) = get(&agent, candidate.url, MAX_ICON) else {
+        let Ok((_, bytes, true)) = get(&agent, candidate.url, MAX_ICON, &mut Vec::new()) else {
             continue;
         };
         if let Ok(png) = tile_png(&bytes) {
@@ -126,8 +150,14 @@ fn agent() -> ureq::Agent {
 }
 
 /// GETs `url`, following redirects only to https:// (or http:// to this computer), and
-/// reads at most `limit` bytes. Returns where it ended up and what it read.
-fn get(agent: &ureq::Agent, mut url: Url, limit: u64) -> Result<(Url, Vec<u8>)> {
+/// reads at most `limit` bytes. Returns where it ended up, what it read, and whether that's
+/// all of it. Each address it was sent on from is added to `visited`, even if it fails.
+fn get(
+    agent: &ureq::Agent,
+    mut url: Url,
+    limit: u64,
+    visited: &mut Vec<Url>,
+) -> Result<(Url, Vec<u8>, bool)> {
     for _ in 0..=MAX_REDIRECTS {
         if !allowed(&url) {
             bail!("only https:// is used for icons");
@@ -141,7 +171,8 @@ fn get(agent: &ureq::Agent, mut url: Url, limit: u64) -> Result<(Url, Vec<u8>)> 
             let location = response
                 .header("Location")
                 .context("a redirect with nowhere to go")?;
-            url = url.join(location)?;
+            let next = url.join(location)?;
+            visited.push(std::mem::replace(&mut url, next));
             continue;
         }
         let mut body = Vec::new();
@@ -149,10 +180,9 @@ fn get(agent: &ureq::Agent, mut url: Url, limit: u64) -> Result<(Url, Vec<u8>)> 
             .into_reader()
             .take(limit + 1)
             .read_to_end(&mut body)?;
-        if body.len() as u64 > limit {
-            bail!("too big");
-        }
-        return Ok((url, body));
+        let whole = body.len() as u64 <= limit;
+        body.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        return Ok((url, body, whole));
     }
     bail!("too many redirects")
 }

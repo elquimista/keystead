@@ -165,7 +165,8 @@ account back on a new Mac with a Recovery Kit.
   The login keeps names every Keystead app knows, drawn here as system colours and SF
   Symbols, so apps on other systems can draw the same choice their own way.
   Use Website Icon, at the top of the popover, fetches the site's icon from the login's
-  own site only, once, and keeps it in the login, encrypted, shown on white as Safari shows
+  own site only (following its redirects, as gmail.com's go to mail.google.com, as a
+  browser would), once, and keeps it in the login, encrypted, shown on white as Safari shows
   its favourites; a login for the same site takes it from one that has it rather than
   fetching. Picking a symbol, an emoji or the letter, or Reset, puts it away. Needs a 0.27.0
   server.

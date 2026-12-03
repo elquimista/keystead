@@ -390,9 +390,11 @@ without a new format. Either left out is the default. Each is at most 64 bytes.
 
 **A website's icon** (0.27.0 and later): `tile_image` is the icon of the site the login's
 URL is on, a PNG 64 pixels square of at most 16 KB, shown on its tile in place of
-`tile_icon`. A device fetches it once, when someone asks for it, from that site only (the
-icons its home page names, the largest first, Apple's touch icons included, then
-`/favicon.ico`), over https:// with no cookies, decodes it with limits and draws it again
+`tile_icon`. A device fetches it once, when someone asks for it, from that site only, and
+any its home page redirects to, as a browser would (the icons the page it lands on names,
+the largest first, Apple's touch icons included, then the site's own
+`/apple-touch-icon.png` and `/favicon.ico`, then the `/favicon.ico` of each site the
+redirects went by, nearest first), over https:// with no cookies, decodes it with limits and draws it again
 as that PNG; then it's kept in the login like everything else, encrypted, so nobody
 fetches it again, and logins for the same site (the same host, but for a leading `www.`)
 take it from one that has it rather than fetching. No icon service is asked, and the server

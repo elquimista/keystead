@@ -5011,3 +5011,95 @@ fn several_logins_take_their_websites_icons_each_site_once_and_reset() {
     assert_eq!(first, 1);
     assert_eq!(alice.history(no_site).unwrap().len(), 1);
 }
+
+#[test]
+fn a_website_icon_is_found_through_redirects_and_on_big_pages() {
+    use std::io::Cursor;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let square = |colour: [u8; 4]| {
+        let mut icon = image::RgbaImage::new(64, 64);
+        for pixel in icon.pixels_mut() {
+            *pixel = image::Rgba(colour);
+        }
+        let mut png = Vec::new();
+        icon.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    };
+    let serve = |address: &str, router: axum::Router| {
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            port
+        })
+    };
+    let png_route = |png: Vec<u8>| {
+        axum::routing::get(move || {
+            let png = png.clone();
+            async move { ([(axum::http::header::CONTENT_TYPE, "image/png")], png) }
+        })
+    };
+    // Far more than is read of a page; icons are named before it.
+    let padding = "<!-- padding -->".repeat(64 * 1024);
+    let colour_of = |png: &[u8]| image::load_from_memory(png).unwrap().to_rgba8()[(32, 32)].0;
+
+    // As gmail.com: the login's site redirects by another (mail.google.com, whose
+    // favicon.ico is the one) to a sign-in page too big to read whole, naming no icon.
+    let sign_in_page = format!("<html><head><title>Sign in</title></head>{padding}</html>");
+    let sign_in = serve(
+        "127.0.0.1:0",
+        axum::Router::new().route(
+            "/sign-in",
+            axum::routing::get(move || {
+                let page = sign_in_page.clone();
+                async move { axum::response::Html(page) }
+            }),
+        ),
+    );
+    let mail = serve(
+        "[::1]:0",
+        axum::Router::new()
+            .route(
+                "/mail/",
+                axum::routing::get(move || async move {
+                    axum::response::Redirect::to(&format!("http://127.0.0.1:{sign_in}/sign-in"))
+                }),
+            )
+            .route("/favicon.ico", png_route(square([220, 30, 30, 255]))),
+    );
+    let site = serve(
+        "127.0.0.1:0",
+        axum::Router::new().route(
+            "/",
+            axum::routing::get(move || async move {
+                axum::response::Redirect::to(&format!("http://[::1]:{mail}/mail/"))
+            }),
+        ),
+    );
+    let icon =
+        keystead_client::icons::fetch_website_icon(&format!("http://127.0.0.1:{site}/login"))
+            .unwrap();
+    assert_eq!(colour_of(&icon), [220, 30, 30, 255]);
+
+    // A page bigger than is read still gives the icons it names at the top.
+    let big_page = format!(
+        r#"<html><head><link rel="icon" href="/icon.png" sizes="64x64"></head>{padding}</html>"#
+    );
+    let big = serve(
+        "127.0.0.1:0",
+        axum::Router::new()
+            .route(
+                "/",
+                axum::routing::get(move || {
+                    let page = big_page.clone();
+                    async move { axum::response::Html(page) }
+                }),
+            )
+            .route("/icon.png", png_route(square([30, 90, 220, 255]))),
+    );
+    let icon =
+        keystead_client::icons::fetch_website_icon(&format!("http://127.0.0.1:{big}")).unwrap();
+    assert_eq!(colour_of(&icon), [30, 90, 220, 255]);
+}
