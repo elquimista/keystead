@@ -2,6 +2,26 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.27.0
+
+Update the server first, then the apps. A login can now keep its website's icon, which is a new login format that only a 0.27.0 server stores. Until yours is, 0.27.0 apps don't fetch icons and say to update it. Apps before 0.27.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start using website icons.
+
+**Mac app**
+
+- A login's tile can show its website's icon. While editing, click the tile: Use Website Icon, at the top of the popover, fetches the icon from the login's own site only, once, and keeps it in the login, encrypted, so everyone who has the login sees it without fetching. No icon service is asked, so nobody else learns which sites your logins are for. Another login for the same site takes it from one that has it. An icon that fills its square fills the tile; others show on white, as Safari shows its favourites. Get It Again fetches a fresh copy; picking a symbol, an emoji or the letter, or Reset, puts it away.
+- An Icon submenu in the Login menu and the right-click menu, as Mail's Flag submenu, has Use Website Icons and Reset Icons for one login or all those selected; the pane shown with several selected has them too. Each site is fetched once, a few at a time, and each tile changes as its icon arrives, with a progress bar and Stop. Logins you can only view, without a website or already showing its icon are left as they are, and one note names any site that gave no icon.
+- A tile's automatic colour comes from the website's whole host name, ignoring a leading "www.", rather than its last two parts, so "mail.google.com" and "accounts.google.com" get colours of their own. Some logins' automatic colours change.
+
+**CLI**
+
+- `keystead edit --website-icon` fetches the login's website icon the same way and keeps it in the login.
+
+**Server**
+
+- Stores logins in format 8, the format of a login with a website icon, and says `item_format` 8 in `/v1/health`.
+
+From format 8, a login also keeps any fields it doesn't know, so fields that later apps add survive older apps' saves without another new format (see docs/format.md).
+
 ## 0.26.0
 
 Update the server first, then the apps. A login's tile can now have a colour and a symbol or emoji of its own, which is a new login format that only a 0.26.0 server stores. Until yours is, 0.26.0 apps don't let a tile be changed. Apps before 0.26.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's apps before people start choosing them.

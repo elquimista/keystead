@@ -465,6 +465,13 @@ server stores. Apps before 0.26.0 leave out logins with one, saying a newer Keys
 them, so update everyone's apps before people start choosing them. Until the server is
 updated, 0.26.0 apps don't let a tile be changed.
 
+**Updating to 0.27.0.** Update the server first, then the apps. A login can keep its
+website's icon, which is a new item format (8) that only a 0.27.0 server stores. Apps before
+0.27.0 leave out logins with one, saying a newer Keystead saved them, so update everyone's
+apps before people start using website icons. Until the server is updated, 0.27.0 apps
+don't fetch icons and say to update it. Icons are fetched by each Mac from the login's own
+site; the server never fetches anything.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
