@@ -338,8 +338,12 @@ very different schedules; until then they'd add a compatibility table to keep up
    - `MARKETING_VERSION` in `apps/macos/Config/Base.xcconfig`, plus 1 on
      `CURRENT_PROJECT_VERSION` (the build number);
    - `KEYSTEAD_VERSION` in `deploy/.env.example`.
-2. Run the checks (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
-   warnings`, `cargo test --workspace`), which also updates `Cargo.lock`.
+2. Run `cargo clean`, then the checks (`cargo fmt --all --check`, `cargo clippy --workspace
+   --all-targets -- -D warnings`, `cargo test --workspace`), which also update `Cargo.lock`.
+   Cleaning costs little here: the new version makes every Keystead crate build afresh
+   anyway, and Cargo never deletes what it built for the old one, so without it `target/`
+   keeps a full set of copies per release (about 200 GB after the first 30 or so). The Mac
+   app's core library is in `apps/macos/Frameworks`, so the app still builds.
 3. If whoever runs the server must do something when updating, such as updating the
    server before the apps, add it to the Updating section of `deploy/README.md`.
 4. Add a `## 0.2.1` section at the top of [`CHANGELOG.md`](CHANGELOG.md): what changed in
