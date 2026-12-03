@@ -7,6 +7,7 @@
 //! software key; macOS uses the Secure Enclave.
 
 pub mod http;
+pub mod icons;
 pub mod profile;
 mod vault;
 

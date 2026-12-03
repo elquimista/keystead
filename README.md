@@ -167,6 +167,7 @@ A login's tile, in the apps, can have a colour and a symbol or emoji of its own 
 keystead edit "Production DB" --color indigo --icon database
 keystead edit Starlink --icon 🛰️
 keystead edit "Production DB" --color "" --icon ""   # its letter on the automatic colour
+keystead edit GitHub --website-icon     # github.com's icon, fetched from github.com once and kept (0.27.0 server)
 ```
 
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its

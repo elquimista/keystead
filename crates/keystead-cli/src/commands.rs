@@ -652,8 +652,11 @@ pub struct Changes {
     pub password_label: Option<String>,
     /// Its tile's colour, by name; empty for the automatic one.
     pub tile_color: Option<String>,
-    /// What its tile shows, `symbol:` or `emoji:` and what; empty for its letter.
+    /// What its tile shows, `symbol:` or `emoji:` and what; empty for its letter. It
+    /// replaces a website's icon.
     pub tile_icon: Option<String>,
+    /// Fetch the site's icon (or take one another login keeps for it) and keep it.
+    pub website_icon: bool,
     pub notes: Option<String>,
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
@@ -696,6 +699,14 @@ pub fn update(
     }
     if let Some(icon) = changes.tile_icon {
         overview.tile_icon = icon;
+        overview.tile_image = Default::default();
+    }
+    if changes.website_icon {
+        let icon = match vault.saved_website_icon(&overview.url) {
+            Some(saved) => saved,
+            None => keystead_client::icons::fetch_website_icon(&overview.url)?,
+        };
+        overview.tile_image = icon.into();
     }
     if let Some(notes) = changes.notes {
         details.notes = notes;

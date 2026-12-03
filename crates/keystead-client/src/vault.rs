@@ -73,6 +73,9 @@ const NEEDS_0_22_DEVICE_KEY: &str = "the server is older than Keystead 0.22.0 an
 /// store them.
 const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't store custom \
                           fields or descriptions; update it to 0.21.0 or later";
+/// Website icons saved in logins came with item format 8, in 0.27.0.
+const NEEDS_0_27: &str = "the server is older than Keystead 0.27.0 and can't store a website's \
+                          icon; update it to 0.27.0 or later";
 /// Tiles with a colour or icon came with item format 7, in 0.26.0.
 const NEEDS_0_26: &str = "the server is older than Keystead 0.26.0 and can't store a login's \
                           colour or icon; update it to 0.26.0 or later";
@@ -541,6 +544,9 @@ pub struct ItemRow {
     /// What its tile shows: `symbol:` and a name, `emoji:` and an emoji, or empty for its
     /// letter.
     pub tile_icon: String,
+    /// Names the website icon it keeps, if any, by its contents: the same for the same icon,
+    /// so an app can draw each once ([`Vault::tile_image`] gets it). Empty for none.
+    pub tile_image_id: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -3167,6 +3173,7 @@ impl Vault {
                 password_label: overview.password_label.clone(),
                 tile_color: overview.tile_color.clone(),
                 tile_icon: overview.tile_icon.clone(),
+                tile_image_id: image_id(overview.tile_image.as_slice()),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -4896,7 +4903,46 @@ impl Vault {
         {
             bail!(NEEDS_0_26);
         }
+        let image = overview.tile_image.as_slice();
+        if !image.is_empty() {
+            if image.len() > keystead_core::items::MAX_TILE_IMAGE || !image.starts_with(b"\x89PNG")
+            {
+                bail!("a website's icon must be a small PNG");
+            }
+            if self.server_health()?.item_format < 8 {
+                bail!(NEEDS_0_27);
+            }
+        }
         Ok(overview)
+    }
+
+    /// Whether the server stores logins with a website's icon (0.27.0 and later), as far
+    /// as it last said.
+    pub fn server_takes_website_icons(&self) -> bool {
+        self.server_health()
+            .is_ok_and(|health| health.item_format >= 8)
+    }
+
+    /// The website icon a login keeps, empty for none.
+    pub fn tile_image(&self, item_id: ItemId) -> Result<Vec<u8>> {
+        let item = self.live_item(item_id)?;
+        let key = self.item_key(item)?;
+        Ok(item.open_overview(&key)?.tile_image.0)
+    }
+
+    /// The website icon a login here already keeps for the same site as `url` (see
+    /// [`crate::icons::site_of`]), so it isn't fetched again; None if none does.
+    pub fn saved_website_icon(&self, url: &str) -> Option<Vec<u8>> {
+        let site = crate::icons::site_of(url)?;
+        self.openable_items().find_map(|item| {
+            let overview = self
+                .item_key(item)
+                .ok()
+                .and_then(|key| item.open_overview(&key).ok())?;
+            (!overview.tile_image.is_empty()
+                && crate::icons::site_of(&overview.url).as_deref() == Some(site.as_str()))
+            .then_some(overview.tile_image.0)
+        })
     }
 
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and later),
@@ -5256,6 +5302,19 @@ enum People<'a> {
 }
 
 /// Opens an item with whichever of its folder's keys it was saved with, or directly.
+/// Names a website icon by its contents: the first 8 bytes of its SHA-256, in hex. Empty
+/// for none.
+fn image_id(image: &[u8]) -> String {
+    if image.is_empty() {
+        return String::new();
+    }
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(image);
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// How long a deleted login can be brought back.
 const DELETED_KEPT_SECONDS: i64 = 30 * 86_400;
 
@@ -5284,7 +5343,8 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
         (
             "icon",
             before_overview.tile_color != after_overview.tile_color
-                || before_overview.tile_icon != after_overview.tile_icon,
+                || before_overview.tile_icon != after_overview.tile_icon
+                || before_overview.tile_image != after_overview.tile_image,
         ),
         ("notes", before_details.notes != after_details.notes),
         ("one-time code", before_details.otp != after_details.otp),

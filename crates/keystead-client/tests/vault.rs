@@ -4847,3 +4847,71 @@ fn ignored_health_findings_follow_you_to_each_device_and_stay_here_on_an_older_s
     assert!(profile.contains(r#""settings":{"version":4,"sealed":"#));
     assert!(!profile.contains("health_ignored") && !profile.contains("weak"));
 }
+
+#[test]
+fn a_websites_icon_is_fetched_from_the_site_once_and_kept_in_the_login() {
+    use std::io::Cursor;
+
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+
+    // A website on this computer, its home page naming its icon: a 128-pixel square.
+    let mut icon = image::RgbaImage::new(128, 128);
+    for pixel in icon.pixels_mut() {
+        *pixel = image::Rgba([20, 120, 220, 255]);
+    }
+    let mut png = Vec::new();
+    icon.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let site = fixture._runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let png = png.clone();
+        let router = axum::Router::new()
+            .route(
+                "/",
+                axum::routing::get(|| async {
+                    axum::response::Html(
+                        r#"<html><head><link rel="icon" href="/static/icon.png" sizes="128x128"></head></html>"#,
+                    )
+                }),
+            )
+            .route(
+                "/static/icon.png",
+                axum::routing::get(move || {
+                    let png = png.clone();
+                    async move { ([(axum::http::header::CONTENT_TYPE, "image/png")], png) }
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://{address}/login")
+    });
+
+    let fetched = keystead_client::icons::fetch_website_icon(&site).unwrap();
+    let drawn = image::load_from_memory(&fetched).unwrap();
+    assert_eq!((drawn.width(), drawn.height()), (64, 64));
+
+    // Kept in the login, encrypted: the list names it, and it comes back as it was.
+    let (mut overview, details) = login("Site", "pw");
+    overview.url = site.clone();
+    overview.tile_image = fetched.clone().into();
+    let id = alice.add(None, overview, details).unwrap();
+    let row = alice
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap();
+    assert_eq!(row.tile_image_id.len(), 16);
+    assert_eq!(alice.tile_image(id).unwrap(), fetched);
+
+    // Another login for the same site gets it from there, without fetching.
+    let other_page = site.replace("/login", "/account");
+    assert_eq!(alice.saved_website_icon(&other_page), Some(fetched.clone()));
+    assert_eq!(alice.saved_website_icon("https://elsewhere.example"), None);
+
+    // Something that isn't a small PNG isn't kept.
+    let (mut overview, details) = login("Bad", "pw");
+    overview.tile_image = b"GIF89a".to_vec().into();
+    assert!(alice.add(None, overview, details).is_err());
+}

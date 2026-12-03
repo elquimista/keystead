@@ -62,7 +62,7 @@ pub fn check_server_address(server: &str) -> anyhow::Result<()> {
 /// does: certificates it trusts count, a company's own included, and revoked ones don't.
 /// Made once. `None` if the system's verifier can't be set up; then ureq's bundled roots
 /// are used, as before 0.18.0.
-fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
+pub(crate) fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
     static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {

@@ -13,26 +13,69 @@ struct LoginTile: View {
     /// The colour chosen for it, by name, and what it shows: as a login keeps them.
     var color = ""
     var icon = ""
+    /// Its website's icon, shown in place of the rest.
+    var image: NSImage?
+    /// The website icon it keeps, by its contents, loaded from the login when shown.
+    var imageID = ""
+    var itemID = ""
 
-    init(name: String, url: String, size: CGFloat = 28, muted: Bool = false, color: String = "", icon: String = "") {
+    init(
+        name: String, url: String, size: CGFloat = 28, muted: Bool = false, color: String = "",
+        icon: String = "", image: NSImage? = nil
+    ) {
         self.name = name
         self.url = url
         self.size = size
         self.muted = muted
         self.color = color
         self.icon = icon
+        self.image = image
     }
 
-    /// The login's tile, as it chose it.
+    /// The login's tile, as it chose it, its website icon loaded when it keeps one.
     init(_ item: ItemSummary, size: CGFloat = 28) {
         self.init(name: item.name, url: item.url, size: size, color: item.tileColor, icon: item.tileIcon)
+        imageID = item.tileImageId
+        itemID = item.id
     }
 
     var body: some View {
+        if let website = image ?? (imageID.isEmpty ? nil : TileImages.shared.images[imageID]), !muted {
+            websiteTile(website)
+        } else {
+            drawn
+                .task(id: imageID) {
+                    if !imageID.isEmpty { await TileImages.shared.load(imageID, of: itemID) }
+                }
+        }
+    }
+
+    /// A website's icon: one drawn to fill its square, as Apple's touch icons are, fills the
+    /// tile; a shape on a clear background sits on white, inset a little, as Safari shows
+    /// its favourites.
+    private func websiteTile(_ website: NSImage) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        let fills = website.fillsItsSquare
+        return shape
+            .fill(Color.white)
+            .overlay {
+                Image(nsImage: website)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: fills ? .fill : .fit)
+                    .padding(fills ? 0 : size * 0.12)
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.black.opacity(0.12), lineWidth: 0.5) }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
+    private var drawn: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
         let fill = muted ? Color.gray
             : TileLook.color(named: color) ?? Self.color(for: Self.colorKey(name: name, url: url))
-        shape
+        return shape
             .fill(fill.gradient)
             .overlay {
                 switch TileLook.icon(icon) {
@@ -94,6 +137,46 @@ struct LoginTile: View {
     private static let palette: [Color] = [
         .blue, .indigo, .purple, .pink, .red, .orange, .green, .teal, .brown, .gray,
     ]
+}
+
+extension NSImage {
+    /// Whether all four corners are opaque: an icon drawn to fill its square, rather than a
+    /// shape on a clear background.
+    var fillsItsSquare: Bool {
+        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        let (right, bottom) = (bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
+        guard right > 0, bottom > 0 else { return false }
+        return [(0, 0), (right, 0), (0, bottom), (right, bottom)].allSatisfy { x, y in
+            (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.95
+        }
+    }
+}
+
+/// Logins' website icons, drawn once each by their contents (logins for the same site share
+/// one) and kept in memory only, until Keystead locks.
+@MainActor
+@Observable
+final class TileImages {
+    static let shared = TileImages()
+    /// Set while unlocked, to open a login's icon.
+    @ObservationIgnored weak var model: AppModel?
+    private(set) var images: [String: NSImage] = [:]
+    @ObservationIgnored private var loading: Set<String> = []
+
+    func load(_ imageID: String, of itemID: String) async {
+        guard images[imageID] == nil, !loading.contains(imageID), let model else { return }
+        loading.insert(imageID)
+        defer { loading.remove(imageID) }
+        if let data = await model.tileImage(of: itemID), let image = NSImage(data: data) {
+            images[imageID] = image
+        }
+    }
+
+    func forget() {
+        images = [:]
+        loading = []
+    }
 }
 
 /// How a tile's chosen colour and icon look on the Mac. A login keeps names that every
@@ -246,16 +329,26 @@ struct ActionRow: View {
 /// symbol, or an emoji from the Mac's emoji picker. Reset goes back to the letter on the
 /// automatic colour.
 struct TilePicker: View {
+    let model: AppModel
     let name: String
+    let url: String
+    /// The server keeps website icons (0.27.0 and later).
+    let canUseWebsiteIcon: Bool
     @Binding var color: String
     @Binding var icon: String
+    /// The website's icon, shown in place of the rest while there's one.
+    @Binding var image: Data?
     @State private var emoji = ""
     @FocusState private var emojiFocused: Bool
+    @State private var fetching = false
+    @State private var problem: String?
 
     private static let columns = 10
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            websiteRow
+            Divider()
             HStack(spacing: 8) {
                 swatch(name: "", label: "Automatic") {
                     Circle().fill(AngularGradient(
@@ -301,13 +394,85 @@ struct TilePicker: View {
                 Button("Reset") {
                     color = ""
                     icon = ""
+                    if image != nil { image = nil }
                 }
                 .help("The letter on a colour picked from its website")
-                .disabled(color.isEmpty && icon.isEmpty)
+                .disabled(color.isEmpty && icon.isEmpty && image == nil)
             }
         }
         .padding(14)
         .fixedSize()
+        #if DEBUG
+        .onChange(of: model.demoUsesWebsiteIcon) {
+            if model.demoUsesWebsiteIcon { Task { await fetch() } }
+        }
+        #endif
+    }
+
+    /// The website's icon: fetched from the site once and kept in the login, so everyone
+    /// who has it sees it without fetching. Picking a symbol, an emoji or the letter puts
+    /// it away.
+    private var websiteRow: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                if let image, let picture = NSImage(data: image) {
+                    RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.25))
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    Image(nsImage: picture)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .padding(5)
+                } else {
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [3]))
+                    Image(systemName: "globe")
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Button(image == nil ? "Use Website Icon" : "Get It Again") {
+                    Task { await fetch() }
+                }
+                .disabled(!canUseWebsiteIcon || site == nil || fetching)
+                .help(help)
+                if let problem {
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if fetching {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The login's site, as its URL says; nil without one.
+    private var site: String? {
+        let trimmed = url.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(string: trimmed.contains("://") ? trimmed : "https://\(trimmed)")?.host()
+    }
+
+    private var help: String {
+        if !canUseWebsiteIcon { return "Website icons need your server on 0.27.0 or later" }
+        guard let site else { return "Give the login a URL first" }
+        return "Fetches \(site)\u{2019}s icon from \(site) only, once, and keeps it with the login"
+    }
+
+    private func fetch() async {
+        fetching = true
+        problem = nil
+        defer { fetching = false }
+        do {
+            image = try await model.websiteIcon(for: url)
+            icon = ""
+        } catch {
+            problem = describe(error)
+        }
     }
 
     private func swatch<Fill: View>(name: String, label: String, @ViewBuilder fill: () -> Fill) -> some View {
@@ -330,9 +495,10 @@ struct TilePicker: View {
     }
 
     private func iconButton<Glyph: View>(_ value: String, label: String, @ViewBuilder glyph: () -> Glyph) -> some View {
-        let picked = icon == value
+        let picked = image == nil && icon == value
         return Button {
             icon = value
+            if image != nil { image = nil }
         } label: {
             ZStack {
                 if picked {
@@ -358,6 +524,7 @@ struct TilePicker: View {
                 || character.unicodeScalars.count > 1 && character.unicodeScalars.contains { $0.properties.isEmoji }
         }) else { return }
         icon = "emoji:\(last)"
+        if image != nil { image = nil }
         DispatchQueue.main.async { emoji = "" }
     }
 }

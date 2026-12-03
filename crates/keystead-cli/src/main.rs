@@ -240,8 +240,12 @@ enum Command {
         color: Option<String>,
         /// What its tile shows: a symbol, such as database or wifi, or an emoji; empty for its
         /// letter (needs a 0.26.0 server)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "website_icon")]
         icon: Option<String>,
+        /// Show its website's icon on its tile: fetched from the login's site, once, and kept
+        /// in the login (needs a 0.27.0 server)
+        #[arg(long)]
+        website_icon: bool,
         #[arg(long)]
         notes: Option<String>,
         /// Also ask for a new password when changing other fields
@@ -1419,6 +1423,7 @@ fn run(cli: Cli) -> Result<()> {
             password_name,
             color,
             icon,
+            website_icon,
             notes,
             password: new_password,
             generate,
@@ -1434,6 +1439,7 @@ fn run(cli: Cli) -> Result<()> {
                 || password_name.is_some()
                 || color.is_some()
                 || icon.is_some()
+                || website_icon
                 || notes.is_some()
                 || otp.is_some()
                 || no_otp
@@ -1464,6 +1470,7 @@ fn run(cli: Cli) -> Result<()> {
                 password_label: password_name,
                 tile_color,
                 tile_icon,
+                website_icon,
                 notes,
                 otp,
                 password,

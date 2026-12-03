@@ -11,9 +11,11 @@
 //! Items saved by Keystead 0.1 are format 1: encrypted with their folder key directly,
 //! with no key of their own. They still open, and become format 2 when next saved. Format 3
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
-//! older apps keep opening them. Formats 4 to 7 hold what older apps would drop when saving
+//! older apps keep opening them. Formats 4 to 8 hold what older apps would drop when saving
 //! (a one-time code; custom fields or a description; a name for the password; a tile's
-//! colour or icon), so those apps leave such items out instead.
+//! colour or icon; a website's icon), so those apps leave such items out instead. From
+//! format 8 on, an overview keeps the keys it doesn't know, so a newer app's additions need
+//! no new format to survive an older app's save.
 
 use std::fmt;
 
@@ -118,11 +120,26 @@ fn escrow_aad(folder: FolderId, generation: u32, me: UserId) -> Vec<u8> {
     )
 }
 
-/// The newest item format this build writes: 7 for items whose tile has a colour or icon
-/// chosen for it, 6 for items whose password has a name of its own, 5 for items with custom
-/// fields or a description, 4 for items with a one-time code, 3 for items shared with a
-/// group, 2 for the rest.
-pub const ITEM_FORMAT: u8 = 7;
+/// The newest item format this build writes: 8 for items with a website's icon saved for
+/// their tile, 7 for items whose tile has a colour or icon chosen for it, 6 for items whose
+/// password has a name of its own, 5 for items with custom fields or a description, 4 for
+/// items with a one-time code, 3 for items shared with a group, 2 for the rest.
+pub const ITEM_FORMAT: u8 = 8;
+
+/// A website's icon, as a login keeps it for its tile: a PNG this many pixels square.
+pub const TILE_IMAGE_SIZE: u32 = 64;
+
+/// The most a login's website icon may be, encoded.
+pub const MAX_TILE_IMAGE: usize = 16 * 1024;
+
+/// What an overview has that this build doesn't know, from a newer app: kept as it is, so
+/// saving the item here doesn't drop it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Unknown(pub serde_json::Map<String, serde_json::Value>);
+
+// JSON has no NaN, so a value always equals itself.
+impl Eq for Unknown {}
 
 /// The colours a login's tile can be, by name: each app draws a name in its own platform's
 /// shade of that colour, in light and dark. An app draws one it doesn't know, from a newer
@@ -215,6 +232,14 @@ pub struct Overview {
     /// emoji, or empty for the first letter of its name (format 7).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tile_icon: String,
+    /// Its website's icon, a PNG [`TILE_IMAGE_SIZE`] pixels square fetched from the site
+    /// once and kept here, shown on its tile in place of `tile_icon`; empty for none
+    /// (format 8).
+    #[serde(default, skip_serializing_if = "Bytes::is_empty")]
+    pub tile_image: Bytes,
+    /// Keys a newer app added, kept as they are (format 8 and later).
+    #[serde(flatten)]
+    pub unknown: Unknown,
 }
 
 impl Overview {
@@ -396,7 +421,9 @@ impl EncryptedItem {
         let password_label = kept_password_label(&overview.password_label);
         let tile_color = overview.tile_color.trim().to_owned();
         let tile_icon = overview.tile_icon.trim().to_owned();
-        let format = if !tile_color.is_empty() || !tile_icon.is_empty() {
+        let format = if !overview.tile_image.is_empty() || !overview.unknown.0.is_empty() {
+            8
+        } else if !tile_color.is_empty() || !tile_icon.is_empty() {
             7
         } else if !password_label.is_empty() {
             6
@@ -894,6 +921,8 @@ mod tests {
                 password_label: String::new(),
                 tile_color: String::new(),
                 tile_icon: String::new(),
+                tile_image: Bytes::default(),
+                unknown: Unknown::default(),
             },
             details: Details {
                 password: "correct horse battery staple".into(),
@@ -1420,6 +1449,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(item.format, 2);
+    }
+
+    #[test]
+    fn a_website_icon_makes_format_8_and_unknown_keys_are_kept() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let iconed = Overview {
+            tile_image: Bytes(b"\x89PNG fake".to_vec()),
+            ..f.overview.clone()
+        };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &iconed, &details).unwrap();
+        assert_eq!(item.format, 8);
+        item.verify(&f.alice.public()).unwrap();
+        assert_eq!(
+            item.open_overview(&key).unwrap().tile_image,
+            iconed.tile_image
+        );
+        let mut relabeled = item.clone();
+        relabeled.format = 7;
+        assert!(relabeled.verify(&f.alice.public()).is_err());
+
+        // A key from a newer app survives opening and sealing here, as it was.
+        let newer: Overview =
+            serde_json::from_str(r#"{"name":"GitHub","tile_badge":{"text":"2FA"}}"#).unwrap();
+        assert_eq!(newer.unknown.0["tile_badge"]["text"], "2FA");
+        let at = ItemVersion { version: 3, ..at };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &newer, &details).unwrap();
+        let kept = item.open_overview(&key).unwrap();
+        assert_eq!(kept.unknown, newer.unknown);
+        assert!(
+            serde_json::to_string(&kept)
+                .unwrap()
+                .contains(r#""tile_badge":{"text":"2FA"}"#)
+        );
     }
 
     #[test]

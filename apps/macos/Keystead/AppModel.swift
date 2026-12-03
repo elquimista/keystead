@@ -396,7 +396,7 @@ final class AppModel {
                 id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
                 hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-                tileColor: "", tileIcon: "")
+                tileColor: "", tileIcon: "", tileImageId: "")
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -616,6 +616,25 @@ final class AppModel {
     @ObservationIgnored var demoSettingsOnlyHere = false
     /// The editor opens with its tile's colour and icon picker showing, for snapshots.
     @ObservationIgnored var demoShowsTilePicker = false
+    /// The tile picker fetches the website's icon, as Use Website Icon would, for snapshots.
+    var demoUsesWebsiteIcon = false
+    /// The demo's website icon: a made-up mark, drawn here as a site's icon would be.
+    static let demoWebsiteIcon: Data = {
+        let size = 64
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            NSColor(srgbRed: 0.15, green: 0.45, blue: 0.95, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 6, dy: 6)).fill()
+            let text = NSAttributedString(string: "b", attributes: [
+                .font: NSFont.systemFont(ofSize: 34, weight: .heavy), .foregroundColor: NSColor.white,
+            ])
+            let textSize = text.size()
+            text.draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return Data() }
+        return png
+    }()
     /// How long the demo's server takes to restore a version, for snapshots of one under way.
     @ObservationIgnored var demoRestoreDelay: Duration = .zero
     /// Restores the version History has picked, as its question's Restore would, for
@@ -1706,6 +1725,7 @@ final class AppModel {
         groups = []
         toChange = []
         health = nil
+        TileImages.shared.forget()
         recentlyDeleted = []
         invites = []
         devices = []
@@ -1768,6 +1788,7 @@ final class AppModel {
         // or out of reach, and an empty list meanwhile looks like the logins are gone.
         update(\.users, to: try await perform { try $0.knownUsers() })
         await reloadLocal()
+        TileImages.shared.model = self
         phase = .unlocked
         startAutoSync()
         await refresh()
@@ -2183,7 +2204,7 @@ final class AppModel {
                 sharedWithMe: false, role: .manage, hasOneTimeCode: !fields.oneTimeCode.isEmpty,
                 fields: fields.fields.map(\.name), description: fields.description,
                 passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
-                tileIcon: fields.tileIcon))
+                tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : ""))
             return id
         }
         #endif
@@ -2211,6 +2232,36 @@ final class AppModel {
     /// which case nothing was saved.
     /// Whether the server stores a name for a login's password (0.25.0 and later).
     /// Whether the server stores a login's tile colour and icon (0.26.0 and later).
+    /// Whether the server stores a login's website icon (0.27.0 and later).
+    func serverTakesWebsiteIcons() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverTakesWebsiteIcons() }) ?? false
+    }
+
+    /// The icon of the website `url` is on, as a login keeps it: one another login already
+    /// keeps for that site, or fetched from the site itself, once.
+    func websiteIcon(for url: String) async throws -> Data {
+        #if DEBUG
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(400))
+            return Self.demoWebsiteIcon
+        }
+        #endif
+        return try await perform { try $0.websiteIcon(url: url) }
+    }
+
+    /// The website icon a login keeps, for drawing its tile; nil for none or if it can't be
+    /// opened.
+    func tileImage(of itemID: String) async -> Data? {
+        #if DEBUG
+        if isDemo { return Self.demoWebsiteIcon }
+        #endif
+        let data = try? await perform { try $0.tileImage(itemId: itemID) }
+        return data?.isEmpty == false ? data : nil
+    }
+
     func serverTakesTiles() async -> Bool {
         #if DEBUG
         if isDemo { return true }
@@ -3107,6 +3158,7 @@ extension AppModel {
         let model = AppModel()
         model.isDemo = true
         model.phase = .unlocked
+        TileImages.shared.model = model
         model.hasSynced = true
         model.identity = Identity(
             name: "Olivia", userId: 1, fingerprint: "ab12-cd34-ef56-7890-abcd-1f2e-3d4c-5b6a",
@@ -3155,26 +3207,26 @@ extension AppModel {
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
-                    passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud"),
+                    passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
                     role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-                    tileColor: "indigo", tileIcon: "symbol:database"),
+                    tileColor: "indigo", tileIcon: "symbol:database", tileImageId: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
                     description: "The company's current account.", passwordLabel: "",
-                    tileColor: "green", tileIcon: "symbol:bank"),
+                    tileColor: "green", tileIcon: "symbol:bank", tileImageId: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
                     role: .edit, hasOneTimeCode: false, fields: [], description: "",
-                    passwordLabel: "Passcode", tileColor: "", tileIcon: ""),
+                    passwordLabel: "Passcode", tileColor: "", tileIcon: "", tileImageId: ""),
             ]
             model.groups = [
                 GroupSummary(
@@ -3238,7 +3290,7 @@ extension AppModel {
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
-                    description: "", passwordLabel: "", tileColor: "", tileIcon: "")
+                    description: "", passwordLabel: "", tileColor: "", tileIcon: "", tileImageId: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(

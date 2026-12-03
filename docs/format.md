@@ -340,7 +340,9 @@ An item version has two encrypted parts:
   plus `"one_time_code": true` when the details hold a one-time code setup, so lists can
   offer the code without opening every item, `"fields"`, the names of its custom fields
   in order, so apps can show a row for each, and `"description"` (both format 5),
-  `"password_label"` (format 6), and `"tile_color"` and `"tile_icon"` (format 7).
+  `"password_label"` (format 6), `"tile_color"` and `"tile_icon"` (format 7), and
+  `"tile_image"` (format 8). From format 8 on, apps keep any other key an overview has,
+  from a newer app, as it is when they save the item.
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -385,6 +387,16 @@ own platform's way:
 An app draws a colour or symbol it doesn't know, from a newer app, as the automatic colour
 or the letter, and keeps it as it is when it saves the login, so these lists can grow
 without a new format. Either left out is the default. Each is at most 64 bytes.
+
+**A website's icon** (0.27.0 and later): `tile_image` is the icon of the site the login's
+URL is on, a PNG 64 pixels square of at most 16 KB, shown on its tile in place of
+`tile_icon`. A device fetches it once, when someone asks for it, from that site only (the
+icons its home page names, the largest first, Apple's touch icons included, then
+`/favicon.ico`), over https:// with no cookies, decodes it with limits and draws it again
+as that PNG; then it's kept in the login like everything else, encrypted, so nobody
+fetches it again, and logins for the same site (the same host, but for a leading `www.`)
+take it from one that has it rather than fetching. No icon service is asked, and the server
+never learns which sites logins are for.
 
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
@@ -448,6 +460,11 @@ format 5, for the same reason with apps from before 0.25.0. Calling the password
 An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid out and
 signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
 letter on the automatic colour takes it back to the format it would otherwise be.
+
+An item whose overview has a `tile_image`, or any key its app doesn't know, is **format
+8**, laid out and signed like format 7, for the same reason with apps from before 0.27.0.
+Apps from 0.27.0 keep keys they don't know, so what a newer app adds to an overview needs
+no new format to survive their saves: it's format 8 too.
 
 Clients that meet a format newer than theirs leave the item out and say how many there are,
 rather than failing.
@@ -813,7 +830,8 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 format the server stores; servers older than 0.2.0 leave it out and store only format 1,
 so clients check it before saving. Servers with groups (0.4.0 and later) say 3, with
 one-time codes (0.6.0 and later) 4, with custom fields (0.21.0 and later) 5, with
-password names (0.25.0 and later) 6, and with tile colours and icons (0.26.0 and later) 7.
+password names (0.25.0 and later) 6, with tile colours and icons (0.26.0 and later) 7,
+and with website icons (0.27.0 and later) 8.
 Later
 servers add `membership` (see Signed members and
 Signed roles), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's

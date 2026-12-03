@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 keystead-core.workspace = true
 anyhow.workspace = true
+image.workspace = true
 keepass = { workspace = true, features = ["save_kdbx4"] }
 rand.workspace = true
 rust-argon2.workspace = true

@@ -1583,6 +1583,12 @@ private struct LoginEditor: View {
     @State private var showsTilePicker = false
     /// The server keeps them (0.26.0 and later); until it's known, as if it does.
     @State private var canTile = true
+    /// Its website's icon, as the login keeps it (loaded when editing starts), and whether
+    /// it was changed here: one fetched, or taken away.
+    @State private var tileImage: Data?
+    @State private var tileImageChanged = false
+    /// The server keeps website icons (0.27.0 and later).
+    @State private var canUseWebsiteIcon = true
     /// The server keeps such a name (0.25.0 and later); until it's known, as if it does.
     @State private var canNamePassword = true
     @State private var password = ""
@@ -1619,7 +1625,7 @@ private struct LoginEditor: View {
     private var changed: Bool {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
             || description.trimmed != item.description || passwordName != item.passwordName
-            || tileColor != item.tileColor || tileIcon != item.tileIcon
+            || tileColor != item.tileColor || tileIcon != item.tileIcon || tileImageChanged
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -1666,6 +1672,10 @@ private struct LoginEditor: View {
             await load()
             canNamePassword = await model.serverNamesPasswords()
             canTile = await model.serverTakesTiles()
+            canUseWebsiteIcon = await model.serverTakesWebsiteIcons()
+            if !item.tileImageId.isEmpty, !tileImageChanged {
+                tileImage = await model.tileImage(of: item.id)
+            }
         }
         // So a click elsewhere knows whether to ask about them.
         .onChange(of: original != nil && changed, initial: true) { _, changed in
@@ -1742,7 +1752,8 @@ private struct LoginEditor: View {
                     } label: {
                         LoginTile(
                             name: name.trimmed.isEmpty ? (isNew ? "New Login" : item.name) : name,
-                            url: url, size: 52, color: tileColor, icon: tileIcon)
+                            url: url, size: 52, color: tileColor, icon: tileIcon,
+                            image: tileImage.flatMap(NSImage.init(data:)))
                             .overlay(alignment: .bottomTrailing) {
                                 Image(systemName: "chevron.down.circle.fill")
                                     .font(.system(size: 14))
@@ -1758,8 +1769,12 @@ private struct LoginEditor: View {
                         : "Colours and icons need your server on 0.26.0 or later")
                     .popover(isPresented: $showsTilePicker, arrowEdge: .bottom) {
                         TilePicker(
-                            name: name.trimmed.isEmpty ? item.name : name,
-                            color: $tileColor, icon: $tileIcon)
+                            model: model, name: name.trimmed.isEmpty ? item.name : name, url: url,
+                            canUseWebsiteIcon: canUseWebsiteIcon, color: $tileColor, icon: $tileIcon,
+                            image: Binding(get: { tileImage }) { image in
+                                tileImage = image
+                                tileImageChanged = true
+                            })
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         // Laid out as the title is while viewing, the field and buttons over
@@ -1864,7 +1879,9 @@ private struct LoginEditor: View {
             password: password, notes: notes, oneTimeCode: oneTimeCode.trimmed,
             fields: fields.map(\.loginField), description: description.trimmed,
             passwordLabel: passwordName == "Password" ? "" : passwordName,
-            tileColor: tileColor, tileIcon: tileIcon)
+            tileColor: tileColor, tileIcon: tileIcon,
+            // Only what changed here: the icon the login keeps stays otherwise, loaded or not.
+            tileImage: tileImageChanged ? (tileImage ?? Data()) : nil)
         do {
             // Added where it was started, then shown, selected, in the list.
             if isNew {

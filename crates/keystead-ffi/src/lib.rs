@@ -418,6 +418,10 @@ pub struct LoginFields {
     /// What its tile shows: `symbol:` and one of `tile_symbols`, `emoji:` and an emoji, or
     /// empty for its letter.
     pub tile_icon: String,
+    /// Its website's icon, a PNG from `website_icon`, shown in place of `tile_icon`: empty
+    /// to remove it, or nil to keep what it has. Needs a 0.27.0 server
+    /// (`server_takes_website_icons`).
+    pub tile_image: Option<Vec<u8>>,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -676,6 +680,9 @@ pub struct ItemSummary {
     /// What its tile shows: `symbol:` and a name, `emoji:` and an emoji, or empty for its
     /// letter. A name this app doesn't know shows as the automatic colour or the letter.
     pub tile_icon: String,
+    /// Names the website icon it keeps by its contents, the same for the same icon, or
+    /// empty for none; `tile_image` gets it.
+    pub tile_image_id: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1152,8 +1159,30 @@ impl Vault {
                 password_label: row.password_label,
                 tile_color: row.tile_color,
                 tile_icon: row.tile_icon,
+                tile_image_id: row.tile_image_id,
             })
             .collect())
+    }
+
+    /// The website icon a login keeps, a PNG; empty for none.
+    pub fn tile_image(&self, item_id: String) -> Result<Vec<u8>, CoreError> {
+        Ok(self.vault()?.tile_image(item_id_from(&item_id)?)?)
+    }
+
+    /// The icon of the website `url` is on, as a login keeps it: the one another login here
+    /// already keeps for that site, or else fetched from the site itself, only, once. The
+    /// vault is free while it's fetched.
+    pub fn website_icon(&self, url: String) -> Result<Vec<u8>, CoreError> {
+        if let Some(saved) = self.vault()?.saved_website_icon(&url) {
+            return Ok(saved);
+        }
+        Ok(keystead_client::icons::fetch_website_icon(&url)?)
+    }
+
+    /// Whether the server stores logins with a website's icon (0.27.0 and later), as it
+    /// last said.
+    pub fn server_takes_website_icons(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_website_icons())
     }
 
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and
@@ -1246,6 +1275,9 @@ impl Vault {
         overview.password_label = fields.password_label;
         overview.tile_color = fields.tile_color;
         overview.tile_icon = fields.tile_icon;
+        if let Some(image) = fields.tile_image {
+            overview.tile_image = image.into();
+        }
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -1772,6 +1804,7 @@ impl Vault {
             password_label: fields.password_label,
             tile_color: fields.tile_color,
             tile_icon: fields.tile_icon,
+            tile_image: fields.tile_image.unwrap_or_default().into(),
             ..Overview::default()
         };
         let details = Details {

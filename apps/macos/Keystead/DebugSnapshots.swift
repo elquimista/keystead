@@ -612,9 +612,12 @@ enum DebugSnapshots {
                 model.demoShowsTilePicker = true
                 model.startEditing(model.items[2])
             }),
+            // Use Website Icon: fetched (made up, in the demo), on the tile at once.
+            ("t1b-website-icon", { model.demoUsesWebsiteIcon = true }),
             ("t2-tile-picker-closed", {
                 model.stopEditing()
                 model.demoShowsTilePicker = false
+                model.demoUsesWebsiteIcon = false
             }),
         ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
