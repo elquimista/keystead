@@ -2,6 +2,23 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.29.0
+
+The server is the same as 0.28.1, so updating it is optional. Logins that sign in without a password are item format 8, which servers have stored since 0.27.0; with an older server, 0.29.0 apps don't offer it and say to update the server. Apps from 0.27.0 to 0.28.1 show such a login as one without a password and keep how it signs in when they save it; apps before 0.27.0 leave it out, saying a newer Keystead saved it.
+
+**Mac app**
+
+- A login can say how it signs in when it has no password. While editing, Sign in with, under the URL, picks Password, as before, Code or Link by Email, or an account elsewhere: Google, Apple, Microsoft, GitHub, or Other Account… for any other, such as your company's. The Username row then becomes Account (or Code or link sent to), and the password goes.
+- A short pop-up links the login that holds that mailbox or account, if it's in Keystead. It offers only logins that can: those on a mail service's site (Gmail, Outlook, iCloud, Fastmail, Proton…) or at a mail. or webmail. address, or on the account's own sites, with the address you typed, each with its tile and address. Choose Another Login… opens a sheet to search them all.
+- The login's page says "Sign in with Google" or "Code or link sent to" with the address, which a click copies, and a row that opens the linked login. When that's a login you can't open, the page says so, and who can help.
+- The linked login lists, under Used to sign in to, every login of yours that signs in through it: what's behind it when its password changes or someone leaves.
+- Lists, the menu bar panel and quick search say how such a login signs in on its second line ("Google · ops@example.com", "By email · ops@example.com"), and the list, the panel and the login's page mark its tile with a badge: a link for an account, an envelope for email.
+- Return, a click or ⌘C copies its username, as it has no password, instead of emptying the clipboard; Copy Password is greyed out, and the panel shows no password button. Password Health and To Change leave such logins out, while the login they sign in through stays on them. History shows how each version signed in.
+
+**CLI**
+
+- `add` and `edit` take `--sign-in` (`email`, `google`, `apple`, `microsoft`, `github`, or any other account's name) and `--sign-in-login`, the login that holds the mailbox or account. `ls` shows how a login signs in after its username, and `show` says why there's no password to print.
+
 ## 0.28.1
 
 Only the Mac app changes. The server and the CLI are the same as 0.28.0, so updating them is optional.
