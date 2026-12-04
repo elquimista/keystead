@@ -256,8 +256,17 @@ account back on a new Mac with a Recovery Kit.
   the release's page; a closed notice stays closed until a newer version. Nothing is
   downloaded or installed by the app itself. The check lives in `keystead-client`
   (`updates.rs`); `cargo test -p keystead-client updates -- --ignored` asks GitHub for real.
-- **Menu bar icon:** a quick panel to search and copy without opening the window. Clicking
-  a login copies its password, and so does Return for the first match.
+- **Menu bar icon:** a quick panel to search and copy without opening the window. Your
+  picture, name and server head it, over the standard search field; before anything is
+  typed, the logins you copied lately come first (kept in memory only, until Keystead
+  quits), then the rest. The arrows (or the pointer) pick a login, which shows buttons to
+  copy its username, password or one-time code; Return copies its password, ⇧Return its
+  username, ⌥Return its code, as in quick search, and a right-click has them all with
+  Open in Keystead. A click on a login copies its password. Just after a copy, its row says
+  so with the seconds until the clipboard clears. Locked, it offers what the lock screen
+  does: Touch ID or the Mac's password, or the Keystead password's field. The panel stays
+  within a third of the screen's height, as SwiftUI keeps menu bar panels, its list
+  scrolling past that.
 - **Dock icon:** shown by default. Settings > General can turn it off, leaving only the
   menu bar icon.
 - **Approving people:** the owner's Keystead approves whoever joins with an invite line on

@@ -1025,6 +1025,9 @@ enum DebugSnapshots {
             }
             return nil
         }
+        // A username and a password copied first, as before most openings: Recent shows.
+        model.copyUsername(of: model.items[0])
+        await model.copyPassword(of: model.items[2])
         let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         guard let button = NSApp.windows.lazy.compactMap({ find(NSStatusBarButton.self, in: $0.contentView) }).first
         else { return "panel: no status item\n" }
@@ -1068,8 +1071,29 @@ enum DebugSnapshots {
                 try? await Task.sleep(for: .milliseconds(4))
             }
             report += "panel search \"\(search)\": heights \(heights.map(String.init).joined(separator: " → ")), "
-                + "top edge \(tops.count == 1 ? "fixed" : "moved")\n"
+                + "top edge \(tops.count == 1 ? "fixed" : "moved"), visible \(panel.isVisible)\n"
         }
+        // Recent, once a username and a password were copied, the password's row saying
+        // so with the seconds until it clears; then ↓ picks the next login, with its buttons
+        // (unless the pointer rests on a row, which picks that one, as in a menu); then
+        // locked on a Mac with a Keystead password: its field, not Touch ID alone.
+        model.copyUsername(of: model.items[0])
+        await model.copyPassword(of: model.items[2])
+        try? await Task.sleep(for: .seconds(1))
+        report += "p4-panel-recent: recent \(model.recentItemIDs.count), copied \(model.copiedWhat), "
+            + "window \(Int(panel.frame.width))x\(Int(panel.frame.height)), visible \(panel.isVisible)\n"
+        save(panel, to: directory.appending(path: "p4-panel-recent.png"))
+        model.demoPanelMoves += 1
+        try? await Task.sleep(for: .seconds(1))
+        save(panel, to: directory.appending(path: "p5-panel-picked.png"))
+        model.showDemoUnlockSetting(.keysteadPassword(touchID: true))
+        model.showDemoPhase(.locked)
+        try? await Task.sleep(for: .seconds(1))
+        report += "p6-panel-locked-password: window \(Int(panel.frame.width))x\(Int(panel.frame.height))\n"
+        save(panel, to: directory.appending(path: "p6-panel-locked-password.png"))
+        model.showDemoUnlockSetting(.macPassword)
+        model.showDemoPhase(.unlocked)
+        try? await Task.sleep(for: .seconds(0.5))
         panel.orderOut(nil)
         return report
     }

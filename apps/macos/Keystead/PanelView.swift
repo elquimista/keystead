@@ -5,7 +5,17 @@ import SwiftUI
 struct PanelView: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @FocusState private var searchFocused: Bool
+    /// The login the arrows, Return and the pointer last picked, which shows its buttons.
+    @State private var pickedID: ItemSummary.ID?
+    /// Goes up each time the search field should take the focus.
+    @State private var focusRequests = 0
+    /// The Keystead password, when this Mac unlocks with one; it empties on each try.
+    @State private var password = ""
+    @State private var passwordFocus = 0
+    /// Whose account this Mac keeps, for the header before unlocking.
+    @State private var account: LockedAccount?
+    /// How tall everything but the list is, measured, so the list can take the rest.
+    @State private var otherHeight: CGFloat = 180
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -60,31 +70,59 @@ struct PanelView: View {
                 .padding(.vertical, 6)
         }
         .frame(width: 360)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { measure(proxy.size.height) }
+                    .onChange(of: proxy.size.height) { measure(proxy.size.height) }
+            }
+        }
         // The panel glides to its new height as a search narrows the list.
         .windowFollowsHeight()
+        .task(id: model.phase == .unlocked) { account = await model.lockedAccount() }
     }
 
+    // MARK: Header
+
+    /// You, as the Mac's login window shows you: your picture, name and server. The menu
+    /// bar icon already says which app this is.
     private var header: some View {
         HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-            Text(appName)
-                .font(.headline)
+            if let me {
+                Avatar(me, size: 26)
+            } else if let name = model.identity?.name ?? account?.name {
+                Avatar(name: name, size: 26, image: account?.avatar.flatMap(NSImage.init(data:)))
+            } else {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.identity?.name ?? account?.name ?? appName)
+                    .font(.headline)
+                    .lineLimit(1)
+                if let server = model.identity?.server ?? account?.server {
+                    Text(URL(string: server)?.host() ?? server)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
             Spacer()
             if model.isSyncing {
                 ProgressView()
                     .controlSize(.mini)
                     .help("Syncing\u{2026}")
             }
-            if let identity = model.identity {
-                Text(identity.name)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
+
+    private var me: User? {
+        model.identity.flatMap { identity in model.users.first { $0.userId == identity.userId } }
+    }
+
+    // MARK: Phases
 
     private var welcome: some View {
         VStack(spacing: 12) {
@@ -102,6 +140,9 @@ struct PanelView: View {
         .padding(.vertical, 8)
     }
 
+    /// Locked: the way in this Mac has, as the lock screen offers it. With a Keystead
+    /// password, its field (Touch ID beside it if it's set up); otherwise Touch ID or the
+    /// Mac's password, which macOS asks for.
     private var locked: some View {
         VStack(spacing: 10) {
             Image(systemName: "lock.fill")
@@ -109,48 +150,78 @@ struct PanelView: View {
                 .foregroundStyle(.secondary)
             Text("\(appName) Is Locked")
                 .font(.headline)
-            Button {
-                Task { await model.unlock() }
-            } label: {
-                Label("Unlock with Touch ID", systemImage: "touchid")
+            if case .keysteadPassword(let touchID) = model.unlockSetting {
+                PasswordField(
+                    password: $password, checking: model.checkingPassword,
+                    focusRequests: passwordFocus, submit: unlockWithPassword
+                )
+                .modifier(Shake(times: CGFloat(model.wrongPasswords)))
+                .animation(.linear(duration: 0.4), value: model.wrongPasswords)
+                .onAppear { passwordFocus += 1 }
+                if touchID {
+                    Button {
+                        Task { await model.unlock(askForPassword: false) }
+                    } label: {
+                        Label("Use Touch ID", systemImage: "touchid")
+                    }
+                    .buttonStyle(.link)
+                }
+            } else {
+                Button {
+                    Task { await model.unlock() }
+                } label: {
+                    Label("Unlock with Touch ID", systemImage: "touchid")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
     }
 
+    private func unlockWithPassword() {
+        guard !password.isEmpty, !model.checkingPassword else { return }
+        let typed = password
+        password = ""
+        Task {
+            await model.unlock(password: typed)
+            passwordFocus += 1
+        }
+    }
+
+    // MARK: Unlocked
+
+    /// Whether the list shows Recent above the rest: before anything is typed, once
+    /// something has been copied.
+    private var showsRecent: Bool {
+        model.search.trimmed.isEmpty && !recent.isEmpty
+    }
+
+    /// The logins copied from lately that are still here, newest first.
+    private var recent: [ItemSummary] {
+        model.recentItemIDs.compactMap { id in model.items.first { $0.id == id } }
+    }
+
+    /// The rows, in the order the arrows go through them.
+    private var rows: [ItemSummary] {
+        guard showsRecent else { return model.filteredItems }
+        let recentIDs = Set(recent.map(\.id))
+        return recent + model.filteredItems.filter { !recentIDs.contains($0.id) }
+    }
+
+    private var picked: ItemSummary? {
+        rows.first { $0.id == pickedID } ?? rows.first
+    }
+
     private var unlocked: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Search logins", text: $model.search)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    // Return copies the first match's password, as quick search does.
-                    .onSubmit {
-                        if let first = model.filteredItems.first {
-                            Task { await model.copyPassword(of: first) }
-                        }
-                    }
-                if !model.search.isEmpty {
-                    Button {
-                        model.search = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Clear")
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            if model.filteredItems.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+            PanelSearchField(
+                text: $model.search, focusRequests: focusRequests, move: move(by:), submit: copyPicked
+            )
+            .frame(height: 28)
+            if rows.isEmpty {
                 Text(model.items.isEmpty
                     ? model.hasSynced ? "Nothing has been shared with you yet." : "Getting your logins\u{2026}"
                     : "No matches.")
@@ -158,34 +229,132 @@ struct PanelView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 60)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(model.filteredItems, id: \.id) { item in
-                            ItemRowView(item: item) {
-                                Task { await model.copyPassword(of: item) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        RowStack(lazy: rows.count > 60) {
+                            if showsRecent {
+                                section("Recent")
+                                ForEach(recent, id: \.id) { row($0) }
+                                section("All Logins")
+                                let recentIDs = Set(recent.map(\.id))
+                                ForEach(model.filteredItems.filter { !recentIDs.contains($0.id) }, id: \.id) { row($0) }
+                            } else {
+                                ForEach(model.filteredItems, id: \.id) { row($0) }
                             }
                         }
                     }
+                    // Exactly as tall as its rows and titles, up to a cap: a scroll view
+                    // otherwise reports less as they change, and the panel cuts off its footer.
+                    .frame(height: listHeight)
+                    .onChange(of: pickedID) {
+                        if let pickedID { proxy.scrollTo(pickedID) }
+                    }
                 }
-                .frame(maxHeight: 320)
-            }
-            if let copied = model.copiedNotice {
-                Label(copied, systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                    .transition(.opacity)
+                hint
+                    .padding(.top, 4)
             }
         }
-        .animation(.snappy(duration: 0.2), value: model.copiedName)
-        .onAppear { searchFocused = true }
+        .onAppear { focusRequests += 1 }
+        // A new search starts at its first match.
+        .onChange(of: model.search) { pickedID = rows.first?.id }
+        #if DEBUG
+        .onChange(of: model.demoPanelMoves) { move(by: 1) }
+        #endif
     }
+
+    private static let rowHeight: CGFloat = 40
+    private static let sectionHeight: CGFloat = 24
+
+    /// How tall the list is: its rows and section titles, up to what the panel has room
+    /// for, past which it scrolls.
+    private var listHeight: CGFloat {
+        let titles: CGFloat = showsRecent ? 2 : 0
+        let height = CGFloat(rows.count) * Self.rowHeight + titles * Self.sectionHeight
+        return min(height, maxListHeight)
+    }
+
+    /// The most the list may take: SwiftUI keeps a menu bar panel to a third of the screen's
+    /// height whenever it resizes one, cutting off its bottom past that, so the list takes
+    /// what's left of that third, and at least a few rows.
+    private var maxListHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 900
+        return max(Self.rowHeight * 3, (screen / 3).rounded(.down) - otherHeight - 1)
+    }
+
+    /// Takes the panel's height, less the list's, as what everything else needs.
+    private func measure(_ total: CGFloat) {
+        let list = model.phase == .unlocked && !rows.isEmpty ? listHeight : 0
+        let other = (total - list).rounded(.up)
+        if abs(other - otherHeight) >= 1 { otherHeight = other }
+    }
+
+    private func section(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .frame(height: Self.sectionHeight, alignment: .bottomLeading)
+            .padding(.bottom, 0)
+    }
+
+    private func row(_ item: ItemSummary) -> some View {
+        PanelRow(
+            model: model, item: item, picked: item.id == picked?.id,
+            hover: { pickedID = item.id },
+            open: { open(item) }
+        )
+        .frame(height: Self.rowHeight)
+        .id(item.id)
+    }
+
+    /// The keys, as quick search has them.
+    private var hint: some View {
+        let enter = Image(systemName: "return")
+        let shift = Image(systemName: "shift")
+        let option = Image(systemName: "option")
+        let up = Image(systemName: "arrow.up")
+        let down = Image(systemName: "arrow.down")
+        let word = picked?.passwordWord ?? "password"
+        // One literal: joining two would turn the symbols into text.
+        return Text("\(enter) \(word)    \(shift)\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .lineLimit(1)
+    }
+
+    private func move(by step: Int) {
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.id == picked?.id } ?? 0
+        pickedID = rows[min(max(index + step, 0), rows.count - 1)].id
+    }
+
+    /// Return copies the picked login's password; with ⇧ its username, with ⌥ its
+    /// one-time code, as quick search does.
+    private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
+        guard let item = picked else { return }
+        if modifiers.contains(.option) {
+            Task { await model.copyOneTimeCode(of: item) }
+        } else if modifiers.contains(.shift) {
+            model.copyUsername(of: item)
+        } else {
+            Task { await model.copyPassword(of: item) }
+        }
+    }
+
+    /// Opens the main window on the login.
+    private func open(_ item: ItemSummary) {
+        model.selectInSidebar([.allLogins])
+        model.selectedItemID = item.id
+        openMainWindow()
+    }
+
+    // MARK: Footer
 
     private var footer: some View {
         HStack(spacing: 2) {
             Button("Open \(appName)") { openMainWindow() }
-                .buttonStyle(.borderless)
-                .padding(.horizontal, 4)
+                .controlSize(.small)
             Spacer()
             if model.phase == .unlocked {
                 FooterIcon(symbol: "arrow.clockwise", help: "Sync now") {
@@ -211,6 +380,22 @@ struct PanelView: View {
     }
 }
 
+/// The rows, drawn all at once for a short list, so the panel measures their height
+/// exactly (a lazy stack only estimates the rows it hasn't drawn, and its section titles
+/// throw that off); lazily for a long one, which fills the panel's height either way.
+private struct RowStack<Content: View>: View {
+    let lazy: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if lazy {
+            LazyVStack(alignment: .leading, spacing: 0) { content }
+        } else {
+            VStack(alignment: .leading, spacing: 0) { content }
+        }
+    }
+}
+
 /// A small symbol button in the panel's footer.
 private struct FooterIcon: View {
     let symbol: String
@@ -229,38 +414,171 @@ private struct FooterIcon: View {
     }
 }
 
-/// One login. Clicking it copies the password.
-private struct ItemRowView: View {
+/// One login. A click copies its password; picked (by the arrows or the pointer) it shows
+/// buttons to copy its username, password or one-time code, and a right-click has them
+/// with Open in Keystead. Just after something of it was copied, it says so in place of
+/// its username, with the seconds until the clipboard clears.
+private struct PanelRow: View {
+    let model: AppModel
     let item: ItemSummary
-    let copy: () -> Void
-    @State private var hovering = false
+    let picked: Bool
+    let hover: () -> Void
+    let open: () -> Void
 
     var body: some View {
-        Button(action: copy) {
-            HStack(spacing: 10) {
-                LoginTile(item, size: 26)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.name)
-                        .lineLimit(1)
-                    Text(item.username.isEmpty ? item.place : "\(item.username) · \(item.place)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "doc.on.doc")
-                    .foregroundStyle(.secondary)
-                    .opacity(hovering ? 1 : 0)
+        HStack(spacing: 10) {
+            LoginTile(item, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name)
+                    .lineLimit(1)
+                subtitle
             }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 6)
-            .contentShape(Rectangle())
-            .background(
-                hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Spacer(minLength: 0)
+            if picked {
+                HStack(spacing: 2) {
+                    action("person", "Copy Username") { model.copyUsername(of: item) }
+                        .disabled(item.username.isEmpty)
+                    action("key", "Copy \(item.passwordName)") {
+                        Task { await model.copyPassword(of: item) }
+                    }
+                    if item.hasOneTimeCode {
+                        action("123.rectangle", "Copy One-Time Code") {
+                            Task { await model.copyOneTimeCode(of: item) }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .foregroundStyle(picked ? Color.white : Color.primary)
+        .background(
+            picked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { if $0 { hover() } }
+        .onTapGesture { Task { await model.copyPassword(of: item) } }
+        .help("Copy \(item.passwordWord)")
+        .contextMenu {
+            Button("Copy Username") { model.copyUsername(of: item) }
+                .disabled(item.username.isEmpty)
+            Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
+            Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
+                .disabled(!item.hasOneTimeCode)
+            Divider()
+            Button("Open in \(appName)", action: open)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Copy \(item.passwordWord)") {
+            Task { await model.copyPassword(of: item) }
+        }
+    }
+
+    @ViewBuilder
+    private var subtitle: some View {
+        if model.copiedItemID == item.id, model.copiedName != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Label(copiedText(at: context.date), systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(picked ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.green))
+                    .lineLimit(1)
+            }
+        } else {
+            Text(item.username.isEmpty ? item.place : "\(item.username) \u{00B7} \(item.place)")
+                .font(.caption)
+                .foregroundStyle(picked ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+        }
+    }
+
+    /// "Password copied · clears in 24 s", or "Username copied" for what doesn't clear.
+    private func copiedText(at now: Date) -> String {
+        let what = model.copiedWhat.prefix(1).uppercased() + model.copiedWhat.dropFirst()
+        guard let until = model.copiedUntil else { return "\(what) copied" }
+        let seconds = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
+        return "\(what) copied \u{00B7} clears in \(seconds) s"
+    }
+
+    private func action(_ symbol: String, _ label: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: symbol)
+                .frame(width: 26, height: 22)
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Copy \(item.passwordWord)")
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The standard search field, for the panel: what's typed searches; the arrows pick a login
+/// and Return copies, while the field keeps the typing. Escape clears it, as search fields
+/// do.
+private struct PanelSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let focusRequests: Int
+    let move: (Int) -> Void
+    let submit: (NSEvent.ModifierFlags) -> Void
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var parent: PanelSearchField
+        var focused = 0
+
+        init(_ parent: PanelSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)):
+                parent.move(-1)
+            case #selector(NSResponder.moveDown(_:)):
+                parent.move(1)
+            case #selector(NSResponder.insertNewline(_:)),
+                 #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+                parent.submit(NSApp.currentEvent?.modifierFlags ?? [])
+            default:
+                return false
+            }
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "Search logins"
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        field.stringValue = text
+        return field
+    }
+
+    /// Its height, the large search field's, as SwiftUI should count it whatever AppKit's
+    /// own sizing says: the menu bar's window sizes itself from it.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSSearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? field.intrinsicContentSize.width, height: 28)
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        if context.coordinator.focused != focusRequests {
+            context.coordinator.focused = focusRequests
+            // Only while the panel is the active window: asking a window that isn't to
+            // change its first responder makes the menu bar's panel close.
+            DispatchQueue.main.async {
+                if let window = field.window, window.isKeyWindow, window.firstResponder !== field.currentEditor() {
+                    window.makeFirstResponder(field)
+                }
+            }
+        }
     }
 }

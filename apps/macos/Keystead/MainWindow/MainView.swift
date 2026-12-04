@@ -808,7 +808,7 @@ struct LockedView: View {
 /// The lock screen's password field, as the login window has it: one large field with its
 /// arrow at its end, which a spinner takes the place of while the password is checked. The
 /// standard large field, its text stopping short of the arrow.
-private struct PasswordField: View {
+struct PasswordField: View {
     @Binding var password: String
     let checking: Bool
     let focusRequests: Int
@@ -936,7 +936,7 @@ private struct ArrowSecureField: NSViewRepresentable {
 
 /// A side-to-side shake, once for each step `times` goes up, as macOS gives a wrong
 /// password.
-private struct Shake: GeometryEffect {
+struct Shake: GeometryEffect {
     var times: CGFloat
     var animatableData: CGFloat {
         get { times }

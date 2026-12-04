@@ -300,6 +300,15 @@ final class AppModel {
     private(set) var copiedWhat = "password"
     /// Whether `copiedWhat` is a secret, cleared from the clipboard after 30 seconds.
     private(set) var copiedClears = true
+    /// The login `copiedName` is, for showing it copied on its row.
+    private(set) var copiedItemID: ItemSummary.ID?
+    /// When the clipboard clears what was copied, if it's a secret.
+    private(set) var copiedUntil: Date?
+    /// The logins copied from lately, newest first, for the menu bar panel's Recent. Only
+    /// in memory: kept while Keystead locks, gone when it quits.
+    private(set) var recentItemIDs: [ItemSummary.ID] = []
+    /// How many logins Recent keeps.
+    static let recentCount = 5
     /// Goes up each time the logins are reloaded from this Mac's copy, so views that show
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
@@ -683,6 +692,8 @@ final class AppModel {
     var demoSetsPicture = false
     /// Your picture in the sidebar opens its popover, for snapshots.
     var demoShowsPicturePopover = false
+    /// Goes up for each ↓ the menu bar panel should take, for snapshots.
+    var demoPanelMoves = 0
 
     /// Gives the demo's owner a picture, or takes it away.
     func showDemoAvatar(_ png: Data?) {
@@ -2227,6 +2238,9 @@ final class AppModel {
         copiedWhat = what
         copiedName = item.name
         copiedClears = clears
+        copiedItemID = item.id
+        copiedUntil = clears ? Date.now.addingTimeInterval(TimeInterval(SecureClipboard.clearAfter.components.seconds)) : nil
+        recentItemIDs = Array(([item.id] + recentItemIDs.filter { $0 != item.id }).prefix(Self.recentCount))
         copiedNoticeTask?.cancel()
         copiedNoticeTask = Task {
             try? await Task.sleep(for: clears ? SecureClipboard.clearAfter : .seconds(5))
@@ -3573,6 +3587,7 @@ final class AppModel {
 
     private func forgetAccount(note: String?) {
         lock()
+        recentItemIDs = []
         UserDefaults.standard.removeObject(forKey: Self.expandedFolderIDsKey)
         UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
         identity = nil
