@@ -2,6 +2,17 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.28.1
+
+Only the Mac app changes. The server and the CLI are the same as 0.28.0, so updating them is optional.
+
+**Mac app**
+
+- The menu bar panel: your picture, name and server head it, over the standard search field. Before anything is typed, the logins you copied lately come first (kept until Keystead quits), then the rest.
+- In the panel, the arrows or the pointer pick a login, which shows buttons to copy its username, password or one-time code. Return copies its password, Shift-Return its username and Option-Return its code, as in quick search, and a right-click has all three with Open in Keystead. Just after a copy, the row says so, with the seconds until the clipboard clears.
+- Locked, on a Mac that unlocks with a Keystead password, the panel now has the password field, and Use Touch ID when it's set up; before, it showed an Unlock with Touch ID button that did nothing visible without Touch ID.
+- The panel no longer loses its footer after a search: it keeps to a third of the screen's height, as SwiftUI keeps menu bar panels, and its list scrolls past that.
+
 ## 0.28.0
 
 Update the server first, then the apps. People can now give themselves a picture that everyone in the team sees, which only a 0.28.0 server keeps; until yours is, 0.28.0 apps don't offer it. Logins are unchanged, so apps before 0.28.0 keep working with a 0.28.0 server; they just show initials.
