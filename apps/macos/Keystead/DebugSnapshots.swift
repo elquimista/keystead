@@ -686,8 +686,54 @@ enum DebugSnapshots {
                 model.selectInSidebar([.allLogins])
             }),
         ]
+        // Logins that sign in without a password: Design tool with Google, through the Ops
+        // Google account login; Issue tracker, whose mailbox login isn't shared with Olivia;
+        // the Google login, with what signs in with it; its link back to Design tool; Design
+        // tool edited. Then the demo as it was.
+        var itemsBeforeSignIn: [ItemSummary] = []
+        func signInLogin(_ name: String) -> ItemSummary {
+            AppModel.demoSignInLogins.first { $0.name == name }!
+        }
+        let signInSteps: [(String, () -> Void)] = [
+            ("si1-sign-in-with-google", {
+                itemsBeforeSignIn = model.items
+                model.showDemoItems(model.items + AppModel.demoSignInLogins)
+                model.selectInSidebar([.allLogins])
+                model.selectInList([signInLogin("Design tool").id])
+            }),
+            ("si2-mailbox-not-shared", { model.selectInList([signInLogin("Issue tracker").id]) }),
+            ("si3-used-to-sign-in-to", { model.selectInList([signInLogin("Ops Google account").id]) }),
+            ("si4-followed-to-design-tool", { model.showLogin(signInLogin("Design tool").id) }),
+            ("si5-editing-sign-in", { model.startEditing(signInLogin("Design tool")) }),
+            // A code or link by email, its mailbox in the short pop-up; then Choose Another
+            // Login…, searched.
+            ("si5b-editing-code-or-link", {
+                model.stopEditing()
+                model.selectInList([signInLogin("Team chat").id])
+                model.startEditing(signInLogin("Team chat"))
+            }),
+            ("si5c-choose-another-login", { model.demoShowsLoginChooser = true }),
+            // No mailbox linked: its page without the row, then editing it, None beside its
+            // arrows, as the other pop-ups show theirs.
+            ("si5d-no-mailbox", {
+                model.demoShowsLoginChooser = false
+                model.stopEditing()
+                var chat = signInLogin("Team chat")
+                chat.signInLogin = ""
+                model.showDemoItems(model.items.map { $0.id == chat.id ? chat : $0 })
+            }),
+            ("si5e-editing-no-mailbox", {
+                if let chat = model.items.first(where: { $0.name == "Team chat" }) { model.startEditing(chat) }
+            }),
+            ("si6-as-before", {
+                model.demoShowsLoginChooser = false
+                model.stopEditing()
+                model.showDemoItems(itemsBeforeSignIn)
+            }),
+        ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
-            steps.insert(contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps, at: at)
+            steps.insert(
+                contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps, at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.
@@ -1086,6 +1132,24 @@ enum DebugSnapshots {
         model.demoPanelMoves += 1
         try? await Task.sleep(for: .seconds(1))
         save(panel, to: directory.appending(path: "p5-panel-picked.png"))
+        // Logins that sign in without a password, with a badge on their tiles: Team chat's and
+        // Design tool's usernames just copied, then Team chat picked, its buttons and the
+        // keys copying its username. Then the demo's logins as they were.
+        let itemsBefore = model.items
+        model.showDemoItems(model.items + AppModel.demoSignInLogins)
+        for name in ["Team chat", "Design tool"] {
+            if let login = model.items.first(where: { $0.name == name }) { model.copyUsername(of: login) }
+        }
+        model.search = "x"
+        try? await Task.sleep(for: .milliseconds(300))
+        model.search = ""
+        try? await Task.sleep(for: .seconds(0.5))
+        model.demoPanelMoves += 1
+        try? await Task.sleep(for: .seconds(1))
+        report += "p5b-panel-sign-in: window \(Int(panel.frame.width))x\(Int(panel.frame.height)), "
+            + "visible \(panel.isVisible)\n"
+        save(panel, to: directory.appending(path: "p5b-panel-sign-in.png"))
+        model.showDemoItems(itemsBefore)
         model.showDemoUnlockSetting(.keysteadPassword(touchID: true))
         model.showDemoPhase(.locked)
         try? await Task.sleep(for: .seconds(1))

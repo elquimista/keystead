@@ -13,7 +13,8 @@
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
 //! older apps keep opening them. Formats 4 to 8 hold what older apps would drop when saving
 //! (a one-time code; custom fields or a description; a name for the password; a tile's
-//! colour or icon; a website's icon), so those apps leave such items out instead. From
+//! colour or icon; a website's icon, or how it signs in), so those apps leave such items
+//! out instead. From
 //! format 8 on, an overview keeps the keys it doesn't know, so a newer app's additions need
 //! no new format to survive an older app's save.
 
@@ -195,6 +196,70 @@ pub const TILE_SYMBOLS: &[&str] = &[
     "heart",
 ];
 
+/// The accounts elsewhere a login can sign in with, by name, as [`SignIn::with`] names
+/// them. Any other is `other:` and the account's name, as someone typed it. An app shows a
+/// name it doesn't know, from a newer app, with its first letter capitalized, and keeps it
+/// as it is when it saves the login.
+pub const SIGN_IN_ACCOUNTS: &[&str] = &["google", "apple", "microsoft", "github"];
+
+/// How a login signs in when it has no password: with a code or link sent by email, or
+/// with an account elsewhere, such as Sign in with Google (format 8). The login's username
+/// is the address the code goes to, or the account to pick.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignIn {
+    /// `email` for a code or link sent by email, one of [`SIGN_IN_ACCOUNTS`], or `other:`
+    /// and an account's name.
+    pub with: String,
+    /// The login that holds the mailbox or the account, if it's in Keystead. Whoever can't
+    /// open that login sees that there is one, and not what it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<ItemId>,
+    /// Keys a newer app added, kept as they are.
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
+impl SignIn {
+    /// A code or link sent by email.
+    pub const EMAIL: &'static str = "email";
+    /// Before the name, for an account elsewhere this build doesn't name itself.
+    pub const OTHER: &'static str = "other:";
+
+    /// The code or link comes by email.
+    pub fn by_email(&self) -> bool {
+        self.with == Self::EMAIL
+    }
+
+    /// What to call it: "By email", "Google", "GitHub", or the name someone typed for
+    /// another account.
+    pub fn name(&self) -> String {
+        sign_in_name(&self.with)
+    }
+}
+
+/// What to call a way of signing in, by its [`SignIn::with`]: "By email", "Google",
+/// "Apple", "Microsoft", "GitHub", the name typed after `other:`, or one from a newer app
+/// with its first letter capitalized.
+pub fn sign_in_name(with: &str) -> String {
+    match with {
+        SignIn::EMAIL => "By email".into(),
+        "google" => "Google".into(),
+        "apple" => "Apple".into(),
+        "microsoft" => "Microsoft".into(),
+        "github" => "GitHub".into(),
+        _ => match with.strip_prefix(SignIn::OTHER) {
+            Some(name) => name.trim().to_owned(),
+            None => {
+                let mut chars = with.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default()
+            }
+        },
+    }
+}
+
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overview {
@@ -237,6 +302,10 @@ pub struct Overview {
     /// `tile_icon`; empty for none (format 8).
     #[serde(default, skip_serializing_if = "Bytes::is_empty")]
     pub tile_image: Bytes,
+    /// How it signs in when it has no password: an emailed code, or an account elsewhere
+    /// (format 8). None for a password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignIn>,
     /// Keys a newer app added, kept as they are (format 8 and later).
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -407,8 +476,10 @@ impl EncryptedItem {
     /// An item with a one-time code is format 4, which apps from before 0.6.0 can't open:
     /// they would otherwise drop the code when saving the login. One with custom fields or
     /// a description is format 5, for the same reason with apps from before 0.21.0, one
-    /// whose password has a name of its own format 6, with apps from before 0.25.0, and one
-    /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0.
+    /// whose password has a name of its own format 6, with apps from before 0.25.0, one
+    /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0,
+    /// and one with a website's icon, a way to sign in, or keys from a newer app format 8,
+    /// with apps from before 0.27.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -421,7 +492,18 @@ impl EncryptedItem {
         let password_label = kept_password_label(&overview.password_label);
         let tile_color = overview.tile_color.trim().to_owned();
         let tile_icon = overview.tile_icon.trim().to_owned();
-        let format = if !overview.tile_image.is_empty() || !overview.unknown.0.is_empty() {
+        let sign_in = overview
+            .sign_in
+            .clone()
+            .map(|sign_in| SignIn {
+                with: sign_in.with.trim().to_owned(),
+                ..sign_in
+            })
+            .filter(|sign_in| !sign_in.with.is_empty());
+        let format = if !overview.tile_image.is_empty()
+            || sign_in.is_some()
+            || !overview.unknown.0.is_empty()
+        {
             8
         } else if !tile_color.is_empty() || !tile_icon.is_empty() {
             7
@@ -444,6 +526,7 @@ impl EncryptedItem {
             password_label,
             tile_color,
             tile_icon,
+            sign_in,
             ..overview.clone()
         };
         Self::seal_format(format, at, key, keys, author_keys, &overview, details)
@@ -922,6 +1005,7 @@ mod tests {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: Bytes::default(),
+                sign_in: None,
                 unknown: Unknown::default(),
             },
             details: Details {
@@ -1494,6 +1578,79 @@ mod tests {
                 .unwrap()
                 .contains(r#""tile_badge":{"text":"2FA"}"#)
         );
+    }
+
+    #[test]
+    fn a_way_to_sign_in_makes_format_8() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let account = ItemId::random();
+        let signing_in = Overview {
+            sign_in: Some(SignIn {
+                with: " google ".into(),
+                login: Some(account),
+                ..SignIn::default()
+            }),
+            ..f.overview.clone()
+        };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &signing_in,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 8);
+        let opened = item.open_overview(&key).unwrap().sign_in.unwrap();
+        assert_eq!(opened.with, "google");
+        assert_eq!(opened.login, Some(account));
+        assert_eq!(opened.name(), "Google");
+
+        // Nothing to say is a password, and no format 8.
+        let blank = Overview {
+            sign_in: Some(SignIn {
+                with: "  ".into(),
+                ..SignIn::default()
+            }),
+            ..f.overview.clone()
+        };
+        let at = ItemVersion { version: 3, ..at };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &blank, &details).unwrap();
+        assert_eq!(item.format, 2);
+        assert_eq!(item.open_overview(&key).unwrap().sign_in, None);
+
+        // A key a newer app adds inside it survives here, as it was.
+        let newer: Overview =
+            serde_json::from_str(r#"{"name":"Wiki","sign_in":{"with":"okta","tenant":"acme"}}"#)
+                .unwrap();
+        let sign_in = newer.sign_in.clone().unwrap();
+        assert_eq!(sign_in.name(), "Okta");
+        assert_eq!(sign_in.unknown.0["tenant"], "acme");
+        let at = ItemVersion { version: 4, ..at };
+        let item =
+            EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &newer, &details).unwrap();
+        assert_eq!(item.open_overview(&key).unwrap().sign_in, newer.sign_in);
+    }
+
+    #[test]
+    fn sign_in_names() {
+        assert_eq!(sign_in_name("email"), "By email");
+        assert_eq!(sign_in_name("github"), "GitHub");
+        assert_eq!(sign_in_name("other: Company SSO "), "Company SSO");
+        assert_eq!(sign_in_name("okta"), "Okta");
+        assert_eq!(sign_in_name(""), "");
     }
 
     #[test]

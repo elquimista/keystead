@@ -19,7 +19,7 @@ pub use keystead_client::{
 };
 pub use keystead_core::api::{PendingInvite, Role};
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{CustomField, Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview, SIGN_IN_ACCOUNTS, SignIn};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_core::otp::OneTimeCode;
 pub use keystead_core::settings::HealthProblem;
@@ -571,6 +571,54 @@ pub fn add(home: &Path, folder: Option<&str>, overview: Overview, details: Detai
     open(home)?.add(folder, overview, details).map(|_| ())
 }
 
+/// How `--sign-in` names a way to sign in, as a login keeps it: `email` for an emailed code,
+/// an account Keystead names by its own name (Google is `google`), or any other account by
+/// the name given; empty for a password.
+pub fn sign_in_with(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case(SignIn::EMAIL) {
+        return text.to_lowercase();
+    }
+    SIGN_IN_ACCOUNTS
+        .iter()
+        .find(|account| account.eq_ignore_ascii_case(text))
+        .map_or_else(
+            || format!("{}{text}", SignIn::OTHER),
+            |account| (*account).to_owned(),
+        )
+}
+
+/// A login of yours by name, in any folder, for linking another login to it.
+pub fn find_login(home: &Path, name: &str) -> Result<ItemId> {
+    refreshed(home)?.find_item(name, None)
+}
+
+/// How a login signs in, said in a line: "signs in with Google as ops@example.com, through
+/// Ops Google account", "signs in with a code or link sent to ops@example.com", or None for
+/// a password.
+pub fn signs_in(home: &Path, overview: &Overview) -> Result<Option<String>> {
+    let Some(sign_in) = &overview.sign_in else {
+        return Ok(None);
+    };
+    let mut line = if sign_in.by_email() {
+        "signs in with a code or link sent to".to_owned()
+    } else {
+        format!("signs in with {}", sign_in.name())
+    };
+    if !overview.username.is_empty() {
+        line += if sign_in.by_email() { " " } else { " as " };
+        line += &overview.username;
+    }
+    if let Some(login) = sign_in.login {
+        let vault = refreshed(home)?;
+        match vault.list()?.into_iter().find(|row| row.id == login) {
+            Some(row) => line += &format!(", through {}", row.name),
+            None => line += ", through a login you can't open",
+        }
+    }
+    Ok(Some(line))
+}
+
 /// Shares one login with an approved user. Returns their name.
 pub fn share(
     home: &Path,
@@ -657,6 +705,11 @@ pub struct Changes {
     pub tile_icon: Option<String>,
     /// Fetch the site's icon (or take one another login keeps for it) and keep it.
     pub website_icon: bool,
+    /// How it signs in, as [`sign_in_with`] gives it; empty for its password.
+    pub sign_in: Option<String>,
+    /// The login, by name, that holds the mailbox or account it signs in with; empty for
+    /// none.
+    pub sign_in_login: Option<String>,
     pub notes: Option<String>,
     pub password: Option<String>,
     /// A one-time code setup; empty to remove it.
@@ -707,6 +760,29 @@ pub fn update(
             None => keystead_client::icons::fetch_website_icon(&overview.url)?,
         };
         overview.tile_image = icon.into();
+    }
+    if let Some(with) = changes.sign_in {
+        // The same way kept as it is, with anything a newer app added to it.
+        if overview.sign_in.as_ref().map(|sign_in| &sign_in.with) != Some(&with) {
+            let login = overview.sign_in.as_ref().and_then(|sign_in| sign_in.login);
+            overview.sign_in = (!with.is_empty()).then(|| SignIn {
+                with,
+                login,
+                ..SignIn::default()
+            });
+        }
+    }
+    if let Some(login) = changes.sign_in_login {
+        let login = if login.is_empty() {
+            None
+        } else {
+            Some(vault.find_item(&login, None)?)
+        };
+        match &mut overview.sign_in {
+            Some(sign_in) => sign_in.login = login,
+            None if login.is_none() => {}
+            None => bail!("it signs in with its password; say how with --sign-in"),
+        }
     }
     if let Some(notes) = changes.notes {
         details.notes = notes;

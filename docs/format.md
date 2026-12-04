@@ -341,8 +341,8 @@ An item version has two encrypted parts:
   offer the code without opening every item, `"fields"`, the names of its custom fields
   in order, so apps can show a row for each, and `"description"` (both format 5),
   `"password_label"` (format 6), `"tile_color"` and `"tile_icon"` (format 7), and
-  `"tile_image"` (format 8). From format 8 on, apps keep any other key an overview has,
-  from a newer app, as it is when they save the item.
+  `"tile_image"` and `"sign_in"` (format 8). From format 8 on, apps keep any other key an
+  overview has, from a newer app, as it is when they save the item.
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -407,6 +407,19 @@ the original; then it's kept in the login like everything else, encrypted, so no
 fetches it again. No icon service is asked, and the server never learns which sites
 logins are for.
 
+**How a login signs in** (0.29.0 and later), when it has no password: `sign_in` is
+`{"with", "login"}`. `with` is `email` for a code or link sent by email, or the account
+elsewhere it signs in with: `google`, `apple`, `microsoft`, `github`, or `other:` and the
+account's name as someone typed it, such as `other:Okta`, at most 40 characters. The
+login's `username` is then the address the code goes to, or the account to pick in the
+site's chooser. `login`, when there is one, is the id of the login that holds that mailbox
+or account, so apps can open it from here and list on it what signs in with it; anyone who
+can't open that login sees only that there is one. Apps show a `with` they don't know, from
+a newer app, with its first letter capitalized, and keep it, and any key inside `sign_in`
+they don't know, as it is when they save the login. Saving a login with a way to sign in
+leaves its password and the password's name empty; its one-time codes and custom fields
+stay. Without `sign_in`, a login signs in with its password.
+
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
 used once in the login. Every value is as secret as the password, so apps hide it until
@@ -470,8 +483,9 @@ An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid o
 signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
 letter on the automatic colour takes it back to the format it would otherwise be.
 
-An item whose overview has a `tile_image`, or any key its app doesn't know, is **format
-8**, laid out and signed like format 7, for the same reason with apps from before 0.27.0.
+An item whose overview has a `tile_image` or a `sign_in`, or any key its app doesn't know,
+is **format 8**, laid out and signed like format 7, for the same reason with apps from
+before 0.27.0.
 Apps from 0.27.0 keep keys they don't know, so what a newer app adds to an overview needs
 no new format to survive their saves: it's format 8 too.
 

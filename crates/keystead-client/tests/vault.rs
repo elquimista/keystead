@@ -983,6 +983,13 @@ fn passwords_to_change_after_someone_loses_access() {
         let (overview, details) = login(name, password);
         alice.add(Some("Production"), overview, details).unwrap();
     }
+    // One that signs in with Google has no password to change.
+    let (mut overview, details) = login("Design tool", "");
+    overview.sign_in = Some(keystead_core::items::SignIn {
+        with: "google".into(),
+        ..Default::default()
+    });
+    alice.add(Some("Production"), overview, details).unwrap();
     alice
         .share_folder("Production", bob_id, Role::Edit)
         .unwrap();
@@ -997,7 +1004,7 @@ fn passwords_to_change_after_someone_loses_access() {
     assert!(names(&alice).is_empty());
 
     // Bob leaves Production: he could see both passwords. Alice can change them, so she
-    // sees them; Carol only views, so she doesn't.
+    // sees them, but not Design tool, which has none; Carol only views, so she doesn't.
     alice.remove_from_folder("Production", bob_id).unwrap();
     alice.sync().unwrap();
     let rows = alice.to_change().unwrap();

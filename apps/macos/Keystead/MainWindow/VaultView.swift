@@ -1116,6 +1116,7 @@ private struct LoginList: View {
                     name: name, url: new ? model.newLoginURL : item.url, size: 28,
                     color: item.tileColor, icon: item.tileIcon,
                     imageID: new ? "" : item.tileImageId, itemID: item.id)
+                    .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 28) }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name)
@@ -1168,16 +1169,16 @@ private struct LoginList: View {
         }
     }
 
-    /// The username, and outside a folder's own list, where the login lives. On To Change,
-    /// who lost access instead; on Password Health, what's wrong shows beside it.
+    /// How it signs in, if not with a password, its username, and outside a folder's own
+    /// list, where the login lives. On To Change, who lost access instead; on Password
+    /// Health, what's wrong shows beside it.
     private func subtitle(for item: ItemSummary) -> String {
         if section == .toChange {
             let entries = model.toChange(for: item)
             let names = ListFormatter.localizedString(byJoining: entries.map(\.userName))
             return "\(names) lost access \(day(entries.first?.since ?? 0))"
         }
-        let parts = [item.username, folder == nil ? item.place : ""].filter { !$0.isEmpty }
-        return parts.joined(separator: " · ")
+        return item.subtitle(place: folder == nil ? item.place : "")
     }
 
     /// What Password Health checked, when it found nothing.
@@ -1315,12 +1316,39 @@ private struct LoginDetail: View {
                 } header: {
                     LoginHeader(item: item)
                 }
-                Section { fields }
+                if let note = signInNote {
+                    Section { fields } footer: { FormFooter(note) }
+                } else {
+                    Section { fields }
+                }
+            } else if let note = signInNote {
+                Section {
+                    fields
+                } header: {
+                    LoginHeader(item: item)
+                } footer: {
+                    FormFooter(note)
+                }
             } else {
                 Section {
                     fields
                 } header: {
                     LoginHeader(item: item)
+                }
+            }
+            // The logins that sign in with this one, by Sign in with Google or a code or link sent
+            // to its mailbox: what's behind it when it changes or someone leaves.
+            let signingIn = model.items.filter { $0.signInLogin == item.id }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            if !signingIn.isEmpty {
+                Section {
+                    ForEach(signingIn) { login in
+                        SigningInRow(model: model, login: login)
+                    }
+                } header: {
+                    Text("Used to sign in to")
+                } footer: {
+                    FormFooter("Logins of yours that need this one. Others may use it too.")
                 }
             }
             // Shown without asking, like the name: secrets go in the notes.
@@ -1373,6 +1401,19 @@ private struct LoginDetail: View {
         }
     }
 
+    /// What to do when the login holding its mailbox or account isn't one you can open:
+    /// who can help, before you're left waiting for a code you won't see.
+    private var signInNote: String? {
+        guard item.signsIn, !item.signInLogin.isEmpty,
+              !model.items.contains(where: { $0.id == item.signInLogin }),
+              !model.recentlyDeleted.contains(where: { $0.itemId == item.signInLogin })
+        else { return nil }
+        let who = item.owner.map { "\($0), who shared this login," } ?? "Whoever manages it"
+        return item.signsInByEmail
+            ? "The code or link goes to a mailbox whose login you can\u{2019}t open. \(who) can send it to you or share that login."
+            : "It signs in with a \(item.signInName) account whose login you can\u{2019}t open. \(who) can share that login with you."
+    }
+
     /// The login's fields: URL, username, password, one-time code and custom fields.
     private var fields: some View {
         Group {
@@ -1388,31 +1429,48 @@ private struct LoginDetail: View {
                     }
                 }
             }
-            if !item.username.isEmpty {
+            if item.signsIn {
+                // How it signs in, in place of the username and password: the address the
+                // code goes to, or the account to pick in the site's chooser.
+                FieldRow(
+                    item.signInLabel,
+                    copyHelp: item.signsInByEmail ? "Copy address" : "Copy account",
+                    copy: item.username.isEmpty ? nil : { model.copyUsername(of: item) }
+                ) {
+                    Text(item.username)
+                }
+                if !item.signInLogin.isEmpty {
+                    LinkedLoginRow(model: model, item: item)
+                }
+            }
+            if !item.username.isEmpty, !item.signsIn {
                 FieldRow("Username", copyHelp: "Copy username") {
                     model.copyUsername(of: item)
                 } value: {
                     Text(item.username)
                 }
             }
-            // Named as the login names it: "Passcode", "PIN".
-            FieldRow(
-                item.passwordName, copyHelp: "Copy \(item.passwordWord) (cleared after 30 seconds)"
-            ) {
-                Task { await model.copyPassword(of: item) }
-            } value: {
-                // Some sign-ins have none: shown, it says so in grey, as an empty field's
-                // hint would, so it can't pass for the password itself.
-                if showsPassword, details?.password.isEmpty ?? false {
-                    Text("No password")
-                        .foregroundStyle(.tertiary)
-                } else {
-                    Text(showsPassword ? details?.password ?? "" : "••••••••••••")
-                        .font(.system(.body, design: .monospaced))
-                }
-            } accessory: { hovering in
-                RevealButton(what: item.passwordWord, shown: showsPassword, emphasized: hovering) {
-                    await reveal(\.showsPassword)
+            // Named as the login names it: "Passcode", "PIN". One that signs in another way
+            // has none to show.
+            if !item.signsIn {
+                FieldRow(
+                    item.passwordName, copyHelp: "Copy \(item.passwordWord) (cleared after 30 seconds)"
+                ) {
+                    Task { await model.copyPassword(of: item) }
+                } value: {
+                    // Some sign-ins have none: shown, it says so in grey, as an empty field's
+                    // hint would, so it can't pass for the password itself.
+                    if showsPassword, details?.password.isEmpty ?? false {
+                        Text("No password")
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        Text(showsPassword ? details?.password ?? "" : "••••••••••••")
+                            .font(.system(.body, design: .monospaced))
+                    }
+                } accessory: { hovering in
+                    RevealButton(what: item.passwordWord, shown: showsPassword, emphasized: hovering) {
+                        await reveal(\.showsPassword)
+                    }
                 }
             }
             if item.hasOneTimeCode {
@@ -1521,6 +1579,419 @@ extension LinesRow where Accessory == EmptyView {
     }
 }
 
+/// How a login signs in, while editing it: Password, as most do, an emailed code, or an
+/// account elsewhere: Google, Apple, Microsoft, GitHub, or another, named as you like.
+private struct SignInPicker: View {
+    @Binding var signIn: String
+    let enabled: Bool
+    @State private var naming = false
+    @State private var name = ""
+
+    /// The item that asks for another account's name.
+    private static let other = "other:"
+    /// The longest such a name may be (keystead-client's MAX_ACCOUNT_NAME).
+    private static let longest = 40
+    private static let accounts = signInAccounts()
+
+    var body: some View {
+        Picker("Sign in with", selection: Binding(get: { signIn }) { chosen in
+            if chosen == Self.other {
+                name = signIn.hasPrefix(Self.other) ? signInName(with: signIn) : ""
+                naming = true
+            } else {
+                signIn = chosen
+            }
+        }) {
+            Text("Password").tag("")
+            Text("Code or Link by Email").tag("email")
+            Divider()
+            ForEach(Self.accounts, id: \.self) { account in
+                Text(signInName(with: account)).tag(account)
+            }
+            // Another account, or one a newer app named, as this login has it.
+            if !signIn.isEmpty, signIn != "email", !Self.accounts.contains(signIn) {
+                Text(signInName(with: signIn)).tag(signIn)
+            }
+            Divider()
+            Text("Other Account\u{2026}").tag(Self.other)
+        }
+        .pickerStyle(.menu)
+        .frame(minHeight: loginRowHeight)
+        .disabled(!enabled)
+        .help(enabled
+            ? "How you sign in to this website or service"
+            : "Signing in without a password needs your server on 0.27.0 or later")
+        .alert("Other Account", isPresented: $naming) {
+            TextField("Name", text: $name, prompt: Text("Okta"))
+            Button("Cancel", role: .cancel) {}
+            Button("OK") {
+                let chosen = String(name.trimmed.prefix(Self.longest))
+                if !chosen.isEmpty { signIn = Self.other + chosen }
+            }
+        } message: {
+            Text("The account this login signs in with, such as your company\u{2019}s.")
+        }
+    }
+}
+
+/// Which login holds the mailbox or account a login signs in with, while editing it: a short
+/// pop-up of the logins that may (on a mail service's site, or on that account's own, with
+/// the address or account typed above once there is one), each with its tile and address.
+/// Choose Another Login… searches them all, for one it doesn't know.
+private struct SignInLoginPicker: View {
+    let model: AppModel
+    let item: ItemSummary
+    let signIn: String
+    @Binding var login: String
+    let candidates: [ItemSummary.ID]
+    @State private var choosing = false
+
+    /// The item that opens the sheet.
+    private static let another = "choose-another"
+
+    private var label: String {
+        signIn == "email" ? "Mailbox login" : "\(signInName(with: signIn)) login"
+    }
+
+    var body: some View {
+        let offered = candidates.compactMap { id in model.items.first { $0.id == id } }
+        // One chosen from them all shows too, after those offered.
+        let chosen = model.items.first { $0.id == login && !candidates.contains(login) }
+        var first = [LoginPopUp.Choice(id: "", title: "None")]
+        // One it's linked to that you can't open stays, as it is.
+        if !login.isEmpty, !model.items.contains(where: { $0.id == login }) {
+            first.append(LoginPopUp.Choice(id: login, title: "A Login You Can\u{2019}t Open"))
+        }
+        let logins = (offered + [chosen].compactMap { $0 }).map(LoginPopUp.Choice.init)
+        return LabeledContent(label) {
+            LoginPopUp(
+                sections: [first, logins, [LoginPopUp.Choice(id: Self.another, title: "Choose Another Login\u{2026}")]]
+                    .filter { !$0.isEmpty },
+                selected: login
+            ) { picked in
+                if picked == Self.another { choosing = true } else { login = picked }
+            }
+            .fixedSize()
+        }
+        .frame(minHeight: loginRowHeight)
+        .help(signIn == "email"
+            ? "The login of the mailbox the code or link goes to, if it\u{2019}s in Keystead"
+            : "The login of the account it signs in with, if it\u{2019}s in Keystead")
+        #if DEBUG
+        .onChange(of: model.demoShowsLoginChooser, initial: true) {
+            choosing = model.demoShowsLoginChooser
+        }
+        #endif
+        .sheet(isPresented: $choosing) {
+            LoginChooser(
+                model: model,
+                title: signIn == "email" ? "Choose the Mailbox\u{2019}s Login"
+                    : "Choose the \(signInName(with: signIn)) Login",
+                message: signIn == "email" ? "The login of the mailbox the code or link goes to."
+                    : "The login of the \(signInName(with: signIn)) account it signs in with.",
+                excluding: item.id
+            ) { picked in login = picked }
+        }
+    }
+}
+
+/// A pop-up of logins, as AppKit draws one: each with its tile and, under its name, its
+/// address (on macOS 14.4 and later; before, in its help tag). SwiftUI's pop-up shows
+/// neither in its menu.
+private struct LoginPopUp: NSViewRepresentable {
+    struct Choice {
+        let id: String
+        let title: String
+        var detail = ""
+        var image: NSImage?
+
+        init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+
+        @MainActor
+        init(_ login: ItemSummary) {
+            id = login.id
+            title = login.name
+            detail = login.username
+            let renderer = ImageRenderer(content: LoginTile(login, size: 16))
+            renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+            image = renderer.nsImage
+        }
+    }
+
+    /// The choices, with a separator between each section.
+    let sections: [[Choice]]
+    let selected: String
+    let choose: (String) -> Void
+
+    final class Coordinator: NSObject {
+        var choose: (String) -> Void
+        init(choose: @escaping (String) -> Void) { self.choose = choose }
+
+        @objc func picked(_ sender: NSPopUpButton) {
+            if let id = sender.selectedItem?.representedObject as? String { choose(id) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(choose: choose) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        // Set before the target and action, which the cell keeps.
+        button.cell = SnugPopUpCell(textCell: "", pullsDown: false)
+        // As wide as its longest item, it shows the one picked beside its arrows, as SwiftUI's
+        // pop-ups do, not adrift in the space a longer one would take.
+        button.alignment = .right
+        button.imageHugsTitle = true
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.picked(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.choose = choose
+        let menu = NSMenu()
+        for (index, section) in sections.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            for choice in section {
+                let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
+                item.representedObject = choice.id
+                item.image = choice.image
+                if !choice.detail.isEmpty {
+                    if #available(macOS 14.4, *) {
+                        item.subtitle = choice.detail
+                    } else {
+                        item.toolTip = choice.detail
+                    }
+                }
+                menu.addItem(item)
+            }
+        }
+        button.menu = menu
+        // What's linked shows, even after Choose Another Login… was picked to open the sheet.
+        let shown = menu.items.firstIndex { ($0.representedObject as? String) == selected }
+        button.selectItem(at: shown ?? 0)
+    }
+}
+
+/// A pop-up's cell that draws what's picked as close to the arrows as SwiftUI's own pop-ups
+/// do, measured on screen: AppKit's leaves 2.5 points more.
+private final class SnugPopUpCell: NSPopUpButtonCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        super.drawingRect(forBounds: rect).offsetBy(dx: 2.5, dy: 0)
+    }
+}
+
+/// Choose Another Login…: every login you can open, searched, to link one the pop-up
+/// doesn't offer, as Choose Application… lists them all.
+private struct LoginChooser: View {
+    let model: AppModel
+    let title: String
+    let message: String
+    /// The login being edited, which can't sign in with itself.
+    let excluding: ItemSummary.ID
+    let choose: (ItemSummary.ID) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var picked: ItemSummary.ID?
+
+    private var logins: [ItemSummary] {
+        let typed = query.trimmed
+        return model.items
+            .filter { $0.id != excluding && $0.id != AppModel.newLoginID && !$0.signsIn }
+            .filter {
+                typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)
+                    || $0.username.localizedCaseInsensitiveContains(typed)
+                    || $0.url.localizedCaseInsensitiveContains(typed)
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        let logins = logins
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                Text(message)
+                    .foregroundStyle(.secondary)
+            }
+            ChooserSearchField(text: $query) { step in
+                // The arrows pick, as in the menu bar panel, while the field keeps the typing.
+                guard !logins.isEmpty else { return }
+                let index = logins.firstIndex { $0.id == picked } ?? (step > 0 ? -1 : logins.count)
+                picked = logins[min(max(index + step, 0), logins.count - 1)].id
+            } submit: {
+                if let picked { finish(picked) }
+            }
+            List(logins, selection: $picked) { login in
+                HStack(spacing: 10) {
+                    LoginTile(login, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(login.name)
+                            .lineLimit(1)
+                        Text(login.subtitle(place: login.place))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: false))
+            .contextMenu(forSelectionType: ItemSummary.ID.self) { _ in
+            } primaryAction: { ids in
+                // A double-click chooses.
+                if let id = ids.first { finish(id) }
+            }
+            .frame(height: 240)
+            .overlay {
+                if logins.isEmpty {
+                    Text(query.trimmed.isEmpty ? "No logins to choose." : "No logins match.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Choose") { if let picked { finish(picked) } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(picked == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onChange(of: query) {
+            // What's picked stays picked only while it's still listed.
+            if let picked, !self.logins.contains(where: { $0.id == picked }) { self.picked = nil }
+        }
+    }
+
+    private func finish(_ id: ItemSummary.ID) {
+        choose(id)
+        dismiss()
+    }
+}
+
+/// The standard search field, for Choose Another Login…: the arrows pick a login and Return
+/// chooses it, while the field keeps the typing.
+private struct ChooserSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let move: (Int) -> Void
+    let submit: () -> Void
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var parent: ChooserSearchField
+        init(_ parent: ChooserSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)): parent.move(-1)
+            case #selector(NSResponder.moveDown(_:)): parent.move(1)
+            case #selector(NSResponder.insertNewline(_:)): parent.submit()
+            default: return false
+            }
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "Search logins"
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        // Ready to type, as the sheet opens.
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+    }
+}
+
+/// The login that holds the mailbox or account a login signs in with: a click shows it, as
+/// System Settings' rows open a page. One you can't open says so.
+private struct LinkedLoginRow: View {
+    let model: AppModel
+    let item: ItemSummary
+
+    var body: some View {
+        LabeledContent(item.signsInByEmail ? "Mailbox login" : "\(item.signInName) login") {
+            if let login = model.items.first(where: { $0.id == item.signInLogin }) {
+                Button {
+                    model.showLogin(login.id)
+                } label: {
+                    HStack(spacing: 6) {
+                        LoginTile(login, size: 18)
+                        Text(login.name)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show \u{201C}\(login.name)\u{201D}")
+            } else if model.recentlyDeleted.contains(where: { $0.itemId == item.signInLogin }) {
+                Text("Deleted")
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text("Not shared with you")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(minHeight: loginRowHeight)
+    }
+}
+
+/// A login that signs in with the one shown, under Used to sign in to: a click shows it.
+private struct SigningInRow: View {
+    let model: AppModel
+    let login: ItemSummary
+
+    var body: some View {
+        Button {
+            model.showLogin(login.id)
+        } label: {
+            HStack(spacing: 10) {
+                LoginTile(login, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(login.name)
+                        .lineLimit(1)
+                    Text(login.signsInByEmail
+                        ? "Code or link sent to \(login.username.isEmpty ? "its address" : login.username)"
+                        : "Sign in with \(login.signInName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show \u{201C}\(login.name)\u{201D}")
+    }
+}
+
 /// Where a login lives and who has it, under its fields, while viewing or editing it.
 private struct LoginPlace: View {
     let item: ItemSummary
@@ -1587,6 +2058,14 @@ private struct LoginEditor: View {
     @State private var canUseWebsiteIcon = true
     /// The server keeps such a name (0.25.0 and later); until it's known, as if it does.
     @State private var canNamePassword = true
+    /// How it signs in: empty for its password, `email`, an account such as `google`, or
+    /// `other:` and a name; and the login holding that mailbox or account, by id, or empty.
+    @State private var signIn: String
+    @State private var signInLogin: String
+    /// The server keeps how a login signs in (0.27.0 and later).
+    @State private var canSignIn = true
+    /// The logins offered first for holding the mailbox or account, by id.
+    @State private var signInCandidates: [ItemSummary.ID] = []
     @State private var password = ""
     @State private var notes = ""
     @State private var oneTimeCode = ""
@@ -1613,6 +2092,8 @@ private struct LoginEditor: View {
         _passwordName = State(initialValue: item.passwordName)
         _tileColor = State(initialValue: item.tileColor)
         _tileIcon = State(initialValue: item.tileIcon)
+        _signIn = State(initialValue: item.signIn)
+        _signInLogin = State(initialValue: item.signInLogin)
         #if DEBUG
         _showsTilePicker = State(initialValue: model.demoShowsTilePicker)
         #endif
@@ -1622,6 +2103,7 @@ private struct LoginEditor: View {
         name.trimmed != item.name || username.trimmed != item.username || url.trimmed != item.url
             || description.trimmed != item.description || passwordName != item.passwordName
             || tileColor != item.tileColor || tileIcon != item.tileIcon || tileImageChanged
+            || signIn != item.signIn || signInLogin != item.signInLogin
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -1669,9 +2151,16 @@ private struct LoginEditor: View {
             canNamePassword = await model.serverNamesPasswords()
             canTile = await model.serverTakesTiles()
             canUseWebsiteIcon = await model.serverTakesWebsiteIcons()
+            canSignIn = await model.serverTakesSignIn()
             if !item.tileImageId.isEmpty, !tileImageChanged {
                 tileImage = await model.tileImage(of: item.id)
             }
+        }
+        // Logins that may hold the mailbox or account, for the pop-up, as it changes.
+        .task(id: signIn.isEmpty ? "" : "\(signIn)\n\(username.trimmed)") {
+            guard !signIn.isEmpty else { return }
+            signInCandidates = await model.signInCandidates(
+                with: signIn, username: username.trimmed, itemID: item.id)
         }
         // So a click elsewhere knows whether to ask about them.
         .onChange(of: original != nil && changed, initial: true) { _, changed in
@@ -1718,14 +2207,25 @@ private struct LoginEditor: View {
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                     }
-                    LabeledContent("Username") {
-                        TextField("Username", text: $username, prompt: Text("Optional"))
+                    SignInPicker(signIn: $signIn, enabled: canSignIn)
+                    // The address the code goes to, or the account to pick, for one that
+                    // signs in another way.
+                    let usernameLabel = signIn.isEmpty ? "Username"
+                        : signIn == "email" ? "Code or link sent to" : "Account"
+                    LabeledContent(usernameLabel) {
+                        TextField(usernameLabel, text: $username, prompt: Text("Optional"))
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                     }
-                    LoginPasswordField(
-                        title: passwordName, password: $password, focus: $passwordFocused,
-                        name: $passwordName, canName: canNamePassword)
+                    if signIn.isEmpty {
+                        LoginPasswordField(
+                            title: passwordName, password: $password, focus: $passwordFocused,
+                            name: $passwordName, canName: canNamePassword)
+                    } else {
+                        SignInLoginPicker(
+                            model: model, item: item, signIn: signIn, login: $signInLogin,
+                            candidates: signInCandidates)
+                    }
                     OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
                     ForEach($fields) { $field in
                         CustomFieldRow(field: $field) {
@@ -1877,7 +2377,9 @@ private struct LoginEditor: View {
             passwordLabel: passwordName == "Password" ? "" : passwordName,
             tileColor: tileColor, tileIcon: tileIcon,
             // Only what changed here: the icon the login keeps stays otherwise, loaded or not.
-            tileImage: tileImageChanged ? (tileImage ?? Data()) : nil)
+            tileImage: tileImageChanged ? (tileImage ?? Data()) : nil,
+            // With a way to sign in, the password and its name are left out.
+            signIn: signIn, signInLogin: signIn.isEmpty ? "" : signInLogin)
         do {
             // Added where it was started, then shown, selected, in the list.
             if isNew {
@@ -2028,7 +2530,8 @@ struct LoginMenuItems: View {
         Button("Copy \(item?.passwordName ?? "Password")") {
             if let item { Task { await model.copyPassword(of: item) } }
         }
-        .disabled(item == nil)
+        // One that signs in another way has none.
+        .disabled(item == nil || item?.signsIn == true)
         Button("Copy Username") {
             if let item { model.copyUsername(of: item) }
         }
@@ -2146,7 +2649,9 @@ private struct LoginHeader: View {
 
     var body: some View {
         PageHeader(title: item.name, subtitle: item.url.isEmpty ? item.place : host(item.url)) {
+            // Marked as in the list, for one that signs in without a password.
             LoginTile(item, size: 52)
+                .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 52) }
         }
     }
 }

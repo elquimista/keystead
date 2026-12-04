@@ -170,6 +170,19 @@ keystead edit "Production DB" --color "" --icon ""   # its letter on the automat
 keystead edit GitHub --website-icon     # github.com's icon, fetched from github.com once and kept (0.27.0 server)
 ```
 
+A login that signs in without a password, with a code or link sent by email or with an account
+elsewhere such as Sign in with Google, can say so instead of keeping an empty password,
+and link the login that holds that mailbox or account (needs a 0.27.0 server; apps before
+0.27.0 skip such logins):
+
+```sh
+keystead add "Design tool" --username ops@example.com --sign-in google --sign-in-login "Ops Google account"
+keystead edit "Issue tracker" --sign-in email     # a code or link sent to its username
+keystead edit Wiki --sign-in Okta                 # any other account, by name
+keystead edit Wiki --sign-in "" --password        # back to a password
+keystead show "Design tool"                       # says how it signs in, as it has no password
+```
+
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its
 editors and managers:
 

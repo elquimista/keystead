@@ -522,3 +522,62 @@ fn a_logins_tile_can_have_a_colour_and_an_icon() {
     let history = commands::history(&alice, "Production DB", None).unwrap();
     assert_eq!(history[0].changes, ["icon"]);
 }
+
+#[test]
+fn a_login_can_sign_in_with_another_account() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (mut overview, details) = login("Ops Google account", "g00gle");
+    overview.username = "ops@example.com".into();
+    commands::add(&alice, None, overview, details).unwrap();
+
+    // `--sign-in Google` keeps Keystead's own name for it; another stays as typed.
+    assert_eq!(commands::sign_in_with("Google"), "google");
+    assert_eq!(commands::sign_in_with("EMAIL"), "email");
+    assert_eq!(commands::sign_in_with("Okta"), "other:Okta");
+    assert_eq!(commands::sign_in_with(" "), "");
+
+    let (mut overview, details) = login("Design tool", "");
+    overview.username = "ops@example.com".into();
+    overview.sign_in = Some(keystead_core::items::SignIn {
+        with: "google".into(),
+        login: Some(commands::find_login(&alice, "Ops Google account").unwrap()),
+        ..Default::default()
+    });
+    commands::add(&alice, None, overview, details).unwrap();
+    let (overview, details) = commands::show(&alice, "Design tool", None).unwrap();
+    assert!(details.password.is_empty());
+    assert_eq!(
+        commands::signs_in(&alice, &overview).unwrap().as_deref(),
+        Some("signs in with Google as ops@example.com, through Ops Google account")
+    );
+
+    // An emailed code, unlinked; then a password again.
+    let changes = commands::Changes {
+        sign_in: Some("email".into()),
+        sign_in_login: Some(String::new()),
+        ..Default::default()
+    };
+    commands::update(&alice, "Design tool", None, changes).unwrap();
+    let (overview, _) = commands::show(&alice, "Design tool", None).unwrap();
+    assert_eq!(
+        commands::signs_in(&alice, &overview).unwrap().as_deref(),
+        Some("signs in with a code or link sent to ops@example.com")
+    );
+    let changes = commands::Changes {
+        sign_in: Some(String::new()),
+        password: Some("pa55".into()),
+        ..Default::default()
+    };
+    commands::update(&alice, "Design tool", None, changes).unwrap();
+    let (overview, details) = commands::show(&alice, "Design tool", None).unwrap();
+    assert_eq!(overview.sign_in, None);
+    assert_eq!(details.password, "pa55");
+    // Linking needs a way to sign in.
+    let changes = commands::Changes {
+        sign_in_login: Some("Ops Google account".into()),
+        ..Default::default()
+    };
+    assert!(commands::update(&alice, "Design tool", None, changes).is_err());
+}

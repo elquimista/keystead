@@ -405,7 +405,8 @@ final class AppModel {
                 id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
                 hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-                tileColor: "", tileIcon: "", tileImageId: "")
+                tileColor: "", tileIcon: "", tileImageId: "", signIn: "", signInName: "",
+                signInLogin: "")
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -692,6 +693,8 @@ final class AppModel {
     var demoSetsPicture = false
     /// Your picture in the sidebar opens its popover, for snapshots.
     var demoShowsPicturePopover = false
+    /// Opens Choose Another Login… from the editor's mailbox or account pop-up.
+    var demoShowsLoginChooser = false
     /// Goes up for each ↓ the menu bar panel should take, for snapshots.
     var demoPanelMoves = 0
 
@@ -741,6 +744,42 @@ final class AppModel {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[index].tileImageId = shown ? "demo" : ""
     }
+
+    /// Logins that sign in without a password, for snapshots: Design tool with Google,
+    /// through the Ops Google account login; Issue tracker, shared by Mo, with a code or link
+    /// sent to a mailbox whose login isn't shared with Olivia; Team chat with one sent to the Ops
+    /// Google account's mailbox.
+    static let demoSignInLogins: [ItemSummary] = [
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000011", folder: "Production",
+            name: "Design tool", username: "ops@example.com", url: "https://design.example.com",
+            owner: nil, sharedWith: [], sharedWithGroups: ["Engineering"], sharedWithMe: false,
+            role: .manage, hasOneTimeCode: false, fields: [],
+            description: "Mockups and the brand kit.", passwordLabel: "", tileColor: "purple",
+            tileIcon: "symbol:tools", tileImageId: "", signIn: "google", signInName: "Google",
+            signInLogin: "00000000-0000-4000-8000-000000000013"),
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000012", folder: nil,
+            name: "Issue tracker", username: "ops@example.com", url: "https://tracker.example.com",
+            owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
+            role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+            tileColor: "green", tileIcon: "symbol:document", tileImageId: "", signIn: "email",
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-0000000000ff"),
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000014", folder: "Production",
+            name: "Team chat", username: "ops@example.com", url: "https://chat.example.com",
+            owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
+            role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+            tileColor: "pink", tileIcon: "symbol:chat", tileImageId: "", signIn: "email",
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-000000000013"),
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000013", folder: "Production",
+            name: "Ops Google account", username: "ops@example.com",
+            url: "https://accounts.google.com", owner: nil, sharedWith: [], sharedWithGroups: [],
+            sharedWithMe: false, role: .manage, hasOneTimeCode: true, fields: [], description: "",
+            passwordLabel: "", tileColor: "blue", tileIcon: "", tileImageId: "", signIn: "",
+            signInName: "", signInLogin: ""),
+    ]
 
     func showDemoCheckingPassword(_ checking: Bool) {
         checkingPassword = checking
@@ -2176,8 +2215,14 @@ final class AppModel {
         return try await perform { try $0.password(itemId: item.id) }
     }
 
-    /// Copies a password to this Mac's clipboard only, cleared after 30 seconds.
+    /// Copies a password to this Mac's clipboard only, cleared after 30 seconds. A login that
+    /// signs in another way has none: its username, the address or account, is copied
+    /// instead, so Return, a double-click or ⌘C never empties the clipboard.
     func copyPassword(of item: ItemSummary) async {
+        if item.signsIn {
+            copyUsername(of: item)
+            return
+        }
         do {
             clipboard.copy(try await password(of: item))
             noteCopied(item.passwordWord, of: item)
@@ -2311,7 +2356,9 @@ final class AppModel {
                 sharedWithMe: false, role: .manage, hasOneTimeCode: !fields.oneTimeCode.isEmpty,
                 fields: fields.fields.map(\.name), description: fields.description,
                 passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
-                tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : ""))
+                tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : "",
+                signIn: fields.signIn, signInName: Keystead.signInName(with: fields.signIn),
+                signInLogin: fields.signInLogin))
             return id
         }
         #endif
@@ -2401,6 +2448,34 @@ final class AppModel {
         if isDemo { return true }
         #endif
         return (try? await perform { try $0.serverTakesWebsiteIcons() }) ?? false
+    }
+
+    /// Whether the server stores how a login signs in when it has no password (0.27.0 and
+    /// later).
+    func serverTakesSignIn() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverTakesSignIn() }) ?? false
+    }
+
+    /// The logins that may hold the mailbox or account a login signs in with, to offer for
+    /// linking it: on a mail service's site, or on that account's own, and with `username`
+    /// once one is typed. `itemID`, the login itself, is left out.
+    func signInCandidates(with: String, username: String, itemID: ItemSummary.ID) async -> [ItemSummary.ID] {
+        #if DEBUG
+        if isDemo {
+            // The demo's one mailbox and Google login, with that address.
+            return items.filter {
+                $0.id != itemID && !$0.signsIn && $0.url.contains("google.com")
+                    && (username.isEmpty || $0.username == username)
+            }.map(\.id)
+        }
+        #endif
+        let id = itemID == Self.newLoginID ? "" : itemID
+        return (try? await perform {
+            try $0.signInCandidates(with: with, username: username, itemId: id)
+        }) ?? []
     }
 
     /// The icon of the website `url` is on, as a login keeps it: one another login already
@@ -3660,6 +3735,28 @@ extension ItemSummary {
     /// That name inside a sentence: "password", "passcode", "PIN".
     var passwordWord: String { Self.inSentence(passwordName) }
 
+    /// It signs in another way than with a password: with an emailed code, or with an
+    /// account elsewhere, such as Sign in with Google. Its username is the address or the
+    /// account, and it has no password.
+    var signsIn: Bool { !signIn.isEmpty }
+
+    /// The code or link it signs in with comes by email.
+    var signsInByEmail: Bool { signIn == "email" }
+
+    /// The row that says how it signs in, with the address or account beside it: "Sign in
+    /// with Google", or "Code or link sent to".
+    var signInLabel: String { signsInByEmail ? "Code or link sent to" : "Sign in with \(signInName)" }
+
+    /// What Return, a click or ⌘C copies: its password, or the username of one that signs
+    /// in another way.
+    var copyWord: String { signsIn ? "username" : passwordWord }
+
+    /// Its second line in lists: how it signs in, if not with a password, then its username
+    /// and, where it's asked for, where it lives.
+    func subtitle(place: String) -> String {
+        [signInName, username, place].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
     /// A field's name inside a sentence: each word lowercased, unless it's in capitals, as
     /// PIN is.
     static func inSentence(_ name: String) -> String {
@@ -3759,26 +3856,30 @@ extension AppModel {
                     owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
-                    passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: ""),
+                    passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: "",
+                    signIn: "", signInName: "", signInLogin: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
                     role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-                    tileColor: "indigo", tileIcon: "symbol:database", tileImageId: ""),
+                    tileColor: "indigo", tileIcon: "symbol:database", tileImageId: "",
+                    signIn: "", signInName: "", signInLogin: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
                     owner: nil, sharedWith: [], sharedWithGroups: ["On-call"], sharedWithMe: false,
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
                     description: "The company's current account.", passwordLabel: "",
-                    tileColor: "green", tileIcon: "symbol:bank", tileImageId: ""),
+                    tileColor: "green", tileIcon: "symbol:bank", tileImageId: "",
+                    signIn: "", signInName: "", signInLogin: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
                     role: .edit, hasOneTimeCode: false, fields: [], description: "",
-                    passwordLabel: "Passcode", tileColor: "", tileIcon: "", tileImageId: ""),
+                    passwordLabel: "Passcode", tileColor: "", tileIcon: "", tileImageId: "",
+                    signIn: "", signInName: "", signInLogin: ""),
             ]
             model.groups = [
                 GroupSummary(
@@ -3842,7 +3943,8 @@ extension AppModel {
                     username: "user\(index)@example.com", url: "https://site\(index).example.com",
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
-                    description: "", passwordLabel: "", tileColor: "", tileIcon: "", tileImageId: "")
+                    description: "", passwordLabel: "", tileColor: "", tileIcon: "", tileImageId: "",
+                    signIn: "", signInName: "", signInLogin: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(
@@ -3964,7 +4066,7 @@ extension AppModel {
         HistoryVersion(
             name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
             description: "Root of the company's AWS organization. Use only to fix IAM.",
-            passwordLabel: "", password: "older-password-\(version)",
+            passwordLabel: "", password: "older-password-\(version)", signIn: "", signInName: "",
             notes: version >= 4 ? "Rotate every quarter. The MFA device is in the office safe."
                 : "Rotate every quarter.",
             hasOneTimeCode: version >= 2,

@@ -204,6 +204,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: None,
+                sign_in: String::new(),
+                sign_in_login: String::new(),
             },
         )
         .unwrap();
@@ -253,6 +255,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: None,
+                sign_in: String::new(),
+                sign_in_login: String::new(),
             },
         )
         .unwrap();
@@ -281,6 +285,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         tile_color: String::new(),
         tile_icon: String::new(),
         tile_image: None,
+        sign_in: String::new(),
+        sign_in_login: String::new(),
     };
     let label = |vault: &Vault| {
         vault
@@ -394,6 +400,8 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: None,
+                sign_in: String::new(),
+                sign_in_login: String::new(),
             },
         )
         .unwrap();
@@ -432,6 +440,172 @@ fn an_owner_sets_up_invites_approves_and_shares() {
             .all(|item| item.id != shared.id)
     );
     assert!(member.details(shared.id).is_err());
+
+    // A login that signs in with Google, through the owner's own Google login: no password
+    // is kept with it, and the Google login is offered first for linking.
+    let login = |name: &str, url: &str, password: &str, sign_in: &str, linked: &str| LoginFields {
+        name: name.into(),
+        username: "ops@example.com".into(),
+        url: url.into(),
+        password: password.into(),
+        notes: String::new(),
+        one_time_code: String::new(),
+        fields: Vec::new(),
+        description: String::new(),
+        password_label: String::new(),
+        tile_color: String::new(),
+        tile_icon: String::new(),
+        tile_image: None,
+        sign_in: sign_in.into(),
+        sign_in_login: linked.into(),
+    };
+    let google = owner
+        .add_login(
+            None,
+            login(
+                "Ops Google account",
+                "https://accounts.google.com",
+                "g00gle",
+                "",
+                "",
+            ),
+        )
+        .unwrap();
+    assert!(owner.server_takes_sign_in().unwrap());
+    assert_eq!(
+        owner
+            .sign_in_candidates("google".into(), "ops@example.com".into(), String::new())
+            .unwrap(),
+        std::slice::from_ref(&google)
+    );
+    // For a code or link by email, the mailbox: logins on a mail service's site or at a
+    // webmail address, not the other logins that use the address.
+    owner
+        .add_login(
+            None,
+            login(
+                "Status page",
+                "https://status.example.com",
+                "st4tus",
+                "",
+                "",
+            ),
+        )
+        .unwrap();
+    let webmail = owner
+        .add_login(
+            None,
+            login("Webmail", "https://webmail.example.com", "w3bmail", "", ""),
+        )
+        .unwrap();
+    let gmail = owner
+        .add_login(
+            None,
+            LoginFields {
+                username: "olivia@example.com".into(),
+                ..login("Olivia's Gmail", "https://mail.google.com", "gm41l", "", "")
+            },
+        )
+        .unwrap();
+    // With the address typed, only that address's mailbox; with none yet, every mail login.
+    let mailboxes = |address: &str| {
+        owner
+            .sign_in_candidates("email".into(), address.into(), String::new())
+            .unwrap()
+    };
+    assert_eq!(
+        mailboxes("OPS@example.com "),
+        [google.clone(), webmail.clone()]
+    );
+    assert_eq!(mailboxes(""), [gmail, google.clone(), webmail]);
+    let design = owner
+        .add_login(
+            Some("Production".into()),
+            login(
+                "Design tool",
+                "https://design.example.com",
+                "left over",
+                "google",
+                &google,
+            ),
+        )
+        .unwrap();
+    let row = |vault: &Vault| {
+        vault
+            .items()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == design)
+            .unwrap()
+    };
+    let signs_in = row(&owner);
+    assert_eq!(
+        (
+            signs_in.sign_in.as_str(),
+            signs_in.sign_in_name.as_str(),
+            signs_in.sign_in_login.as_str()
+        ),
+        ("google", "Google", google.as_str())
+    );
+    assert_eq!(owner.password(design.clone()).unwrap(), "");
+    // Another account is kept as typed, or by its own name if Keystead names it; History
+    // says how it signs in changed.
+    let url = "https://design.example.com";
+    owner
+        .update_login(
+            design.clone(),
+            login("Design tool", url, "", "other: GitHub ", ""),
+        )
+        .unwrap();
+    assert_eq!(row(&owner).sign_in, "github");
+    assert_eq!(
+        owner.history(design.clone()).unwrap()[0].changes,
+        ["sign-in"]
+    );
+    owner
+        .update_login(
+            design.clone(),
+            login("Design tool", url, "", "other: Okta", ""),
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            row(&owner).sign_in.as_str(),
+            row(&owner).sign_in_name.as_str()
+        ),
+        ("other:Okta", "Okta")
+    );
+    // A login can't sign in with itself.
+    assert!(
+        owner
+            .update_login(
+                design.clone(),
+                login("Design tool", url, "", "email", &design)
+            )
+            .is_err()
+    );
+    owner
+        .update_login(
+            design.clone(),
+            login("Design tool", url, "", "google", &google),
+        )
+        .unwrap();
+    // The member sees that it's linked, but not the Google login, the owner's own.
+    member.sync().unwrap();
+    assert_eq!(row(&member).sign_in_login, google);
+    assert!(member.items().unwrap().iter().all(|item| item.id != google));
+    // Back to a password, it keeps the one given.
+    owner
+        .update_login(design.clone(), login("Design tool", url, "pa55", "", ""))
+        .unwrap();
+    assert_eq!(
+        (
+            row(&owner).sign_in.as_str(),
+            row(&owner).sign_in_login.as_str()
+        ),
+        ("", "")
+    );
+    assert_eq!(owner.password(design).unwrap(), "pa55");
 }
 
 #[test]
@@ -466,6 +640,8 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: None,
+                sign_in: String::new(),
+                sign_in_login: String::new(),
             },
         )
         .unwrap();
@@ -543,6 +719,8 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 tile_color: String::new(),
                 tile_icon: String::new(),
                 tile_image: None,
+                sign_in: String::new(),
+                sign_in_login: String::new(),
             },
         )
         .unwrap();

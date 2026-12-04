@@ -1216,7 +1216,7 @@ private struct HistorySheet: View {
 
     /// Where each change shows, in the order the fields do: the first is scrolled to.
     private static let changeOrder = [
-        "name", "website", "username", "password", "password's name", "one-time code",
+        "name", "website", "username", "sign-in", "password", "password's name", "one-time code",
         "custom fields", "description", "notes",
     ]
 
@@ -1249,11 +1249,21 @@ private struct HistorySheet: View {
                     }
                     .id("username")
                 }
-                secretRow(
-                    passwordName, key: "password", value: version.password,
-                    changed: changed.contains("password") || changed.contains("password's name"),
-                    what: "\(ItemSummary.inSentence(passwordName)) from version \(entry.version)")
-                    .id("password")
+                // How it signed in, if not with its password, or that this version went back
+                // to one.
+                if !version.signIn.isEmpty || changed.contains("sign-in") {
+                    plainRow(
+                        "Sign in with", version.signIn.isEmpty ? "Password" : version.signInName,
+                        changed: changed.contains("sign-in"))
+                        .id("sign-in")
+                }
+                if version.signIn.isEmpty {
+                    secretRow(
+                        passwordName, key: "password", value: version.password,
+                        changed: changed.contains("password") || changed.contains("password's name"),
+                        what: "\(ItemSummary.inSentence(passwordName)) from version \(entry.version)")
+                        .id("password")
+                }
                 if version.hasOneTimeCode || changed.contains("one-time code") {
                     plainRow(
                         "One-time code", version.hasOneTimeCode ? "Set up" : "None",

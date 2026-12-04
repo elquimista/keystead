@@ -30,7 +30,7 @@ use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::invites::InviteKey;
 use keystead_core::items::{
     Details, EncryptedItem, FolderInfo, GroupKeyCopy, ITEM_FORMAT, ItemKeys, ItemVersion, Overview,
-    PersonKey,
+    PersonKey, SIGN_IN_ACCOUNTS, SignIn,
 };
 use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
@@ -81,6 +81,12 @@ const NEEDS_0_21: &str = "the server is older than Keystead 0.21.0 and can't sto
 /// Website icons saved in logins came with item format 8, in 0.27.0.
 const NEEDS_0_27: &str = "the server is older than Keystead 0.27.0 and can't store a website's \
                           icon; update it to 0.27.0 or later";
+/// Saying how a login signs in came with 0.29.0, as item format 8, which servers store
+/// from 0.27.0.
+const NEEDS_0_27_SIGN_IN: &str = "the server is older than Keystead 0.27.0 and can't store \
+                                  how a login signs in; update it to 0.27.0 or later";
+/// The longest the name of another account a login signs in with may be: a few words.
+pub const MAX_ACCOUNT_NAME: usize = 40;
 /// Tiles with a colour or icon came with item format 7, in 0.26.0.
 const NEEDS_0_26: &str = "the server is older than Keystead 0.26.0 and can't store a login's \
                           colour or icon; update it to 0.26.0 or later";
@@ -555,6 +561,15 @@ pub struct ItemRow {
     /// Names the website icon it keeps, if any, by its contents: the same for the same icon,
     /// so an app can draw each once ([`Vault::tile_image`] gets it). Empty for none.
     pub tile_image_id: String,
+    /// How it signs in when it has no password: `email` for an emailed code, an account
+    /// elsewhere such as `google`, or `other:` and an account's name; empty for its
+    /// password.
+    pub sign_in: String,
+    /// What to call that: "By email", "Google", or the name typed; empty for a password.
+    pub sign_in_name: String,
+    /// The login that holds the mailbox or account it signs in with, if one is linked. It
+    /// may be one you can't open.
+    pub sign_in_login: Option<ItemId>,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -3211,6 +3226,17 @@ impl Vault {
                 tile_color: overview.tile_color.clone(),
                 tile_icon: overview.tile_icon.clone(),
                 tile_image_id: tile_image_id(overview.tile_image.as_slice()),
+                sign_in: overview
+                    .sign_in
+                    .as_ref()
+                    .map(|sign_in| sign_in.with.clone())
+                    .unwrap_or_default(),
+                sign_in_name: overview
+                    .sign_in
+                    .as_ref()
+                    .map(SignIn::name)
+                    .unwrap_or_default(),
+                sign_in_login: overview.sign_in.as_ref().and_then(|sign_in| sign_in.login),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -3251,7 +3277,9 @@ impl Vault {
 
     /// Passwords to change, from the last sync: for each login this account can change, the
     /// people who lost access to it while its password stayed the same. Most recent first.
-    /// Saving a new password, or deleting the login, takes it off the list.
+    /// Saving a new password, or deleting the login, takes it off the list. A login that
+    /// signs in without a password has none to change, so it isn't listed; the login it
+    /// signs in through is, if they could open that one too.
     pub fn to_change(&self) -> Result<Vec<ToChangeRow>> {
         let mut folders = HashMap::new();
         let mut rows = Vec::new();
@@ -3280,9 +3308,13 @@ impl Vault {
                 }
                 _ => None,
             };
+            let overview = item.open_overview(&self.item_key(item)?)?;
+            if overview.sign_in.is_some() {
+                continue;
+            }
             rows.push(ToChangeRow {
                 item_id: item.id,
-                name: item.open_overview(&self.item_key(item)?)?.name,
+                name: overview.name,
                 folder,
                 user_id: exposure.user_id,
                 user_name: self.profile.user_name(exposure.user_id),
@@ -3782,7 +3814,7 @@ impl Vault {
     ) -> Result<ItemId> {
         self.check_server_takes_items()?;
         let overview = self.prepare_overview(&overview)?;
-        let details = self.prepare_details(details)?;
+        let details = without_password(&overview, self.prepare_details(details)?);
         self.sync()?;
         let folder_id = folder
             .map(|folder| self.folder_or_level(folder))
@@ -4221,7 +4253,14 @@ impl Vault {
         }
         self.check_server_takes_items()?;
         let overview = self.prepare_overview(overview)?;
-        let details = self.prepare_details(details.clone())?;
+        if overview
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign_in| sign_in.login == Some(item_id))
+        {
+            bail!("a login can't sign in with itself");
+        }
+        let details = without_password(&overview, self.prepare_details(details.clone())?);
         self.sync()?;
         let current = self.live_item(item_id)?.clone();
         let outcome = self.save_version(&current, &overview, &details, People::Same)?;
@@ -4911,13 +4950,26 @@ impl Vault {
     }
 
     /// `overview` as it's kept: its description and its password's name trimmed, and
-    /// "Password" as no name. Servers before 0.21.0 can't store a description, nor before
-    /// 0.25.0 a name.
+    /// "Password" as no name, and no name with a way to sign in. Servers before 0.21.0 can't
+    /// store a description, nor before 0.25.0 a name, nor before 0.27.0 a way to sign in.
     fn prepare_overview(&self, overview: &Overview) -> Result<Overview> {
         let mut overview = overview.clone();
         overview.description = overview.description.trim().to_owned();
         if !overview.description.is_empty() && self.server_health()?.item_format < 5 {
             bail!(NEEDS_0_21);
+        }
+        overview.sign_in = overview
+            .sign_in
+            .take()
+            .map(kept_sign_in)
+            .transpose()?
+            .flatten();
+        if overview.sign_in.is_some() {
+            // There's no password to name.
+            overview.password_label.clear();
+            if self.server_health()?.item_format < 8 {
+                bail!(NEEDS_0_27_SIGN_IN);
+            }
         }
         overview.password_label = overview.password_label.trim().to_owned();
         if overview.password_label.eq_ignore_ascii_case("password") {
@@ -4958,6 +5010,52 @@ impl Vault {
     pub fn server_takes_website_icons(&self) -> bool {
         self.server_health()
             .is_ok_and(|health| health.item_format >= 8)
+    }
+
+    /// Whether the server stores how a login signs in when it has no password (0.27.0 and
+    /// later, as item format 8), as far as it last said.
+    pub fn server_takes_sign_in(&self) -> bool {
+        self.server_takes_website_icons()
+    }
+
+    /// Logins that may hold the mailbox or account a login signs in with, to offer for
+    /// linking it: for a code or link by email, those on a mail service's site (Gmail,
+    /// Outlook, iCloud, Fastmail…) or at a mail. or webmail. address; for an account
+    /// elsewhere, those on its own sites (accounts.google.com for Google), or for another,
+    /// those whose site or name has its name. With an address or account typed, only those
+    /// with that username: the mailbox of that address, not every mail login. Never other
+    /// logins merely with the same username: those are services that use the address. By
+    /// name; `except`, the login itself, is left out, as are logins that sign in some other
+    /// way themselves.
+    pub fn sign_in_candidates(
+        &self,
+        with: &str,
+        username: &str,
+        except: Option<ItemId>,
+    ) -> Result<Vec<ItemId>> {
+        let with = with.trim();
+        let username = username.trim();
+        let mut rows: Vec<ItemRow> = self
+            .list()?
+            .into_iter()
+            .filter(|row| Some(row.id) != except && row.sign_in.is_empty())
+            .filter(|row| could_hold(with, row))
+            .filter(|row| username.is_empty() || row.username.trim().eq_ignore_ascii_case(username))
+            .collect();
+        rows.sort_by_cached_key(|row| row.name.to_lowercase());
+        Ok(rows.into_iter().map(|row| row.id).collect())
+    }
+
+    /// The logins you can open that sign in with this one, by name: those linked to it as
+    /// the mailbox or account they sign in with.
+    pub fn signing_in_with(&self, item_id: ItemId) -> Result<Vec<ItemRow>> {
+        let mut rows: Vec<ItemRow> = self
+            .list()?
+            .into_iter()
+            .filter(|row| row.sign_in_login == Some(item_id))
+            .collect();
+        rows.sort_by_cached_key(|row| row.name.to_lowercase());
+        Ok(rows)
     }
 
     /// The website icon a login keeps, empty for none.
@@ -5365,6 +5463,7 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
             "password's name",
             before_overview.password_label != after_overview.password_label,
         ),
+        ("sign-in", before_overview.sign_in != after_overview.sign_in),
         (
             "icon",
             before_overview.tile_color != after_overview.tile_color
@@ -5382,6 +5481,124 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
     .filter(|(_, changed)| *changed)
     .map(|(field, _)| field.to_owned())
     .collect()
+}
+
+/// A way to sign in as it's kept: `with` trimmed, another account's name trimmed, and one
+/// this build names itself, typed as another, by its own name ("other:GitHub" is
+/// `github`). None for nothing to say, which is a password.
+fn kept_sign_in(mut sign_in: SignIn) -> Result<Option<SignIn>> {
+    sign_in.with = sign_in.with.trim().to_owned();
+    if let Some(name) = sign_in.with.strip_prefix(SignIn::OTHER) {
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("name the account it signs in with");
+        }
+        if name.chars().count() > MAX_ACCOUNT_NAME {
+            bail!("an account's name can be at most {MAX_ACCOUNT_NAME} characters");
+        }
+        let known = SIGN_IN_ACCOUNTS
+            .iter()
+            .find(|account| keystead_core::items::sign_in_name(account).eq_ignore_ascii_case(name));
+        sign_in.with = match known {
+            Some(account) => (*account).to_owned(),
+            None => format!("{}{name}", SignIn::OTHER),
+        };
+    }
+    if sign_in.with.len() > MAX_TILE_VALUE {
+        bail!("how a login signs in is too long");
+    }
+    Ok((!sign_in.with.is_empty()).then_some(sign_in))
+}
+
+/// `details` as a login keeps them: with a way to sign in, without a password, which
+/// would otherwise stay hidden and checked by Password Health though nobody uses it.
+fn without_password(overview: &Overview, mut details: Details) -> Details {
+    if overview.sign_in.is_some() {
+        zeroize::Zeroize::zeroize(&mut details.password);
+    }
+    details
+}
+
+/// Mail services' own sites, where the login of a mailbox an emailed code or link goes to
+/// would be, with their subdomains: Gmail and Google Workspace, Outlook and Microsoft 365,
+/// iCloud Mail, and other mail services people use.
+const MAIL_SITES: &[&str] = &[
+    "google.com",
+    "gmail.com",
+    "microsoft.com",
+    "microsoftonline.com",
+    "live.com",
+    "outlook.com",
+    "office.com",
+    "office365.com",
+    "icloud.com",
+    "apple.com",
+    "fastmail.com",
+    "proton.me",
+    "protonmail.com",
+    "zoho.com",
+    "zoho.eu",
+    "yahoo.com",
+    "aol.com",
+    "gmx.com",
+    "gmx.net",
+    "hey.com",
+    "tuta.com",
+    "tutanota.com",
+    "mailbox.org",
+    "posteo.de",
+    "migadu.com",
+    "runbox.com",
+    "yandex.com",
+    "mail.ru",
+];
+
+/// Whether `row` may be the login of the mailbox or account a login signs in `with` (see
+/// [`Vault::sign_in_candidates`]).
+fn could_hold(with: &str, row: &ItemRow) -> bool {
+    let host = crate::icons::site_of(&row.url);
+    let on = |sites: &[&str]| {
+        host.as_deref().is_some_and(|host| {
+            sites
+                .iter()
+                .any(|site| host == *site || host.ends_with(&format!(".{site}")))
+        })
+    };
+    if with == SignIn::EMAIL {
+        return on(MAIL_SITES)
+            || host
+                .as_deref()
+                .is_some_and(|host| host.starts_with("mail.") || host.starts_with("webmail."));
+    }
+    let sites = account_sites(with);
+    if !sites.is_empty() {
+        return on(sites);
+    }
+    // Another account, by the name typed for it: "Okta" for acme.okta.com or a login named
+    // "Okta (Acme)".
+    let name = keystead_core::items::sign_in_name(with).to_lowercase();
+    let squeezed: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    !squeezed.is_empty()
+        && (host.as_deref().is_some_and(|host| host.contains(&squeezed))
+            || row.name.to_lowercase().contains(&name))
+}
+
+/// The sites of an account elsewhere a login signs in with, where its own login would be:
+/// accounts.google.com and gmail.com for Google.
+fn account_sites(with: &str) -> &'static [&'static str] {
+    match with {
+        "google" => &["google.com", "gmail.com"],
+        "apple" => &["apple.com", "icloud.com"],
+        "microsoft" => &[
+            "microsoft.com",
+            "microsoftonline.com",
+            "live.com",
+            "outlook.com",
+            "office.com",
+        ],
+        "github" => &["github.com"],
+        _ => &[],
+    }
 }
 
 fn unlock_with(

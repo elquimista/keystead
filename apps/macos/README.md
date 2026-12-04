@@ -188,6 +188,27 @@ account back on a new Mac with a Recovery Kit.
   search then call the password that. It's still the login's password: Return copies it,
   and Password Health checks it. Needs a 0.25.0 server (the menu is greyed out before);
   an older app skips such logins, saying a newer Keystead saved them.
+- **Signing in without a password:** while editing, Sign in with, under the URL, says how
+  a login signs in: Password, as most do, Code or Link by Email, or
+  an account elsewhere: Google, Apple, Microsoft, GitHub, or Other Account… for any other,
+  such as your company's. With anything but Password, the Username row becomes Account (or
+  Code or link sent to), the password goes, and a short pop-up links the login that holds
+  that mailbox or account, if it's in Keystead. It offers only logins that can: on a mail
+  service's site (Gmail, Outlook, iCloud, Fastmail, Proton…) or at a mail. or webmail.
+  address, or on the account's own sites, and once the address or account is typed, only
+  those with it, each with its tile and address; Choose Another Login… opens a sheet to
+  search them all. The login's
+  page then says "Sign in with Google" with the account, a
+  click copying it, and a row that opens the linked login; one you can't open says so, and
+  who can help. The linked login lists, under Used to sign in to, every login of yours that
+  signs in with it. Lists, the menu bar panel and quick search say how in each login's
+  second line, and the list and the panel mark its tile with a badge, as Finder marks an
+  alias: an envelope for a code or link by email, a link for an account. Return, a click or ⌘C
+  copies its username, as there's no password, and Copy Password is greyed out; Password
+  Health and To Change leave it out, while the login it signs in through stays on them. Needs a
+  0.27.0 server; apps before 0.27.0 skip such logins, saying a newer Keystead saved them,
+  and 0.27.0 and 0.28 apps show them as logins without a password and keep how they sign
+  in when they save them.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   type or paste the secret key the site shows into One-time code secret, or use its QR code
   button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR

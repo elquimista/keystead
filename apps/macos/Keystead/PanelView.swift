@@ -314,9 +314,12 @@ struct PanelView: View {
         let option = Image(systemName: "option")
         let up = Image(systemName: "arrow.up")
         let down = Image(systemName: "arrow.down")
-        let word = picked?.passwordWord ?? "password"
-        // One literal: joining two would turn the symbols into text.
-        return Text("\(enter) \(word)    \(shift)\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
+        // One literal: joining two would turn the symbols into text. A login that signs in
+        // another way copies its username with Return alone.
+        let text = picked?.signsIn == true
+            ? Text("\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
+            : Text("\(enter) \(picked?.passwordWord ?? "password")    \(shift)\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
+        return text
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
@@ -329,8 +332,8 @@ struct PanelView: View {
         pickedID = rows[min(max(index + step, 0), rows.count - 1)].id
     }
 
-    /// Return copies the picked login's password; with ⇧ its username, with ⌥ its
-    /// one-time code, as quick search does.
+    /// Return copies the picked login's password, or the username of one that signs in
+    /// another way; with ⇧ its username, with ⌥ its one-time code, as quick search does.
     private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
         guard let item = picked else { return }
         if modifiers.contains(.option) {
@@ -428,6 +431,7 @@ private struct PanelRow: View {
     var body: some View {
         HStack(spacing: 10) {
             LoginTile(item, size: 26)
+                .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 26) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
                     .lineLimit(1)
@@ -438,8 +442,11 @@ private struct PanelRow: View {
                 HStack(spacing: 2) {
                     action("person", "Copy Username") { model.copyUsername(of: item) }
                         .disabled(item.username.isEmpty)
-                    action("key", "Copy \(item.passwordName)") {
-                        Task { await model.copyPassword(of: item) }
+                    // One that signs in another way has no password.
+                    if !item.signsIn {
+                        action("key", "Copy \(item.passwordName)") {
+                            Task { await model.copyPassword(of: item) }
+                        }
                     }
                     if item.hasOneTimeCode {
                         action("123.rectangle", "Copy One-Time Code") {
@@ -458,18 +465,20 @@ private struct PanelRow: View {
         .contentShape(Rectangle())
         .onHover { if $0 { hover() } }
         .onTapGesture { Task { await model.copyPassword(of: item) } }
-        .help("Copy \(item.passwordWord)")
+        .help("Copy \(item.copyWord)")
         .contextMenu {
             Button("Copy Username") { model.copyUsername(of: item) }
                 .disabled(item.username.isEmpty)
-            Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
+            if !item.signsIn {
+                Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
+            }
             Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
                 .disabled(!item.hasOneTimeCode)
             Divider()
             Button("Open in \(appName)", action: open)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Copy \(item.passwordWord)") {
+        .accessibilityAction(named: "Copy \(item.copyWord)") {
             Task { await model.copyPassword(of: item) }
         }
     }
@@ -484,7 +493,7 @@ private struct PanelRow: View {
                     .lineLimit(1)
             }
         } else {
-            Text(item.username.isEmpty ? item.place : "\(item.username) \u{00B7} \(item.place)")
+            Text(item.subtitle(place: item.place))
                 .font(.caption)
                 .foregroundStyle(picked ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
                 .lineLimit(1)

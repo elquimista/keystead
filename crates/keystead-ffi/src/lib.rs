@@ -16,7 +16,7 @@ use keystead_client::{EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAcco
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{CustomField, Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview, SignIn};
 use keystead_core::keys::{AccountSecret, DeviceKeyScheme, DevicePublicKey};
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
 
@@ -437,6 +437,12 @@ pub struct LoginFields {
     /// to remove it, or nil to keep what it has. Needs a 0.27.0 server
     /// (`server_takes_website_icons`).
     pub tile_image: Option<Vec<u8>>,
+    /// How it signs in when it has no password: `email`, one of `sign_in_accounts`, or
+    /// `other:` and an account's name; empty for its password. With one, the password and
+    /// its name are left out. Needs a 0.27.0 server (`server_takes_sign_in`).
+    pub sign_in: String,
+    /// The id of the login that holds the mailbox or account it signs in with, or empty.
+    pub sign_in_login: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -465,8 +471,8 @@ pub struct HistoryEntry {
     /// You can open it; versions from before a login was shared with you directly can't be.
     pub readable: bool,
     /// What it changed from the version before: "name", "username", "website",
-    /// "description", "password", "password's name", "notes", "one-time code", "custom
-    /// fields", or "created".
+    /// "description", "password", "password's name", "sign-in", "icon", "notes", "one-time
+    /// code", "custom fields", or "created".
     pub changes: Vec<String>,
 }
 
@@ -480,6 +486,10 @@ pub struct HistoryVersion {
     /// What it called its password, such as "Passcode", or empty for "Password".
     pub password_label: String,
     pub password: String,
+    /// How it signed in, as `ItemSummary.sign_in` says, and what to call that; empty for
+    /// its password.
+    pub sign_in: String,
+    pub sign_in_name: String,
     pub notes: String,
     /// It had one-time codes.
     pub has_one_time_code: bool,
@@ -698,6 +708,15 @@ pub struct ItemSummary {
     /// Names the website icon it keeps by its contents, the same for the same icon, or
     /// empty for none; `tile_image` gets it.
     pub tile_image_id: String,
+    /// How it signs in when it has no password: `email` for an emailed code, an account
+    /// elsewhere such as `google`, or `other:` and a name; empty for its password. Its
+    /// username is then the address or the account.
+    pub sign_in: String,
+    /// What to call that: "By email", "Google", or the name typed; empty for a password.
+    pub sign_in_name: String,
+    /// The id of the login that holds the mailbox or account it signs in with, or empty.
+    /// It may be one you can't open.
+    pub sign_in_login: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1176,6 +1195,12 @@ impl Vault {
                 tile_color: row.tile_color,
                 tile_icon: row.tile_icon,
                 tile_image_id: row.tile_image_id,
+                sign_in: row.sign_in,
+                sign_in_name: row.sign_in_name,
+                sign_in_login: row
+                    .sign_in_login
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
             })
             .collect())
     }
@@ -1199,6 +1224,33 @@ impl Vault {
     /// last said.
     pub fn server_takes_website_icons(&self) -> Result<bool, CoreError> {
         Ok(self.vault()?.server_takes_website_icons())
+    }
+
+    /// Whether the server stores how a login signs in when it has no password (0.27.0 and
+    /// later), as it last said.
+    pub fn server_takes_sign_in(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_sign_in())
+    }
+
+    /// The logins that may hold the mailbox or account a login signs in with, by id, to
+    /// offer for linking it: for a code or link by email, those on a mail service's site;
+    /// for an account elsewhere, those on its own sites. With a username given, only those
+    /// with that username. `item_id`, the login itself (empty for a new one), is left out.
+    pub fn sign_in_candidates(
+        &self,
+        with: String,
+        username: String,
+        item_id: String,
+    ) -> Result<Vec<String>, CoreError> {
+        let except = (!item_id.is_empty())
+            .then(|| item_id_from(&item_id))
+            .transpose()?;
+        Ok(self
+            .vault()?
+            .sign_in_candidates(&with, &username, except)?
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect())
     }
 
     /// Which of these logins can take their website's icon, by site, each to be fetched
@@ -1351,6 +1403,7 @@ impl Vault {
         if let Some(image) = fields.tile_image {
             overview.tile_image = image.into();
         }
+        overview.sign_in = sign_in_from(fields.sign_in, &fields.sign_in_login, overview.sign_in)?;
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -1391,6 +1444,16 @@ impl Vault {
             description: overview.description,
             password_label: overview.password_label,
             password: details.password.clone(),
+            sign_in: overview
+                .sign_in
+                .as_ref()
+                .map(|sign_in| sign_in.with.clone())
+                .unwrap_or_default(),
+            sign_in_name: overview
+                .sign_in
+                .as_ref()
+                .map(SignIn::name)
+                .unwrap_or_default(),
             notes: details.notes.clone(),
             has_one_time_code: !details.otp.is_empty(),
             fields: login_fields(&details.fields),
@@ -1878,6 +1941,7 @@ impl Vault {
             tile_color: fields.tile_color,
             tile_icon: fields.tile_icon,
             tile_image: fields.tile_image.unwrap_or_default().into(),
+            sign_in: sign_in_from(fields.sign_in, &fields.sign_in_login, None)?,
             ..Overview::default()
         };
         let details = Details {
@@ -2233,6 +2297,23 @@ pub fn tile_image_id(png: Vec<u8>) -> String {
     keystead_client::tile_image_id(&png)
 }
 
+/// The accounts elsewhere a login can sign in with, by name (`google`…), in the order apps
+/// offer them; any other is `other:` and its name.
+#[uniffi::export]
+pub fn sign_in_accounts() -> Vec<String> {
+    keystead_core::items::SIGN_IN_ACCOUNTS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+/// What to call a way to sign in, by `ItemSummary.sign_in`: "By email", "Google", or the
+/// name typed for another account.
+#[uniffi::export]
+pub fn sign_in_name(with: String) -> String {
+    keystead_core::items::sign_in_name(&with)
+}
+
 /// The colours a login's tile can be, by name, in the order apps offer them.
 #[uniffi::export]
 pub fn tile_colors() -> Vec<String> {
@@ -2430,6 +2511,30 @@ fn account_secret_from(bytes: Vec<u8>) -> Result<AccountSecret, CoreError> {
 fn device_id_from(text: &str) -> Result<DeviceId, CoreError> {
     text.parse()
         .map_err(|_| invalid("the device id isn't a UUID"))
+}
+
+/// A way to sign in as the app gives it, keeping what a newer app added inside the one
+/// `before` had, if it's the same way.
+fn sign_in_from(
+    with: String,
+    login: &str,
+    before: Option<SignIn>,
+) -> Result<Option<SignIn>, CoreError> {
+    if with.trim().is_empty() {
+        return Ok(None);
+    }
+    let login = (!login.is_empty())
+        .then(|| item_id_from(login))
+        .transpose()?;
+    let unknown = before
+        .filter(|before| before.with == with.trim())
+        .map(|before| before.unknown)
+        .unwrap_or_default();
+    Ok(Some(SignIn {
+        with,
+        login,
+        unknown,
+    }))
 }
 
 fn item_id_from(text: &str) -> Result<ItemId, CoreError> {

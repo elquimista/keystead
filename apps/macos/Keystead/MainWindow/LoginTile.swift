@@ -406,6 +406,35 @@ struct GroupTile: View {
 }
 
 /// A page's header: its picture, its name and a line about it, above its first section.
+/// The mark on a login's tile in lists, for one that signs in without a password, as Finder
+/// marks an alias: an envelope for an emailed code, a link for an account elsewhere. Put on
+/// a tile with `.overlay(alignment: .bottomTrailing)`.
+struct SignInBadge: View {
+    let item: ItemSummary
+    /// The tile's size, which the mark follows.
+    let tileSize: CGFloat
+
+    var body: some View {
+        if item.signsIn {
+            let size = (tileSize * 0.46).rounded()
+            Image(systemName: item.signsInByEmail ? "envelope.fill" : "link")
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Color(nsColor: .systemGray), in: Circle())
+                // Set off from the tile under it by the window's own colour.
+                .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                .offset(x: tileSize * 0.14, y: tileSize * 0.14)
+                .help(item.signsInByEmail
+                    ? "Signs in with a code or link sent by email"
+                    : "Signs in with \(item.signInName)")
+                .accessibilityLabel(item.signsInByEmail
+                    ? "Signs in with a code or link sent by email"
+                    : "Signs in with \(item.signInName)")
+        }
+    }
+}
+
 struct PageHeader<Picture: View>: View {
     let title: String
     let subtitle: String

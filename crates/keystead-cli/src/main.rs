@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use keystead_cli::commands::{self, EditOutcome};
 use keystead_cli::default_home;
 use keystead_core::ids::UserId;
-use keystead_core::items::{CustomField, Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview, SignIn};
 use zeroize::Zeroizing;
 
 /// Team password manager, from the terminal.
@@ -152,8 +152,16 @@ enum Command {
         #[arg(long)]
         icon: Option<String>,
         /// Generate a random password instead of asking for one
-        #[arg(long)]
+        #[arg(long, conflicts_with = "sign_in")]
         generate: bool,
+        /// How it signs in, with no password: email, for a code or link sent to its
+        /// username, or the account it signs in with: google, apple, microsoft, github or
+        /// any other's name (needs a 0.27.0 server)
+        #[arg(long, value_name = "HOW")]
+        sign_in: Option<String>,
+        /// The login, by name, that holds the mailbox or account it signs in with
+        #[arg(long, value_name = "LOGIN", requires = "sign_in")]
+        sign_in_login: Option<String>,
         /// Its one-time codes: the otpauth:// link from the site's QR code, or the setup key
         /// the site shows for typing in. Give - to be asked for it, which keeps it out of
         /// `ps` and your shell's history
@@ -246,6 +254,15 @@ enum Command {
         /// in the login (needs a 0.27.0 server)
         #[arg(long)]
         website_icon: bool,
+        /// How it signs in, with no password: email, google, apple, microsoft, github or
+        /// any other account's name; empty for a password again, which --password sets
+        /// (needs a 0.27.0 server)
+        #[arg(long, value_name = "HOW", conflicts_with = "generate")]
+        sign_in: Option<String>,
+        /// The login, by name, that holds the mailbox or account it signs in with; empty
+        /// for none
+        #[arg(long, value_name = "LOGIN")]
+        sign_in_login: Option<String>,
         #[arg(long)]
         notes: Option<String>,
         /// Also ask for a new password when changing other fields
@@ -1272,6 +1289,8 @@ fn run(cli: Cli) -> Result<()> {
             color,
             icon,
             generate,
+            sign_in,
+            sign_in_login,
             otp,
             fields,
         } => {
@@ -1279,7 +1298,17 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|color| commands::tile_color(&color))
                 .transpose()?;
             let tile_icon = icon.map(|icon| commands::tile_icon(&icon)).transpose()?;
-            let password = password(generate)?;
+            let sign_in = sign_in
+                .map(|with| commands::sign_in_with(&with))
+                .filter(|with| !with.is_empty());
+            let login = sign_in_login
+                .map(|login| commands::find_login(&home, &login))
+                .transpose()?;
+            // Nothing to ask for: it has no password.
+            let password = match sign_in {
+                Some(_) => String::new(),
+                None => password(generate)?,
+            };
             let otp = one_time_code(otp)?.unwrap_or_default();
             let details = Details {
                 password,
@@ -1295,6 +1324,11 @@ fn run(cli: Cli) -> Result<()> {
                 password_label: password_name.unwrap_or_default(),
                 tile_color: tile_color.unwrap_or_default(),
                 tile_icon: tile_icon.unwrap_or_default(),
+                sign_in: sign_in.map(|with| SignIn {
+                    with,
+                    login,
+                    ..SignIn::default()
+                }),
                 ..Overview::default()
             };
             commands::add(&home, folder.as_deref(), overview, details)?;
@@ -1379,10 +1413,16 @@ fn run(cli: Cli) -> Result<()> {
                 .into_iter()
                 .map(|item| {
                     let shared = shared(&item);
+                    // How it signs in, if not with a password, after the address or account.
+                    let username = match item.sign_in_name.as_str() {
+                        "" => item.username,
+                        how if item.username.is_empty() => format!("({how})"),
+                        how => format!("{} ({how})", item.username),
+                    };
                     vec![
                         item.folder.unwrap_or_else(|| "-".into()),
                         item.name,
-                        item.username,
+                        username,
                         item.url,
                         shared,
                     ]
@@ -1409,6 +1449,11 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", commands::custom_field(&details, &field)?);
             } else if notes {
                 println!("{}", details.notes);
+            } else if let Some(line) = commands::signs_in(&home, &overview)?
+                && details.password.is_empty()
+            {
+                // Nothing to print: say why, where a script won't take it for a password.
+                eprintln!("{name} {line}; it has no password.");
             } else {
                 println!("{}", details.password);
             }
@@ -1424,6 +1469,8 @@ fn run(cli: Cli) -> Result<()> {
             color,
             icon,
             website_icon,
+            sign_in,
+            sign_in_login,
             notes,
             password: new_password,
             generate,
@@ -1440,6 +1487,8 @@ fn run(cli: Cli) -> Result<()> {
                 || color.is_some()
                 || icon.is_some()
                 || website_icon
+                || sign_in.is_some()
+                || sign_in_login.is_some()
                 || notes.is_some()
                 || otp.is_some()
                 || no_otp
@@ -1471,6 +1520,8 @@ fn run(cli: Cli) -> Result<()> {
                 tile_color,
                 tile_icon,
                 website_icon,
+                sign_in: sign_in.map(|with| commands::sign_in_with(&with)),
+                sign_in_login,
                 notes,
                 otp,
                 password,
