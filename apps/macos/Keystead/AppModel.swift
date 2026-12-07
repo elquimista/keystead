@@ -1100,6 +1100,27 @@ final class AppModel {
     /// Whether Password Health shows the logins whose every problem you ignore, under their
     /// folded heading at the end of its list.
     var showsIgnoredHealth = false
+    /// Whether a folder's list, No Folder's or Shared with Me's, shows its archived logins,
+    /// under their folded heading at the end. One setting for them all, as Ignored is.
+    var showsArchivedInFolders = false
+
+    /// The archived logins a folder holds, or No Folder or Shared with Me, in its list's
+    /// order: folded at the end of its list, so it's clear what it had. None in other lists:
+    /// All Logins leaves them to Archive.
+    func archivedLogins(in section: Section) -> [ItemSummary] {
+        switch section {
+        case .folder(let folder):
+            items.filter { $0.isArchived && $0.folder == folder }
+        case .folders(let folders):
+            items.filter { $0.isArchived && $0.folder.map(folders.contains) == true }
+        case .noFolder:
+            items.filter { $0.isArchived && $0.folder == nil && !$0.sharedWithMe }
+        case .sharedWithMe:
+            items.filter { $0.isArchived && $0.sharedWithMe }
+        case .allLogins, .toChange, .health, .archive, .people, .groups, .recentlyDeleted:
+            []
+        }
+    }
 
     /// Checks the passwords of the logins you can change: weak, reused or over a year old.
     /// They're opened in memory on this Mac, and nothing about them is kept. `quietly`, as
@@ -1184,7 +1205,11 @@ final class AppModel {
     /// Shows a login, as a link to it does: in the list shown if it's there, otherwise where
     /// it lives.
     func showLogin(_ id: ItemSummary.ID) {
-        if !items(matching: "", in: section ?? .allLogins).contains(where: { $0.id == id }),
+        let shown = section ?? .allLogins
+        if archivedLogins(in: shown).contains(where: { $0.id == id }) {
+            // Archived in the folder shown: there, under its heading, opened.
+            showsArchivedInFolders = true
+        } else if !items(matching: "", in: shown).contains(where: { $0.id == id }),
            let login = items.first(where: { $0.id == id })
         {
             // Where it lives, as Finder's Show in Enclosing Folder goes: its folder, opened in

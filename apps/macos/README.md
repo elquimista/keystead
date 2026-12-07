@@ -235,17 +235,20 @@ account back on a new Mac with a Recovery Kit.
   outside folders, Shared with Me for one shared with you directly; Archive for an
   archived one.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
-  can be archived rather than deleted: Archive… in the toolbar (the archive box), the Login
-  menu, the right-click menu or the pane shown with several selected, for one or several,
-  asks once, with a place to say why. It then shows only in Archive in the sidebar (⌘5),
-  its tile in grey (its website icon, picture, symbol or emoji, in shades of grey) and its
-  second line saying why and when, and leaves every other list, search, quick search and
-  the menu bar panel, for everyone who has it.
-  Password Health and To Change don't list it, though another login's password the same as
-  its still counts as reused. It keeps everything else: its folder, who has it, its fields
-  and history. Its page starts with why, and Unarchive, there or in the menu, puts it back.
-  Needs a 0.27.0 server; apps before 0.27.0 skip archived logins, and 0.27.0 to 0.29.0 apps
-  show them as any other.
+  can be archived rather than deleted: Archive… in the toolbar (the archive box), the
+  Login menu, the right-click menu or the pane shown with several selected, for one or
+  several, asks once, with a place to say why. It then shows in Archive in the sidebar
+  (⌘5), its tile in grey (its website icon, picture, symbol or emoji, in shades of grey)
+  and its second line saying why and when, and leaves All Logins and the other lists,
+  search, quick search and the menu bar panel, for everyone who has it. Password Health
+  and To Change don't list it, though another login's password the same as its still
+  counts as reused. A folder's list, No Folder's and Shared with Me's keep theirs at the
+  end, folded under “N Archived” as Password Health folds the logins whose problems you
+  ignore, so it's clear what a folder had; a click opens them, in grey, and that stays for
+  every folder. It keeps everything else: its folder, who has it, its fields and history.
+  Its page starts with why, and Unarchive, there or in the menu, puts it back. Needs a
+  0.27.0 server; apps before 0.27.0 skip archived logins, and 0.27.0 to 0.29.0 apps show
+  them as any other.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   type or paste the secret key the site shows into One-time code secret, or use its QR code
   button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR

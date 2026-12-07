@@ -273,6 +273,9 @@ extension VaultView {
         guard Self.listsLogins(section) else { return }
         var listed = Set(model.items(matching: search, in: section).map(\.id))
         if let newLogin = model.newLogin { listed.insert(newLogin.id) }
+        if model.showsArchivedInFolders && search.trimmed.isEmpty {
+            listed.formUnion(model.archivedLogins(in: section).map(\.id))
+        }
         let kept = model.selectedItemIDs.intersection(listed)
         let chosen = kept.isEmpty ? (model.selectedBySection[section] ?? []).intersection(listed) : kept
         if chosen != model.selectedItemIDs {
@@ -671,13 +674,20 @@ private struct ListPlace: View {
     let section: AppModel.Section
     let selection: Binding<Set<ItemSummary.ID>>
     let items: [ItemSummary]
+    /// Rows after a folded section's heading, such as a folder's archived logins, opened.
+    var trailing: [ItemSummary] = []
+    /// Headings in the list, which are rows of its table too.
+    var headings = 0
     let query: String
 
     var body: some View {
         let selected = selection.wrappedValue
+        let after = items.count + headings
         KeepsListsPlace(
-            model: model, section: section, selection: selected, rows: items.count, query: query,
-            selectedRows: selected.isEmpty ? [] : items.indices.filter { selected.contains(items[$0].id) })
+            model: model, section: section, selection: selected,
+            rows: items.count + headings + trailing.count, query: query,
+            selectedRows: selected.isEmpty ? [] : items.indices.filter { selected.contains(items[$0].id) }
+                + trailing.indices.filter { selected.contains(trailing[$0].id) }.map { $0 + after })
     }
 }
 
@@ -1037,32 +1047,36 @@ private struct LoginList: View {
         // Read once here, not by each row: SwiftUI goes through every row on each click in
         // the list, and thousands of rows each reading the model add up to a second or more.
         let busy = RowsBusy(moving: model.movingIDs, changingIcons: model.iconChange?.waiting ?? [])
+        // In a folder, its archived logins at the end, folded, as Ignored is on Password
+        // Health: what it had shows, while its list is what's in use. Not in a search's
+        // results, which leave archived logins out.
+        let archived = search.trimmed.isEmpty ? model.archivedLogins(in: section) : []
+        let archivedOpen = model.showsArchivedInFolders
         List(selection: $selection) {
             rows(shown, busy: busy)
             if !ignored.isEmpty {
-                // A folded section's own arrow shows only under the pointer; this one is
-                // always there, so the heading reads as something to open.
                 let open = model.showsIgnoredHealth
                 Section {
                     if open { rows(ignored, busy: busy) }
                 } header: {
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { model.showsIgnoredHealth.toggle() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .rotationEffect(.degrees(open ? 90 : 0))
-                            Text("\(ignored.count) Ignored")
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(open
-                        ? "Hide the logins whose problems you ignore"
-                        : "Show the logins whose problems you ignore")
-                    .accessibilityValue(open ? "Open" : "Folded")
+                    foldedHeading(
+                        "\(ignored.count) Ignored", open: open,
+                        help: open
+                            ? "Hide the logins whose problems you ignore"
+                            : "Show the logins whose problems you ignore"
+                    ) { model.showsIgnoredHealth.toggle() }
+                }
+            }
+            if !archived.isEmpty {
+                Section {
+                    if archivedOpen { rows(archived, busy: busy) }
+                } header: {
+                    foldedHeading(
+                        "\(archived.count) Archived", open: archivedOpen,
+                        help: archivedOpen
+                            ? "Hide the archived logins"
+                            : "Show the logins archived here: accounts no longer in use"
+                    ) { model.showsArchivedInFolders.toggle() }
                 }
             }
         }
@@ -1070,17 +1084,18 @@ private struct LoginList: View {
         .background(CopiesWithReturn(model: model))
         .background(ListPlace(
             model: model, section: section, selection: $selection, items: items,
+            trailing: archivedOpen ? archived : [], headings: archived.isEmpty ? 0 : 1,
             query: search.trimmed))
         // The new login has none of these until it's saved.
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             // The Login menu's items, for the logins clicked.
-            let chosen = saved.filter { ids.contains($0.id) }
+            let chosen = (saved + archived).filter { ids.contains($0.id) }
             if !chosen.isEmpty {
                 LoginMenuItems(model: model, logins: chosen)
             }
         } primaryAction: { ids in
             // Double-click or Return copies the password.
-            if ids.count == 1, let item = saved.first(where: { ids.contains($0.id) }) {
+            if ids.count == 1, let item = (saved + archived).first(where: { ids.contains($0.id) }) {
                 Task { await model.copyPassword(of: item) }
             }
         }
@@ -1109,7 +1124,8 @@ private struct LoginList: View {
         .id(section)
         .background(SearchSession(model: model, text: $search, startedOrEnded: searchStartedOrEnded))
         .overlay {
-            if shown.isEmpty {
+            // A folder whose logins are all archived shows their heading instead.
+            if shown.isEmpty && archived.isEmpty {
                 emptyState
             }
         }
@@ -1140,6 +1156,29 @@ private struct LoginList: View {
                 }
             }
         }
+    }
+
+    /// A folded section's heading, Ignored on Password Health or Archived in a folder. A
+    /// section's own arrow shows only under the pointer; this one is always there, so the
+    /// heading reads as something to open.
+    private func foldedHeading(
+        _ title: String, open: Bool, help: String, toggle: @escaping () -> Void
+    ) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(title)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
+        .accessibilityValue(open ? "Open" : "Folded")
     }
 
     /// On Password Health, whether you ignore every problem with this login's password.
@@ -1221,8 +1260,8 @@ private struct LoginList: View {
     /// list, where the login lives. On To Change, who lost access instead; on Password
     /// Health, what's wrong shows beside it.
     private func subtitle(for item: ItemSummary) -> String {
-        if section == .archive {
-            // Why and when, rather than the username.
+        if section == .archive || item.isArchived {
+            // Why and when, rather than the username: in Archive, and folded in a folder.
             let when = item.archivedAt.map { "Archived \(date($0))" } ?? ""
             return [item.archiveReason, when].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         }

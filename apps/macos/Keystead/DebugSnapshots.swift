@@ -844,9 +844,21 @@ enum DebugSnapshots {
                 model.selectInList(Set(AppModel.demoArchivedLogins.map(\.id)))
             }),
             ("ar3-all-logins-without-them", { model.selectInSidebar([.allLogins]) }),
+            // In their folder, Production: folded under "2 Archived" at the end; opened, with
+            // Old CRM's page.
+            ("ar3c-folder-archived-folded", {
+                model.selectInSidebar([.folder("Production")])
+                model.selectInList([])
+            }),
+            ("ar3d-folder-archived-open", {
+                model.showsArchivedInFolders = true
+                model.selectInList([AppModel.demoArchivedLogins[1].id])
+            }),
             // Several selected with the window as narrow as it goes: the pane's column of
             // buttons still fits.
             ("ar3b-several-narrow", {
+                model.showsArchivedInFolders = false
+                model.selectInSidebar([.allLogins])
                 model.selectInList(Set(model.items.prefix(3).map(\.id)))
                 if let window = mainWindow() {
                     widthBeforeArchive = window.frame.width
