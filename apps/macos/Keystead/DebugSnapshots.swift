@@ -734,6 +734,7 @@ enum DebugSnapshots {
         // Archive: empty at first; archiving AWS root asks why; then three archived logins,
         // Old CRM's page with why and Unarchive. Then the demo as it was.
         var itemsBeforeArchive: [ItemSummary] = []
+        var widthBeforeArchive: CGFloat = 0
         let archiveSteps: [(String, () -> Void)] = [
             ("ar0-archive-empty", { model.selectInSidebar([.archive]) }),
             ("ar1-archive-asked", {
@@ -748,8 +749,31 @@ enum DebugSnapshots {
                 model.selectInSidebar([.archive])
                 model.selectInList([AppModel.demoArchivedLogins[1].id])
             }),
+            // All of them archived: the pane has Unarchive instead of Archive.
+            ("ar2b-several-archived", {
+                model.selectInList(Set(AppModel.demoArchivedLogins.map(\.id)))
+            }),
             ("ar3-all-logins-without-them", { model.selectInSidebar([.allLogins]) }),
-            ("ar4-as-before", { model.showDemoItems(itemsBeforeArchive) }),
+            // Several selected with the window as narrow as it goes: the pane's column of
+            // buttons still fits.
+            ("ar3b-several-narrow", {
+                model.selectInList(Set(model.items.prefix(3).map(\.id)))
+                if let window = mainWindow() {
+                    widthBeforeArchive = window.frame.width
+                    var frame = window.frame
+                    // MainView's smallest width.
+                    frame.size.width = 760
+                    window.setFrame(frame, display: true)
+                }
+            }),
+            ("ar4-as-before", {
+                if let window = mainWindow(), widthBeforeArchive > 0 {
+                    var frame = window.frame
+                    frame.size.width = widthBeforeArchive
+                    window.setFrame(frame, display: true)
+                }
+                model.showDemoItems(itemsBeforeArchive)
+            }),
         ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(

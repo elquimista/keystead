@@ -2422,9 +2422,10 @@ private struct LoginEditor: View {
     }
 }
 
-/// The pane shown with several logins selected: how many, the Icon pull-down (as the Icon
-/// submenu) and Delete; a picture dragged onto it goes on all of them. While their icons
-/// change, how far it's got, with Stop.
+/// The pane shown with several logins selected: how many, then Move To, Archive (Unarchive
+/// when they're all archived), the Icon pull-down (as the Icon submenu) and Delete; a picture
+/// dragged onto it goes on all of them. While their icons change, how far it's got, with
+/// Stop.
 private struct SeveralSelected: View {
     let model: AppModel
     let logins: [ItemSummary]
@@ -2464,17 +2465,15 @@ private struct SeveralSelected: View {
                         .fixedSize()
                     }
                 } else if !dropping {
-                    // Side by side at their own widths, not stretched apart.
-                    HStack(spacing: 10) {
-                        Menu("Icon") { IconMenuItems(model: model, logins: logins) }
-                            .fixedSize()
-                            .disabled(!logins.contains(where: model.canPutPicture))
-                        Button(AppModel.deleteLoginsTitle(logins)) {
-                            model.sheet = .deleteLogins(logins)
-                        }
-                        .fixedSize()
-                        .disabled(logins.allSatisfy { $0.role == .view })
+                    // One column, each as wide as the widest, in the Login menu's order. A row
+                    // doesn't fit the pane when the window is at its narrowest.
+                    VStack(spacing: 10) {
+                        moveButton
+                        archiveButton
+                        iconMenu
+                        deleteButton
                     }
+                    .fixedSize()
                 }
             }
         }
@@ -2493,6 +2492,49 @@ private struct SeveralSelected: View {
         }
     }
 
+    private var editing: Bool { model.editingItemID != nil }
+
+    /// They're all archived, so Archive is Unarchive, as in the toolbar.
+    private var unarchives: Bool { !logins.isEmpty && logins.allSatisfy(\.isArchived) }
+
+    private var iconMenu: some View {
+        IconPullDown(entries: IconMenuItems.entries(model: model, logins: logins))
+            .frame(maxWidth: .infinity)
+            .disabled(!logins.contains(where: model.canPutPicture))
+    }
+
+    private var moveButton: some View {
+        Button("Move To\u{2026}") { model.askWhereToMove(logins) }
+            .frame(maxWidth: .infinity)
+            .help("Move these logins to another folder")
+            .disabled(editing || !logins.contains(where: model.canMove))
+    }
+
+    private var archiveButton: some View {
+        Button(unarchives ? "Unarchive" : "Archive\u{2026}") {
+            if unarchives {
+                Task { await model.unarchive(logins) }
+            } else {
+                model.sheet = .archiveLogins(logins)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .help(unarchives
+            ? "Bring these logins back into use"
+            : "Archive these logins: their accounts are no longer in use")
+        .disabled(editing || (unarchives
+            ? !logins.contains { $0.role != .view }
+            : !logins.contains { $0.role != .view && !$0.isArchived }))
+    }
+
+    private var deleteButton: some View {
+        Button(AppModel.deleteLoginsTitle(logins)) {
+            model.sheet = .deleteLogins(logins)
+        }
+        .frame(maxWidth: .infinity)
+        .disabled(logins.allSatisfy { $0.role == .view })
+    }
+
     private static func doing(_ kind: AppModel.IconChange.Kind) -> String {
         switch kind {
         case .websiteIcons: "Getting site icons"
@@ -2502,30 +2544,127 @@ private struct SeveralSelected: View {
     }
 }
 
+/// One of the Icon submenu's items.
+struct IconMenuEntry {
+    let title: String
+    let help: String?
+    let enabled: Bool
+    let action: () -> Void
+}
+
 /// The Icon submenu's items, in the Login menu, the right-click menu and the pane shown with
-/// several selected: for one login or all those selected.
+/// several selected (as AppKit menu items there): for one login or all those selected.
 struct IconMenuItems: View {
     let model: AppModel
     let logins: [ItemSummary]
 
+    /// The items, in order; nil is the line between them.
+    @MainActor
+    static func entries(model: AppModel, logins: [ItemSummary]) -> [IconMenuEntry?] {
+        [
+            IconMenuEntry(
+                title: logins.count > 1 ? "Use Site Icons" : "Use Site Icon",
+                help: AppModel.useSiteIconsHelp,
+                enabled: logins.contains(where: model.canUseWebsiteIcon),
+                action: { model.useWebsiteIcons(logins) }),
+            // Always there: it says so if nothing copied is a picture, as the menu bar's menus
+            // aren't asked again when the clipboard changes.
+            IconMenuEntry(
+                title: "Paste Image",
+                help: logins.count > 1
+                    ? "Puts the picture you copied on each of their tiles"
+                    : "Puts the picture you copied on its tile",
+                enabled: logins.contains(where: model.canPutPicture),
+                action: { model.pasteImage(on: logins) }),
+            nil,
+            IconMenuEntry(
+                title: logins.count > 1 ? "Reset Icons" : "Reset Icon",
+                help: nil,
+                enabled: logins.contains(where: model.canResetIcon),
+                action: { model.resetIcons(logins) }),
+        ]
+    }
+
     var body: some View {
-        Button(logins.count > 1 ? "Use Site Icons" : "Use Site Icon") {
-            model.useWebsiteIcons(logins)
+        ForEach(Array(Self.entries(model: model, logins: logins).enumerated()), id: \.offset) { _, entry in
+            if let entry {
+                if let help = entry.help {
+                    Button(entry.title, action: entry.action)
+                        .disabled(!entry.enabled)
+                        .help(help)
+                } else {
+                    Button(entry.title, action: entry.action)
+                        .disabled(!entry.enabled)
+                }
+            } else {
+                Divider()
+            }
         }
-        .disabled(!logins.contains(where: model.canUseWebsiteIcon))
-        .help(AppModel.useSiteIconsHelp)
-        // Always there: it says so if nothing copied is a picture, as the menu bar's menus
-        // aren't asked again when the clipboard changes.
-        Button("Paste Image") { model.pasteImage(on: logins) }
-            .disabled(!logins.contains(where: model.canPutPicture))
-            .help(logins.count > 1
-                ? "Puts the picture you copied on each of their tiles"
-                : "Puts the picture you copied on its tile")
-        Divider()
-        Button(logins.count > 1 ? "Reset Icons" : "Reset Icon") {
-            model.resetIcons(logins)
+    }
+}
+
+/// The Icon pull-down in the pane shown with several selected. AppKit's pull-down, as
+/// SwiftUI's Menu is, but with its title centred on the bezel, as the push buttons above and
+/// below it centre theirs; SwiftUI's always puts it at the left.
+private struct IconPullDown: NSViewRepresentable {
+    let entries: [IconMenuEntry?]
+
+    final class Coordinator: NSObject {
+        var actions: [() -> Void] = []
+
+        @objc func picked(_ item: NSMenuItem) {
+            if actions.indices.contains(item.tag) { actions[item.tag]() }
         }
-        .disabled(!logins.contains(where: model.canResetIcon))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.cell = CentredPullDownCell(textCell: "", pullsDown: true)
+        button.alignment = .center
+        // As wide as the column, as the buttons are.
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        // A pull-down shows its first item as its title.
+        menu.addItem(withTitle: "Icon", action: nil, keyEquivalent: "")
+        coordinator.actions = []
+        for entry in entries {
+            guard let entry else {
+                menu.addItem(.separator())
+                continue
+            }
+            let item = NSMenuItem(title: entry.title, action: #selector(Coordinator.picked(_:)), keyEquivalent: "")
+            item.target = coordinator
+            item.tag = coordinator.actions.count
+            item.isEnabled = entry.enabled
+            item.toolTip = entry.help
+            coordinator.actions.append(entry.action)
+            menu.addItem(item)
+        }
+        button.menu = menu
+        button.isEnabled = context.environment.isEnabled
+    }
+}
+
+/// A pull-down's cell with its title centred on the whole bezel rather than at its left.
+private final class CentredPullDownCell: NSPopUpButtonCell {
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        let base = super.titleRect(forBounds: rect)
+        let width = min(attributedTitle.size().width + 2, rect.width)
+        // The bezel's middle, not the frame's: AppKit leaves 3 points of frame on its left
+        // and 4 on its right.
+        let insets = controlView?.alignmentRectInsets ?? NSEdgeInsets()
+        let middle = rect.minX + insets.left + (rect.width - insets.left - insets.right) / 2
+        let centred = NSRect(x: middle - width / 2, y: base.minY, width: width, height: base.height)
+        // On whole pixels, not whole points: the pull-down may sit on a half point.
+        return controlView?.backingAlignedRect(centred, options: .alignAllEdgesNearest) ?? centred
     }
 }
 

@@ -33,7 +33,8 @@ account back on a new Mac with a Recovery Kit.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Password, Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit
   (⌘E), Share… or Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it
-  asks first). With several selected, Move To… and Delete take them all. A login's
+  asks first). With several selected, Move To…, Archive… and Delete take them all, and
+  the pane shows Move To…, Archive…, Icon and Delete N Logins… for them. A login's
   right-click menu has the same items, in the same order, greyed out the same way.
 - **Dragging to a folder:** drag logins from the list onto a folder in the sidebar, or onto
   No Folder, as messages onto a mailbox in Mail; a selected login brings the rest of the
@@ -211,11 +212,11 @@ account back on a new Mac with a Recovery Kit.
   in when they save them.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the Login
-  menu or the right-click menu, for one or several, asks once, with a place to say why. It
-  then shows only in Archive in the sidebar (⌘5), its tile in grey (its website icon,
-  picture, symbol or emoji, in shades of grey) and its second line saying why and when, and
-  leaves
-  every other list, search, quick search and the menu bar panel, for everyone who has it.
+  menu, the right-click menu or the pane shown with several selected, for one or several,
+  asks once, with a place to say why. It then shows only in Archive in the sidebar (⌘5),
+  its tile in grey (its website icon, picture, symbol or emoji, in shades of grey) and its
+  second line saying why and when, and leaves every other list, search, quick search and
+  the menu bar panel, for everyone who has it.
   Password Health and To Change don't list it, though another login's password the same as
   its still counts as reused. It keeps everything else: its folder, who has it, its fields
   and history. Its page starts with why, and Unarchive, there or in the menu, puts it back.
