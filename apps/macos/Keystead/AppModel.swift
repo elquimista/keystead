@@ -315,6 +315,11 @@ final class AppModel {
     private(set) var recentItemIDs: [ItemSummary.ID] = []
     /// How many logins Recent keeps.
     static let recentCount = 5
+    /// The logins copied from lately that are still here and in use, newest first: Recent, in
+    /// the menu bar panel and in quick search before anything is typed.
+    var recentItems: [ItemSummary] {
+        recentItemIDs.compactMap { id in items.first { $0.id == id && !$0.isArchived } }
+    }
     /// Goes up each time the logins are reloaded from this Mac's copy, so views that show
     /// something decrypted (like a one-time code) know to fetch it again.
     private(set) var localRevision = 0
@@ -743,6 +748,11 @@ final class AppModel {
     /// Puts the demo's logins back as they were, for snapshots after changing them.
     func showDemoItems(_ items: [ItemSummary]) {
         self.items = items
+    }
+
+    /// Sets the logins copied lately, for snapshots of Recent without copying anything.
+    func showDemoRecent(_ ids: [ItemSummary.ID]) {
+        recentItemIDs = ids
     }
 
     /// Gives a demo login a saved website icon, or takes it away, for snapshots.

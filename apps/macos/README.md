@@ -278,7 +278,9 @@ account back on a new Mac with a Recovery Kit.
   sheet shows how far it's got and Stop stops it, and logins leave the list as they go.
   Needs a 0.9.0 server; with an older one, it says so.
 - **Quick search:** ⇧⌘Space (Settings › General: ⌥⌘K, ⌃⌥⌘K or off) opens a Spotlight-style
-  box over any app. Type, pick with the arrows, and Return copies the password (Shift-Return
+  box over any app. Before anything is typed, the logins you copied lately come first,
+  under Recent, as in the menu bar panel, then the rest, so Return copies the last one
+  again. Type, pick with the arrows, and Return copies the password (Shift-Return
   the username, Option-Return the one-time code) and closes it, so the app you were in is
   still in front to paste into. It
   unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no

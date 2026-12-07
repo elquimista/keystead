@@ -200,9 +200,7 @@ struct PanelView: View {
     }
 
     /// The logins copied from lately that are still here and in use, newest first.
-    private var recent: [ItemSummary] {
-        model.recentItemIDs.compactMap { id in model.items.first { $0.id == id && !$0.isArchived } }
-    }
+    private var recent: [ItemSummary] { model.recentItems }
 
     /// The rows, in the order the arrows go through them.
     private var rows: [ItemSummary] {

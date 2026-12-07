@@ -348,6 +348,16 @@ enum DebugSnapshots {
                     model.selectedItemID = model.items[1].id
                 }),
                 ("6e9d-health-without-database", { model.section = .health }),
+                // Before anything is typed: Bank and AWS root copied lately, under Recent,
+                // then the rest; Return would copy Bank's password again.
+                ("6f0-quick-search-recent", {
+                    model.showDemoRecent([model.items[2].id, model.items[0].id])
+                    QuickSearch.shared?.show()
+                }),
+                ("6f0b-quick-search-recent-closed", {
+                    QuickSearch.shared?.close()
+                    model.showDemoRecent([])
+                }),
                 ("6f-quick-search", { QuickSearch.shared?.show(query: "a") }),
                 // The down arrow, as the keyboard sends it: the second match is picked.
                 ("6f2-quick-search-down", { pressKey(keyCode: 125) }),

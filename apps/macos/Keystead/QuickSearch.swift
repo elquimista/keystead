@@ -191,16 +191,34 @@ final class QuickSearchState {
     var query = "" {
         didSet {
             selection = 0
-            results = model.quickSearch(query)
+            refresh()
         }
     }
     var selection = 0
     /// Matching logins, those whose name starts with the first word first: worked out once
-    /// per keystroke, however often they're shown.
+    /// per keystroke, however often they're shown. Before anything is typed, `recent` first.
     private(set) var results: [ItemSummary] = []
+    /// Before anything is typed, the logins copied lately, as the menu bar panel's Recent:
+    /// the first of `results`, so Return copies the newest again.
+    private(set) var recent: [ItemSummary] = []
 
     init(model: AppModel) {
         self.model = model
+    }
+
+    /// Works out `results` again: as the query changes, and when the logins load, such as
+    /// after unlocking from here.
+    func refresh() {
+        let matches = model.quickSearch(query)
+        if query.trimmed.isEmpty {
+            recent = model.recentItems
+            let recentIDs = Set(recent.map(\.id))
+            results = recent + matches.filter { !recentIDs.contains($0.id) }
+        } else {
+            recent = []
+            results = matches
+        }
+        selection = min(selection, max(results.count - 1, 0))
     }
 
     func move(by step: Int) {
@@ -259,6 +277,8 @@ struct QuickSearchView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
         .onAppear { searchFocused = true }
         .onChange(of: state.model.phase) { searchFocused = true }
+        // Unlocked from here, the logins load after it opened.
+        .onChange(of: state.model.localRevision) { state.refresh() }
     }
 
     /// What the keys do. The keys are SF Symbols, made to sit on the text's baseline; the
@@ -302,7 +322,11 @@ struct QuickSearchView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
+                            let recentCount = state.recent.count
                             ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
+                                // Recent, then the rest, as in the menu bar panel.
+                                if recentCount > 0, index == 0 { section("Recent") }
+                                if recentCount > 0, index == recentCount { section("All Logins") }
                                 row(item, selected: index == state.selection)
                                     .id(item.id)
                                     .onTapGesture { copy(item, false) }
@@ -332,6 +356,15 @@ struct QuickSearchView: View {
         case .working(let note):
             ProgressView(note)
         }
+    }
+
+    /// A section's title, as the menu bar panel's, over the tiles' left edge.
+    private func section(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .bottomLeading)
     }
 
     private func row(_ item: ItemSummary, selected: Bool) -> some View {
