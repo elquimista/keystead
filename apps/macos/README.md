@@ -298,8 +298,10 @@ account back on a new Mac with a Recovery Kit.
   quits), then the rest. The arrows (or the pointer) pick a login, which shows buttons to
   copy its username, password or one-time code; Return copies its password, ⇧Return its
   username, ⌥Return its code, as in quick search, and a right-click has them all with
-  Open in Keystead. A click on a login copies its password. Just after a copy, its row says
-  so with the seconds until the clipboard clears. Locked, it offers what the lock screen
+  Open in Keystead. A click on a login copies its password. Each copy closes the panel, as
+  quick search closes, so the app you were in is in front to paste into; opened again, it
+  starts afresh, with nothing typed, and the row of what was just copied says so with the
+  seconds until the clipboard clears. Locked, it offers what the lock screen
   does: Touch ID or the Mac's password, or the Keystead password's field. The panel stays
   within a third of the screen's height, as SwiftUI keeps menu bar panels, its list
   scrolling past that.

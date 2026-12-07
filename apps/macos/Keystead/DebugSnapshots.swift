@@ -1214,6 +1214,44 @@ enum DebugSnapshots {
         model.showDemoUnlockSetting(.macPassword)
         model.showDemoPhase(.unlocked)
         try? await Task.sleep(for: .seconds(0.5))
+        // Return copies and closes the panel, as quick search does; opened again from the
+        // menu bar icon, it starts afresh, with nothing typed. Opened again first if it
+        // closed itself, as it does when another app takes the focus during the run.
+        if !panel.isVisible {
+            button.performClick(nil)
+            let opening = ContinuousClock.now
+            while !panel.isVisible && ContinuousClock.now - opening < .seconds(3) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        model.search = "bank"
+        panel.makeKey()
+        try? await Task.sleep(for: .seconds(0.5))
+        report += "p7-panel-before-return: visible \(panel.isVisible), key \(panel.isKeyWindow), "
+            + "search \"\(model.search)\"\n"
+        if let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        {
+            NSApp.sendEvent(event)
+        }
+        try? await Task.sleep(for: .seconds(1))
+        report += "p7-panel-copy-closes: visible \(panel.isVisible), copied \(model.copiedName ?? "nothing") "
+            + "\(model.copiedWhat), icon highlighted \(button.isHighlighted)\n"
+        button.performClick(nil)
+        let reopened = ContinuousClock.now
+        var reopenHeights: [Int] = []
+        while ContinuousClock.now - reopened < .milliseconds(1500) {
+            let height = Int(panel.frame.height)
+            if panel.isVisible, reopenHeights.last != height { reopenHeights.append(height) }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        report += "p8-panel-reopened: visible \(panel.isVisible), search \"\(model.search)\", "
+            + "icon highlighted \(button.isHighlighted), heights "
+            + "\(reopenHeights.map(String.init).joined(separator: " → ")), "
+            + "content \(Int(panel.contentLayoutRect.height)), top edge \(Int(panel.frame.maxY))\n"
+        save(panel, to: directory.appending(path: "p8-panel-reopened.png"))
         panel.orderOut(nil)
         return report
     }

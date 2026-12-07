@@ -5,6 +5,8 @@ import SwiftUI
 struct PanelView: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    /// Closes the panel, as a copy does.
+    @Environment(\.dismiss) private var dismiss
     /// The login the arrows, Return and the pointer last picked, which shows its buttons.
     @State private var pickedID: ItemSummary.ID?
     /// Goes up each time the search field should take the focus.
@@ -80,6 +82,11 @@ struct PanelView: View {
         // The panel glides to its new height as a search narrows the list.
         .windowFollowsHeight()
         .task(id: model.phase == .unlocked) { account = await model.lockedAccount() }
+        // Each opening starts afresh, as Spotlight does: nothing typed, the first login picked.
+        // Cleared as it closes, so the list is back to its full length before it opens again,
+        // and on opening in case it closed some other way.
+        .onDisappear { startAfresh() }
+        .onAppear { startAfresh() }
     }
 
     // MARK: Header
@@ -299,6 +306,7 @@ struct PanelView: View {
         PanelRow(
             model: model, item: item, picked: item.id == picked?.id,
             hover: { pickedID = item.id },
+            copy: { copy($0, of: item) },
             open: { open(item) }
         )
         .frame(height: Self.rowHeight)
@@ -334,12 +342,22 @@ struct PanelView: View {
     /// another way; with ⇧ its username, with ⌥ its one-time code, as quick search does.
     private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
         guard let item = picked else { return }
-        if modifiers.contains(.option) {
-            Task { await model.copyOneTimeCode(of: item) }
-        } else if modifiers.contains(.shift) {
-            model.copyUsername(of: item)
-        } else {
-            Task { await model.copyPassword(of: item) }
+        copy(modifiers.contains(.option) ? .oneTimeCode : modifiers.contains(.shift) ? .username : .password, of: item)
+    }
+
+    private func startAfresh() {
+        if !model.search.isEmpty { model.search = "" }
+        pickedID = nil
+    }
+
+    /// Closes the panel and copies, as quick search does: the app you were in is in front
+    /// again, ready to paste, as after choosing from a menu.
+    private func copy(_ what: PanelCopy, of item: ItemSummary) {
+        dismiss()
+        switch what {
+        case .password: Task { await model.copyPassword(of: item) }
+        case .username: model.copyUsername(of: item)
+        case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
         }
     }
 
@@ -415,15 +433,20 @@ private struct FooterIcon: View {
     }
 }
 
+/// What the panel copies of a login.
+private enum PanelCopy { case password, username, oneTimeCode }
+
 /// One login. A click copies its password; picked (by the arrows or the pointer) it shows
 /// buttons to copy its username, password or one-time code, and a right-click has them
-/// with Open in Keystead. Just after something of it was copied, it says so in place of
-/// its username, with the seconds until the clipboard clears.
+/// with Open in Keystead. Each copy closes the panel. Just after something of it was copied,
+/// it says so in place of its username, with the seconds until the clipboard clears.
 private struct PanelRow: View {
     let model: AppModel
     let item: ItemSummary
     let picked: Bool
     let hover: () -> Void
+    /// Closes the panel and copies.
+    let copy: (PanelCopy) -> Void
     let open: () -> Void
 
     var body: some View {
@@ -438,18 +461,14 @@ private struct PanelRow: View {
             Spacer(minLength: 0)
             if picked {
                 HStack(spacing: 2) {
-                    action("person", "Copy Username") { model.copyUsername(of: item) }
+                    action("person", "Copy Username") { copy(.username) }
                         .disabled(item.username.isEmpty)
                     // One that signs in another way has no password.
                     if !item.signsIn {
-                        action("key", "Copy \(item.passwordName)") {
-                            Task { await model.copyPassword(of: item) }
-                        }
+                        action("key", "Copy \(item.passwordName)") { copy(.password) }
                     }
                     if item.hasOneTimeCode {
-                        action("123.rectangle", "Copy One-Time Code") {
-                            Task { await model.copyOneTimeCode(of: item) }
-                        }
+                        action("123.rectangle", "Copy One-Time Code") { copy(.oneTimeCode) }
                     }
                 }
             }
@@ -462,23 +481,21 @@ private struct PanelRow: View {
             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
         .onHover { if $0 { hover() } }
-        .onTapGesture { Task { await model.copyPassword(of: item) } }
+        .onTapGesture { copy(.password) }
         .help("Copy \(item.copyWord)")
         .contextMenu {
-            Button("Copy Username") { model.copyUsername(of: item) }
+            Button("Copy Username") { copy(.username) }
                 .disabled(item.username.isEmpty)
             if !item.signsIn {
-                Button("Copy \(item.passwordName)") { Task { await model.copyPassword(of: item) } }
+                Button("Copy \(item.passwordName)") { copy(.password) }
             }
-            Button("Copy One-Time Code") { Task { await model.copyOneTimeCode(of: item) } }
+            Button("Copy One-Time Code") { copy(.oneTimeCode) }
                 .disabled(!item.hasOneTimeCode)
             Divider()
             Button("Open in \(appName)", action: open)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Copy \(item.copyWord)") {
-            Task { await model.copyPassword(of: item) }
-        }
+        .accessibilityAction(named: "Copy \(item.copyWord)") { copy(.password) }
     }
 
     @ViewBuilder

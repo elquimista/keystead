@@ -28,6 +28,10 @@ private struct WindowFollowsHeight: ViewModifier {
     @State private var appearedAt: ContinuousClock.Instant?
     /// Counts resizes, so only the last one to finish sets the resting height.
     @State private var generation = 0
+    /// Whether the window went off screen since it was last fitted, like the menu bar panel
+    /// closed and opened again: what changed meanwhile applies at once, as when it first
+    /// appeared, rather than gliding from the height it had when it closed.
+    @State private var hiddenSinceFit = false
 
     func body(content: Content) -> some View {
         content
@@ -51,14 +55,26 @@ private struct WindowFollowsHeight: ViewModifier {
                 appearedAt = wasShowing ? nil : .now
                 fit()
             })
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
+                guard let window, (note.object as? NSWindow) === window,
+                    !window.occlusionState.contains(.visible)
+                else { return }
+                hiddenSinceFit = true
+            }
     }
 
     /// Resizes the window so its content area is exactly the view's height, keeping its top
     /// edge (AppKit keeps a sheet centred on its window instead): animated once it's on
-    /// screen, at once while it's appearing or when motion is reduced.
+    /// screen, at once while it's appearing, shown again, or when motion is reduced.
     private func fit() {
         guard let window, let height, height > 0 else { return }
         generation += 1
+        if hiddenSinceFit && window.isVisible {
+            // Shown again: as when it first appeared, what follows at once applies at once
+            // too, such as a second layout pass settling the height.
+            hiddenSinceFit = false
+            appearedAt = .now
+        }
         let chrome = window.frame.height - window.contentLayoutRect.height
         let target = (height + chrome).rounded()
         guard abs(window.frame.height - target) >= 1 else {
