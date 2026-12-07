@@ -13,7 +13,8 @@
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
 //! older apps keep opening them. Formats 4 to 8 hold what older apps would drop when saving
 //! (a one-time code; custom fields or a description; a name for the password; a tile's
-//! colour or icon; a website's icon, how it signs in, or that it's archived), so those apps
+//! colour or icon; a website's icon, how it signs in, that it's archived, or related
+//! logins), so those apps
 //! leave such items out instead. From
 //! format 8 on, an overview keeps the keys it doesn't know, so a newer app's additions need
 //! no new format to survive an older app's save.
@@ -278,6 +279,27 @@ pub struct Archived {
     pub unknown: Unknown,
 }
 
+/// The most a related login's label may be, in characters: a few words.
+pub const MAX_RELATED_LABEL: usize = 40;
+
+/// The most related logins one login may have.
+pub const MAX_RELATED: usize = 20;
+
+/// Another login this one goes with, such as the VoIP account its phone number is on, or
+/// the mailbox its recovery email is (format 8). Apps show it as a link that opens it, and
+/// list on that login every login linking to it. Whoever can't open that login sees that
+/// there is one, and not what it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Related {
+    pub login: ItemId,
+    /// What it is to this login, in a few words, such as "Phone number"; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// Keys a newer app added, kept as they are.
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overview {
@@ -327,6 +349,10 @@ pub struct Overview {
     /// That it's archived, when and why (format 8); None for a login in use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived: Option<Archived>,
+    /// Other logins this one goes with, in the order shown, each with a label (format 8).
+    /// [`EncryptedItem::seal`] trims the labels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
     /// Keys a newer app added, kept as they are (format 8 and later).
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -499,8 +525,8 @@ impl EncryptedItem {
     /// a description is format 5, for the same reason with apps from before 0.21.0, one
     /// whose password has a name of its own format 6, with apps from before 0.25.0, one
     /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0,
-    /// and one with a website's icon, a way to sign in, that's archived, or with keys from a
-    /// newer app format 8, with apps from before 0.27.0.
+    /// and one with a website's icon, a way to sign in, that's archived, related logins, or
+    /// keys from a newer app format 8, with apps from before 0.27.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -521,9 +547,18 @@ impl EncryptedItem {
                 ..sign_in
             })
             .filter(|sign_in| !sign_in.with.is_empty());
+        let related = overview
+            .related
+            .iter()
+            .map(|related| Related {
+                label: related.label.trim().to_owned(),
+                ..related.clone()
+            })
+            .collect::<Vec<_>>();
         let format = if !overview.tile_image.is_empty()
             || sign_in.is_some()
             || overview.archived.is_some()
+            || !related.is_empty()
             || !overview.unknown.0.is_empty()
         {
             8
@@ -549,6 +584,7 @@ impl EncryptedItem {
             tile_color,
             tile_icon,
             sign_in,
+            related,
             ..overview.clone()
         };
         Self::seal_format(format, at, key, keys, author_keys, &overview, details)
@@ -1029,6 +1065,7 @@ mod tests {
                 tile_image: Bytes::default(),
                 sign_in: None,
                 archived: None,
+                related: Vec::new(),
                 unknown: Unknown::default(),
             },
             details: Details {
@@ -1707,6 +1744,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(item.format, 2);
+    }
+
+    #[test]
+    fn related_logins_are_format_8_and_keep_what_a_newer_app_added() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let keys = plain.keys.clone();
+        let voip = ItemId::random();
+        let related = Overview {
+            related: vec![Related {
+                login: voip,
+                label: "  Phone number ".into(),
+                unknown: Unknown::default(),
+            }],
+            ..f.overview.clone()
+        };
+        let item =
+            EncryptedItem::seal(at, &key, keys.clone(), &f.alice, &related, &details).unwrap();
+        assert_eq!(item.format, 8);
+        let opened = item.open_overview(&key).unwrap().related;
+        assert_eq!(opened.len(), 1);
+        assert_eq!(
+            (opened[0].login, opened[0].label.as_str()),
+            (voip, "Phone number")
+        );
+
+        // A key a newer app put inside one stays when this one saves the login again.
+        let json = format!(
+            r#"{{"name":"Bank","related":[{{"login":"{voip}","label":"Phone","since":3}}]}}"#
+        );
+        let newer: Overview = serde_json::from_str(&json).unwrap();
+        assert_eq!(newer.related[0].unknown.0["since"], 3);
+        let at = ItemVersion { version: 3, ..at };
+        let item = EncryptedItem::seal(at, &key, keys, &f.alice, &newer, &details).unwrap();
+        assert_eq!(item.open_overview(&key).unwrap().related, newer.related);
     }
 
     #[test]

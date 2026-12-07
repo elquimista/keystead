@@ -18,7 +18,7 @@ use keystead_client::{
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{CustomField, Details, Overview, SignIn};
+use keystead_core::items::{CustomField, Details, Overview, Related, SignIn};
 use keystead_core::keys::{AccountSecret, DeviceKeyScheme, DevicePublicKey};
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
 
@@ -457,6 +457,17 @@ pub struct LoginFields {
     pub sign_in: String,
     /// The id of the login that holds the mailbox or account it signs in with, or empty.
     pub sign_in_login: String,
+    /// Other logins it goes with, in order, each with a label. Needs a 0.27.0 server
+    /// (`server_takes_related`).
+    pub related: Vec<RelatedLogin>,
+}
+
+/// Another login one goes with, by id, and what it is to it, such as "Phone number"; empty
+/// for no label.
+#[derive(uniffi::Record, Clone)]
+pub struct RelatedLogin {
+    pub login: String,
+    pub label: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -739,6 +750,9 @@ pub struct ItemSummary {
     pub archived_at: Option<i64>,
     /// Why it was archived, in a few words, or empty.
     pub archive_reason: String,
+    /// Other logins it goes with, in order, each with a label. They may be ones you can't
+    /// open.
+    pub related: Vec<RelatedLogin>,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1225,8 +1239,21 @@ impl Vault {
                     .unwrap_or_default(),
                 archived_at: row.archived_at,
                 archive_reason: row.archive_reason,
+                related: row
+                    .related
+                    .into_iter()
+                    .map(|related| RelatedLogin {
+                        login: related.login.to_string(),
+                        label: related.label,
+                    })
+                    .collect(),
             })
             .collect())
+    }
+
+    /// Whether the server stores related logins (0.27.0 and later), as far as it last said.
+    pub fn server_takes_related(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_related())
     }
 
     /// The website icon a login keeps, a PNG; empty for none.
@@ -1460,6 +1487,7 @@ impl Vault {
             overview.tile_image = image.into();
         }
         overview.sign_in = sign_in_from(fields.sign_in, &fields.sign_in_login, overview.sign_in)?;
+        overview.related = related_from(fields.related, &overview.related)?;
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
@@ -2004,6 +2032,7 @@ impl Vault {
             tile_icon: fields.tile_icon,
             tile_image: fields.tile_image.unwrap_or_default().into(),
             sign_in: sign_in_from(fields.sign_in, &fields.sign_in_login, None)?,
+            related: related_from(fields.related, &[])?,
             ..Overview::default()
         };
         let details = Details {
@@ -2634,6 +2663,26 @@ fn sign_in_from(
         login,
         unknown,
     }))
+}
+
+/// Related logins as an app gives them, keeping what a newer app added to each one it had.
+fn related_from(links: Vec<RelatedLogin>, before: &[Related]) -> Result<Vec<Related>, CoreError> {
+    links
+        .into_iter()
+        .map(|link| {
+            let login = item_id_from(&link.login)?;
+            let unknown = before
+                .iter()
+                .find(|related| related.login == login)
+                .map(|related| related.unknown.clone())
+                .unwrap_or_default();
+            Ok(Related {
+                login,
+                label: link.label,
+                unknown,
+            })
+        })
+        .collect()
 }
 
 fn item_id_from(text: &str) -> Result<ItemId, CoreError> {

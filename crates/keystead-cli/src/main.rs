@@ -171,6 +171,10 @@ enum Command {
         /// Give it again for more
         #[arg(long = "field", value_name = "NAME")]
         fields: Vec<String>,
+        /// Another login it goes with, by name, and what it is to this one after an =,
+        /// such as "VoIP line=Phone number" (needs a 0.27.0 server). Give it again for more
+        #[arg(long = "related", value_name = "LOGIN[=LABEL]")]
+        related: Vec<String>,
     },
     /// Share one login with an approved user or a group, without the rest of its folder;
     /// --also shares more at once
@@ -247,6 +251,12 @@ enum Command {
         /// List the names of its custom fields
         #[arg(long, conflicts_with_all = ["notes", "description", "field"])]
         fields: bool,
+        /// List the logins it goes with, each with its label
+        #[arg(long, conflicts_with_all = ["notes", "description", "field", "fields"])]
+        related: bool,
+        /// List the logins of yours that link to it as related, each with its label
+        #[arg(long, conflicts_with_all = ["notes", "description", "field", "fields", "related"])]
+        linked_from: bool,
     },
     /// Change a login: its password by default, or the fields given
     Edit {
@@ -316,6 +326,13 @@ enum Command {
         /// Remove a custom field. Give it again for more
         #[arg(long = "remove-field", value_name = "NAME")]
         remove_fields: Vec<String>,
+        /// Relate another login, by name, with what it is to this one after an =, or give
+        /// one already related a new label. Give it again for more
+        #[arg(long = "related", value_name = "LOGIN[=LABEL]")]
+        related: Vec<String>,
+        /// No longer relate this login. Give it again for more
+        #[arg(long = "unrelate", value_name = "LOGIN")]
+        unrelate: Vec<String>,
     },
     /// List a login's earlier versions and what each changed (editors and managers), or
     /// print one version's password
@@ -1318,7 +1335,9 @@ fn run(cli: Cli) -> Result<()> {
             sign_in_login,
             otp,
             fields,
+            related,
         } => {
+            let related = commands::related_logins(&home, &related)?;
             let tile_color = color
                 .map(|color| commands::tile_color(&color))
                 .transpose()?;
@@ -1354,6 +1373,7 @@ fn run(cli: Cli) -> Result<()> {
                     login,
                     ..SignIn::default()
                 }),
+                related,
                 ..Overview::default()
             };
             commands::add(&home, folder.as_deref(), overview, details)?;
@@ -1533,9 +1553,24 @@ fn run(cli: Cli) -> Result<()> {
             description,
             field,
             fields,
+            related,
+            linked_from,
         } => {
+            if linked_from {
+                for (login, label) in commands::linked_from(&home, &name, folder.as_deref())? {
+                    match label.is_empty() {
+                        true => println!("{login}"),
+                        false => println!("{login} ({label})"),
+                    }
+                }
+                return Ok(());
+            }
             let (overview, details) = commands::show(&home, &name, folder.as_deref())?;
-            if description {
+            if related {
+                for line in commands::related_lines(&home, &overview)? {
+                    println!("{line}");
+                }
+            } else if description {
                 println!("{}", overview.description);
             } else if fields {
                 for field in &details.fields {
@@ -1574,6 +1609,8 @@ fn run(cli: Cli) -> Result<()> {
             no_otp,
             fields,
             remove_fields,
+            related,
+            unrelate,
         } => {
             let other_fields = rename.is_some()
                 || username.is_some()
@@ -1589,7 +1626,9 @@ fn run(cli: Cli) -> Result<()> {
                 || otp.is_some()
                 || no_otp
                 || !fields.is_empty()
-                || !remove_fields.is_empty();
+                || !remove_fields.is_empty()
+                || !related.is_empty()
+                || !unrelate.is_empty();
             // Without other fields, edit changes the password, as it always has. Asked for
             // first, then the code, then the custom fields, as piped lines come.
             // Checked before anything is asked for.
@@ -1623,6 +1662,11 @@ fn run(cli: Cli) -> Result<()> {
                 password,
                 set_fields: field_values(fields)?,
                 remove_fields,
+                set_related: related
+                    .iter()
+                    .map(|spec| commands::related_spec(spec))
+                    .collect(),
+                unrelate,
             };
             match commands::update(&home, &name, folder.as_deref(), changes)? {
                 EditOutcome::Saved { version } => println!("Saved {name} (version {version})."),

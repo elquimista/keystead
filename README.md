@@ -193,6 +193,18 @@ keystead ls --archived                  # archived logins, with when and why
 keystead unarchive "Old CRM"
 ```
 
+A login can link other logins it goes with, each with a label: the VoIP account its phone
+number is on, or the mailbox its recovery email is. The other login lists what links to
+it, so it's clear what depends on it before it's closed (needs a 0.27.0 server; apps before
+0.27.0 skip such logins):
+
+```sh
+keystead edit Bank --related "VoIP line=Phone number"   # add one, or give it a new label
+keystead edit Bank --unrelate "VoIP line"
+keystead show Bank --related                            # VoIP line (Phone number)
+keystead show "VoIP line" --linked-from                 # Bank (Phone number)
+```
+
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its
 editors and managers:
 

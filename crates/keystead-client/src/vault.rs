@@ -92,6 +92,9 @@ const NEEDS_0_27_SIGN_IN: &str = "the server is older than Keystead 0.27.0 and c
 /// Archiving logins came with 0.30.0, as item format 8, which servers store from 0.27.0.
 const NEEDS_0_27_ARCHIVE: &str = "the server is older than Keystead 0.27.0 and can't store \
                                   archived logins; update it to 0.27.0 or later";
+/// Related logins came with 0.30.0, as item format 8, which servers store from 0.27.0.
+const NEEDS_0_27_RELATED: &str = "the server is older than Keystead 0.27.0 and can't store \
+                                  related logins; update it to 0.27.0 or later";
 /// The longest the name of another account a login signs in with may be: a few words.
 pub const MAX_ACCOUNT_NAME: usize = 40;
 /// Tiles with a colour or icon came with item format 7, in 0.26.0.
@@ -582,6 +585,16 @@ pub struct ItemRow {
     pub archived_at: Option<i64>,
     /// Why it was archived, in a few words, or empty.
     pub archive_reason: String,
+    /// Other logins it goes with, in order, each with what it is to this one. They may be
+    /// ones you can't open.
+    pub related: Vec<RelatedLink>,
+}
+
+/// Another login one goes with, and what it is to it, such as "Phone number".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelatedLink {
+    pub login: ItemId,
+    pub label: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -670,9 +683,8 @@ pub struct HistoryRow {
     /// not a version from before the login was shared with them directly).
     pub readable: bool,
     /// What this version changed from the one before: "name", "username", "website",
-    /// "description", "password", "password's name", "icon", "notes", "one-time code" and
-    /// "custom fields", or
-    /// "created". Empty if none of those did,
+    /// "description", "password", "password's name", "sign-in", "related logins",
+    /// "archived", "icon", "notes", "one-time code" and "custom fields", or "created". Empty if none of those did,
     /// for example when only who has it changed, or if the version before isn't known.
     pub changes: Vec<String>,
 }
@@ -3270,6 +3282,14 @@ impl Vault {
                     .as_ref()
                     .map(|archived| archived.reason.clone())
                     .unwrap_or_default(),
+                related: overview
+                    .related
+                    .iter()
+                    .map(|related| RelatedLink {
+                        login: related.login,
+                        label: related.label.clone(),
+                    })
+                    .collect(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -4294,6 +4314,13 @@ impl Vault {
         {
             bail!("a login can't sign in with itself");
         }
+        if overview
+            .related
+            .iter()
+            .any(|related| related.login == item_id)
+        {
+            bail!("a login can't be related to itself");
+        }
         let details = without_password(&overview, self.prepare_details(details.clone())?);
         self.sync()?;
         let current = self.live_item(item_id)?.clone();
@@ -5022,6 +5049,34 @@ impl Vault {
             .map(kept_sign_in)
             .transpose()?
             .flatten();
+        for related in &mut overview.related {
+            related.label = related.label.trim().to_owned();
+            if related.label.chars().count() > keystead_core::items::MAX_RELATED_LABEL {
+                bail!(
+                    "a related login's label can be at most {} characters",
+                    keystead_core::items::MAX_RELATED_LABEL
+                );
+            }
+        }
+        if !overview.related.is_empty() {
+            if overview.related.len() > keystead_core::items::MAX_RELATED {
+                bail!(
+                    "a login can have at most {} related logins",
+                    keystead_core::items::MAX_RELATED
+                );
+            }
+            let mut seen = HashSet::new();
+            if !overview
+                .related
+                .iter()
+                .all(|related| seen.insert(related.login))
+            {
+                bail!("the same login is related twice");
+            }
+            if self.server_health()?.item_format < 8 {
+                bail!(NEEDS_0_27_RELATED);
+            }
+        }
         if overview.sign_in.is_some() {
             // There's no password to name.
             overview.password_label.clear();
@@ -5104,6 +5159,34 @@ impl Vault {
             .collect();
         rows.sort_by_cached_key(|row| row.name.to_lowercase());
         Ok(rows.into_iter().map(|row| row.id).collect())
+    }
+
+    /// Whether the server stores related logins (0.27.0 and later, as item format 8), as far
+    /// as it last said.
+    pub fn server_takes_related(&self) -> bool {
+        self.server_takes_website_icons()
+    }
+
+    /// The logins you can open that link to this one as related, by name, each with its
+    /// label: what depends on it, such as the logins whose phone number is on this VoIP
+    /// account. Archived ones too, as an old account linked to the one that replaced it;
+    /// their rows say they're archived.
+    pub fn linked_from(&self, item_id: ItemId) -> Result<Vec<(ItemRow, String)>> {
+        let mut rows: Vec<(ItemRow, String)> = self
+            .list()?
+            .into_iter()
+            .filter_map(|row| {
+                let label = row
+                    .related
+                    .iter()
+                    .find(|related| related.login == item_id)?
+                    .label
+                    .clone();
+                Some((row, label))
+            })
+            .collect();
+        rows.sort_by_cached_key(|(row, _)| row.name.to_lowercase());
+        Ok(rows)
     }
 
     /// The logins you can open that sign in with this one, by name: those linked to it as
@@ -5533,6 +5616,10 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
             before_overview.password_label != after_overview.password_label,
         ),
         ("sign-in", before_overview.sign_in != after_overview.sign_in),
+        (
+            "related logins",
+            before_overview.related != after_overview.related,
+        ),
         (
             "archived",
             before_overview.archived != after_overview.archived,

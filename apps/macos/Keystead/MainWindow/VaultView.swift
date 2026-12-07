@@ -1383,6 +1383,7 @@ private struct LoginDetail: View {
                     .frame(minHeight: loginRowHeight)
                 }
             }
+            RelatedSection(model: model, item: item)
             Section("Notes") {
                 LinesRow {
                     if showsNotes {
@@ -1814,6 +1815,11 @@ private struct LoginChooser: View {
     let message: String
     /// The login being edited, which can't sign in with itself.
     let excluding: ItemSummary.ID
+    /// Logins already chosen, such as those already related, left out too.
+    var leavingOut: Set<ItemSummary.ID> = []
+    /// Logins that sign in another way are offered too: any login can be related, while
+    /// a mailbox or account a login signs in with has its own password.
+    var offersSignIns = false
     let choose: (ItemSummary.ID) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -1822,7 +1828,10 @@ private struct LoginChooser: View {
     private var logins: [ItemSummary] {
         let typed = query.trimmed
         return model.items
-            .filter { $0.id != excluding && $0.id != AppModel.newLoginID && !$0.signsIn && !$0.isArchived }
+            .filter {
+                $0.id != excluding && $0.id != AppModel.newLoginID && !leavingOut.contains($0.id)
+                    && (offersSignIns || !$0.signsIn) && !$0.isArchived
+            }
             .filter {
                 typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)
                     || $0.username.localizedCaseInsensitiveContains(typed)
@@ -2014,6 +2023,231 @@ private struct SigningInRow: View {
     }
 }
 
+/// A related login being edited: which, by id, and its label.
+struct EditedRelated: Identifiable {
+    let id = UUID()
+    var login: String
+    var label: String
+
+    init(login: String, label: String = "") {
+        self.login = login
+        self.label = label
+    }
+
+    init(_ related: RelatedLogin) {
+        self.init(login: related.login, label: related.label)
+    }
+
+    /// As it's saved, its label trimmed.
+    var relatedLogin: RelatedLogin { RelatedLogin(login: login, label: label.trimmed) }
+}
+
+/// The logins a login goes with, each a row that opens it, then the logins of yours that
+/// link to it: what depends on it, such as the logins whose phone number is on this VoIP
+/// account, to think of before closing it. Archived ones too, after the rest, as an old
+/// account linked to the one that replaced it. One you can't open says so.
+private struct RelatedSection: View {
+    let model: AppModel
+    let item: ItemSummary
+
+    var body: some View {
+        let linking = model.items
+            .filter { login in
+                login.id != item.id
+                    && login.related.contains { $0.login == item.id }
+                    && !item.related.contains { $0.login == login.id }
+            }
+            .sorted {
+                ($0.isArchived ? 1 : 0, $0.name.localizedLowercase)
+                    < ($1.isArchived ? 1 : 0, $1.name.localizedLowercase)
+            }
+        if !item.related.isEmpty || !linking.isEmpty {
+            Section {
+                ForEach(item.related, id: \.login) { related in
+                    RelatedRow(model: model, loginID: related.login, label: related.label)
+                }
+                ForEach(linking) { login in
+                    RelatedRow(
+                        model: model, loginID: login.id,
+                        label: login.related.first { $0.login == item.id }?.label ?? "")
+                }
+            } header: {
+                Text("Related")
+            } footer: {
+                FormFooter(item.related.isEmpty
+                    ? "Logins of yours that link to this one: think of them before closing it. "
+                        + "Others may link to it too."
+                    : linking.isEmpty
+                        ? "Logins this one goes with. A click opens one."
+                        : "Logins this one goes with, then logins of yours that link to it.")
+            }
+        }
+    }
+}
+
+/// A related login: its tile, name and label, a click showing it, as System Settings' rows
+/// open a page. An archived one, in grey, says so; one you can't open, shared without it,
+/// says that.
+private struct RelatedRow: View {
+    let model: AppModel
+    let loginID: ItemSummary.ID
+    let label: String
+
+    var body: some View {
+        if let login = model.items.first(where: { $0.id == loginID }) {
+            Button {
+                model.showLogin(login.id)
+            } label: {
+                HStack(spacing: 10) {
+                    LoginTile(login, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(login.name)
+                            .lineLimit(1)
+                        let detail = [label, login.isArchived ? "Archived" : ""]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " \u{00B7} ")
+                        if !detail.isEmpty {
+                            Text(detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show \u{201C}\(login.name)\u{201D}")
+        } else {
+            LabeledContent(label.isEmpty ? "Related login" : label) {
+                Text("Not shared with you")
+                    .foregroundStyle(.secondary)
+            }
+            .help("Shared with you without the login it goes with")
+        }
+    }
+}
+
+/// Related logins while editing: a row each, its label typed on the left, as a custom
+/// field's name is, the login in a pop-up on the right, and remove; Add Related Login…
+/// opens the list of your logins, searched, as Choose Another Login… does.
+private struct RelatedEditor: View {
+    let model: AppModel
+    let item: ItemSummary
+    @Binding var related: [EditedRelated]
+    /// The server keeps related logins.
+    let enabled: Bool
+    /// What the list of logins chooses for: a new row, or another login for a row.
+    @State private var choosing: Choosing?
+
+    enum Choosing: Identifiable {
+        case adding
+        case replacing(UUID)
+
+        var id: String {
+            switch self {
+            case .adding: "adding"
+            case .replacing(let row): row.uuidString
+            }
+        }
+    }
+
+    var body: some View {
+        Section {
+            ForEach($related) { $link in
+                RelatedEditorRow(model: model, link: $link) {
+                    choosing = .replacing(link.id)
+                } remove: {
+                    related.removeAll { $0.id == link.id }
+                }
+                .frame(minHeight: loginRowHeight)
+            }
+            // Flush right, as Add Field is.
+            HStack {
+                Spacer()
+                Button("Add Related Login\u{2026}") { choosing = .adding }
+                    .disabled(!enabled || related.count >= 20)
+                    .help(enabled
+                        ? "Link another login this one goes with, such as the VoIP account its phone number is on"
+                        : "Related logins need your server on 0.27.0 or later")
+            }
+            .frame(minHeight: loginRowHeight)
+        } header: {
+            Text("Related")
+        } footer: {
+            if !enabled {
+                FormFooter("Related logins need your server on 0.27.0 or later.")
+            } else if !related.isEmpty {
+                FormFooter("Say what each is to this login, such as Phone number or Recovery email.")
+            }
+        }
+        #if DEBUG
+        .onChange(of: model.demoShowsRelatedChooser, initial: true) {
+            choosing = model.demoShowsRelatedChooser ? .adding : nil
+        }
+        #endif
+        .sheet(item: $choosing) { purpose in
+            LoginChooser(
+                model: model,
+                title: "Choose a Related Login",
+                message: "Another login this one goes with, such as the VoIP account its phone number is on.",
+                excluding: item.id,
+                leavingOut: Set(related.map(\.login)),
+                offersSignIns: true
+            ) { picked in
+                switch purpose {
+                case .adding:
+                    related.append(EditedRelated(login: picked))
+                case .replacing(let row):
+                    if let index = related.firstIndex(where: { $0.id == row }) {
+                        related[index].login = picked
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One related login while editing.
+private struct RelatedEditorRow: View {
+    let model: AppModel
+    @Binding var link: EditedRelated
+    let chooseAnother: () -> Void
+    let remove: () -> Void
+
+    /// The pop-up item that opens the list of logins.
+    private static let another = "choose-another"
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Label", text: $link.label, prompt: Text("Label"))
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+            LoginPopUp(
+                sections: [
+                    [model.items.first { $0.id == link.login }.map(LoginPopUp.Choice.init)
+                        ?? LoginPopUp.Choice(id: link.login, title: "A Login You Can\u{2019}t Open")],
+                    [LoginPopUp.Choice(id: Self.another, title: "Choose Another Login\u{2026}")],
+                ],
+                selected: link.login
+            ) { picked in
+                if picked == Self.another { chooseAnother() } else { link.login = picked }
+            }
+            .fixedSize()
+            Button(action: remove) {
+                Image(systemName: "minus.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove this related login")
+        }
+    }
+}
+
 /// Where a login lives and who has it, under its fields, while viewing or editing it.
 private struct LoginPlace: View {
     let item: ItemSummary
@@ -2088,6 +2322,10 @@ private struct LoginEditor: View {
     @State private var canSignIn = true
     /// The logins offered first for holding the mailbox or account, by id.
     @State private var signInCandidates: [ItemSummary.ID] = []
+    /// Other logins it goes with, each with a label.
+    @State private var related: [EditedRelated]
+    /// The server keeps related logins (0.27.0 and later).
+    @State private var canRelate = true
     @State private var password = ""
     @State private var notes = ""
     @State private var oneTimeCode = ""
@@ -2116,6 +2354,7 @@ private struct LoginEditor: View {
         _tileIcon = State(initialValue: item.tileIcon)
         _signIn = State(initialValue: item.signIn)
         _signInLogin = State(initialValue: item.signInLogin)
+        _related = State(initialValue: item.related.map(EditedRelated.init))
         #if DEBUG
         _showsTilePicker = State(initialValue: model.demoShowsTilePicker)
         #endif
@@ -2126,6 +2365,7 @@ private struct LoginEditor: View {
             || description.trimmed != item.description || passwordName != item.passwordName
             || tileColor != item.tileColor || tileIcon != item.tileIcon || tileImageChanged
             || signIn != item.signIn || signInLogin != item.signInLogin
+            || related.map(\.relatedLogin) != item.related
             || password != original?.password || notes != original?.notes
             || oneTimeCode.trimmed != original?.oneTimeCode
             || fields.map(\.loginField) != original?.fields
@@ -2174,6 +2414,7 @@ private struct LoginEditor: View {
             canTile = await model.serverTakesTiles()
             canUseWebsiteIcon = await model.serverTakesWebsiteIcons()
             canSignIn = await model.serverTakesSignIn()
+            canRelate = await model.serverTakesRelated()
             if !item.tileImageId.isEmpty, !tileImageChanged {
                 tileImage = await model.tileImage(of: item.id)
             }
@@ -2335,6 +2576,7 @@ private struct LoginEditor: View {
                 }
             }
             DescriptionField(description: $description, typing: $typingLines)
+            RelatedEditor(model: model, item: item, related: $related, enabled: canRelate)
             NotesField(notes: $notes, typing: $typingLines, shown: $showsNotes)
             LoginPlace(item: item)
         }
@@ -2401,7 +2643,8 @@ private struct LoginEditor: View {
             // Only what changed here: the icon the login keeps stays otherwise, loaded or not.
             tileImage: tileImageChanged ? (tileImage ?? Data()) : nil,
             // With a way to sign in, the password and its name are left out.
-            signIn: signIn, signInLogin: signIn.isEmpty ? "" : signInLogin)
+            signIn: signIn, signInLogin: signIn.isEmpty ? "" : signInLogin,
+            related: related.map(\.relatedLogin))
         do {
             // Added where it was started, then shown, selected, in the list.
             if isNew {

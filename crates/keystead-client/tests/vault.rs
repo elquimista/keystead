@@ -16,7 +16,7 @@ use keystead_core::directory::{DirectoryEntry, escrow_consent};
 use keystead_core::encoding::Bytes;
 use keystead_core::groups::GroupKeyring;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{Details, EncryptedItem, ItemVersion, Overview};
+use keystead_core::items::{Details, EncryptedItem, ItemVersion, Overview, Related};
 use keystead_core::keys::{
     AccountKeys, AccountSecret, DeviceKeyScheme, DevicePublicKey, SoftwareDeviceKey,
 };
@@ -1302,6 +1302,84 @@ fn several_logins_are_deleted_at_once_leaving_those_you_can_only_view() {
         .map(|row| row.name)
         .collect();
     assert_eq!(left, ["Wiki"]);
+}
+
+#[test]
+fn related_logins_link_both_ways() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+
+    // The VoIP line holds the phone number Bank sends its codes to.
+    let (overview, details) = login("VoIP line", "voip-pw");
+    let voip = alice.add(None, overview, details).unwrap();
+    let (overview, details) = login("Bank", "bank-pw");
+    let bank = alice.add(None, overview, details).unwrap();
+    let related = |label: &str, login| Related {
+        login,
+        label: label.into(),
+        unknown: Default::default(),
+    };
+    let (mut overview, details) = alice.open_item(bank).unwrap();
+    overview.related = vec![related(" Phone number ", voip)];
+    alice.update(bank, &overview, &details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 8);
+    let rows = alice.list().unwrap();
+    let row = rows.iter().find(|row| row.id == bank).unwrap();
+    assert_eq!(
+        row.related,
+        [keystead_client::RelatedLink {
+            login: voip,
+            label: "Phone number".into()
+        }]
+    );
+    let linked: Vec<(String, String)> = alice
+        .linked_from(voip)
+        .unwrap()
+        .into_iter()
+        .map(|(row, label)| (row.name, label))
+        .collect();
+    assert_eq!(linked, [("Bank".to_owned(), "Phone number".to_owned())]);
+    // Archived, as an old account linked to what replaced it, it's still listed.
+    alice.archive(bank, "Account closed").unwrap();
+    let linked = alice.linked_from(voip).unwrap();
+    assert_eq!(linked.len(), 1);
+    assert!(linked[0].0.archived_at.is_some());
+    alice.unarchive(bank).unwrap();
+    let (overview, details) = alice.open_item(bank).unwrap();
+
+    // Not to itself, nor to the same login twice, nor with a long label.
+    let mut to_itself = overview.clone();
+    to_itself.related.push(related("", bank));
+    assert!(alice.update(bank, &to_itself, &details).is_err());
+    let mut twice = overview.clone();
+    twice.related.push(related("Again", voip));
+    assert!(alice.update(bank, &twice, &details).is_err());
+    let mut long = overview.clone();
+    long.related[0].label = "x".repeat(41);
+    assert!(alice.update(bank, &long, &details).is_err());
+
+    // Shared without the VoIP line, Bob sees there's a related login, not what it is.
+    alice.share_item(bank, bob_id, Role::View).unwrap();
+    bob.sync().unwrap();
+    let rows = bob.list().unwrap();
+    let row = rows.iter().find(|row| row.id == bank).unwrap();
+    assert_eq!(row.related.len(), 1);
+    assert!(rows.iter().all(|row| row.id != voip));
+
+    // Its history says what changed, under the share that came after.
+    let history = alice.history(bank).unwrap();
+    assert!(
+        history[0].changes.is_empty(),
+        "sharing changes only who has it"
+    );
+    assert!(
+        history
+            .iter()
+            .any(|entry| entry.changes == ["related logins"])
+    );
 }
 
 #[test]

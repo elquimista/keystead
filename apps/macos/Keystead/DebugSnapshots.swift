@@ -751,6 +751,65 @@ enum DebugSnapshots {
         ]
         // Archive: empty at first; archiving AWS root asks why; then three archived logins,
         // Old CRM's page with why and Unarchive. Then the demo as it was.
+        // Related logins: Bank goes with the VoIP line its codes are texted to; the VoIP line
+        // lists Bank and AWS root, which link to it; editing Bank, its row and Add Related
+        // Login…'s list, without the logins already related; then as before.
+        var itemsBeforeRelated: [ItemSummary] = []
+        var heightBeforeRelated: CGFloat = 0
+        let relatedSteps: [(String, () -> Void)] = [
+            ("rl1-bank-related", {
+                itemsBeforeRelated = model.items
+                // Taller, so the sections under the description show.
+                if let window = mainWindow() {
+                    heightBeforeRelated = window.frame.height
+                    var frame = window.frame
+                    frame.origin.y -= 440
+                    frame.size.height += 440
+                    window.setFrame(frame, display: true)
+                }
+                model.showDemoItems(AppModel.demoWithRelated(model.items))
+                model.selectInSidebar([.allLogins])
+                if let bank = model.items.first(where: { $0.name == "Bank" }) { model.selectInList([bank.id]) }
+            }),
+            ("rl2-voip-linked-from", { model.selectInList([AppModel.demoVoipLogin.id]) }),
+            ("rl3-editing-bank", {
+                if let bank = model.items.first(where: { $0.name == "Bank" }) {
+                    model.selectInList([bank.id])
+                    model.startEditing(bank)
+                }
+            }),
+            ("rl4-choosing-related", { model.demoShowsRelatedChooser = true }),
+            // As someone does it: AWS root saved related to Domain registrar, then its row
+            // clicked: Domain registrar's page lists AWS root.
+            ("rl4b-saved-and-followed", {
+                model.demoShowsRelatedChooser = false
+                model.stopEditing()
+                guard let aws = model.items.first(where: { $0.name == "AWS root" }),
+                    let registrar = model.items.first(where: { $0.name == "Domain registrar" })
+                else { return }
+                let fields = LoginFields(
+                    name: aws.name, username: aws.username, url: aws.url, password: "", notes: "",
+                    oneTimeCode: "", fields: [], description: aws.description, passwordLabel: "",
+                    tileColor: aws.tileColor, tileIcon: aws.tileIcon, tileImage: nil, signIn: "",
+                    signInLogin: "",
+                    related: aws.related + [RelatedLogin(login: registrar.id, label: "Billing")])
+                Task { @MainActor in
+                    _ = try? await model.update(aws, fields)
+                    model.showLogin(registrar.id)
+                }
+            }),
+            ("rl5-as-before", {
+                model.demoShowsRelatedChooser = false
+                model.stopEditing()
+                model.showDemoItems(itemsBeforeRelated)
+                if let window = mainWindow(), heightBeforeRelated > 0 {
+                    var frame = window.frame
+                    frame.origin.y += frame.height - heightBeforeRelated
+                    frame.size.height = heightBeforeRelated
+                    window.setFrame(frame, display: true)
+                }
+            }),
+        ]
         var itemsBeforeArchive: [ItemSummary] = []
         var widthBeforeArchive: CGFloat = 0
         let archiveSteps: [(String, () -> Void)] = [
@@ -796,7 +855,7 @@ enum DebugSnapshots {
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(
                 contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps
-                    + archiveSteps,
+                    + archiveSteps + relatedSteps,
                 at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))

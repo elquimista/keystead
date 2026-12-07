@@ -19,7 +19,7 @@ pub use keystead_client::{
 };
 pub use keystead_core::api::{PendingInvite, Role};
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{CustomField, Details, Overview, SIGN_IN_ACCOUNTS, SignIn};
+use keystead_core::items::{CustomField, Details, Overview, Related, SIGN_IN_ACCOUNTS, SignIn};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_core::otp::OneTimeCode;
 pub use keystead_core::settings::HealthProblem;
@@ -593,6 +593,76 @@ pub fn find_login(home: &Path, name: &str) -> Result<ItemId> {
     refreshed(home)?.find_item(name, None)
 }
 
+/// A login and its label as `--related` gives them: "VoIP line=Phone number", or a name
+/// alone for no label.
+pub fn related_spec(spec: &str) -> (String, String) {
+    match spec.rsplit_once('=') {
+        Some((login, label)) => (login.trim().to_owned(), label.trim().to_owned()),
+        None => (spec.trim().to_owned(), String::new()),
+    }
+}
+
+/// Related logins as `--related` gives them, found by name.
+pub fn related_logins(home: &Path, specs: &[String]) -> Result<Vec<Related>> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let vault = refreshed(home)?;
+    specs
+        .iter()
+        .map(|spec| {
+            let (name, label) = related_spec(spec);
+            Ok(Related {
+                login: vault.find_item(&name, None)?,
+                label,
+                unknown: Default::default(),
+            })
+        })
+        .collect()
+}
+
+/// A login's related logins, a line each: "VoIP line (Phone number)", or "a login you can't
+/// open" for one shared without it.
+pub fn related_lines(home: &Path, overview: &Overview) -> Result<Vec<String>> {
+    if overview.related.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = refreshed(home)?.list()?;
+    Ok(overview
+        .related
+        .iter()
+        .map(|related| {
+            let name = rows
+                .iter()
+                .find(|row| row.id == related.login)
+                .map_or("a login you can't open", |row| row.name.as_str());
+            match related.label.is_empty() {
+                true => name.to_owned(),
+                false => format!("{name} ({})", related.label),
+            }
+        })
+        .collect())
+}
+
+/// The logins of yours that link to one as related, by name, each with its label, and
+/// "archived" after the label for one that is.
+pub fn linked_from(home: &Path, name: &str, folder: Option<&str>) -> Result<Vec<(String, String)>> {
+    let vault = refreshed(home)?;
+    let item_id = vault.find_item(name, folder)?;
+    Ok(vault
+        .linked_from(item_id)?
+        .into_iter()
+        .map(|(row, label)| {
+            let label = match (row.archived_at.is_some(), label.is_empty()) {
+                (false, _) => label,
+                (true, true) => "archived".to_owned(),
+                (true, false) => format!("{label}, archived"),
+            };
+            (row.name, label)
+        })
+        .collect())
+}
+
 /// How a login signs in, said in a line: "signs in with Google as ops@example.com, through
 /// Ops Google account", "signs in with a code or link sent to ops@example.com", or None for
 /// a password.
@@ -759,6 +829,11 @@ pub struct Changes {
     pub set_fields: Vec<CustomField>,
     /// Custom fields to remove, by name, in any case.
     pub remove_fields: Vec<String>,
+    /// Logins to relate, by name, each with its label: one already related gets the new
+    /// label, else it's added.
+    pub set_related: Vec<(String, String)>,
+    /// Logins to no longer relate, by name.
+    pub unrelate: Vec<String>,
 }
 
 /// Changes some of a login's fields and keeps the rest.
@@ -836,6 +911,29 @@ pub fn update(
     for name in &changes.remove_fields {
         let at = field_at(&details, name)?;
         details.fields.remove(at);
+    }
+    for name in &changes.unrelate {
+        let login = vault.find_item(name, None)?;
+        let before = overview.related.len();
+        overview.related.retain(|related| related.login != login);
+        if overview.related.len() == before {
+            bail!("{name} isn't related to this login");
+        }
+    }
+    for (name, label) in changes.set_related {
+        let login = vault.find_item(&name, None)?;
+        match overview
+            .related
+            .iter_mut()
+            .find(|related| related.login == login)
+        {
+            Some(related) => related.label = label,
+            None => overview.related.push(Related {
+                login,
+                label,
+                unknown: Default::default(),
+            }),
+        }
     }
     for field in changes.set_fields {
         match field_at(&details, &field.name) {

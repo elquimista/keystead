@@ -625,3 +625,64 @@ fn a_login_can_be_archived_and_brought_back() {
             .all(|row| row.archived_at.is_none())
     );
 }
+
+#[test]
+fn a_login_can_be_related_to_others() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    for name in ["VoIP line", "Recovery mail"] {
+        let (overview, details) = login(name, "pw");
+        commands::add(&alice, None, overview, details).unwrap();
+    }
+    // Added with one, as `add --related "VoIP line=Phone number"` does.
+    let (mut overview, details) = login("Bank", "bank-pass");
+    overview.related =
+        commands::related_logins(&alice, &["VoIP line = Phone number".to_owned()]).unwrap();
+    commands::add(&alice, None, overview, details).unwrap();
+    let (overview, _) = commands::show(&alice, "Bank", None).unwrap();
+    assert_eq!(
+        commands::related_lines(&alice, &overview).unwrap(),
+        ["VoIP line (Phone number)"]
+    );
+    assert_eq!(
+        commands::linked_from(&alice, "VoIP line", None).unwrap(),
+        [("Bank".to_owned(), "Phone number".to_owned())]
+    );
+
+    // Another added and the first relabelled, then the first taken away.
+    let edit = |related: &[&str], unrelate: &[&str]| commands::Changes {
+        set_related: related
+            .iter()
+            .map(|spec| commands::related_spec(spec))
+            .collect(),
+        unrelate: unrelate.iter().map(|name| (*name).to_owned()).collect(),
+        ..commands::Changes::default()
+    };
+    commands::update(
+        &alice,
+        "Bank",
+        None,
+        edit(&["Recovery mail=Recovery email", "VoIP line=Texts"], &[]),
+    )
+    .unwrap();
+    let (overview, _) = commands::show(&alice, "Bank", None).unwrap();
+    assert_eq!(
+        commands::related_lines(&alice, &overview).unwrap(),
+        ["VoIP line (Texts)", "Recovery mail (Recovery email)"]
+    );
+    // Archived, it's still listed, saying so.
+    commands::archive(&alice, "Bank", None, "").unwrap();
+    assert_eq!(
+        commands::linked_from(&alice, "VoIP line", None).unwrap(),
+        [("Bank".to_owned(), "Texts, archived".to_owned())]
+    );
+    commands::unarchive(&alice, "Bank", None).unwrap();
+    commands::update(&alice, "Bank", None, edit(&[], &["VoIP line"])).unwrap();
+    assert!(
+        commands::linked_from(&alice, "VoIP line", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(commands::update(&alice, "Bank", None, edit(&[], &["VoIP line"])).is_err());
+}

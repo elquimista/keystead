@@ -420,7 +420,7 @@ final class AppModel {
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
                 hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
                 tileColor: "", tileIcon: "", tileImageId: "", signIn: "", signInName: "",
-                signInLogin: "", archivedAt: nil, archiveReason: "")
+                signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -709,6 +709,8 @@ final class AppModel {
     var demoShowsPicturePopover = false
     /// Opens Choose Another Login… from the editor's mailbox or account pop-up.
     var demoShowsLoginChooser = false
+    /// Opens the list of logins from the editor's Add Related Login….
+    var demoShowsRelatedChooser = false
     /// Goes up for each ↓ the menu bar panel should take, for snapshots.
     var demoPanelMoves = 0
 
@@ -776,29 +778,52 @@ final class AppModel {
             role: .manage, hasOneTimeCode: false, fields: [],
             description: "Mockups and the brand kit.", passwordLabel: "", tileColor: "purple",
             tileIcon: "symbol:tools", tileImageId: "", signIn: "google", signInName: "Google",
-            signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: ""),
+            signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: "", related: []),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000012", folder: nil,
             name: "Issue tracker", username: "ops@example.com", url: "https://tracker.example.com",
             owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
             role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "green", tileIcon: "symbol:document", tileImageId: "", signIn: "email",
-            signInName: "By email", signInLogin: "00000000-0000-4000-8000-0000000000ff", archivedAt: nil, archiveReason: ""),
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-0000000000ff", archivedAt: nil, archiveReason: "", related: []),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000014", folder: "Production",
             name: "Team chat", username: "ops@example.com", url: "https://chat.example.com",
             owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
             role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "pink", tileIcon: "symbol:chat", tileImageId: "", signIn: "email",
-            signInName: "By email", signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: ""),
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: "", related: []),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000013", folder: "Production",
             name: "Ops Google account", username: "ops@example.com",
             url: "https://accounts.google.com", owner: nil, sharedWith: [], sharedWithGroups: [],
             sharedWithMe: false, role: .manage, hasOneTimeCode: true, fields: [], description: "",
             passwordLabel: "", tileColor: "blue", tileIcon: "", tileImageId: "", signIn: "",
-            signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+            signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
     ]
+
+    /// The VoIP account Bank's and AWS root's phone number is on, for snapshots of related
+    /// logins.
+    static let demoVoipLogin = ItemSummary(
+        id: "00000000-0000-4000-8000-000000000031", folder: "Production",
+        name: "VoIP line", username: "ops@example.com", url: "https://voip.example.com",
+        owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
+        role: .manage, hasOneTimeCode: false, fields: [], description: "+1 555 0134", passwordLabel: "",
+        tileColor: "teal", tileIcon: "symbol:phone", tileImageId: "", signIn: "",
+        signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
+
+    /// The demo's logins with Bank, and AWS root, related to the VoIP line their codes are
+    /// texted to, the VoIP line itself, and archived Old CRM, which was too, for snapshots.
+    static func demoWithRelated(_ items: [ItemSummary]) -> [ItemSummary] {
+        let phone = RelatedLogin(login: demoVoipLogin.id, label: "Phone number")
+        var oldCRM = demoArchivedLogins[1]
+        oldCRM.related = [phone]
+        return items.map { item in
+            var item = item
+            if item.name == "Bank" || item.name == "AWS root" { item.related = [phone] }
+            return item
+        } + [demoVoipLogin, oldCRM]
+    }
 
     /// Archived logins, for snapshots: accounts closed, blocked or ended. Old CRM keeps its
     /// website's icon, and Trial: Analytics an emoji, both in grey.
@@ -810,7 +835,7 @@ final class AppModel {
             role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "yellow", tileIcon: "symbol:chart", tileImageId: "", signIn: "",
             signInName: "", signInLogin: "", archivedAt: 1_796_400_000,
-            archiveReason: "Blocked by their admin"),
+            archiveReason: "Blocked by their admin", related: []),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000022", folder: "Production",
             name: "Old CRM", username: "ops@example.com", url: "https://crm.example.com",
@@ -818,7 +843,7 @@ final class AppModel {
             role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "teal", tileIcon: "symbol:people", tileImageId: "demo", signIn: "",
             signInName: "", signInLogin: "", archivedAt: 1_796_400_000,
-            archiveReason: "Account closed"),
+            archiveReason: "Account closed", related: []),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000023", folder: nil,
             name: "Trial: Analytics", username: "olivia@example.com",
@@ -826,7 +851,7 @@ final class AppModel {
             sharedWithMe: false, role: .manage, hasOneTimeCode: false, fields: [], description: "",
             passwordLabel: "", tileColor: "orange", tileIcon: "emoji:\u{1F4C8}", tileImageId: "",
             signIn: "", signInName: "", signInLogin: "", archivedAt: 1_796_300_000,
-            archiveReason: ""),
+            archiveReason: "", related: []),
     ]
 
     func showDemoCheckingPassword(_ checking: Bool) {
@@ -2410,7 +2435,7 @@ final class AppModel {
                 passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
                 tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : "",
                 signIn: fields.signIn, signInName: Keystead.signInName(with: fields.signIn),
-                signInLogin: fields.signInLogin, archivedAt: nil, archiveReason: ""))
+                signInLogin: fields.signInLogin, archivedAt: nil, archiveReason: "", related: fields.related))
             return id
         }
         #endif
@@ -2549,6 +2574,14 @@ final class AppModel {
         if isDemo { return true }
         #endif
         return (try? await perform { try $0.serverTakesSignIn() }) ?? false
+    }
+
+    /// Whether the server stores related logins (0.27.0 and later).
+    func serverTakesRelated() async -> Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return (try? await perform { try $0.serverTakesRelated() }) ?? false
     }
 
     /// The logins that may hold the mailbox or account a login signs in with, to offer for
@@ -2993,6 +3026,19 @@ final class AppModel {
     /// Saves all of a login's fields. Returns a note if someone else changed it first, in
     /// which case nothing was saved.
     func update(_ item: ItemSummary, _ fields: LoginFields) async throws -> String? {
+        #if DEBUG
+        // The demo keeps what's saved in its list, as a reload from the vault would show it.
+        if isDemo, let index = items.firstIndex(where: { $0.id == item.id }) {
+            var saved = items[index]
+            saved.name = fields.name
+            saved.username = fields.username
+            saved.url = fields.url
+            saved.description = fields.description
+            saved.related = fields.related
+            items[index] = saved
+            return nil
+        }
+        #endif
         let id = item.id
         let outcome = try await perform { try $0.updateLogin(itemId: id, fields: fields) }
         await reloadLocal()
@@ -3977,14 +4023,14 @@ extension AppModel {
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
                     passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
                     role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
                     tileColor: "indigo", tileIcon: "symbol:database", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
@@ -3992,14 +4038,14 @@ extension AppModel {
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
                     description: "The company's current account.", passwordLabel: "",
                     tileColor: "green", tileIcon: "symbol:bank", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
                     role: .edit, hasOneTimeCode: false, fields: [], description: "",
                     passwordLabel: "Passcode", tileColor: "", tileIcon: "", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
             ]
             model.groups = [
                 GroupSummary(
@@ -4064,7 +4110,7 @@ extension AppModel {
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
                     description: "", passwordLabel: "", tileColor: "", tileIcon: "", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "")
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(

@@ -341,8 +341,9 @@ An item version has two encrypted parts:
   offer the code without opening every item, `"fields"`, the names of its custom fields
   in order, so apps can show a row for each, and `"description"` (both format 5),
   `"password_label"` (format 6), `"tile_color"` and `"tile_icon"` (format 7), and
-  `"tile_image"`, `"sign_in"` and `"archived"` (format 8). From format 8 on, apps keep any
-  other key an overview has, from a newer app, as it is when they save the item.
+  `"tile_image"`, `"sign_in"`, `"archived"` and `"related"` (format 8). From format 8 on,
+  apps keep any other key an overview has, from a newer app, as it is when they save the
+  item.
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -431,6 +432,16 @@ reused. Everything else about the login stays: its folder, who has it, its field
 history. Unarchiving takes `archived` away. Apps keep a key inside it they don't know as it
 is when they save the login.
 
+**Related logins** (0.30.0 and later) are other logins a login goes with, such as the VoIP
+account its phone number is on, or the mailbox its recovery email is: `related` is a list of
+`{"login", "label"}`, in the order shown, at most 20. `login` is the other login's id;
+`label` says what it is to this login in a few words, such as "Phone number", at most 40
+characters, or is left out. A login can't be related to itself, or to the same login twice.
+Apps show each as a link that opens the other login, and list on that login every login of
+theirs that links to it, so it's clear what depends on it before it's closed; anyone who
+can't open the other login sees only that there is one. Apps keep a key inside an entry
+they don't know as it is when they save the login.
+
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
 used once in the login. Every value is as secret as the password, so apps hide it until
@@ -494,8 +505,8 @@ An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid o
 signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
 letter on the automatic colour takes it back to the format it would otherwise be.
 
-An item whose overview has a `tile_image`, a `sign_in` or `archived`, or any key its app
-doesn't know, is **format 8**, laid out and signed like format 7, for the same reason with
+An item whose overview has a `tile_image`, a `sign_in`, `archived` or `related`, or any key
+its app doesn't know, is **format 8**, laid out and signed like format 7, for the same reason with
 apps from before 0.27.0.
 Apps from 0.27.0 keep keys they don't know, so what a newer app adds to an overview needs
 no new format to survive their saves: it's format 8 too.

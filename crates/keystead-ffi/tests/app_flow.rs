@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use keystead_core::keys::AccountSecret;
 use keystead_ffi::{
-    CoreError, DeviceSigner, LoginFields, Role, SaveOutcome, Vault,
+    CoreError, DeviceSigner, LoginFields, RelatedLogin, Role, SaveOutcome, Vault,
     account_secret_from_recovery_words, new_device_id, parse_invite, recovery_words,
 };
 use keystead_server::AppState;
@@ -206,6 +206,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_image: None,
                 sign_in: String::new(),
                 sign_in_login: String::new(),
+                related: Vec::new(),
             },
         )
         .unwrap();
@@ -257,6 +258,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_image: None,
                 sign_in: String::new(),
                 sign_in_login: String::new(),
+                related: Vec::new(),
             },
         )
         .unwrap();
@@ -287,6 +289,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         tile_image: None,
         sign_in: String::new(),
         sign_in_login: String::new(),
+        related: Vec::new(),
     };
     let label = |vault: &Vault| {
         vault
@@ -402,6 +405,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
                 tile_image: None,
                 sign_in: String::new(),
                 sign_in_login: String::new(),
+                related: Vec::new(),
             },
         )
         .unwrap();
@@ -458,6 +462,7 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         tile_image: None,
         sign_in: sign_in.into(),
         sign_in_login: linked.into(),
+        related: Vec::new(),
     };
     let google = owner
         .add_login(
@@ -607,6 +612,32 @@ fn an_owner_sets_up_invites_approves_and_shares() {
     );
     assert_eq!(owner.password(design.clone()).unwrap(), "pa55");
 
+    // Related to the Google login, labelled; the member sees there's one, not what it is.
+    assert!(owner.server_takes_related().unwrap());
+    owner
+        .update_login(
+            design.clone(),
+            LoginFields {
+                related: vec![RelatedLogin {
+                    login: google.clone(),
+                    label: " Recovery email ".into(),
+                }],
+                ..login("Design tool", url, "pa55", "", "")
+            },
+        )
+        .unwrap();
+    let related = &row(&owner).related;
+    assert_eq!(
+        (related[0].login.as_str(), related[0].label.as_str()),
+        (google.as_str(), "Recovery email")
+    );
+    member.sync().unwrap();
+    assert_eq!(row(&member).related.len(), 1);
+    owner
+        .update_login(design.clone(), login("Design tool", url, "pa55", "", ""))
+        .unwrap();
+    assert!(row(&owner).related.is_empty());
+
     // Archived, for everyone who has it, with why; History says so. Unarchived, it's back.
     assert!(owner.server_takes_archive().unwrap());
     assert_eq!(
@@ -662,6 +693,7 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
                 tile_image: None,
                 sign_in: String::new(),
                 sign_in_login: String::new(),
+                related: Vec::new(),
             },
         )
         .unwrap();
@@ -741,6 +773,7 @@ fn copying_a_password_doesnt_wait_for_a_sync() {
                 tile_image: None,
                 sign_in: String::new(),
                 sign_in_login: String::new(),
+                related: Vec::new(),
             },
         )
         .unwrap();

@@ -218,6 +218,16 @@ account back on a new Mac with a Recovery Kit.
   0.27.0 server; apps before 0.27.0 skip such logins, saying a newer Keystead saved them,
   and 0.27.0 and 0.28 apps show them as logins without a password and keep how they sign
   in when they save them.
+- **Related logins:** a login can link other logins it goes with, each with a label: the
+  VoIP account its phone number is on, or the mailbox its recovery email is. While editing,
+  Related, under the description, has a row for each, its label typed on the left, as a
+  custom field's name is, the login in a pop-up on the right with Choose Another Login…, and
+  remove; Add Related Login… opens the list of your logins, searched, without those already
+  related. Its page lists them under Related, a click opening one, then the logins of yours
+  that link to it, so it's clear what depends on it before it's closed; archived ones too,
+  after the rest and in grey, saying so, as an old account linked to the one that replaced
+  it. One shared without the login it goes with says so. Needs a 0.27.0 server, and apps before 0.27.0 skip such
+  logins.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the Login
   menu, the right-click menu or the pane shown with several selected, for one or several,

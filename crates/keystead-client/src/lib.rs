@@ -23,9 +23,9 @@ pub use vault::{
     HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InviteInfo,
     ItemRow, JoiningDevice, KdbxExport, MAX_ACCOUNT_NAME, MemberRow, NewAccount, NewFolder,
     OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth, PasswordRecipe,
-    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SettingsSaved,
-    ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow, UndeletedMany, UserRow, Vault,
-    WebsiteIconJob, Whoami, claim_recovery, finish_recovery, generate_password,
+    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink, RenamedFolder,
+    SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow, UndeletedMany,
+    UserRow, Vault, WebsiteIconJob, Whoami, claim_recovery, finish_recovery, generate_password,
     generate_password_with, join, recover, recovery_approved, recovery_progress, setup,
     tile_image_id,
 };
