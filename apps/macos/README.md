@@ -33,9 +33,10 @@ account back on a new Mac with a Recovery Kit.
 - **Login menu:** what can be done with the selected login, greyed out when its role
   doesn't allow it: Copy Password, Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit
   (⌘E), Share… or Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it
-  asks first). With several selected, Move To…, Archive… and Delete take them all, and
-  the pane shows Move To…, Archive…, Icon and Delete N Logins… for them. A login's
-  right-click menu has the same items, in the same order, greyed out the same way.
+  asks first). With several selected, Share…, Move To…, Archive… and Delete take them
+  all, and the pane shows Share…, Move To…, Archive…, Icon and Delete N Logins… for them.
+  A login's right-click menu has the same items, in the same order, greyed out the same
+  way.
 - **Dragging to a folder:** drag logins from the list onto a folder in the sidebar, or onto
   No Folder, as messages onto a mailbox in Mail; a selected login brings the rest of the
   selection. The folder highlights while the drag is over it. When the move changes who
@@ -120,6 +121,13 @@ account back on a new Mac with a Recovery Kit.
   are signed by its managers (0.17.0 server): the app goes by that, not by what the
   server says, so a change by someone who only views a folder is ignored, and the
   sync says so.
+- **Sharing several logins:** with several selected, Share (the toolbar, the Login menu,
+  the right-click menu or the pane) shares them all with one person or group, as Finder's
+  Get Info for several files only adds: it lists them, greys out any that stays as it is
+  (one you can only view or edit, or that they already have) and says why, and Share N
+  Logins shares the rest, one at a time, each in a new version with a copy of its key, with
+  a bar and a tick on each. Who already has each one stays as it is; each login's own Share
+  sheet changes that. The same server calls as sharing one login, so any server takes it.
 - **Groups** (Team › Groups, ⌘8): the owner makes groups; folders and logins are shared
   with a group as with a person, and reach everyone in it, including people added later.
   A group's managers in it add people; the owner and its managers remove people, rename

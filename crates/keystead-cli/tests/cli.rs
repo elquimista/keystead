@@ -242,6 +242,24 @@ fn alice_and_bob_share_a_password() {
     assert_eq!(bank.owner.as_deref(), Some("Alice"));
     assert_eq!(show_password(&bob, "Bank"), "own-secret");
 
+    // Several at once: Bank he already has stays as it is.
+    for name in ["Mail", "VPN"] {
+        let (overview, details) = login(name, "more-secret");
+        commands::add(&alice, None, overview, details).unwrap();
+    }
+    let names = ["Bank", "Mail", "VPN"].map(String::from);
+    let (who, summary) = commands::share_many(
+        &alice,
+        &names,
+        None,
+        commands::ShareWith::User(me.user_id),
+        Role::View,
+    )
+    .unwrap();
+    assert_eq!(who, "Bob");
+    assert_eq!((summary.shared, summary.already), (2, 1));
+    assert_eq!(show_password(&bob, "VPN"), "more-secret");
+
     // Bob edits a few fields; the password stays unless asked for.
     commands::update(
         &bob,

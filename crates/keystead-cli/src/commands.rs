@@ -9,12 +9,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use keystead_client::{
     ApprovedRecovery, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan, ImportSummary,
     ImportedLogin, JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth, RecoveryClaim,
-    RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, Vault, claim_recovery,
-    finish_recovery, read_kdbx, recovery_progress,
+    RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SharedMany, Vault,
+    claim_recovery, finish_recovery, read_kdbx, recovery_progress,
 };
 pub use keystead_client::{
     DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HealthRow, HistoryRow, InviteInfo,
-    ItemRow, MemberRow, SettingsSaved, SyncSummary, ToChangeRow, UserRow, Whoami,
+    ItemRow, MemberRow, SettingsSaved, ShareWith, SyncSummary, ToChangeRow, UserRow, Whoami,
     generate_password,
 };
 pub use keystead_core::api::{PendingInvite, Role};
@@ -631,6 +631,29 @@ pub fn share(
     vault.sync()?;
     let item_id = vault.find_item(name, folder)?;
     vault.share_item(item_id, user, role)
+}
+
+/// Shares several logins at once with an approved user or a group. Returns their name
+/// and what was done.
+pub fn share_many(
+    home: &Path,
+    names: &[String],
+    folder: Option<&str>,
+    with: ShareWith<'_>,
+    role: Role,
+) -> Result<(String, SharedMany)> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let ids = names
+        .iter()
+        .map(|name| vault.find_item(name, folder))
+        .collect::<Result<Vec<_>>>()?;
+    let who = match with {
+        ShareWith::User(user) => vault.profile().user_name(user),
+        ShareWith::Group(group) => group.to_owned(),
+    };
+    let summary = vault.share_many_reporting(&ids, with, role, &mut |_, _| {})?;
+    Ok((who, summary))
 }
 
 /// Takes away someone's copy of a login. Returns their name.

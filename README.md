@@ -223,7 +223,9 @@ keystead remove-user 3               # owner: remove someone from the team (asks
 ```
 
 A login added without `--folder` is yours alone until you share it. `keystead share`
-shares one login, from a folder or not, without the rest of its folder.
+shares one login, from a folder or not, without the rest of its folder; `--also` shares
+more at once (`keystead share Bank 2 --also Mail --also VPN`), leaving any you don't
+manage, or that they already have, as they are.
 
 New keys protect what's saved after someone loses access, but not passwords they already
 saw. Keystead keeps a list of those for everyone who can change them, until a new password

@@ -93,6 +93,8 @@ final class AppModel {
         /// One login or several, archived once asked why.
         case archiveLogins([ItemSummary])
         case shareLogin(ItemSummary)
+        /// Several selected logins, shared at once with a person or a group.
+        case shareLogins([ItemSummary])
         /// A new folder, or one inside another.
         case newFolder(inside: String?)
         case renameFolder(String)
@@ -138,6 +140,7 @@ final class AppModel {
             case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
             case .archiveLogins(let items): "archive-\(items.map(\.id).joined(separator: ","))"
             case .shareLogin(let item): "share-login-\(item.id)"
+            case .shareLogins(let items): "share-logins-\(items.map(\.id).joined(separator: ","))"
             case .newFolder(let parent): "new-folder-\(parent ?? "")"
             case .renameFolder(let folder): "rename-folder-\(folder)"
             case .deleteFolders(let folders): "delete-folders-\(folders.joined(separator: "\n"))"
@@ -3391,6 +3394,31 @@ final class AppModel {
         let id = item.id
         _ = try await perform { try $0.shareLogin(itemId: id, userId: user.userId, role: role) }
         await reloadLocal()
+    }
+
+    /// Shares several logins at once with a person (`userId`) or a group (`group`, by name),
+    /// each as sharing one does; `shareable` is how many should change, for the progress
+    /// bar. Ones you don't manage, or that they already have, stay as they are, as the sheet
+    /// showed. Returns a note if some couldn't be shared: others kept saving newer versions.
+    func share(logins items: [ItemSummary], userId: Int64?, group: String?, role: Role, shareable: Int)
+        async throws -> String?
+    {
+        let ids = items.map(\.id)
+        jobProgress = ProgressCount(done: 0, total: shareable)
+        defer { jobProgress = nil }
+        let relay = ProgressRelay { [weak self] done, total in
+            // Not after it's over: the last report can arrive late.
+            guard let self, self.jobProgress != nil else { return }
+            self.jobProgress = ProgressCount(done: done, total: total)
+        }
+        let result = try await perform {
+            try $0.shareLogins(itemIds: ids, userId: userId, group: group, role: role, progress: relay)
+        }
+        await reloadLocal()
+        guard result.changedFirst > 0 else { return nil }
+        let left = result.changedFirst == 1 ? "1 wasn't" : "\(result.changedFirst) weren't"
+        return "Shared \(Self.logins(result.shared)). \(left) shared: others kept saving newer "
+            + "versions, so share \(result.changedFirst == 1 ? "it" : "them") again."
     }
 
     /// Shares a folder with a group: everyone in it gets the folder.

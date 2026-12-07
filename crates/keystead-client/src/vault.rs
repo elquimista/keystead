@@ -52,7 +52,10 @@ mod health;
 mod membership;
 mod recovery;
 mod settings;
+mod share_many;
 mod tiles;
+
+pub use share_many::{ShareWith, SharedMany};
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
 use recovery::RecoveryDuties;
@@ -2994,6 +2997,21 @@ impl Vault {
         self.sync()?;
         let group_id = self.profile.find_group(group)?;
         let entry = self.profile.team_group(group_id)?.1.clone();
+        match self.share_item_with_group_synced(item_id, group_id, &entry, role)? {
+            Shared::Done => Ok(entry.name),
+            Shared::Already => bail!("this login is already shared with {}", entry.name),
+            Shared::ChangedFirst => bail!("others kept changing this login; try sharing it again"),
+        }
+    }
+
+    /// Shares one login with a group, as `share_item_with_group` does, once synced.
+    fn share_item_with_group_synced(
+        &mut self,
+        item_id: ItemId,
+        group_id: GroupId,
+        entry: &GroupEntry,
+        role: Role,
+    ) -> Result<Shared> {
         for _ in 0..3 {
             let current = self.live_item(item_id)?.clone();
             if current
@@ -3002,21 +3020,21 @@ impl Vault {
                 .iter()
                 .any(|copy| copy.group_id == group_id)
             {
-                bail!("this login is already shared with {}", entry.name);
+                return Ok(Shared::Already);
             }
             let key = self.item_key(&current)?;
             let overview = current.open_overview(&key)?;
             let details = current.open_details(&key)?;
-            let change = People::AddGroup(&entry, role);
+            let change = People::AddGroup(entry, role);
             if let EditOutcome::Saved { .. } =
                 self.save_version(&current, &overview, &details, change)?
             {
                 self.save()?;
-                return Ok(entry.name);
+                return Ok(Shared::Done);
             }
         }
         self.save()?;
-        bail!("others kept changing this login; try sharing it again")
+        Ok(Shared::ChangedFirst)
     }
 
     /// Takes a group's copy of a login away (managers only), in a new version with a new
@@ -4514,26 +4532,41 @@ impl Vault {
         self.sync()?;
         let name = self.profile.user_name(user);
         let recipient = self.shareable_keys(user)?;
+        match self.share_item_synced(item_id, user, &recipient, role)? {
+            Shared::Done => Ok(name),
+            Shared::Already => bail!("this login is already shared with {name}"),
+            Shared::ChangedFirst => bail!("others kept changing this login; try sharing it again"),
+        }
+    }
+
+    /// Shares one login with a user, as `share_item` does, once synced.
+    fn share_item_synced(
+        &mut self,
+        item_id: ItemId,
+        user: UserId,
+        recipient: &AccountPublicKeys,
+        role: Role,
+    ) -> Result<Shared> {
         // Sharing doesn't depend on what the login says, so if someone saved first, share
         // their version instead.
         for _ in 0..3 {
             let current = self.live_item(item_id)?.clone();
             if current.reaches_directly(user, &GroupKeyring::default()) {
-                bail!("this login is already shared with {name}");
+                return Ok(Shared::Already);
             }
             let key = self.item_key(&current)?;
             let overview = current.open_overview(&key)?;
             let details = current.open_details(&key)?;
-            let change = People::Add(user, &recipient, role);
+            let change = People::Add(user, recipient, role);
             if let EditOutcome::Saved { .. } =
                 self.save_version(&current, &overview, &details, change)?
             {
                 self.save()?;
-                return Ok(name);
+                return Ok(Shared::Done);
             }
         }
         self.save()?;
-        bail!("others kept changing this login; try sharing it again")
+        Ok(Shared::ChangedFirst)
     }
 
     /// Takes away someone's copy of a login (managers only), in a new version with a new
@@ -5454,6 +5487,15 @@ fn kept(sent: &EncryptedItem, saved: EncryptedItem) -> Result<EncryptedItem> {
         bail!("the server answered the save with something else than what was saved");
     }
     Ok(saved)
+}
+
+/// What sharing one login came to.
+enum Shared {
+    Done,
+    /// The person or group already had it directly.
+    Already,
+    /// Others kept saving newer versions while it was tried.
+    ChangedFirst,
 }
 
 /// How a save changes who has a login directly.

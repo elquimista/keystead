@@ -174,6 +174,14 @@ enum DebugSnapshots {
                 ("6c7c-several-selected", {
                     model.selectedItemIDs = Set(model.items.prefix(3).map(\.id))
                 }),
+                // Sharing them, with Mo, the first to pick: AWS root stays, as he has it
+                // already, and Database, which Olivia can only view; then Bank shared.
+                ("6c7c2-share-several", { model.sheet = .shareLogins(model.selectedItems) }),
+                ("6c7c3-sharing-several", { model.showDemoProgress(.init(done: 1, total: 1)) }),
+                ("6c7c4-share-closed", {
+                    model.sheet = nil
+                    model.showDemoProgress(nil)
+                }),
                 ("6c7d-delete-several", { model.sheet = .deleteLogins(model.selectedItems) }),
                 // Deleting them, part way.
                 ("6c7e-deleting-several", {

@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::Zeroizing;
 
 use keystead_client::SettingsSaved as CoreSettingsSaved;
-use keystead_client::{EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAccount, SyncSummary};
+use keystead_client::{
+    EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAccount, ShareWith, SyncSummary,
+};
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
@@ -93,6 +95,18 @@ impl keystead_client::DeviceSigner for SignerAdapter {
 #[uniffi::export(with_foreign)]
 pub trait JobProgress: Send + Sync {
     fn advanced(&self, done: u64, total: u64) -> bool;
+}
+
+/// What sharing several logins did.
+#[derive(uniffi::Record)]
+pub struct SharedLogins {
+    pub shared: u32,
+    /// Ones you can only view or edit, which only their managers can share.
+    pub not_managed: u32,
+    /// Ones the person or group already had directly, or the person made.
+    pub already: u32,
+    /// Ones others kept saving newer versions of meanwhile, to share again.
+    pub changed_first: u32,
 }
 
 /// A site whose icon some logins can take, fetched once for them all.
@@ -2013,6 +2027,43 @@ impl Vault {
         Ok(self
             .vault()?
             .share_item(item_id_from(&item_id)?, UserId(user_id), role.into())?)
+    }
+
+    /// Shares several logins with a person (`user_id`) or, without one, a group (`group`, by
+    /// name), each as `share_login` or `share_login_with_group` does. Ones you don't manage,
+    /// or that already reach them directly, stay as they are; the summary says how many.
+    /// `progress` hears how many of the rest are done.
+    pub fn share_logins(
+        &self,
+        item_ids: Vec<String>,
+        user_id: Option<i64>,
+        group: Option<String>,
+        role: Role,
+        progress: Arc<dyn JobProgress>,
+    ) -> Result<SharedLogins, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let with = match (user_id, group.as_deref()) {
+            (Some(user_id), _) => ShareWith::User(UserId(user_id)),
+            (None, Some(group)) => ShareWith::Group(group),
+            (None, None) => {
+                return Err(anyhow::anyhow!("pick someone or a group to share with").into());
+            }
+        };
+        let mut report = |done: usize, total: usize| {
+            progress.advanced(done as u64, total as u64);
+        };
+        let summary = self
+            .vault()?
+            .share_many_reporting(&ids, with, role.into(), &mut report)?;
+        Ok(SharedLogins {
+            shared: count(summary.shared),
+            not_managed: count(summary.not_managed),
+            already: count(summary.already),
+            changed_first: count(summary.changed_first),
+        })
     }
 
     /// Who has a login directly: whoever made it and everyone it's shared with, with roles.

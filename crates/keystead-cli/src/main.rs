@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
-use keystead_cli::commands::{self, EditOutcome};
+use keystead_cli::commands::{self, EditOutcome, ShareWith};
 use keystead_cli::default_home;
 use keystead_core::ids::UserId;
 use keystead_core::items::{CustomField, Details, Overview, SignIn};
@@ -172,7 +172,8 @@ enum Command {
         #[arg(long = "field", value_name = "NAME")]
         fields: Vec<String>,
     },
-    /// Share one login with an approved user or a group, without the rest of its folder
+    /// Share one login with an approved user or a group, without the rest of its folder;
+    /// --also shares more at once
     Share {
         name: String,
         #[arg(required_unless_present = "group")]
@@ -184,6 +185,10 @@ enum Command {
         folder: Option<String>,
         #[arg(long, value_enum, default_value_t = RoleArg::Edit)]
         role: RoleArg,
+        /// Another login to share at once; ones you don't manage, or that they already
+        /// have, are left as they are. Give it again for more
+        #[arg(long = "also", value_name = "NAME")]
+        also: Vec<String>,
     },
     /// Take away someone's or a group's copy of a login (managers)
     Unshare {
@@ -1363,7 +1368,36 @@ fn run(cli: Cli) -> Result<()> {
             group,
             folder,
             role,
+            also,
         } => {
+            if !also.is_empty() {
+                let names: Vec<String> = std::iter::once(name).chain(also).collect();
+                let with = match (user_id, group.as_deref()) {
+                    (Some(user_id), _) => ShareWith::User(UserId(user_id)),
+                    (None, Some(group)) => ShareWith::Group(group),
+                    (None, None) => unreachable!("clap requires one"),
+                };
+                let (who, summary) =
+                    commands::share_many(&home, &names, folder.as_deref(), with, role.into())?;
+                println!("Shared {} with {who}.", logins(summary.shared));
+                if summary.already > 0 {
+                    println!("{} already had them.", logins(summary.already));
+                }
+                if summary.not_managed > 0 {
+                    println!(
+                        "{} weren't shared: only their managers can share them.",
+                        logins(summary.not_managed)
+                    );
+                }
+                if summary.changed_first > 0 {
+                    println!(
+                        "{} weren't shared: others kept saving newer versions. Run share again \
+                         for them.",
+                        logins(summary.changed_first)
+                    );
+                }
+                return Ok(());
+            }
             let who = match (user_id, group) {
                 (Some(user_id), _) => commands::share(
                     &home,
@@ -2014,6 +2048,15 @@ fn secret_line(prompt: &str) -> Result<String> {
 
 /// The custom fields named with `--field`, each value asked for hidden, like the password
 /// (piped, a line each, after the password and a one-time code setup).
+/// "1 login", "3 logins".
+fn logins(count: usize) -> String {
+    if count == 1 {
+        "1 login".to_owned()
+    } else {
+        format!("{count} logins")
+    }
+}
+
 fn field_values(names: Vec<String>) -> Result<Vec<CustomField>> {
     names
         .into_iter()

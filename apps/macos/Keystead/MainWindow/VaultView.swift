@@ -2422,10 +2422,10 @@ private struct LoginEditor: View {
     }
 }
 
-/// The pane shown with several logins selected: how many, then Move To, Archive (Unarchive
-/// when they're all archived), the Icon pull-down (as the Icon submenu) and Delete; a picture
-/// dragged onto it goes on all of them. While their icons change, how far it's got, with
-/// Stop.
+/// The pane shown with several logins selected: how many, then Share, Move To, Archive
+/// (Unarchive when they're all archived), the Icon pull-down (as the Icon submenu) and
+/// Delete; a picture dragged onto it goes on all of them. While their icons change, how far
+/// it's got, with Stop.
 private struct SeveralSelected: View {
     let model: AppModel
     let logins: [ItemSummary]
@@ -2468,6 +2468,7 @@ private struct SeveralSelected: View {
                     // One column, each as wide as the widest, in the Login menu's order. A row
                     // doesn't fit the pane when the window is at its narrowest.
                     VStack(spacing: 10) {
+                        shareButton
                         moveButton
                         archiveButton
                         iconMenu
@@ -2501,6 +2502,13 @@ private struct SeveralSelected: View {
         IconPullDown(entries: IconMenuItems.entries(model: model, logins: logins))
             .frame(maxWidth: .infinity)
             .disabled(!logins.contains(where: model.canPutPicture))
+    }
+
+    private var shareButton: some View {
+        Button("Share\u{2026}") { model.sheet = .shareLogins(logins) }
+            .frame(maxWidth: .infinity)
+            .help("Share these logins with someone or a group")
+            .disabled(editing || !logins.contains { $0.role == .manage })
     }
 
     private var moveButton: some View {
@@ -2670,7 +2678,7 @@ private final class CentredPullDownCell: NSPopUpButtonCell {
 
 /// What can be done with logins: the Login menu's items, and the same ones, in the same
 /// order and greyed out the same way, in a login's right-click menu. Each item is for one
-/// login, except Move To and Delete, which take several.
+/// login, except Share, Move To, Archive, Icon and Delete, which take several.
 struct LoginMenuItems: View {
     let model: AppModel
     /// The one login selected or clicked, or several.
@@ -2710,9 +2718,13 @@ struct LoginMenuItems: View {
         .keyboardShortcut(shortcut("e"))
         .disabled(item == nil || item?.role == .view || editing)
         Button(item?.role == .manage || item == nil ? "Share\u{2026}" : "Access\u{2026}") {
-            if let item { model.sheet = .shareLogin(item) }
+            if let item {
+                model.sheet = .shareLogin(item)
+            } else if logins.count > 1 {
+                model.sheet = .shareLogins(logins)
+            }
         }
-        .disabled(item == nil)
+        .disabled(item == nil && (logins.count < 2 || editing || !logins.contains { $0.role == .manage }))
         Button("History\u{2026}") {
             if let item { model.sheet = .history(item) }
         }
@@ -2778,14 +2790,19 @@ private struct LoginActions: ToolbarContent {
             .help("Edit this login")
             .disabled(!canEdit)
             Button {
-                if let item { model.sheet = .shareLogin(item) }
+                if let item {
+                    model.sheet = .shareLogin(item)
+                } else if !several.isEmpty {
+                    model.sheet = .shareLogins(several)
+                }
             } label: {
                 Label(
                     manages ? "Share" : "Access",
                     systemImage: manages ? "person.crop.circle.badge.plus" : "person.2")
             }
-            .help(manages ? "Share this login" : "Who can open this login")
-            .disabled(item == nil || editing)
+            .help(!several.isEmpty ? "Share these logins"
+                : manages ? "Share this login" : "Who can open this login")
+            .disabled(editing || (item == nil && !several.contains { $0.role == .manage }))
             Button {
                 model.askWhereToMove(item.map { [$0] } ?? several)
             } label: {

@@ -24,9 +24,10 @@ pub use vault::{
     ItemRow, JoiningDevice, KdbxExport, MAX_ACCOUNT_NAME, MemberRow, NewAccount, NewFolder,
     OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth, PasswordRecipe,
     RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SettingsSaved,
-    SyncFetch, SyncSummary, ToChangeRow, UndeletedMany, UserRow, Vault, WebsiteIconJob, Whoami,
-    claim_recovery, finish_recovery, generate_password, generate_password_with, join, recover,
-    recovery_approved, recovery_progress, setup, tile_image_id,
+    ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow, UndeletedMany, UserRow, Vault,
+    WebsiteIconJob, Whoami, claim_recovery, finish_recovery, generate_password,
+    generate_password_with, join, recover, recovery_approved, recovery_progress, setup,
+    tile_image_id,
 };
 
 use keystead_core::encoding::Bytes;

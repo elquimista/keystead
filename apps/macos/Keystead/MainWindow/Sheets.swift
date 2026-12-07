@@ -19,6 +19,8 @@ struct SheetContent: View {
             ArchiveLoginsSheet(model: model, items: items)
         case .shareLogin(let item):
             ShareLoginSheet(model: model, item: item)
+        case .shareLogins(let items):
+            ShareLoginsSheet(model: model, logins: items)
         case .newFolder(let parent):
             NewFolderSheet(model: model, parent: parent)
         case .share(let folder, let user):
@@ -2328,6 +2330,7 @@ private struct ProgressCountBar: View {
         switch past {
         case "Imported": "Importing\u{2026}"
         case "Recovered": "Recovering\u{2026}"
+        case "Shared": "Sharing\u{2026}"
         default: "Deleting\u{2026}"
         }
     }
@@ -2848,6 +2851,137 @@ private struct ShareLoginSheet: View {
             problem = nil
         } catch {
             problem = describe(error)
+        }
+    }
+}
+
+/// Shares several logins at once with an approved person or a group: each listed, saying
+/// why any stays as it is (one you don't manage, or that they already have). Who already has
+/// each stays as it is too; that's in each login's own Share sheet, as Finder's Get Info for
+/// several files only adds.
+private struct ShareLoginsSheet: View {
+    let model: AppModel
+    let logins: [ItemSummary]
+    @State private var recipient: Recipient?
+    @State private var role: Role = .edit
+
+    init(model: AppModel, logins: [ItemSummary]) {
+        self.model = model
+        self.logins = logins
+        _recipient = State(initialValue: Self.people(in: model).first.map { .person($0.userId) }
+            ?? model.groups.first.map { .group($0.id) })
+    }
+
+    /// Approved people other than you who are still on the team.
+    private static func people(in model: AppModel) -> [User] {
+        model.users.filter { $0.approved && !$0.removed && $0.userId != model.identity?.userId }
+    }
+
+    private var people: [User] { Self.people(in: model) }
+    private var groups: [GroupSummary] { model.groups }
+
+    /// Whom the logins would go to, by name, and whether it's a group.
+    private var chosen: (name: String, isGroup: Bool)? {
+        switch recipient {
+        case .person(let id): people.first { $0.userId == id }.map { ($0.name, false) }
+        case .group(let id): groups.first { $0.id == id }.map { ($0.name, true) }
+        case nil: nil
+        }
+    }
+
+    /// Why a login stays as it is, if it does, as the client decides it: only its managers
+    /// share it, and one they already have directly stays.
+    private func staying(_ login: ItemSummary) -> String? {
+        switch login.role {
+        case .view: return "You can only view it"
+        case .edit: return "You can't share it"
+        default: break
+        }
+        guard let chosen else { return nil }
+        let has = chosen.isGroup
+            ? login.sharedWithGroups.contains(chosen.name)
+            : login.owner == chosen.name || login.sharedWith.contains(chosen.name)
+        return has ? "Already has it" : nil
+    }
+
+    private var shareable: [ItemSummary] { logins.filter { staying($0) == nil } }
+
+    var body: some View {
+        let shareable = shareable
+        SheetScaffold(
+            title: "Share \(logins.count) Logins",
+            actionTitle: shareable.count == 1 ? "Share 1 Login" : "Share \(shareable.count) Logins",
+            canAct: chosen != nil && !shareable.isEmpty,
+            progress: model.jobProgress,
+            progressPast: "Shared"
+        ) {
+            let note: String?
+            switch recipient {
+            case .person(let id):
+                note = try await model.share(
+                    logins: logins, userId: id, group: nil, role: role, shareable: shareable.count)
+            case .group(let id):
+                guard let group = groups.first(where: { $0.id == id }) else { return false }
+                note = try await model.share(
+                    logins: logins, userId: nil, group: group.name, role: role, shareable: shareable.count)
+            case nil:
+                return false
+            }
+            if let note { model.say(note) }
+            return true
+        } content: {
+            if people.isEmpty && groups.isEmpty {
+                Text("There's no one approved to share with yet. "
+                    + (model.isOwner
+                        ? "Invite people from People, then approve them once they've joined."
+                        : "The owner approves people as they join."))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Form {
+                    Section {
+                        Picker("With", selection: $recipient) {
+                            RecipientOptions(people: people, groups: groups)
+                        }
+                        Picker("Access", selection: $role) {
+                            ForEach(Role.all, id: \.self) { Text($0.label).tag($0) }
+                        }
+                    } footer: {
+                        if let chosen {
+                            FormFooter((chosen.isGroup ? "Everyone in \(chosen.name)" : chosen.name)
+                                + " will see these logins, not the rest of their folders. Who already "
+                                + "has each one stays as it is.")
+                        }
+                    }
+                    Section("Logins") {
+                        ForEach(logins, id: \.id) { login in
+                            row(login, done: shareable.firstIndex { $0.id == login.id }
+                                .map { $0 < (model.jobProgress?.done ?? 0) } ?? false)
+                        }
+                    }
+                }
+                .sheetForm(height: logins.count > 6 ? 520 : nil)
+            }
+        }
+    }
+
+    /// A login, greyed out with why if it stays as it is; ticked once shared.
+    private func row(_ login: ItemSummary, done: Bool) -> some View {
+        let reason = staying(login)
+        return HStack(spacing: 10) {
+            LoginTile(login, size: 24)
+                .opacity(reason == nil ? 1 : 0.45)
+            Text(login.name)
+                .foregroundStyle(reason == nil ? .primary : .secondary)
+                .lineLimit(1)
+            Spacer()
+            if let reason {
+                Text(reason)
+                    .foregroundStyle(.secondary)
+            } else if done {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Shared")
+            }
         }
     }
 }

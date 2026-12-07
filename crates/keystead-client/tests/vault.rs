@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use keystead_client::http::Client;
 use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
-    RecoveryLine, Vault, claim_recovery, join, recover, setup,
+    RecoveryLine, ShareWith, SharedMany, Vault, claim_recovery, join, recover, setup,
 };
 use keystead_core::api::{ApprovalRequest, EscrowRequest, PutItemRequest, Role};
 use keystead_core::directory::{DirectoryEntry, escrow_consent};
@@ -1302,6 +1302,81 @@ fn several_logins_are_deleted_at_once_leaving_those_you_can_only_view() {
         .map(|row| row.name)
         .collect();
     assert_eq!(left, ["Wiki"]);
+}
+
+#[test]
+fn several_logins_are_shared_at_once_leaving_those_you_dont_manage() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+
+    // Three of Alice's, Mail already shared with Bob, and Bob's Wiki, which she can only view.
+    let mut mine = Vec::new();
+    for name in ["Bank", "Mail", "VPN"] {
+        let (overview, details) = login(name, "pw");
+        mine.push(alice.add(None, overview, details).unwrap());
+    }
+    alice.share_item(mine[1], bob_id, Role::Edit).unwrap();
+    let (overview, details) = login("Wiki", "wiki-pw");
+    let wiki = bob.add(None, overview, details).unwrap();
+    bob.share_item(wiki, alice_id, Role::View).unwrap();
+    alice.sync().unwrap();
+
+    let mut chosen = mine.clone();
+    chosen.push(wiki);
+    let mut reports = Vec::new();
+    let summary = alice
+        .share_many_reporting(
+            &chosen,
+            ShareWith::User(bob_id),
+            Role::Edit,
+            &mut |done, total| {
+                reports.push((done, total));
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        summary,
+        SharedMany {
+            shared: 2,
+            not_managed: 1,
+            already: 1,
+            changed_first: 0
+        }
+    );
+    assert_eq!(reports, [(0, 2), (1, 2), (2, 2)]);
+    bob.sync().unwrap();
+    let rows = bob.list().unwrap();
+    for id in &mine {
+        let row = rows.iter().find(|row| row.id == *id).unwrap();
+        assert_eq!(row.role, Role::Edit, "{}", row.name);
+    }
+
+    // With a group: everyone in it gets them, the one she can only view stays as it is.
+    alice.create_group("Ops", &[carol_id]).unwrap();
+    let summary = alice
+        .share_many_reporting(&chosen, ShareWith::Group("Ops"), Role::View, &mut |_, _| {})
+        .unwrap();
+    assert_eq!((summary.shared, summary.not_managed), (3, 1));
+    carol.sync().unwrap();
+    let names: Vec<String> = carol
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(names, ["Bank", "Mail", "VPN"]);
 }
 
 #[test]
