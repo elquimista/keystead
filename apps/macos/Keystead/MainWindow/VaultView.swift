@@ -2747,10 +2747,10 @@ struct LoginMenuItems: View {
 }
 
 /// A login's buttons in the toolbar, each one click away as Mail's are: Edit, Share (or
-/// Access), History, Move To and Delete. With no login selected, or while one is edited in
-/// place, they're there all the same, greyed out, so the toolbar keeps one layout and the
-/// list's New Login button stays put. With several selected, Move To and Delete take them
-/// all.
+/// Access), Move To, Archive and Delete, then More, as Finder's Action button, with History
+/// and Icon. With no login selected, or while one is edited in place, they're there all the
+/// same, greyed out, so the toolbar keeps one layout and the list's New Login button stays
+/// put. With several selected, Move To, Archive, Delete and Icon take them all.
 private struct LoginActions: ToolbarContent {
     let model: AppModel
     let item: ItemSummary?
@@ -2786,13 +2786,6 @@ private struct LoginActions: ToolbarContent {
             }
             .help(manages ? "Share this login" : "Who can open this login")
             .disabled(item == nil || editing)
-            Button {
-                if let item { model.sheet = .history(item) }
-            } label: {
-                Label("History\u{2026}", systemImage: "clock.arrow.circlepath")
-            }
-            .help("This login's earlier versions")
-            .disabled(!canEdit)
             Button {
                 model.askWhereToMove(item.map { [$0] } ?? several)
             } label: {
@@ -2831,6 +2824,20 @@ private struct LoginActions: ToolbarContent {
             .help(several.isEmpty ? "Delete this login" : "Delete these logins")
             .disabled(editing || (item.map { $0.role == .view }
                 ?? (several.isEmpty || several.allSatisfy { $0.role == .view })))
+            // As Finder's Action button: what's needed less often, in one menu, so the search
+            // field keeps its room beside the toolbar's buttons.
+            Menu {
+                Button("History\u{2026}") {
+                    if let item { model.sheet = .history(item) }
+                }
+                .disabled(!canEdit)
+                Menu("Icon") { IconMenuItems(model: model, logins: chosen) }
+                    .disabled(model.iconChange != nil || !chosen.contains(where: model.canPutPicture))
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+            .help(several.isEmpty ? "This login's history and icon" : "These logins' icons")
+            .disabled(editing || chosen.isEmpty)
         }
     }
 }

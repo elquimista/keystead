@@ -176,13 +176,13 @@ account back on a new Mac with a Recovery Kit.
   picks one from a file. It's drawn the same way, and to Use Site Icon it's that site's
   icon from then on. Picking a symbol, an emoji or the letter, or Reset, puts it away.
   Needs a 0.27.0 server.
-  For several logins at once, the Icon submenu (Login menu or right-click, as Mail's Flag
-  submenu) has Use Site Icons, Paste Image (the copied picture on each of them) and Reset
-  Icons; the pane shown with several selected has them in an Icon pull-down, and a picture
-  dragged onto the pane goes on all of them. Each site is fetched once, a few at a time, and each tile changes as its icon
-  arrives, with a progress bar and Stop; logins you can only view, without a website or
-  already showing its icon are left as they are, and one note names any site that gave no
-  icon.
+  For several logins at once, the Icon submenu (Login menu, right-click or the toolbar's
+  More, as Mail's Flag submenu) has Use Site Icons, Paste Image (the copied picture on
+  each of them) and Reset Icons; the pane shown with several selected has them in an Icon
+  pull-down, and a picture dragged onto the pane goes on all of them. Each site is fetched
+  once, a few at a time, and each tile changes as its icon arrives, with a progress bar
+  and Stop; logins you can only view, without a website or already showing its icon are
+  left as they are, and one note names any site that gave no icon.
 - **A password's name:** while editing, the password row's label is a menu, as Contacts
   labels a phone number: Password, Passcode, Passphrase, PIN, or Custom… for any other.
   The login's page, its Copy menu item, the copied notice, the warning card and quick
@@ -229,7 +229,7 @@ account back on a new Mac with a Recovery Kit.
   Its details then show the current code with the seconds it has left; copying it works
   like copying the password. Logins with codes need a 0.6.0 server, and apps before 0.6.0
   can't open them.
-- **History:** History… (the clock in the toolbar, ⌘Y, or the right-click menu) shows a
+- **History:** History… (the toolbar's More, ⌘Y, or the right-click menu) shows a
   login's versions as 1Password shows an item's: on the left, newest first, when each was
   saved, by whom and what it changed (the server keeps the last 10 earlier ones); on the
   right, every field of the one picked, laid out as the login's page lays them out and
