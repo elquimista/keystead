@@ -37,9 +37,10 @@ struct LoginTile: View {
 
     /// The login's tile, as it chose it, its website icon loaded when it keeps one.
     init(_ item: ItemSummary, size: CGFloat = 28) {
+        // Grey for an archived one, as for a deleted one: not in use.
         self.init(
-            name: item.name, url: item.url, size: size, color: item.tileColor, icon: item.tileIcon,
-            imageID: item.tileImageId, itemID: item.id)
+            name: item.name, url: item.url, size: size, muted: item.isArchived,
+            color: item.tileColor, icon: item.tileIcon, imageID: item.tileImageId, itemID: item.id)
     }
 
     var body: some View {

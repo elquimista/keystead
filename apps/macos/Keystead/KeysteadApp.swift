@@ -105,12 +105,13 @@ enum DockIcon {
 
 /// Menu commands for the main window.
 private struct AppCommands: Commands {
-    /// The sidebar's rows in its order, for ⌘1 to ⌘7.
+    /// The sidebar's rows in its order, for ⌘1 to ⌘8.
     private static let sidebarRows: [(title: String, section: AppModel.Section)] = [
         ("All Logins", .allLogins),
         ("Shared with Me", .sharedWithMe),
         ("To Change", .toChange),
         ("Recently Deleted", .recentlyDeleted),
+        ("Archive", .archive),
         ("Password Health", .health),
         ("People", .people),
         ("Groups", .groups),

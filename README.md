@@ -183,6 +183,16 @@ keystead edit Wiki --sign-in "" --password        # back to a password
 keystead show "Design tool"                       # says how it signs in, as it has no password
 ```
 
+A login whose account is no longer in use, closed or blocked by its admin, can be archived
+rather than deleted: it's kept as it is for everyone who has it, out of `ls` and the apps'
+lists (needs a 0.27.0 server; apps before 0.27.0 skip archived logins):
+
+```sh
+keystead archive "Old CRM" --reason "Account closed"
+keystead ls --archived                  # archived logins, with when and why
+keystead unarchive "Old CRM"
+```
+
 The server keeps each login's last 10 earlier versions (needs a 0.7.0 server), for its
 editors and managers:
 

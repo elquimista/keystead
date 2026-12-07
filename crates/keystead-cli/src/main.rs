@@ -203,8 +203,28 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// List logins
-    Ls,
+    /// List logins in use; archived ones with --archived
+    Ls {
+        /// List the archived logins instead, with when and why
+        #[arg(long)]
+        archived: bool,
+    },
+    /// Archive a login whose account is no longer in use, closed or blocked: it's kept as
+    /// it is for everyone who has it, out of ls and the apps' lists (needs a 0.27.0 server)
+    Archive {
+        name: String,
+        #[arg(long)]
+        folder: Option<String>,
+        /// Why, in a few words, such as "Account closed"
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Bring an archived login back into use
+    Unarchive {
+        name: String,
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// Print a login's password, or its notes or a custom field
     Show {
         name: String,
@@ -1408,8 +1428,33 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
         }
-        Command::Ls => {
+        Command::Ls { archived: true } => {
             let rows = commands::list(&home)?
+                .into_iter()
+                .filter_map(|item| {
+                    let at = item.archived_at?;
+                    Some(vec![
+                        item.folder.unwrap_or_else(|| "-".into()),
+                        item.name,
+                        item.username,
+                        date(at),
+                        item.archive_reason,
+                    ])
+                })
+                .collect();
+            print_table(&["FOLDER", "NAME", "USERNAME", "ARCHIVED", "WHY"], rows);
+        }
+        Command::Ls { archived: false } => {
+            let (archived, in_use): (Vec<_>, Vec<_>) = commands::list(&home)?
+                .into_iter()
+                .partition(|item| item.archived_at.is_some());
+            if !archived.is_empty() {
+                eprintln!(
+                    "{} archived login(s) not shown; `ls --archived` lists them",
+                    archived.len()
+                );
+            }
+            let rows = in_use
                 .into_iter()
                 .map(|item| {
                     let shared = shared(&item);
@@ -1429,6 +1474,23 @@ fn run(cli: Cli) -> Result<()> {
                 })
                 .collect();
             print_table(&["FOLDER", "NAME", "USERNAME", "URL", "SHARED"], rows);
+        }
+        Command::Archive {
+            name,
+            folder,
+            reason,
+        } => {
+            let outcome = commands::archive(
+                &home,
+                &name,
+                folder.as_deref(),
+                reason.as_deref().unwrap_or(""),
+            )?;
+            saved_or_conflict(outcome, &format!("Archived {name}."));
+        }
+        Command::Unarchive { name, folder } => {
+            let outcome = commands::unarchive(&home, &name, folder.as_deref())?;
+            saved_or_conflict(outcome, &format!("Unarchived {name}."));
         }
         Command::Show {
             name,
@@ -2045,6 +2107,17 @@ fn saved_where(saved: commands::SettingsSaved) -> &'static str {
         commands::SettingsSaved::OnlyHere => {
             " on this device only; update the server to 0.24.0 or later to keep it for your \
              other devices too."
+        }
+    }
+}
+
+/// Says a change was saved, or that someone else saved first, as edit says.
+fn saved_or_conflict(outcome: EditOutcome, saved: &str) {
+    match outcome {
+        EditOutcome::Saved { .. } => println!("{saved}"),
+        EditOutcome::Conflict { version, author } => {
+            println!("Not saved: {author} saved version {version} first.");
+            println!("Your copy now has their version; run it again to change that one.");
         }
     }
 }

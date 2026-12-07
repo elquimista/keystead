@@ -228,7 +228,9 @@ impl Vault {
             if details.password.is_empty() {
                 continue;
             }
-            let changeable = row.role >= Role::Edit;
+            // An archived login's password is no longer used, so it isn't listed or scored;
+            // another login with the same one still counts it as reused.
+            let changeable = row.role >= Role::Edit && row.archived_at.is_none();
             let version: [u8; 32] = Sha256::digest(item.signature.as_slice()).into();
             let weak = self
                 .health_scores

@@ -16,7 +16,7 @@ account back on a new Mac with a Recovery Kit.
   deleted for everyone who can open it. A login's URL is a link only if it's a web
   address (http or https); anything else shows as text. Its description and notes, which
   can run to several lines, each have a section of their own and read from the left. The sidebar's rows stay put even when empty, and
-  ⌘1 to ⌘7 go to them in order, from All Logins to Groups. Every list can be searched;
+  ⌘1 to ⌘8 go to them in order, from All Logins to Groups. Every list can be searched;
   ⌘F (Edit › Find) goes to the search field. A search of logins looks in All Logins,
   wherever it's started: the first letter typed goes there, and cancelling the search
   (Escape, the field's clear button, or clearing the field and clicking away) goes back
@@ -119,7 +119,7 @@ account back on a new Mac with a Recovery Kit.
   are signed by its managers (0.17.0 server): the app goes by that, not by what the
   server says, so a change by someone who only views a folder is ignored, and the
   sync says so.
-- **Groups** (Team › Groups, ⌘7): the owner makes groups; folders and logins are shared
+- **Groups** (Team › Groups, ⌘8): the owner makes groups; folders and logins are shared
   with a group as with a person, and reach everyone in it, including people added later.
   A group's managers in it add people; the owner and its managers remove people, rename
   it and change its managers. Taking someone out gives the group, and the folders shared
@@ -209,6 +209,16 @@ account back on a new Mac with a Recovery Kit.
   0.27.0 server; apps before 0.27.0 skip such logins, saying a newer Keystead saved them,
   and 0.27.0 and 0.28 apps show them as logins without a password and keep how they sign
   in when they save them.
+- **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
+  can be archived rather than deleted: Archive… in the Login menu or the right-click menu,
+  for one or several, asks once, with a place to say why. It then shows only in Archive in
+  the sidebar (⌘5), its tile in grey and its second line saying why and when, and leaves
+  every other list, search, quick search and the menu bar panel, for everyone who has it.
+  Password Health and To Change don't list it, though another login's password the same as
+  its still counts as reused. It keeps everything else: its folder, who has it, its fields
+  and history. Its page starts with why, and Unarchive, there or in the menu, puts it back.
+  Needs a 0.27.0 server; apps before 0.27.0 skip archived logins, and 0.27.0 to 0.29.0 apps
+  show them as any other.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   type or paste the secret key the site shows into One-time code secret, or use its QR code
   button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR

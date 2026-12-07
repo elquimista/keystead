@@ -199,9 +199,9 @@ struct PanelView: View {
         model.search.trimmed.isEmpty && !recent.isEmpty
     }
 
-    /// The logins copied from lately that are still here, newest first.
+    /// The logins copied from lately that are still here and in use, newest first.
     private var recent: [ItemSummary] {
-        model.recentItemIDs.compactMap { id in model.items.first { $0.id == id } }
+        model.recentItemIDs.compactMap { id in model.items.first { $0.id == id && !$0.isArchived } }
     }
 
     /// The rows, in the order the arrows go through them.

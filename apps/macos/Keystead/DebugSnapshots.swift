@@ -731,9 +731,31 @@ enum DebugSnapshots {
                 model.showDemoItems(itemsBeforeSignIn)
             }),
         ]
+        // Archive: empty at first; archiving AWS root asks why; then three archived logins,
+        // Old CRM's page with why and Unarchive. Then the demo as it was.
+        var itemsBeforeArchive: [ItemSummary] = []
+        let archiveSteps: [(String, () -> Void)] = [
+            ("ar0-archive-empty", { model.selectInSidebar([.archive]) }),
+            ("ar1-archive-asked", {
+                model.selectInSidebar([.allLogins])
+                model.selectInList([model.items[0].id])
+                model.sheet = .archiveLogins([model.items[0]])
+            }),
+            ("ar2-archive-list", {
+                model.sheet = nil
+                itemsBeforeArchive = model.items
+                model.showDemoItems(model.items + AppModel.demoArchivedLogins)
+                model.selectInSidebar([.archive])
+                model.selectInList([AppModel.demoArchivedLogins[1].id])
+            }),
+            ("ar3-all-logins-without-them", { model.selectInSidebar([.allLogins]) }),
+            ("ar4-as-before", { model.showDemoItems(itemsBeforeArchive) }),
+        ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(
-                contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps, at: at)
+                contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps
+                    + archiveSteps,
+                at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
         // With `-demo big`, switching between long lists, to see where each is scrolled to.

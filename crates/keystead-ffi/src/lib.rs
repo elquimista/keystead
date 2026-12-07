@@ -471,8 +471,8 @@ pub struct HistoryEntry {
     /// You can open it; versions from before a login was shared with you directly can't be.
     pub readable: bool,
     /// What it changed from the version before: "name", "username", "website",
-    /// "description", "password", "password's name", "sign-in", "icon", "notes", "one-time
-    /// code", "custom fields", or "created".
+    /// "description", "password", "password's name", "sign-in", "archived", "icon", "notes",
+    /// "one-time code", "custom fields", or "created".
     pub changes: Vec<String>,
 }
 
@@ -490,6 +490,9 @@ pub struct HistoryVersion {
     /// its password.
     pub sign_in: String,
     pub sign_in_name: String,
+    /// It was archived, and why, or empty.
+    pub archived: bool,
+    pub archive_reason: String,
     pub notes: String,
     /// It had one-time codes.
     pub has_one_time_code: bool,
@@ -717,6 +720,11 @@ pub struct ItemSummary {
     /// The id of the login that holds the mailbox or account it signs in with, or empty.
     /// It may be one you can't open.
     pub sign_in_login: String,
+    /// When it was archived, in seconds since 1970, if it is: its account is no longer in
+    /// use. Apps show it apart from the rest.
+    pub archived_at: Option<i64>,
+    /// Why it was archived, in a few words, or empty.
+    pub archive_reason: String,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1201,6 +1209,8 @@ impl Vault {
                     .sign_in_login
                     .map(|id| id.to_string())
                     .unwrap_or_default(),
+                archived_at: row.archived_at,
+                archive_reason: row.archive_reason,
             })
             .collect())
     }
@@ -1230,6 +1240,38 @@ impl Vault {
     /// later), as it last said.
     pub fn server_takes_sign_in(&self) -> Result<bool, CoreError> {
         Ok(self.vault()?.server_takes_sign_in())
+    }
+
+    /// Whether the server stores archived logins (0.27.0 and later), as it last said.
+    pub fn server_takes_archive(&self) -> Result<bool, CoreError> {
+        Ok(self.vault()?.server_takes_archive())
+    }
+
+    /// Archives logins whose accounts are no longer in use, for everyone who has them, with
+    /// why in a few words (or empty). Returns how many were archived; one someone else
+    /// changed first takes their version and isn't counted.
+    pub fn archive_logins(&self, item_ids: Vec<String>, reason: String) -> Result<u32, CoreError> {
+        let mut vault = self.vault()?;
+        let mut archived = 0;
+        for id in item_ids {
+            if let EditOutcome::Saved { .. } = vault.archive(item_id_from(&id)?, &reason)? {
+                archived += 1;
+            }
+        }
+        Ok(archived)
+    }
+
+    /// Brings archived logins back into use, for everyone who has them. Returns how many
+    /// were.
+    pub fn unarchive_logins(&self, item_ids: Vec<String>) -> Result<u32, CoreError> {
+        let mut vault = self.vault()?;
+        let mut unarchived = 0;
+        for id in item_ids {
+            if let EditOutcome::Saved { .. } = vault.unarchive(item_id_from(&id)?)? {
+                unarchived += 1;
+            }
+        }
+        Ok(unarchived)
     }
 
     /// The logins that may hold the mailbox or account a login signs in with, by id, to
@@ -1453,6 +1495,12 @@ impl Vault {
                 .sign_in
                 .as_ref()
                 .map(SignIn::name)
+                .unwrap_or_default(),
+            archived: overview.archived.is_some(),
+            archive_reason: overview
+                .archived
+                .as_ref()
+                .map(|archived| archived.reason.clone())
                 .unwrap_or_default(),
             notes: details.notes.clone(),
             has_one_time_code: !details.otp.is_empty(),

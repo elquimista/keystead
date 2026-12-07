@@ -581,3 +581,29 @@ fn a_login_can_sign_in_with_another_account() {
     };
     assert!(commands::update(&alice, "Design tool", None, changes).is_err());
 }
+
+#[test]
+fn a_login_can_be_archived_and_brought_back() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let (overview, details) = login("Old CRM", "crm-pass");
+    commands::add(&alice, None, overview, details).unwrap();
+    commands::archive(&alice, "Old CRM", None, "Account closed").unwrap();
+    let row = commands::list(&alice)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "Old CRM")
+        .unwrap();
+    assert!(row.archived_at.is_some());
+    assert_eq!(row.archive_reason, "Account closed");
+    // Its password is kept, for the record.
+    assert_eq!(show_password(&alice, "Old CRM"), "crm-pass");
+    commands::unarchive(&alice, "Old CRM", None).unwrap();
+    assert!(
+        commands::list(&alice)
+            .unwrap()
+            .iter()
+            .all(|row| row.archived_at.is_none())
+    );
+}

@@ -46,6 +46,7 @@ use crate::http::{Client, Failure, Fresh, check_server_address, private_connecti
 use crate::import::ImportedLogin;
 use crate::profile::{FolderRecord, GroupRecord, OWNER, Profile, group_revision};
 
+mod archive;
 mod avatars;
 mod health;
 mod membership;
@@ -85,6 +86,9 @@ const NEEDS_0_27: &str = "the server is older than Keystead 0.27.0 and can't sto
 /// from 0.27.0.
 const NEEDS_0_27_SIGN_IN: &str = "the server is older than Keystead 0.27.0 and can't store \
                                   how a login signs in; update it to 0.27.0 or later";
+/// Archiving logins came with 0.30.0, as item format 8, which servers store from 0.27.0.
+const NEEDS_0_27_ARCHIVE: &str = "the server is older than Keystead 0.27.0 and can't store \
+                                  archived logins; update it to 0.27.0 or later";
 /// The longest the name of another account a login signs in with may be: a few words.
 pub const MAX_ACCOUNT_NAME: usize = 40;
 /// Tiles with a colour or icon came with item format 7, in 0.26.0.
@@ -570,6 +574,11 @@ pub struct ItemRow {
     /// The login that holds the mailbox or account it signs in with, if one is linked. It
     /// may be one you can't open.
     pub sign_in_login: Option<ItemId>,
+    /// When it was archived, in seconds since 1970, if it is: its account is no longer in
+    /// use ([`Vault::archive`]).
+    pub archived_at: Option<i64>,
+    /// Why it was archived, in a few words, or empty.
+    pub archive_reason: String,
 }
 
 /// A login deleted in the last 30 days, which can still be brought back.
@@ -3237,6 +3246,12 @@ impl Vault {
                     .map(SignIn::name)
                     .unwrap_or_default(),
                 sign_in_login: overview.sign_in.as_ref().and_then(|sign_in| sign_in.login),
+                archived_at: overview.archived.as_ref().map(|archived| archived.at),
+                archive_reason: overview
+                    .archived
+                    .as_ref()
+                    .map(|archived| archived.reason.clone())
+                    .unwrap_or_default(),
             });
         }
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
@@ -3279,7 +3294,7 @@ impl Vault {
     /// people who lost access to it while its password stayed the same. Most recent first.
     /// Saving a new password, or deleting the login, takes it off the list. A login that
     /// signs in without a password has none to change, so it isn't listed; the login it
-    /// signs in through is, if they could open that one too.
+    /// signs in through is, if they could open that one too. Nor is an archived one.
     pub fn to_change(&self) -> Result<Vec<ToChangeRow>> {
         let mut folders = HashMap::new();
         let mut rows = Vec::new();
@@ -3309,7 +3324,8 @@ impl Vault {
                 _ => None,
             };
             let overview = item.open_overview(&self.item_key(item)?)?;
-            if overview.sign_in.is_some() {
+            // Nothing to change for one that signs in without a password, or that's archived.
+            if overview.sign_in.is_some() || overview.archived.is_some() {
                 continue;
             }
             rows.push(ToChangeRow {
@@ -4958,6 +4974,15 @@ impl Vault {
         if !overview.description.is_empty() && self.server_health()?.item_format < 5 {
             bail!(NEEDS_0_21);
         }
+        if let Some(archived) = &mut overview.archived {
+            archived.reason = archived.reason.trim().to_owned();
+            if archived.reason.chars().count() > keystead_core::items::MAX_ARCHIVE_REASON {
+                bail!("why it's archived is too long");
+            }
+            if self.server_health()?.item_format < 8 {
+                bail!(NEEDS_0_27_ARCHIVE);
+            }
+        }
         overview.sign_in = overview
             .sign_in
             .take()
@@ -5038,7 +5063,9 @@ impl Vault {
         let mut rows: Vec<ItemRow> = self
             .list()?
             .into_iter()
-            .filter(|row| Some(row.id) != except && row.sign_in.is_empty())
+            .filter(|row| {
+                Some(row.id) != except && row.sign_in.is_empty() && row.archived_at.is_none()
+            })
             .filter(|row| could_hold(with, row))
             .filter(|row| username.is_empty() || row.username.trim().eq_ignore_ascii_case(username))
             .collect();
@@ -5047,12 +5074,12 @@ impl Vault {
     }
 
     /// The logins you can open that sign in with this one, by name: those linked to it as
-    /// the mailbox or account they sign in with.
+    /// the mailbox or account they sign in with, but not those archived.
     pub fn signing_in_with(&self, item_id: ItemId) -> Result<Vec<ItemRow>> {
         let mut rows: Vec<ItemRow> = self
             .list()?
             .into_iter()
-            .filter(|row| row.sign_in_login == Some(item_id))
+            .filter(|row| row.sign_in_login == Some(item_id) && row.archived_at.is_none())
             .collect();
         rows.sort_by_cached_key(|row| row.name.to_lowercase());
         Ok(rows)
@@ -5464,6 +5491,10 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
             before_overview.password_label != after_overview.password_label,
         ),
         ("sign-in", before_overview.sign_in != after_overview.sign_in),
+        (
+            "archived",
+            before_overview.archived != after_overview.archived,
+        ),
         (
             "icon",
             before_overview.tile_color != after_overview.tile_color

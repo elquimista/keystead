@@ -605,7 +605,27 @@ fn an_owner_sets_up_invites_approves_and_shares() {
         ),
         ("", "")
     );
-    assert_eq!(owner.password(design).unwrap(), "pa55");
+    assert_eq!(owner.password(design.clone()).unwrap(), "pa55");
+
+    // Archived, for everyone who has it, with why; History says so. Unarchived, it's back.
+    assert!(owner.server_takes_archive().unwrap());
+    assert_eq!(
+        owner
+            .archive_logins(vec![design.clone()], " Account closed ".into())
+            .unwrap(),
+        1
+    );
+    let archived = row(&owner);
+    assert!(archived.archived_at.is_some());
+    assert_eq!(archived.archive_reason, "Account closed");
+    assert_eq!(
+        owner.history(design.clone()).unwrap()[0].changes,
+        ["archived"]
+    );
+    member.sync().unwrap();
+    assert_eq!(row(&member).archive_reason, "Account closed");
+    assert_eq!(owner.unarchive_logins(vec![design.clone()]).unwrap(), 1);
+    assert_eq!(row(&owner).archived_at, None);
 }
 
 #[test]

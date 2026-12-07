@@ -15,6 +15,8 @@ struct SheetContent: View {
             DeleteLoginsSheet(model: model, items: items)
         case .deleteLogin(let item):
             DeleteLoginSheet(model: model, item: item)
+        case .archiveLogins(let items):
+            ArchiveLoginsSheet(model: model, items: items)
         case .shareLogin(let item):
             ShareLoginSheet(model: model, item: item)
         case .newFolder(let parent):
@@ -1216,7 +1218,7 @@ private struct HistorySheet: View {
 
     /// Where each change shows, in the order the fields do: the first is scrolled to.
     private static let changeOrder = [
-        "name", "website", "username", "sign-in", "password", "password's name", "one-time code",
+        "name", "website", "username", "sign-in", "archived", "password", "password's name", "one-time code",
         "custom fields", "description", "notes",
     ]
 
@@ -1256,6 +1258,14 @@ private struct HistorySheet: View {
                         "Sign in with", version.signIn.isEmpty ? "Password" : version.signInName,
                         changed: changed.contains("sign-in"))
                         .id("sign-in")
+                }
+                // Whether it was archived, and why, if this version archived or unarchived it.
+                if version.archived || changed.contains("archived") {
+                    plainRow(
+                        "Archived",
+                        version.archived ? (version.archiveReason.isEmpty ? "Yes" : version.archiveReason) : "No",
+                        changed: changed.contains("archived"))
+                        .id("archived")
                 }
                 if version.signIn.isEmpty {
                     secretRow(
@@ -2452,6 +2462,90 @@ private struct DeleteLoginSheet: View {
         do {
             note = try await model.delete(item)
             if note == nil { dismiss() }
+        } catch {
+            note = describe(error)
+        }
+        busy = false
+    }
+}
+
+/// Archives one login or several, once asked why: their accounts are no longer in use.
+/// They leave every list but Archive for everyone who has them, and keep everything else.
+private struct ArchiveLoginsSheet: View {
+    let model: AppModel
+    let items: [ItemSummary]
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var busy = false
+    @State private var note: String?
+
+    /// The ones that can be: you can edit them and they aren't archived yet.
+    private var archivable: [ItemSummary] { items.filter { $0.role != .view && !$0.isArchived } }
+
+    private var title: String {
+        archivable.count == 1
+            ? "Archive \u{201C}\(archivable[0].name)\u{201D}?"
+            : "Archive \(archivable.count) Logins?"
+    }
+
+    /// What archiving does, and which stay as they are.
+    private var consequence: String {
+        let one = archivable.count == 1
+        var text = (one ? "It leaves" : "They leave")
+            + " your lists, search, quick search and the menu bar for everyone who has "
+            + (one ? "it" : "them") + ", and " + (one ? "stays" : "stay")
+            + " in Archive as " + (one ? "it is" : "they are")
+            + ": fields, folder, sharing and history. Unarchive brings "
+            + (one ? "it" : "them") + " back."
+        let left = items.count - archivable.count
+        if left > 0 {
+            text += left == 1
+                ? " One you can only view, or already archived, stays as it is."
+                : " \(left) you can only view, or already archived, stay as they are."
+        }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            if let note {
+                Text(note)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Close") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text(consequence)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextField("Why", text: $reason, prompt: Text("Why, such as Account closed (optional)"))
+                    .onSubmit { Task { await archive() } }
+                HStack {
+                    Spacer()
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Archive") { Task { await archive() } }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy || archivable.isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func archive() async {
+        guard !busy, !archivable.isEmpty else { return }
+        busy = true
+        do {
+            try await model.archive(archivable, reason: reason)
+            dismiss()
         } catch {
             note = describe(error)
         }

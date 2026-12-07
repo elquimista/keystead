@@ -341,8 +341,8 @@ An item version has two encrypted parts:
   offer the code without opening every item, `"fields"`, the names of its custom fields
   in order, so apps can show a row for each, and `"description"` (both format 5),
   `"password_label"` (format 6), `"tile_color"` and `"tile_icon"` (format 7), and
-  `"tile_image"` and `"sign_in"` (format 8). From format 8 on, apps keep any other key an
-  overview has, from a newer app, as it is when they save the item.
+  `"tile_image"`, `"sign_in"` and `"archived"` (format 8). From format 8 on, apps keep any
+  other key an overview has, from a newer app, as it is when they save the item.
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
   one-time codes (format 4) and `"fields"` for custom fields (format 5).
 
@@ -420,6 +420,17 @@ they don't know, as it is when they save the login. Saving a login with a way to
 leaves its password and the password's name empty; its one-time codes and custom fields
 stay. Without `sign_in`, a login signs in with its password.
 
+**An archived login** (0.30.0 and later) is one put away because its account is no longer in
+use, closed or blocked by its admin, and kept as it is for the record: `archived` is
+`{"at", "reason"}`, when it was archived in seconds since 1970, by the clock of the device
+that did, and why in a few words, such as "Account closed", at most 100 characters, or left
+out. Apps show archived logins apart from the rest, in an Archive of their own, and leave
+them out of their other lists, search and quick search; Password Health and To Change don't
+list them, though another login's password the same as an archived one's still counts as
+reused. Everything else about the login stays: its folder, who has it, its fields and its
+history. Unarchiving takes `archived` away. Apps keep a key inside it they don't know as it
+is when they save the login.
+
 **Custom fields** (0.21.0 and later) are a login's fields of its own, such as a PIN or a
 recovery code: `fields` is a list of `{"name", "value"}`, in the order shown, each name
 used once in the login. Every value is as secret as the password, so apps hide it until
@@ -483,9 +494,9 @@ An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid o
 signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
 letter on the automatic colour takes it back to the format it would otherwise be.
 
-An item whose overview has a `tile_image` or a `sign_in`, or any key its app doesn't know,
-is **format 8**, laid out and signed like format 7, for the same reason with apps from
-before 0.27.0.
+An item whose overview has a `tile_image`, a `sign_in` or `archived`, or any key its app
+doesn't know, is **format 8**, laid out and signed like format 7, for the same reason with
+apps from before 0.27.0.
 Apps from 0.27.0 keep keys they don't know, so what a newer app adds to an overview needs
 no new format to survive their saves: it's format 8 too.
 

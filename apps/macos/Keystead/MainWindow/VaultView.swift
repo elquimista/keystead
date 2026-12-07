@@ -20,6 +20,9 @@ struct VaultView: View {
     /// list has logins. Each row already says what's wrong with its login.
     private var sectionAbout: String? {
         switch model.section {
+        case .archive where model.items.contains(where: \.isArchived):
+            "These logins' accounts are no longer in use. Each is kept as it was, for everyone "
+                + "who has it; Unarchive brings one back."
         case .toChange where !model.toChangeByItem.isEmpty:
             "People who lost access may still know these passwords. Change each one at its "
                 + "website, then save the new one here."
@@ -388,6 +391,9 @@ private struct Sidebar: View {
             Label("Recently Deleted", systemImage: "trash")
                 .tag(AppModel.Section.recentlyDeleted)
                 .help("Logins deleted in the last 30 days, which can be brought back")
+            Label("Archive", systemImage: "archivebox")
+                .tag(AppModel.Section.archive)
+                .help("Logins whose accounts are no longer in use, kept as they were")
             Label("Password Health", systemImage: "heart.text.square")
                 .badge(model.healthCount)
                 .tag(AppModel.Section.health)
@@ -979,6 +985,7 @@ private struct LoginList: View {
         case .noFolder: "No Folder"
         case .toChange: "To Change"
         case .health: "Password Health"
+        case .archive: "Archive"
         case .allLogins, .people, .groups, .recentlyDeleted: "All Logins"
         }
     }
@@ -1112,9 +1119,10 @@ private struct LoginList: View {
             let new = item.id == AppModel.newLoginID
             let name = new ? (model.newLoginName.isEmpty ? "New Login" : model.newLoginName) : item.name
             HStack(spacing: 10) {
+                // Grey for an archived one, as not in use, while its name stays easy to read.
                 LoginTile(
                     name: name, url: new ? model.newLoginURL : item.url, size: 28,
-                    color: item.tileColor, icon: item.tileIcon,
+                    muted: item.isArchived, color: item.tileColor, icon: item.tileIcon,
                     imageID: new ? "" : item.tileImageId, itemID: item.id)
                     .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 28) }
                 VStack(alignment: .leading, spacing: 1) {
@@ -1173,6 +1181,11 @@ private struct LoginList: View {
     /// list, where the login lives. On To Change, who lost access instead; on Password
     /// Health, what's wrong shows beside it.
     private func subtitle(for item: ItemSummary) -> String {
+        if section == .archive {
+            // Why and when, rather than the username.
+            let when = item.archivedAt.map { "Archived \(date($0))" } ?? ""
+            return [item.archiveReason, when].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        }
         if section == .toChange {
             let entries = model.toChange(for: item)
             let names = ListFormatter.localizedString(byJoining: entries.map(\.userName))
@@ -1234,6 +1247,11 @@ private struct LoginList: View {
             ContentUnavailableView(
                 "Nothing shared", systemImage: "shared.with.you",
                 description: Text("Logins people share with you one by one show up here."))
+        } else if section == .archive {
+            ContentUnavailableView(
+                "Nothing archived", systemImage: "archivebox",
+                description: Text("Archive a login whose account is closed or blocked to keep it "
+                    + "here, as it was, out of your lists."))
 
         } else if model.items.isEmpty && model.folders.isEmpty && !model.hasSynced {
             // On a new Mac, until the first sync brings them.
@@ -1305,8 +1323,12 @@ private struct LoginDetail: View {
             // it out of sight; the fields under it.
             let facts = PasswordWarning.Facts(model: model, item: item)
             let ignored = model.health(for: item).flatMap { $0.ignored.isEmpty ? nil : $0 }
-            if facts != nil || ignored != nil {
+            if item.isArchived || facts != nil || ignored != nil {
                 Section {
+                    // Why it's archived, first, with Unarchive.
+                    if item.isArchived {
+                        ArchivedNote(model: model, item: item)
+                    }
                     if let facts {
                         PasswordWarning(model: model, item: item, facts: facts, error: $error)
                     }
@@ -1338,7 +1360,7 @@ private struct LoginDetail: View {
             }
             // The logins that sign in with this one, by Sign in with Google or a code or link sent
             // to its mailbox: what's behind it when it changes or someone leaves.
-            let signingIn = model.items.filter { $0.signInLogin == item.id }
+            let signingIn = model.items.filter { $0.signInLogin == item.id && !$0.isArchived }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             if !signingIn.isEmpty {
                 Section {
@@ -1800,7 +1822,7 @@ private struct LoginChooser: View {
     private var logins: [ItemSummary] {
         let typed = query.trimmed
         return model.items
-            .filter { $0.id != excluding && $0.id != AppModel.newLoginID && !$0.signsIn }
+            .filter { $0.id != excluding && $0.id != AppModel.newLoginID && !$0.signsIn && !$0.isArchived }
             .filter {
                 typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)
                     || $0.username.localizedCaseInsensitiveContains(typed)
@@ -2559,6 +2581,14 @@ struct LoginMenuItems: View {
         .disabled(item == nil || item?.role == .view)
         Button("Move To\u{2026}") { model.askWhereToMove(logins) }
             .disabled(!logins.contains(where: model.canMove) || editing)
+        // Unarchive for archived ones, Archive… for the rest, as Mail's Archive is.
+        if !logins.isEmpty, logins.allSatisfy(\.isArchived) {
+            Button("Unarchive") { Task { await model.unarchive(logins) } }
+                .disabled(!logins.contains { $0.role != .view } || editing)
+        } else {
+            Button("Archive\u{2026}") { model.sheet = .archiveLogins(logins) }
+                .disabled(!logins.contains { $0.role != .view && !$0.isArchived } || editing)
+        }
         // As Mail's Flag submenu: for one login or all those selected.
         Menu("Icon") { IconMenuItems(model: model, logins: logins) }
             .disabled(editing || model.iconChange != nil || !logins.contains(where: model.canPutPicture))
@@ -2652,6 +2682,33 @@ private struct LoginHeader: View {
             // Marked as in the list, for one that signs in without a password.
             LoginTile(item, size: 52)
                 .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 52) }
+        }
+    }
+}
+
+/// Why a login is archived, under its title: its account is no longer in use, and it's kept
+/// as it was. Unarchive brings it back into use, for anyone who can edit it.
+private struct ArchivedNote: View {
+    let model: AppModel
+    let item: ItemSummary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "archivebox.fill")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.archiveReason.isEmpty ? "Archived" : "Archived: \(item.archiveReason)")
+                    .fontWeight(.semibold)
+                Text((item.archivedAt.map { "Archived \(day($0)). " } ?? "")
+                    + "It stays here, as it was, for everyone who has it.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if item.role != .view {
+                Button("Unarchive") { Task { await model.unarchive([item]) } }
+                    .help("Bring it back into use, in its folder, for everyone who has it")
+            }
         }
     }
 }

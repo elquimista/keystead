@@ -687,6 +687,23 @@ pub fn edit(home: &Path, name: &str, folder: Option<&str>, password: &str) -> Re
     vault.edit(item_id, password)
 }
 
+/// Archives a login whose account is no longer in use, for everyone who has it, with why
+/// in a few words (empty for none).
+pub fn archive(home: &Path, name: &str, folder: Option<&str>, reason: &str) -> Result<EditOutcome> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let item_id = vault.find_item(name, folder)?;
+    vault.archive(item_id, reason)
+}
+
+/// Brings an archived login back into use, for everyone who has it.
+pub fn unarchive(home: &Path, name: &str, folder: Option<&str>) -> Result<EditOutcome> {
+    let mut vault = open(home)?;
+    vault.sync()?;
+    let item_id = vault.find_item(name, folder)?;
+    vault.unarchive(item_id)
+}
+
 /// What to change in a login; `None` keeps the field as it is.
 #[derive(Default)]
 pub struct Changes {

@@ -13,8 +13,8 @@
 //! is format 2 with copies for groups; items not shared with a group stay format 2, so
 //! older apps keep opening them. Formats 4 to 8 hold what older apps would drop when saving
 //! (a one-time code; custom fields or a description; a name for the password; a tile's
-//! colour or icon; a website's icon, or how it signs in), so those apps leave such items
-//! out instead. From
+//! colour or icon; a website's icon, how it signs in, or that it's archived), so those apps
+//! leave such items out instead. From
 //! format 8 on, an overview keeps the keys it doesn't know, so a newer app's additions need
 //! no new format to survive an older app's save.
 
@@ -260,6 +260,24 @@ pub fn sign_in_name(with: &str) -> String {
     }
 }
 
+/// The most a reason for archiving a login may be, in characters: a few words.
+pub const MAX_ARCHIVE_REASON: usize = 100;
+
+/// A login put away because its account is no longer in use, closed or blocked, and kept as
+/// it is for the record (format 8). Apps show archived logins apart from the rest and leave
+/// them out of search and password checks; unarchiving takes this away.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Archived {
+    /// When it was archived, in seconds since 1970, by the clock of the device that did.
+    pub at: i64,
+    /// Why, in a few words, such as "Account closed"; empty for no reason given.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// Keys a newer app added, kept as they are.
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overview {
@@ -306,6 +324,9 @@ pub struct Overview {
     /// (format 8). None for a password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignIn>,
+    /// That it's archived, when and why (format 8); None for a login in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<Archived>,
     /// Keys a newer app added, kept as they are (format 8 and later).
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -478,8 +499,8 @@ impl EncryptedItem {
     /// a description is format 5, for the same reason with apps from before 0.21.0, one
     /// whose password has a name of its own format 6, with apps from before 0.25.0, one
     /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0,
-    /// and one with a website's icon, a way to sign in, or keys from a newer app format 8,
-    /// with apps from before 0.27.0.
+    /// and one with a website's icon, a way to sign in, that's archived, or with keys from a
+    /// newer app format 8, with apps from before 0.27.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -502,6 +523,7 @@ impl EncryptedItem {
             .filter(|sign_in| !sign_in.with.is_empty());
         let format = if !overview.tile_image.is_empty()
             || sign_in.is_some()
+            || overview.archived.is_some()
             || !overview.unknown.0.is_empty()
         {
             8
@@ -1006,6 +1028,7 @@ mod tests {
                 tile_icon: String::new(),
                 tile_image: Bytes::default(),
                 sign_in: None,
+                archived: None,
                 unknown: Unknown::default(),
             },
             details: Details {
@@ -1642,6 +1665,48 @@ mod tests {
         let item =
             EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &newer, &details).unwrap();
         assert_eq!(item.open_overview(&key).unwrap().sign_in, newer.sign_in);
+    }
+
+    #[test]
+    fn an_archived_login_is_format_8_and_keeps_why() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let details = plain.open_details(&key).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let archived = Overview {
+            archived: Some(Archived {
+                at: 1_796_000_000,
+                reason: "Account closed".into(),
+                ..Archived::default()
+            }),
+            ..f.overview.clone()
+        };
+        let item = EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &archived, &details)
+            .unwrap();
+        assert_eq!(item.format, 8);
+        assert_eq!(
+            item.open_overview(&key).unwrap().archived,
+            archived.archived
+        );
+        // Unarchived, it goes back to the format it would otherwise be.
+        let at = ItemVersion { version: 3, ..at };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &f.overview,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 2);
     }
 
     #[test]

@@ -990,6 +990,10 @@ fn passwords_to_change_after_someone_loses_access() {
         ..Default::default()
     });
     alice.add(Some("Production"), overview, details).unwrap();
+    // Nor does one that's archived: its account is no longer in use.
+    let (overview, details) = login("Old CRM", "crm-1");
+    let crm = alice.add(Some("Production"), overview, details).unwrap();
+    alice.archive(crm, "Account closed").unwrap();
     alice
         .share_folder("Production", bob_id, Role::Edit)
         .unwrap();
@@ -1004,7 +1008,8 @@ fn passwords_to_change_after_someone_loses_access() {
     assert!(names(&alice).is_empty());
 
     // Bob leaves Production: he could see both passwords. Alice can change them, so she
-    // sees them, but not Design tool, which has none; Carol only views, so she doesn't.
+    // sees them, but not Design tool, which has none, nor Old CRM, archived; Carol only
+    // views, so she doesn't.
     alice.remove_from_folder("Production", bob_id).unwrap();
     alice.sync().unwrap();
     let rows = alice.to_change().unwrap();
@@ -3109,6 +3114,53 @@ fn password_health_lists_weak_reused_and_old_passwords_you_can_change() {
             false
         )]
     );
+
+    // Archived, Router's weak password is no longer listed, and Billing isn't either; Mail,
+    // in use, still shares its password with Billing.
+    for name in ["Router", "Billing"] {
+        let id = alice.find_item(name, None).unwrap();
+        alice.archive(id, "Account closed").unwrap();
+    }
+    let health = alice.password_health(now).unwrap();
+    assert_eq!(health.checked, 2);
+    assert_eq!(
+        summary(&health),
+        [(s("Mail"), false, vec![s("Billing")], false)]
+    );
+    let router = alice.find_item("Router", None).unwrap();
+    let row = alice
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == router)
+        .unwrap();
+    assert!(row.archived_at.is_some_and(|at| at >= now));
+    assert_eq!(row.archive_reason, "Account closed");
+    // Archiving again keeps when; a new reason replaces the old one. Unarchived, it's back.
+    let at = row.archived_at;
+    alice.archive(router, "Blocked by their admin").unwrap();
+    let row = alice
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == router)
+        .unwrap();
+    assert_eq!(
+        (row.archived_at, row.archive_reason.as_str()),
+        (at, "Blocked by their admin")
+    );
+    alice.unarchive(router).unwrap();
+    let health = alice.password_health(now).unwrap();
+    assert!(
+        health
+            .rows
+            .iter()
+            .any(|row| row.name == "Router" && row.weak)
+    );
+    // Bob can only view Production, so he can't archive what's in it.
+    bob.sync().unwrap();
+    let database = bob.find_item("Database", None).unwrap();
+    assert!(bob.archive(database, "").is_err());
 }
 
 #[test]

@@ -62,6 +62,9 @@ final class AppModel {
         case health
         /// Logins deleted in the last 30 days, which can still be brought back.
         case recentlyDeleted
+        /// Logins whose accounts are no longer in use, closed or blocked, kept as they were.
+        /// They show here only.
+        case archive
         case people
         case groups
 
@@ -87,6 +90,8 @@ final class AppModel {
         case deleteLogin(ItemSummary)
         /// Several selected logins, deleted at once.
         case deleteLogins([ItemSummary])
+        /// One login or several, archived once asked why.
+        case archiveLogins([ItemSummary])
         case shareLogin(ItemSummary)
         /// A new folder, or one inside another.
         case newFolder(inside: String?)
@@ -131,6 +136,7 @@ final class AppModel {
             case .history(let item): "history-\(item.id)"
             case .deleteLogin(let item): "delete-\(item.id)"
             case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
+            case .archiveLogins(let items): "archive-\(items.map(\.id).joined(separator: ","))"
             case .shareLogin(let item): "share-login-\(item.id)"
             case .newFolder(let parent): "new-folder-\(parent ?? "")"
             case .renameFolder(let folder): "rename-folder-\(folder)"
@@ -406,7 +412,7 @@ final class AppModel {
                 sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
                 hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
                 tileColor: "", tileIcon: "", tileImageId: "", signIn: "", signInName: "",
-                signInLogin: "")
+                signInLogin: "", archivedAt: nil, archiveReason: "")
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
@@ -757,28 +763,56 @@ final class AppModel {
             role: .manage, hasOneTimeCode: false, fields: [],
             description: "Mockups and the brand kit.", passwordLabel: "", tileColor: "purple",
             tileIcon: "symbol:tools", tileImageId: "", signIn: "google", signInName: "Google",
-            signInLogin: "00000000-0000-4000-8000-000000000013"),
+            signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: ""),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000012", folder: nil,
             name: "Issue tracker", username: "ops@example.com", url: "https://tracker.example.com",
             owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
             role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "green", tileIcon: "symbol:document", tileImageId: "", signIn: "email",
-            signInName: "By email", signInLogin: "00000000-0000-4000-8000-0000000000ff"),
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-0000000000ff", archivedAt: nil, archiveReason: ""),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000014", folder: "Production",
             name: "Team chat", username: "ops@example.com", url: "https://chat.example.com",
             owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
             role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
             tileColor: "pink", tileIcon: "symbol:chat", tileImageId: "", signIn: "email",
-            signInName: "By email", signInLogin: "00000000-0000-4000-8000-000000000013"),
+            signInName: "By email", signInLogin: "00000000-0000-4000-8000-000000000013", archivedAt: nil, archiveReason: ""),
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000013", folder: "Production",
             name: "Ops Google account", username: "ops@example.com",
             url: "https://accounts.google.com", owner: nil, sharedWith: [], sharedWithGroups: [],
             sharedWithMe: false, role: .manage, hasOneTimeCode: true, fields: [], description: "",
             passwordLabel: "", tileColor: "blue", tileIcon: "", tileImageId: "", signIn: "",
-            signInName: "", signInLogin: ""),
+            signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
+    ]
+
+    /// Archived logins, for snapshots: accounts closed, blocked or ended.
+    static let demoArchivedLogins: [ItemSummary] = [
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000021", folder: "Production",
+            name: "Ad network", username: "ads@example.com", url: "https://ads.example.com",
+            owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
+            role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+            tileColor: "yellow", tileIcon: "symbol:chart", tileImageId: "", signIn: "",
+            signInName: "", signInLogin: "", archivedAt: 1_796_400_000,
+            archiveReason: "Blocked by their admin"),
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000022", folder: "Production",
+            name: "Old CRM", username: "ops@example.com", url: "https://crm.example.com",
+            owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
+            role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+            tileColor: "teal", tileIcon: "symbol:people", tileImageId: "", signIn: "",
+            signInName: "", signInLogin: "", archivedAt: 1_796_400_000,
+            archiveReason: "Account closed"),
+        ItemSummary(
+            id: "00000000-0000-4000-8000-000000000023", folder: nil,
+            name: "Trial: Analytics", username: "olivia@example.com",
+            url: "https://analytics.example.com", owner: nil, sharedWith: [], sharedWithGroups: [],
+            sharedWithMe: false, role: .manage, hasOneTimeCode: false, fields: [], description: "",
+            passwordLabel: "", tileColor: "orange", tileIcon: "symbol:chart", tileImageId: "",
+            signIn: "", signInName: "", signInLogin: "", archivedAt: 1_796_300_000,
+            archiveReason: ""),
     ]
 
     func showDemoCheckingPassword(_ checking: Bool) {
@@ -862,6 +896,8 @@ final class AppModel {
             .map { Array(String($0).utf8CString) }
         var found: [ItemSummary] = []
         for (item, text) in zip(items, searchTexts) {
+            // Archived logins show in Archive only, and only they do.
+            if (section == .archive) != item.isArchived { continue }
             switch section {
             case .folder(let folder): guard item.folder == folder else { continue }
             case .folders(let folders):
@@ -870,7 +906,7 @@ final class AppModel {
             case .noFolder: guard item.folder == nil && !item.sharedWithMe else { continue }
             case .toChange: guard toChangeByItem[item.id] != nil else { continue }
             case .health: guard healthByItem[item.id] != nil else { continue }
-            case .allLogins, .people, .groups, .recentlyDeleted: break
+            case .allLogins, .archive, .people, .groups, .recentlyDeleted: break
             }
             let matches = words.isEmpty || text.withCString { text in
                 words.allSatisfy { word in
@@ -890,7 +926,7 @@ final class AppModel {
         let first = words.first
         let ranks = nameRanks ?? rankByName()
         var hits: [(starts: Bool, rank: Int, index: Int)] = []
-        for (index, text) in searchTexts.enumerated() {
+        for (index, text) in searchTexts.enumerated() where !items[index].isArchived {
             text.withCString { text in
                 let matches = words.allSatisfy { word in
                     word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
@@ -944,7 +980,7 @@ final class AppModel {
         guard phase == .unlocked, let id = selectedItemID else { return nil }
         switch section ?? .allLogins {
         case .people, .groups, .recentlyDeleted: return nil
-        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health: break
+        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health, .archive: break
         }
         return items.first { $0.id == id }
     }
@@ -954,7 +990,7 @@ final class AppModel {
         guard phase == .unlocked, selectedItemIDs.count > 1 else { return [] }
         switch section ?? .allLogins {
         case .people, .groups, .recentlyDeleted: return []
-        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health: break
+        case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health, .archive: break
         }
         return items.filter { selectedItemIDs.contains($0.id) }
     }
@@ -1067,7 +1103,9 @@ final class AppModel {
     /// Logins.
     func showLogin(_ id: ItemSummary.ID) {
         if !items(matching: "", in: section ?? .allLogins).contains(where: { $0.id == id }) {
-            selectInSidebar([.allLogins])
+            // An archived one is in Archive only.
+            let archived = items.first { $0.id == id }?.isArchived ?? false
+            selectInSidebar([archived ? .archive : .allLogins])
         }
         selectInList([id])
     }
@@ -2358,7 +2396,7 @@ final class AppModel {
                 passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
                 tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : "",
                 signIn: fields.signIn, signInName: Keystead.signInName(with: fields.signIn),
-                signInLogin: fields.signInLogin))
+                signInLogin: fields.signInLogin, archivedAt: nil, archiveReason: ""))
             return id
         }
         #endif
@@ -2448,6 +2486,46 @@ final class AppModel {
         if isDemo { return true }
         #endif
         return (try? await perform { try $0.serverTakesWebsiteIcons() }) ?? false
+    }
+
+    /// Archives logins whose accounts are no longer in use, for everyone who has them, with
+    /// why in a few words (or nothing). Those you can only view, or already archived, stay.
+    func archive(_ logins: [ItemSummary], reason: String) async throws {
+        let ids = logins.filter { $0.role != .view && !$0.isArchived }.map(\.id)
+        guard !ids.isEmpty else { return }
+        #if DEBUG
+        if isDemo {
+            let now = Int64(Date().timeIntervalSince1970)
+            for index in items.indices where ids.contains(items[index].id) {
+                items[index].archivedAt = now
+                items[index].archiveReason = reason.trimmed
+            }
+            return
+        }
+        #endif
+        _ = try await perform { try $0.archiveLogins(itemIds: ids, reason: reason) }
+        await reloadLocal()
+    }
+
+    /// Brings archived logins back into use, for everyone who has them, each in its folder.
+    func unarchive(_ logins: [ItemSummary]) async {
+        let ids = logins.filter { $0.role != .view && $0.isArchived }.map(\.id)
+        guard !ids.isEmpty else { return }
+        #if DEBUG
+        if isDemo {
+            for index in items.indices where ids.contains(items[index].id) {
+                items[index].archivedAt = nil
+                items[index].archiveReason = ""
+            }
+            return
+        }
+        #endif
+        do {
+            _ = try await perform { try $0.unarchiveLogins(itemIds: ids) }
+            await reloadLocal()
+        } catch {
+            message = describe(error)
+        }
     }
 
     /// Whether the server stores how a login signs in when it has no password (0.27.0 and
@@ -3735,6 +3813,9 @@ extension ItemSummary {
     /// That name inside a sentence: "password", "passcode", "PIN".
     var passwordWord: String { Self.inSentence(passwordName) }
 
+    /// Its account is no longer in use, closed or blocked: it's kept as it was, in Archive.
+    var isArchived: Bool { archivedAt != nil }
+
     /// It signs in another way than with a password: with an emailed code, or with an
     /// account elsewhere, such as Sign in with Google. Its username is the address or the
     /// account, and it has no password.
@@ -3857,14 +3938,14 @@ extension AppModel {
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
                     passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
                     owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false,
                     role: .view, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
                     tileColor: "indigo", tileIcon: "symbol:database", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000003", folder: nil,
                     name: "Bank", username: "olivia@example.com", url: "https://bank.example.com",
@@ -3872,14 +3953,14 @@ extension AppModel {
                     role: .manage, hasOneTimeCode: false, fields: ["PIN"],
                     description: "The company's current account.", passwordLabel: "",
                     tileColor: "green", tileIcon: "symbol:bank", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000004", folder: nil,
                     name: "Domain registrar", username: "ops@example.com", url: "",
                     owner: "Mo", sharedWith: [], sharedWithGroups: [], sharedWithMe: true,
                     role: .edit, hasOneTimeCode: false, fields: [], description: "",
                     passwordLabel: "Passcode", tileColor: "", tileIcon: "", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: ""),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
             ]
             model.groups = [
                 GroupSummary(
@@ -3944,7 +4025,7 @@ extension AppModel {
                     owner: nil, sharedWith: index % 7 == 0 ? ["Mo"] : [], sharedWithGroups: [],
                     sharedWithMe: false, role: .manage, hasOneTimeCode: index % 5 == 0, fields: [],
                     description: "", passwordLabel: "", tileColor: "", tileIcon: "", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "")
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "")
             }
             model.toChange = model.items.enumerated().filter { $0.offset % 10 == 0 }.map {
                 ToChange(
@@ -4066,7 +4147,8 @@ extension AppModel {
         HistoryVersion(
             name: "AWS root", username: "root@example.com", url: "https://aws.amazon.com",
             description: "Root of the company's AWS organization. Use only to fix IAM.",
-            passwordLabel: "", password: "older-password-\(version)", signIn: "", signInName: "",
+            passwordLabel: "", password: "older-password-\(version)", signIn: "", signInName: "", archived: false,
+            archiveReason: "",
             notes: version >= 4 ? "Rotate every quarter. The MFA device is in the office safe."
                 : "Rotate every quarter.",
             hasOneTimeCode: version >= 2,

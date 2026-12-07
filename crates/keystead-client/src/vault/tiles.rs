@@ -153,7 +153,7 @@ impl Vault {
     }
 
     /// The outcome of a change that had nothing to change: the version there is.
-    fn unchanged(&self, item_id: ItemId) -> Result<EditOutcome> {
+    pub(super) fn unchanged(&self, item_id: ItemId) -> Result<EditOutcome> {
         Ok(EditOutcome::Saved {
             version: self.live_item(item_id)?.version,
         })
