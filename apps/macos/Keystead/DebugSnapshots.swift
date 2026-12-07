@@ -366,6 +366,12 @@ enum DebugSnapshots {
                     QuickSearch.shared?.close()
                     model.showDemoRecent([])
                 }),
+                // Letters spread out, as MailMate's mailbox search takes them: "dmrg" finds
+                // Domain registrar, the letters it matched in bold.
+                ("6f1-quick-search-fuzzy", {
+                    QuickSearch.shared?.close()
+                    QuickSearch.shared?.show(query: "dmrg")
+                }),
                 ("6f-quick-search", { QuickSearch.shared?.show(query: "a") }),
                 // The down arrow, as the keyboard sends it: the second match is picked.
                 ("6f2-quick-search-down", { pressKey(keyCode: 125) }),

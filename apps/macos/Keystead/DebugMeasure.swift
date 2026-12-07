@@ -26,7 +26,8 @@ enum DebugMeasure {
         // Quick search: the first time ranks every login by name; then per keystroke.
         let first = median(of: 1) { _ = model.quickSearch("l") }
         lines.append(String(format: "quick search, first: %.2f ms", first))
-        for query in ["l", "lo", "login 4", "user42 prod"] {
+        // Then letters spread out, as MailMate's mailbox search takes them.
+        for query in ["l", "lo", "login 4", "user42 prod", "lgn4", "usr42 prd", "xq"] {
             let time = median(of: 15) { _ = model.quickSearch(query) }
             lines.append(String(format: "quick search %@: %.2f ms", "\"\(query)\"", time))
         }

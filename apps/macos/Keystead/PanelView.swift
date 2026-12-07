@@ -209,11 +209,17 @@ struct PanelView: View {
     /// The logins copied from lately that are still here and in use, newest first.
     private var recent: [ItemSummary] { model.recentItems }
 
+    /// The logins for what's typed, found as quick search finds them, closest first, letters
+    /// spread out too; every login before anything is typed.
+    private var matches: [ItemSummary] {
+        model.search.trimmed.isEmpty ? model.filteredItems : model.pickerResults(model.search)
+    }
+
     /// The rows, in the order the arrows go through them.
     private var rows: [ItemSummary] {
-        guard showsRecent else { return model.filteredItems }
+        guard showsRecent else { return matches }
         let recentIDs = Set(recent.map(\.id))
-        return recent + model.filteredItems.filter { !recentIDs.contains($0.id) }
+        return recent + matches.filter { !recentIDs.contains($0.id) }
     }
 
     private var picked: ItemSummary? {
@@ -242,9 +248,9 @@ struct PanelView: View {
                                 ForEach(recent, id: \.id) { row($0) }
                                 section("All Logins")
                                 let recentIDs = Set(recent.map(\.id))
-                                ForEach(model.filteredItems.filter { !recentIDs.contains($0.id) }, id: \.id) { row($0) }
+                                ForEach(matches.filter { !recentIDs.contains($0.id) }, id: \.id) { row($0) }
                             } else {
-                                ForEach(model.filteredItems, id: \.id) { row($0) }
+                                ForEach(matches, id: \.id) { row($0) }
                             }
                         }
                     }
@@ -454,7 +460,8 @@ private struct PanelRow: View {
             LoginTile(item, size: 26)
                 .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 26) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.name)
+                // The letters typed in bold, so it's clear why it came up.
+                Text(FuzzyMatch.highlighted(item.name, query: model.search))
                     .lineLimit(1)
                 subtitle
             }

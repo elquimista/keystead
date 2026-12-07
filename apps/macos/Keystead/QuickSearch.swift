@@ -371,7 +371,8 @@ struct QuickSearchView: View {
         HStack(spacing: 10) {
             LoginTile(item, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
+                // The letters typed in bold, so it's clear why it came up.
+                Text(FuzzyMatch.highlighted(item.name, query: state.query))
                     .foregroundStyle(selected ? .white : .primary)
                 Text(item.subtitle(place: item.place))
                     .font(.caption)

@@ -304,10 +304,14 @@ account back on a new Mac with a Recovery Kit.
 - **Quick search:** ⇧⌘Space (Settings › General: ⌥⌘K, ⌃⌥⌘K or off) opens a Spotlight-style
   box over any app. Before anything is typed, the logins you copied lately come first,
   under Recent, as in the menu bar panel, then the rest, so Return copies the last one
-  again. Type, pick with the arrows, and Return copies the password (Shift-Return
-  the username, Option-Return the one-time code) and closes it, so the app you were in is
-  still in front to paste into. It
-  unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
+  again. Type, pick with the arrows, and Return copies the password (Shift-Return the
+  username, Option-Return the one-time code) and closes it, so the app you were in is
+  still in front to paste into. As MailMate's mailbox search, letters spread out find a
+  login too: "gacc" finds Google account, below the logins with every word as typed,
+  closest first (in the name above the username or website, letters starting words or
+  running together above scattered ones), the letters matched in bold. The menu bar panel
+  searches the same way; the main window's search field still finds every word as typed.
+  It unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
 - **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for
   Updates…, the app asks GitHub for this repository's latest release, sending only its name

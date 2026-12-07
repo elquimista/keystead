@@ -183,6 +183,9 @@ final class AppModel {
     private(set) var items: [ItemSummary] = [] {
         didSet {
             searchTexts = items.map(Self.searchText)
+            fuzzyNames = items.map { Array(Self.normalized($0.name).utf8) }
+            fuzzyOthers = items.map { Array(Self.normalized("\($0.username) \($0.url)").utf8) }
+            itemsRevision += 1
             nameRanks = nil
             // The login being edited is gone (deleted, or access removed, by someone else):
             // there's nothing left to save, or to ask about. A new one isn't there yet.
@@ -198,6 +201,14 @@ final class AppModel {
     /// What search looks in for each of `items`, in the same order: lowercased once when
     /// the list changes, not on every keystroke.
     private(set) var searchTexts: [String] = []
+    /// Each login's name, and its username and website, as fuzzy matching takes them, in the
+    /// order of `items`.
+    @ObservationIgnored private var fuzzyNames: [[UInt8]] = []
+    @ObservationIgnored private var fuzzyOthers: [[UInt8]] = []
+    /// Goes up each time `items` changes, for what's worked out from it to know it's stale.
+    private(set) var itemsRevision = 0
+    /// The menu bar panel's last results, worked out once per search as it's drawn.
+    @ObservationIgnored private var pickerMemo: (query: String, revision: Int, results: [ItemSummary])?
     private(set) var folders: [String] = []
     /// Your role in each folder, by name.
     private(set) var folderRoles: [String: Role] = [:]
@@ -957,29 +968,61 @@ final class AppModel {
         return found
     }
 
-    /// Quick search's results: logins matching `query`, those whose name starts with its
-    /// first word first, then by name, at most `limit` of them.
+    /// Quick search's results, and the menu bar panel's: logins with every word typed, those
+    /// whose name starts with the first word first, then by name, as always; then, below them,
+    /// those with each word's letters in order but spread out, as MailMate's mailbox search
+    /// finds them ("gacc" for Google account): in the name above the username or website,
+    /// letters starting words or running together above scattered ones. At most `limit`.
     func quickSearch(_ query: String, limit: Int = 50) -> [ItemSummary] {
-        let words = Self.normalized(query).split(whereSeparator: \.isWhitespace)
-            .map { Array(String($0).utf8CString) }
+        let typed = Self.normalized(query).split(whereSeparator: \.isWhitespace)
+        let words = typed.map { Array(String($0).utf8CString) }
+        let letters = typed.map { Array(String($0).utf8) }
         let first = words.first
         let ranks = nameRanks ?? rankByName()
-        var hits: [(starts: Bool, rank: Int, index: Int)] = []
+        var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
         for (index, text) in searchTexts.enumerated() where !items[index].isArchived {
-            text.withCString { text in
-                let matches = words.allSatisfy { word in
+            let exact = text.withCString { text in
+                words.allSatisfy { word in
                     word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
                 }
-                guard matches else { return }
-                // The name comes first in the search text.
-                let starts = first?.withUnsafeBufferPointer {
-                    strncmp(text, $0.baseAddress!, $0.count - 1) == 0
-                } ?? false
-                hits.append((starts, ranks[index], index))
             }
+            if exact {
+                // The name comes first in the search text.
+                let starts = first.map { word in
+                    text.withCString { text in
+                        word.withUnsafeBufferPointer { strncmp(text, $0.baseAddress!, $0.count - 1) == 0 }
+                    }
+                } ?? false
+                hits.append((starts ? 0 : 1, 0, ranks[index], index))
+                continue
+            }
+            var score = 0
+            for word in letters {
+                if let found = FuzzyMatch.match(word, in: fuzzyNames[index]) {
+                    score += found.score + 20
+                } else if let found = FuzzyMatch.match(word, in: fuzzyOthers[index]) {
+                    score += found.score
+                } else {
+                    score = -1
+                    break
+                }
+            }
+            if score >= 0 { hits.append((2, -score, ranks[index], index)) }
         }
-        hits.sort { ($0.starts ? 0 : 1, $0.rank) < ($1.starts ? 0 : 1, $1.rank) }
+        hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
         return hits.prefix(limit).map { items[$0.index] }
+    }
+
+    /// The menu bar panel's logins for what's typed, as quick search finds them: worked out
+    /// once per search and list, however often the panel asks while it's drawn.
+    func pickerResults(_ query: String) -> [ItemSummary] {
+        let revision = itemsRevision
+        if let memo = pickerMemo, memo.query == query, memo.revision == revision {
+            return memo.results
+        }
+        let results = quickSearch(query, limit: 200)
+        pickerMemo = (query, revision, results)
+        return results
     }
 
     /// Ranks `items` by name, as Finder sorts ("Login 9" before "Login 10"), once per list.
