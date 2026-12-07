@@ -787,7 +787,8 @@ final class AppModel {
             signInName: "", signInLogin: "", archivedAt: nil, archiveReason: ""),
     ]
 
-    /// Archived logins, for snapshots: accounts closed, blocked or ended.
+    /// Archived logins, for snapshots: accounts closed, blocked or ended. Old CRM keeps its
+    /// website's icon, and Trial: Analytics an emoji, both in grey.
     static let demoArchivedLogins: [ItemSummary] = [
         ItemSummary(
             id: "00000000-0000-4000-8000-000000000021", folder: "Production",
@@ -802,7 +803,7 @@ final class AppModel {
             name: "Old CRM", username: "ops@example.com", url: "https://crm.example.com",
             owner: nil, sharedWith: ["Mo"], sharedWithGroups: [], sharedWithMe: false,
             role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-            tileColor: "teal", tileIcon: "symbol:people", tileImageId: "", signIn: "",
+            tileColor: "teal", tileIcon: "symbol:people", tileImageId: "demo", signIn: "",
             signInName: "", signInLogin: "", archivedAt: 1_796_400_000,
             archiveReason: "Account closed"),
         ItemSummary(
@@ -810,7 +811,7 @@ final class AppModel {
             name: "Trial: Analytics", username: "olivia@example.com",
             url: "https://analytics.example.com", owner: nil, sharedWith: [], sharedWithGroups: [],
             sharedWithMe: false, role: .manage, hasOneTimeCode: false, fields: [], description: "",
-            passwordLabel: "", tileColor: "orange", tileIcon: "symbol:chart", tileImageId: "",
+            passwordLabel: "", tileColor: "orange", tileIcon: "emoji:\u{1F4C8}", tileImageId: "",
             signIn: "", signInName: "", signInLogin: "", archivedAt: 1_796_300_000,
             archiveReason: ""),
     ]

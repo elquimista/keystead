@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,7 +10,8 @@ struct LoginTile: View {
     let name: String
     let url: String
     var size: CGFloat = 28
-    /// Grey, for a deleted login.
+    /// Grey, for a deleted or archived login: its website icon or picture in shades of grey,
+    /// or what it shows on grey.
     var muted = false
     /// The colour chosen for it, by name, and what it shows: as a login keeps them.
     var color = ""
@@ -44,8 +46,9 @@ struct LoginTile: View {
     }
 
     var body: some View {
-        if let website = image ?? (imageID.isEmpty ? nil : TileImages.shared.images[imageID]), !muted {
-            websiteTile(website)
+        if let website = image ?? (imageID.isEmpty ? nil : TileImages.shared.images[imageID]) {
+            // Grey, the same picture: drawn again in shades of grey, not filtered on screen.
+            websiteTile(muted ? TileImages.shared.monochrome(website, id: imageID) : website)
         } else {
             drawn
                 .task(id: imageID) {
@@ -89,8 +92,12 @@ struct LoginTile: View {
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
                 case .emoji(let emoji):
-                    Text(emoji)
-                        .font(.system(size: size * 0.58))
+                    if muted {
+                        Image(nsImage: TileImages.shared.monochrome(emoji: emoji, size: size * 0.58))
+                    } else {
+                        Text(emoji)
+                            .font(.system(size: size * 0.58))
+                    }
                 case .letter:
                     Text(Self.initial(of: name))
                         .font(.system(size: size * 0.48, weight: .semibold, design: .rounded))
@@ -183,9 +190,52 @@ final class TileImages {
         images[imageID] = image
     }
 
+    /// An icon in shades of grey, for an archived login's tile: made once per icon and kept
+    /// with it, or made each time for a picture with no id.
+    func monochrome(_ image: NSImage, id imageID: String) -> NSImage {
+        if imageID.isEmpty { return image.monochrome }
+        if let grey = greys[imageID] { return grey }
+        let grey = image.monochrome
+        greys[imageID] = grey
+        return grey
+    }
+
+    /// An emoji in shades of grey, at a size, for an archived login's tile: drawn once, then
+    /// kept.
+    @MainActor
+    func monochrome(emoji: String, size: CGFloat) -> NSImage {
+        let key = "emoji:\(emoji):\(size)"
+        if let grey = greys[key] { return grey }
+        let renderer = ImageRenderer(content: Text(emoji).font(.system(size: size)))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let grey = renderer.nsImage?.monochrome ?? NSImage()
+        greys[key] = grey
+        return grey
+    }
+
+    /// Icons and emoji in grey, by icon id or emoji and size.
+    @ObservationIgnored private var greys: [String: NSImage] = [:]
+
     func forget() {
         images = [:]
+        greys = [:]
         loading = []
+    }
+}
+
+extension NSImage {
+    private static let imageContext = CIContext()
+
+    /// The same picture in shades of grey, drawn again with Core Image.
+    var monochrome: NSImage {
+        guard let picture = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return self }
+        let filter = CIFilter.colorControls()
+        filter.inputImage = CIImage(cgImage: picture)
+        filter.saturation = 0
+        guard let output = filter.outputImage,
+              let grey = Self.imageContext.createCGImage(output, from: output.extent)
+        else { return self }
+        return NSImage(cgImage: grey, size: size)
     }
 }
 

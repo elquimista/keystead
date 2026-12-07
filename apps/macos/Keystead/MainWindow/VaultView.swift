@@ -2624,6 +2624,10 @@ private struct LoginActions: ToolbarContent {
     private var several: [ItemSummary] {
         item == nil && model.selectedItems.count > 1 ? model.selectedItems : []
     }
+    /// The one login or the several the toolbar acts on.
+    private var chosen: [ItemSummary] { item.map { [$0] } ?? several }
+    /// They're all archived, so the Archive button is Unarchive.
+    private var unarchives: Bool { !chosen.isEmpty && chosen.allSatisfy(\.isArchived) }
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
@@ -2657,6 +2661,25 @@ private struct LoginActions: ToolbarContent {
             }
             .help(several.isEmpty ? "Move this login to another folder" : "Move these logins to another folder")
             .disabled(editing || !(item.map(model.canMove) ?? several.contains(where: model.canMove)))
+            // As Mail's toolbar has Archive; for archived logins, Unarchive.
+            Button {
+                if unarchives {
+                    Task { await model.unarchive(chosen) }
+                } else if !chosen.isEmpty {
+                    model.sheet = .archiveLogins(chosen)
+                }
+            } label: {
+                Label(
+                    unarchives ? "Unarchive" : "Archive\u{2026}",
+                    systemImage: unarchives ? "tray.and.arrow.up" : "archivebox")
+            }
+            .help(unarchives
+                ? (chosen.count > 1 ? "Bring these logins back into use" : "Bring this login back into use")
+                : (chosen.count > 1 ? "Archive these logins: their accounts are no longer in use"
+                    : "Archive this login: its account is no longer in use"))
+            .disabled(editing || (unarchives
+                ? !chosen.contains { $0.role != .view }
+                : !chosen.contains { $0.role != .view && !$0.isArchived }))
             Button {
                 if let item {
                     model.sheet = .deleteLogin(item)

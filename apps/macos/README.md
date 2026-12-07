@@ -210,9 +210,11 @@ account back on a new Mac with a Recovery Kit.
   and 0.27.0 and 0.28 apps show them as logins without a password and keep how they sign
   in when they save them.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
-  can be archived rather than deleted: Archive… in the Login menu or the right-click menu,
-  for one or several, asks once, with a place to say why. It then shows only in Archive in
-  the sidebar (⌘5), its tile in grey and its second line saying why and when, and leaves
+  can be archived rather than deleted: Archive… in the toolbar (the archive box), the Login
+  menu or the right-click menu, for one or several, asks once, with a place to say why. It
+  then shows only in Archive in the sidebar (⌘5), its tile in grey (its website icon,
+  picture, symbol or emoji, in shades of grey) and its second line saying why and when, and
+  leaves
   every other list, search, quick search and the menu bar panel, for everyone who has it.
   Password Health and To Change don't list it, though another login's password the same as
   its still counts as reused. It keeps everything else: its folder, who has it, its fields
