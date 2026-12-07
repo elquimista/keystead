@@ -798,6 +798,13 @@ enum DebugSnapshots {
                     model.showLogin(registrar.id)
                 }
             }),
+            // From archived Old CRM, in Archive, to the VoIP line it links to: shown in its
+            // folder, Production, not All Logins.
+            ("rl4c-followed-to-its-folder", {
+                model.selectInSidebar([.archive])
+                model.selectInList([AppModel.demoArchivedLogins[1].id])
+                model.showLogin(AppModel.demoVoipLogin.id)
+            }),
             ("rl5-as-before", {
                 model.demoShowsRelatedChooser = false
                 model.stopEditing()

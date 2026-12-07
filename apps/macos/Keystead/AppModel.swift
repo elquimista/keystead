@@ -1138,13 +1138,19 @@ final class AppModel {
         if checkingHealth { healthAgain = true }
     }
 
-    /// Shows a login, as a link to it does: in the list shown if it's there, otherwise in All
-    /// Logins.
+    /// Shows a login, as a link to it does: in the list shown if it's there, otherwise where
+    /// it lives.
     func showLogin(_ id: ItemSummary.ID) {
-        if !items(matching: "", in: section ?? .allLogins).contains(where: { $0.id == id }) {
-            // An archived one is in Archive only.
-            let archived = items.first { $0.id == id }?.isArchived ?? false
-            selectInSidebar([archived ? .archive : .allLogins])
+        if !items(matching: "", in: section ?? .allLogins).contains(where: { $0.id == id }),
+           let login = items.first(where: { $0.id == id })
+        {
+            // Where it lives, as Finder's Show in Enclosing Folder goes: its folder, opened in
+            // the sidebar; No Folder for one of yours outside folders, Shared with Me for one
+            // shared with you directly; Archive, the only list an archived one is in.
+            let home: Section = login.isArchived ? .archive
+                : login.folder.map { .folder($0) } ?? (login.sharedWithMe ? .sharedWithMe : .noFolder)
+            if let folder = login.folder, !login.isArchived { reveal(folder: folder) }
+            selectInSidebar([home])
         }
         selectInList([id])
     }
@@ -2547,24 +2553,29 @@ final class AppModel {
     }
 
     /// Brings archived logins back into use, for everyone who has them, each in its folder.
+    /// They're shown back in use at once, as Mail moves a message the moment it's asked: their
+    /// tiles take their colour again and they leave Archive, while the server catches up in
+    /// one batch. The reload after it puts back any it didn't take, saying why.
     func unarchive(_ logins: [ItemSummary]) async {
-        let ids = logins.filter { $0.role != .view && $0.isArchived }.map(\.id)
+        let ids = Set(logins.filter { $0.role != .view && $0.isArchived }.map(\.id))
         guard !ids.isEmpty else { return }
-        #if DEBUG
-        if isDemo {
-            for index in items.indices where ids.contains(items[index].id) {
-                items[index].archivedAt = nil
-                items[index].archiveReason = ""
-            }
-            return
+        // In one go: each change to the list works out its search text again.
+        items = items.map { item in
+            guard ids.contains(item.id) else { return item }
+            var item = item
+            item.archivedAt = nil
+            item.archiveReason = ""
+            return item
         }
+        #if DEBUG
+        if isDemo { return }
         #endif
         do {
-            _ = try await perform { try $0.unarchiveLogins(itemIds: ids) }
-            await reloadLocal()
+            _ = try await perform { try $0.unarchiveLogins(itemIds: Array(ids)) }
         } catch {
             message = describe(error)
         }
+        await reloadLocal()
     }
 
     /// Whether the server stores how a login signs in when it has no password (0.27.0 and

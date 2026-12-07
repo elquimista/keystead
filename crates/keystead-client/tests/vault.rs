@@ -1305,6 +1305,66 @@ fn several_logins_are_deleted_at_once_leaving_those_you_can_only_view() {
 }
 
 #[test]
+fn several_logins_are_archived_and_brought_back_at_once() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+
+    // Five of Alice's, and Bob's Wiki, which she can only view.
+    let mut mine = Vec::new();
+    for name in ["A", "B", "C", "D", "E"] {
+        let (overview, details) = login(name, "pw");
+        mine.push(alice.add(None, overview, details).unwrap());
+    }
+    let (overview, details) = login("Wiki", "wiki-pw");
+    let wiki = bob.add(None, overview, details).unwrap();
+    bob.share_item(wiki, alice_id, Role::View).unwrap();
+    alice.sync().unwrap();
+    let mut chosen = mine.clone();
+    chosen.push(wiki);
+
+    let summary = alice.archive_many(&chosen, " Account closed ").unwrap();
+    assert_eq!(
+        summary,
+        keystead_client::ArchivedMany {
+            changed: 5,
+            unchanged: 0,
+            view_only: 1,
+            changed_first: 0
+        }
+    );
+    let rows = alice.list().unwrap();
+    for id in &mine {
+        let row = rows.iter().find(|row| row.id == *id).unwrap();
+        assert!(row.archived_at.is_some());
+        assert_eq!(row.archive_reason, "Account closed");
+    }
+    // The same again changes nothing.
+    assert_eq!(
+        alice
+            .archive_many(&mine, "Account closed")
+            .unwrap()
+            .unchanged,
+        5
+    );
+
+    // Back in use, all at once, for everyone; their passwords as they were.
+    let summary = alice.unarchive_many(&chosen).unwrap();
+    assert_eq!((summary.changed, summary.view_only), (5, 1));
+    assert!(
+        alice
+            .list()
+            .unwrap()
+            .iter()
+            .all(|row| row.archived_at.is_none())
+    );
+    assert_eq!(alice.open_item(mine[0]).unwrap().1.password, "pw");
+    assert_eq!(alice.unarchive_many(&mine).unwrap().unchanged, 5);
+}
+
+#[test]
 fn related_logins_link_both_ways() {
     let fixture = Fixture::start();
     let Team {

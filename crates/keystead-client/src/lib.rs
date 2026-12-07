@@ -18,16 +18,16 @@ pub mod updates;
 pub use export::MIN_EXPORT_PASSPHRASE;
 pub use import::{ImportedLogin, WrongPassphrase, read_kdbx};
 pub use vault::{
-    ApprovedRecovery, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine, EditOutcome,
-    FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow, GroupShareRow,
-    HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary, InviteInfo,
-    ItemRow, JoiningDevice, KdbxExport, MAX_ACCOUNT_NAME, MemberRow, NewAccount, NewFolder,
-    OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth, PasswordRecipe,
-    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink, RenamedFolder,
-    SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow, UndeletedMany,
-    UserRow, Vault, WebsiteIconJob, Whoami, claim_recovery, finish_recovery, generate_password,
-    generate_password_with, join, recover, recovery_approved, recovery_progress, setup,
-    tile_image_id,
+    ApprovedRecovery, ArchivedMany, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine,
+    EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow,
+    GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary,
+    InviteInfo, ItemRow, JoiningDevice, KdbxExport, MAX_ACCOUNT_NAME, MemberRow, NewAccount,
+    NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
+    PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink,
+    RenamedFolder, SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow,
+    UndeletedMany, UserRow, Vault, WebsiteIconJob, Whoami, claim_recovery, finish_recovery,
+    generate_password, generate_password_with, join, recover, recovery_approved, recovery_progress,
+    setup, tile_image_id,
 };
 
 use keystead_core::encoding::Bytes;

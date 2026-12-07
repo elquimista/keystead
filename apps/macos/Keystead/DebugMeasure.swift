@@ -30,8 +30,60 @@ enum DebugMeasure {
             let time = median(of: 15) { _ = model.quickSearch(query) }
             lines.append(String(format: "quick search %@: %.2f ms", "\"\(query)\"", time))
         }
+        lines += await following(model)
         print(lines.joined(separator: "\n"))
         NSApp.terminate(nil)
+    }
+
+    /// How long a click takes, until the window has updated: picking another login, in All
+    /// Logins' long list and in a short one, and following a related login, in All Logins
+    /// and from Archive to All Logins and back, as from an old, archived account to the one
+    /// that replaced it.
+    @MainActor
+    private static func following(_ model: AppModel) async -> [String] {
+        var items = model.items
+        guard items.count > 4 else { return [] }
+        let (bank, voip, old) = (items[1].id, items[2].id, items[3].id)
+        items[1].related = [RelatedLogin(login: voip, label: "Phone number")]
+        items[3].archivedAt = 1_796_000_000
+        items[3].related = [RelatedLogin(login: bank, label: "Replaced by")]
+        items[4].archivedAt = 1_796_000_000
+        model.showDemoItems(items)
+        let (other, fifth) = (items[4].id, items[5].id)
+        let trips: [(String, AppModel.Section, ItemSummary.ID, ItemSummary.ID)] = [
+            ("pick in All Logins", .allLogins, voip, fifth),
+            ("pick in Archive (2 logins)", .archive, old, other),
+            ("follow in All Logins", .allLogins, bank, voip),
+            ("follow from Archive to All Logins", .archive, old, bank),
+            ("follow from All Logins to Archive", .allLogins, bank, old),
+        ]
+        var lines: [String] = []
+        for (label, section, from, to) in trips {
+            var times: [Double] = []
+            for _ in 0..<7 {
+                model.selectInSidebar([section])
+                model.selectInList([from])
+                await settle()
+                let clock = ContinuousClock()
+                let start = clock.now
+                model.showLogin(to)
+                await settle()
+                let elapsed = clock.now - start
+                times.append(Double(elapsed.components.attoseconds) / 1e15
+                    + Double(elapsed.components.seconds) * 1000)
+            }
+            lines.append(String(format: "%@: %.1f ms", label, times.sorted()[times.count / 2]))
+        }
+        return lines
+    }
+
+    /// Until the window has taken what's changed: a few turns of the main run loop, past
+    /// SwiftUI's update and the drawing it commits.
+    @MainActor
+    private static func settle() async {
+        for _ in 0..<3 {
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
     }
 
     /// The median time of `runs` runs, in milliseconds.

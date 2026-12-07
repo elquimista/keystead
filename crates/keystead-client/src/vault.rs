@@ -55,6 +55,7 @@ mod settings;
 mod share_many;
 mod tiles;
 
+pub use archive::ArchivedMany;
 pub use share_many::{ShareWith, SharedMany};
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};

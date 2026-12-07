@@ -1292,27 +1292,21 @@ impl Vault {
     /// why in a few words (or empty). Returns how many were archived; one someone else
     /// changed first takes their version and isn't counted.
     pub fn archive_logins(&self, item_ids: Vec<String>, reason: String) -> Result<u32, CoreError> {
-        let mut vault = self.vault()?;
-        let mut archived = 0;
-        for id in item_ids {
-            if let EditOutcome::Saved { .. } = vault.archive(item_id_from(&id)?, &reason)? {
-                archived += 1;
-            }
-        }
-        Ok(archived)
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(count(self.vault()?.archive_many(&ids, &reason)?.changed))
     }
 
     /// Brings archived logins back into use, for everyone who has them. Returns how many
     /// were.
     pub fn unarchive_logins(&self, item_ids: Vec<String>) -> Result<u32, CoreError> {
-        let mut vault = self.vault()?;
-        let mut unarchived = 0;
-        for id in item_ids {
-            if let EditOutcome::Saved { .. } = vault.unarchive(item_id_from(&id)?)? {
-                unarchived += 1;
-            }
-        }
-        Ok(unarchived)
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(count(self.vault()?.unarchive_many(&ids)?.changed))
     }
 
     /// The logins that may hold the mailbox or account a login signs in with, by id, to

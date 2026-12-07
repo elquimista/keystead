@@ -22,26 +22,32 @@ struct DraggedLogins: Codable, Transferable {
 }
 
 /// Lets a login's row be dragged onto a folder: with the rest of the selection when it's
-/// selected, those that can be moved. One that can't be moved doesn't drag.
+/// selected, those that can be moved. One that can't be moved doesn't drag. The selection is
+/// read as the drag starts, not as the row is drawn: a row that took it, or read it, would
+/// change with every click in the list, and SwiftUI would go through every row of a long
+/// list again each time.
 struct DragsToFolders: ViewModifier {
     let model: AppModel
     let item: ItemSummary
-    let selection: Set<ItemSummary.ID>
     var enabled = true
 
     func body(content: Content) -> some View {
         if enabled && model.canMove(item) {
-            // Worked out as the drag starts, not each time the row is drawn.
-            content.draggable(DraggedLogins(ids: dragged().map(\.id))) {
-                DragPreview(logins: dragged())
+            // The logins are worked out as the drag starts; the preview's view is made now
+            // but works them out in its own body, drawn only for a drag.
+            content.draggable(DraggedLogins(ids: Self.dragged(item, in: model).map(\.id))) {
+                DragPreview(model: model, item: item)
             }
         } else {
             content
         }
     }
 
-    private func dragged() -> [ItemSummary] {
-        selection.contains(item.id)
+    /// What a drag from `item`'s row carries: the movable logins selected with it, or it.
+    @MainActor
+    static func dragged(_ item: ItemSummary, in model: AppModel) -> [ItemSummary] {
+        let selection = model.selectedItemIDs
+        return selection.contains(item.id)
             ? model.items.filter { selection.contains($0.id) && model.canMove($0) }
             : [item]
     }
@@ -49,9 +55,11 @@ struct DragsToFolders: ViewModifier {
 
 /// What's dragged: the login, as its row shows it, or how many.
 private struct DragPreview: View {
-    let logins: [ItemSummary]
+    let model: AppModel
+    let item: ItemSummary
 
     var body: some View {
+        let logins = DragsToFolders.dragged(item, in: model)
         HStack(spacing: 8) {
             if logins.count == 1, let login = logins.first {
                 LoginTile(login, size: 24)

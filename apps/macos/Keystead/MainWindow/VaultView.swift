@@ -16,26 +16,6 @@ struct VaultView: View {
     /// The sidebar row is changing for a search, to All Logins or back, not picked.
     @State private var switchingForSearch = false
 
-    /// What To Change and Password Health are for, under "No Login Selected" while their
-    /// list has logins. Each row already says what's wrong with its login.
-    private var sectionAbout: String? {
-        switch model.section {
-        case .archive where model.items.contains(where: \.isArchived):
-            "These logins' accounts are no longer in use. Each is kept as it was, for everyone "
-                + "who has it; Unarchive brings one back."
-        case .toChange where !model.toChangeByItem.isEmpty:
-            "People who lost access may still know these passwords. Change each one at its "
-                + "website, then save the new one here."
-        case .health where model.healthCount > 0:
-            "These logins you can change have a password that's easy to guess, used for "
-                + "other logins too, or unchanged for over a year. Change each one at its "
-                + "website, then save the new one here."
-                + (model.health?.agesKnown == false
-                    ? " Old ones show once your server is on 0.13.0." : "")
-        default: nil
-        }
-    }
-
     var body: some View {
         NavigationSplitView {
             Sidebar(model: model)
@@ -66,79 +46,10 @@ struct VaultView: View {
             // of the toolbar like every other section's.
             .navigationSplitViewColumnWidth(min: 260, ideal: 260)
         } detail: {
-            // A login being edited stays, whatever's clicked, until it's saved or its changes
-            // dropped: what was clicked shows behind the question about them.
-            if let item = model.editedItem {
-                LoginDetail(model: model, item: item)
-                    .id(item.id)
-            } else if model.section == .people {
-                if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
-                    PersonDetail(model: model, user: user)
-                } else if let invite = model.invites.first(where: { $0.id == model.selectedInviteID }) {
-                    InviteDetail(model: model, invite: invite)
-                        .id(invite.id)
-                } else {
-                    NothingSelected {
-                        Text("Select a person")
-                            .foregroundStyle(.secondary)
-                    }
-                    .toolbar { PersonActions(model: model, user: nil) }
-                }
-            } else if model.section == .recentlyDeleted {
-                let chosen = model.selectedDeleted
-                if chosen.count == 1 {
-                    DeletedDetail(model: model, login: chosen[0])
-                        .id(chosen[0].id)
-                } else if chosen.count > 1 {
-                    NothingSelected {
-                        ContentUnavailableView {
-                            Label("\(chosen.count) Logins Selected", systemImage: "trash")
-                        } description: {
-                            Text("Recover them for everyone who had them, or delete them for good.")
-                        } actions: {
-                            Button("Recover \(chosen.count) Logins") {
-                                Task { await model.recover(chosen) }
-                            }
-                            Button("Delete \(chosen.count) Logins\u{2026}") { model.purgeAsked = chosen }
-                        }
-                    }
-                    .toolbar { DeletedActions(model: model, logins: chosen) }
-                } else {
-                    NothingSelected {
-                        Text(model.recentlyDeleted.isEmpty ? "" : "Select a login")
-                            .foregroundStyle(.secondary)
-                    }
-                    .toolbar { DeletedActions(model: model, logins: []) }
-                }
-            } else if model.section == .groups {
-                if let group = model.groups.first(where: { $0.id == model.selectedGroupID }) {
-                    GroupDetail(model: model, group: group)
-                        .id(group.id)
-                } else {
-                    NothingSelected {
-                        Text(model.groups.isEmpty ? "" : "Select a group")
-                            .foregroundStyle(.secondary)
-                    }
-                    .toolbar { GroupActions(model: model, group: nil) }
-                }
-            } else if let item = model.items.first(where: { $0.id == model.selectedItemID }) {
-                LoginDetail(model: model, item: item)
-                    .id(item.id)
-            } else if !model.selectedItems.isEmpty {
-                SeveralSelected(model: model, logins: model.selectedItems)
-                .toolbar { LoginActions(model: model, item: nil) }
-            } else {
-                NothingSelected {
-                    ContentUnavailableView {
-                        Label("No Login Selected", systemImage: "key.horizontal")
-                    } description: {
-                        if let about = sectionAbout {
-                            Text(about)
-                        }
-                    }
-                }
-                .toolbar { LoginActions(model: model, item: nil) }
-            }
+            // In a view of its own, which alone depends on what's selected: a click in the
+            // list redraws the pane, not this view, so the list isn't made again and doesn't
+            // go through every one of its rows, a second or more with thousands of logins.
+            DetailPane(model: model)
         }
         .overlay(alignment: .bottom) {
             Notices(model: model)
@@ -206,6 +117,110 @@ struct VaultView: View {
             } else {
                 keepOrBringBackSelection()
             }
+        }
+    }
+}
+
+
+/// The details column: the login, person, group or deleted login selected, the logins
+/// selected together, or what the list is for. A view of its own, which alone reads the
+/// selection, so a click in the list doesn't make the window's other columns again.
+private struct DetailPane: View {
+    let model: AppModel
+
+    /// What To Change and Password Health are for, under "No Login Selected" while their
+    /// list has logins. Each row already says what's wrong with its login.
+    private var sectionAbout: String? {
+        switch model.section {
+        case .archive where model.items.contains(where: \.isArchived):
+            "These logins' accounts are no longer in use. Each is kept as it was, for everyone "
+                + "who has it; Unarchive brings one back."
+        case .toChange where !model.toChangeByItem.isEmpty:
+            "People who lost access may still know these passwords. Change each one at its "
+                + "website, then save the new one here."
+        case .health where model.healthCount > 0:
+            "These logins you can change have a password that's easy to guess, used for "
+                + "other logins too, or unchanged for over a year. Change each one at its "
+                + "website, then save the new one here."
+                + (model.health?.agesKnown == false
+                    ? " Old ones show once your server is on 0.13.0." : "")
+        default: nil
+        }
+    }
+
+    var body: some View {
+        // A login being edited stays, whatever's clicked, until it's saved or its changes
+        // dropped: what was clicked shows behind the question about them.
+        if let item = model.editedItem {
+            LoginDetail(model: model, item: item)
+                .id(item.id)
+        } else if model.section == .people {
+            if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
+                PersonDetail(model: model, user: user)
+            } else if let invite = model.invites.first(where: { $0.id == model.selectedInviteID }) {
+                InviteDetail(model: model, invite: invite)
+                    .id(invite.id)
+            } else {
+                NothingSelected {
+                    Text("Select a person")
+                        .foregroundStyle(.secondary)
+                }
+                .toolbar { PersonActions(model: model, user: nil) }
+            }
+        } else if model.section == .recentlyDeleted {
+            let chosen = model.selectedDeleted
+            if chosen.count == 1 {
+                DeletedDetail(model: model, login: chosen[0])
+                    .id(chosen[0].id)
+            } else if chosen.count > 1 {
+                NothingSelected {
+                    ContentUnavailableView {
+                        Label("\(chosen.count) Logins Selected", systemImage: "trash")
+                    } description: {
+                        Text("Recover them for everyone who had them, or delete them for good.")
+                    } actions: {
+                        Button("Recover \(chosen.count) Logins") {
+                            Task { await model.recover(chosen) }
+                        }
+                        Button("Delete \(chosen.count) Logins\u{2026}") { model.purgeAsked = chosen }
+                    }
+                }
+                .toolbar { DeletedActions(model: model, logins: chosen) }
+            } else {
+                NothingSelected {
+                    Text(model.recentlyDeleted.isEmpty ? "" : "Select a login")
+                        .foregroundStyle(.secondary)
+                }
+                .toolbar { DeletedActions(model: model, logins: []) }
+            }
+        } else if model.section == .groups {
+            if let group = model.groups.first(where: { $0.id == model.selectedGroupID }) {
+                GroupDetail(model: model, group: group)
+                    .id(group.id)
+            } else {
+                NothingSelected {
+                    Text(model.groups.isEmpty ? "" : "Select a group")
+                        .foregroundStyle(.secondary)
+                }
+                .toolbar { GroupActions(model: model, group: nil) }
+            }
+        } else if let item = model.items.first(where: { $0.id == model.selectedItemID }) {
+            LoginDetail(model: model, item: item)
+                .id(item.id)
+        } else if !model.selectedItems.isEmpty {
+            SeveralSelected(model: model, logins: model.selectedItems)
+            .toolbar { LoginActions(model: model, item: nil) }
+        } else {
+            NothingSelected {
+                ContentUnavailableView {
+                    Label("No Login Selected", systemImage: "key.horizontal")
+                } description: {
+                    if let about = sectionAbout {
+                        Text(about)
+                    }
+                }
+            }
+            .toolbar { LoginActions(model: model, item: nil) }
         }
     }
 }
@@ -648,6 +663,24 @@ private struct CopiesWithReturn: NSViewRepresentable {
     }
 }
 
+/// The list's place, kept with the selection read here rather than in the list's body: a
+/// list whose body read it would go through every one of its rows again on each click, a
+/// second or more with thousands of logins.
+private struct ListPlace: View {
+    let model: AppModel
+    let section: AppModel.Section
+    let selection: Binding<Set<ItemSummary.ID>>
+    let items: [ItemSummary]
+    let query: String
+
+    var body: some View {
+        let selected = selection.wrappedValue
+        KeepsListsPlace(
+            model: model, section: section, selection: selected, rows: items.count, query: query,
+            selectedRows: selected.isEmpty ? [] : items.indices.filter { selected.contains(items[$0].id) })
+    }
+}
+
 private struct KeepsListsPlace: NSViewRepresentable {
     let model: AppModel
     let section: AppModel.Section
@@ -1001,14 +1034,17 @@ private struct LoginList: View {
         // under their own heading, as Reminders keeps completed ones.
         let ignored = section == .health ? items.filter(isIgnored) : []
         let shown = ignored.isEmpty ? items : items.filter { !isIgnored($0) }
+        // Read once here, not by each row: SwiftUI goes through every row on each click in
+        // the list, and thousands of rows each reading the model add up to a second or more.
+        let busy = RowsBusy(moving: model.movingIDs, changingIcons: model.iconChange?.waiting ?? [])
         List(selection: $selection) {
-            rows(shown)
+            rows(shown, busy: busy)
             if !ignored.isEmpty {
                 // A folded section's own arrow shows only under the pointer; this one is
                 // always there, so the heading reads as something to open.
                 let open = model.showsIgnoredHealth
                 Section {
-                    if open { rows(ignored) }
+                    if open { rows(ignored, busy: busy) }
                 } header: {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { model.showsIgnoredHealth.toggle() }
@@ -1032,11 +1068,9 @@ private struct LoginList: View {
         }
         .background(KeepsSelectionOnBlankClicks())
         .background(CopiesWithReturn(model: model))
-        .background(KeepsListsPlace(
-            model: model, section: section, selection: selection, rows: items.count,
-            query: search.trimmed,
-            selectedRows: selection.isEmpty
-                ? [] : items.indices.filter { selection.contains(items[$0].id) }))
+        .background(ListPlace(
+            model: model, section: section, selection: $selection, items: items,
+            query: search.trimmed))
         // The new login has none of these until it's saved.
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             // The Login menu's items, for the logins clicked.
@@ -1113,7 +1147,13 @@ private struct LoginList: View {
         model.health(for: item).map { $0.unignored.isEmpty } ?? false
     }
 
-    private func rows(_ items: [ItemSummary]) -> some View {
+    /// Logins whose rows show they're waiting: being moved to a folder, or for a new icon.
+    struct RowsBusy {
+        let moving: Set<ItemSummary.ID>
+        let changingIcons: Set<ItemSummary.ID>
+    }
+
+    private func rows(_ items: [ItemSummary], busy: RowsBusy) -> some View {
         ForEach(items) { item in
             // The new login's row follows what's typed into it, "New Login" until it's named.
             let new = item.id == AppModel.newLoginID
@@ -1132,7 +1172,7 @@ private struct LoginList: View {
                         // On Password Health, what's wrong: on the name's line, as Mail puts a
                         // message's date beside its sender, so the line under it still says
                         // which login it is.
-                        if section == .health, !model.movingIDs.contains(item.id),
+                        if section == .health, !busy.moving.contains(item.id),
                            let entry = model.health(for: item)
                         {
                             Spacer(minLength: 0)
@@ -1158,12 +1198,12 @@ private struct LoginList: View {
                 }
                 // Dropped on a folder, until the server has it there; or waiting for its
                 // icon to change, with several.
-                if model.movingIDs.contains(item.id) {
+                if busy.moving.contains(item.id) {
                     Spacer(minLength: 0)
                     ProgressView()
                         .controlSize(.small)
                         .help("Moving\u{2026}")
-                } else if model.iconChange?.waiting.contains(item.id) == true {
+                } else if busy.changingIcons.contains(item.id) {
                     Spacer(minLength: 0)
                     ProgressView()
                         .controlSize(.small)
@@ -1173,7 +1213,7 @@ private struct LoginList: View {
             .padding(.vertical, 3)
             .opacity(section == .health && isIgnored(item) ? 0.6 : 1)
             // Onto a folder in the sidebar; not the new login, which isn't saved yet.
-            .modifier(DragsToFolders(model: model, item: item, selection: selection, enabled: !new))
+            .modifier(DragsToFolders(model: model, item: item, enabled: !new))
         }
     }
 

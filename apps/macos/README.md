@@ -219,15 +219,21 @@ account back on a new Mac with a Recovery Kit.
   and 0.27.0 and 0.28 apps show them as logins without a password and keep how they sign
   in when they save them.
 - **Related logins:** a login can link other logins it goes with, each with a label: the
-  VoIP account its phone number is on, or the mailbox its recovery email is. While editing,
-  Related, under the description, has a row for each, its label typed on the left, as a
-  custom field's name is, the login in a pop-up on the right with Choose Another Login…, and
-  remove; Add Related Login… opens the list of your logins, searched, without those already
-  related. Its page lists them under Related, a click opening one, then the logins of yours
-  that link to it, so it's clear what depends on it before it's closed; archived ones too,
-  after the rest and in grey, saying so, as an old account linked to the one that replaced
-  it. One shared without the login it goes with says so. Needs a 0.27.0 server, and apps before 0.27.0 skip such
-  logins.
+  VoIP account its phone number is on, or the mailbox its recovery email is. While
+  editing, Related, under the description, has a row for each, its label typed on the
+  left, as a custom field's name is, the login in a pop-up on the right with Choose
+  Another Login…, and remove; Add Related Login… opens the list of your logins, searched,
+  without those already related. Its page lists them under Related, a click opening one,
+  then the logins of yours that link to it, so it's clear what depends on it before it's
+  closed; archived ones too, after the rest and in grey, saying so, as an old account
+  linked to the one that replaced it. One shared without the login it goes with says so.
+  Needs a 0.27.0 server, and apps before 0.27.0 skip such logins.
+- **Following a link:** a click on a related login, on one under Used to sign in to, on
+  the mailbox or account login, or on “Same password as…” in a password warning shows that
+  login in the list shown if it's there, otherwise where it lives, as Finder's Show in
+  Enclosing Folder does: its folder, opened in the sidebar; No Folder for one of yours
+  outside folders, Shared with Me for one shared with you directly; Archive for an
+  archived one.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the Login
   menu, the right-click menu or the pane shown with several selected, for one or several,
@@ -454,8 +460,10 @@ Without `-demo`, on a Mac where Keystead Dev isn't set up yet,
 `-welcome join|setup|add|recover|recover-help` opens the welcome screen on that page.
 
 To see how the window copes with a big team, `-demo big` has 5,000 logins, and `-measure`
-prints how long the list's search and quick search take per keystroke and how much memory
-the app uses, then quits. With `-snapshot` instead, it switches between long lists and
+prints how long the list's search and quick search take per keystroke, how long a click
+takes to show another login (picked in a long list and a short one, or followed as a
+related login, between All Logins and Archive), and how much memory the app uses, then
+quits. With `-snapshot` instead, it switches between long lists and
 records where each is scrolled to, what's selected and what has the focus (`b…`). Build
 with optimization for numbers that mean something, in a
 folder of its own:
