@@ -368,14 +368,17 @@ struct QuickSearchView: View {
     }
 
     private func row(_ item: ItemSummary, selected: Bool) -> some View {
-        HStack(spacing: 10) {
+        // The letters typed in bold, so it's clear why it came up; found in its website or a
+        // field's name, that comes first under its name.
+        let found = SearchHighlight(item, query: state.query)
+        return HStack(spacing: 10) {
             LoginTile(item, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                // The letters typed in bold, so it's clear why it came up.
-                Text(FuzzyMatch.highlighted(item.name, query: state.query))
+                Text(found.name)
                     .foregroundStyle(selected ? .white : .primary)
-                Text(item.subtitle(place: item.place))
+                Text(found.detail)
                     .font(.caption)
+                    .lineLimit(1)
                     .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
             }
             Spacer()

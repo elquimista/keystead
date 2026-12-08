@@ -163,8 +163,8 @@ account back on a new Mac with a Recovery Kit.
 - **Custom fields:** a login can keep fields of its own, such as a PIN or a recovery
   code (Edit, then Add Field). Each value is hidden like the password: its row has the
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
-  Needs a 0.21.0 server; an older app skips logins with them, saying a newer Keystead
-  saved them.
+  Search finds a login by its fields' names, never their values. Needs a 0.21.0 server;
+  an older app skips logins with them, saying a newer Keystead saved them.
 - **A login's tile:** each login shows as a tile, by default its first letter on a colour
   picked from its website. While editing, clicking the tile opens a popover, as Reminders
   chooses a list's icon: one of twelve colours, or Automatic, then the letter, one of 39
@@ -323,9 +323,13 @@ account back on a new Mac with a Recovery Kit.
   username, Option-Return the one-time code) and closes it, so the app you were in is
   still in front to paste into. As MailMate's mailbox search, letters spread out find a
   login too: "gacc" finds Google account, below the logins with every word as typed,
-  closest first (in the name above the username or website, letters starting words or
-  running together above scattered ones), the letters matched in bold. The menu bar panel
-  searches the same way; the main window's search field still finds every word as typed.
+  closest first (in the name above the website, username or a field's name, letters
+  starting words or running together above scattered ones), the letters matched in bold.
+  Last come those where a word runs on from one of these into another, as people type a
+  site and then which account: "payoneer007" finds payo-007 at login.payoneer.com. Found
+  in its website or a field's name, that comes first on the line under the name, in bold
+  too, before the username and folder. The menu bar panel searches the same way; the main
+  window's search field still finds every word as typed, field names included.
   It unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
 - **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for

@@ -82,33 +82,102 @@ enum FuzzyMatch {
         match(word, in: text, isSeparator: isSeparator)
     }
 
-    /// `name` with the letters each typed word matches in bold, as MailMate shows why a
-    /// mailbox came up. Unchanged without a match.
-    static func highlighted(_ name: String, query: String) -> AttributedString {
-        var result = AttributedString(name)
-        let words = query.lowercased().precomposedStringWithCanonicalMapping
-            .split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return result }
-        let letters = name.map(lowercased)
-        var bold = Set<Int>()
-        for word in words {
-            if let found = match(Array(word), in: letters, isSeparator: isSeparator) {
-                bold.formUnion(found.positions)
-            }
-        }
-        guard !bold.isEmpty else { return result }
-        var index = result.characters.startIndex
-        for position in 0..<letters.count {
-            let after = result.characters.index(after: index)
-            if bold.contains(position) {
-                result[index..<after].inlinePresentationIntent = .stronglyEmphasized
-            }
-            index = after
-        }
-        return result
+    /// Where a typed word's letters are among a login's places (its name, then its website,
+    /// username and each field's name), and how well they fall.
+    struct Found {
+        var score: Int
+        /// Each place with some of the letters, by its index, and where in it they are: one,
+        /// or two when the word runs on from one place into another.
+        var parts: [(place: Int, positions: [Int])]
     }
 
-    private static func lowercased(_ character: Character) -> Character {
+    /// What letters found in the name count for more than the same found elsewhere.
+    private static let inName = 20
+    /// The fewest of a word's letters each place takes when it runs on from one into another.
+    private static let shortestPart = 2
+
+    /// The word's letters all in one place: in the name, the first place, if they are there,
+    /// as the name is what people go by; otherwise where they fall best. Nil if no place
+    /// has them all.
+    static func inOnePlace<Element: Equatable>(
+        _ word: [Element], in places: [[Element]], isSeparator: (Element) -> Bool
+    ) -> Found? {
+        guard let name = places.first else { return nil }
+        if let found = match(word, in: name, isSeparator: isSeparator) {
+            return Found(score: found.score + inName, parts: [(0, found.positions)])
+        }
+        var best: Found?
+        for place in places.indices.dropFirst() {
+            if let found = match(word, in: places[place], isSeparator: isSeparator),
+               found.score > best?.score ?? Int.min
+            {
+                best = Found(score: found.score, parts: [(place, found.positions)])
+            }
+        }
+        return best
+    }
+
+    /// The word's first letters in one place and the rest in another, at least two in each,
+    /// either way round: "payoneer007" in login.payoneer.com and payo-007, as people type a
+    /// site and then which account. Asked only when no one place has them all.
+    static func runningOn<Element: Equatable>(
+        _ word: [Element], in places: [[Element]], isSeparator: (Element) -> Bool
+    ) -> Found? {
+        let count = word.count
+        guard count >= 2 * shortestPart, places.count > 1 else { return nil }
+        // How many of the word's first letters each place has in order, and of its last: taken
+        // greedily, the most there can be. Most places rule themselves out here.
+        let heads = places.map { place in
+            var next = 0
+            for element in place where next < count && element == word[next] { next += 1 }
+            return next
+        }
+        let tails = places.map { place in
+            var next = 0
+            for element in place.reversed() where next < count && element == word[count - 1 - next] {
+                next += 1
+            }
+            return next
+        }
+        var best: Found?
+        for first in places.indices where heads[first] >= shortestPart {
+            for second in places.indices where second != first && tails[second] >= shortestPart {
+                let lowest = max(shortestPart, count - tails[second])
+                let highest = min(heads[first], count - shortestPart)
+                guard lowest <= highest else { continue }
+                for cut in lowest...highest {
+                    guard let head = match(Array(word[..<cut]), in: places[first], isSeparator: isSeparator),
+                          let tail = match(Array(word[cut...]), in: places[second], isSeparator: isSeparator)
+                    else { continue }
+                    let score = head.score + tail.score + (first == 0 || second == 0 ? inName : 0)
+                    if score > best?.score ?? Int.min {
+                        best = Found(score: score, parts: [(first, head.positions), (second, tail.positions)])
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    /// A login's places as bytes of lowercased text, matched with the bytes of a typed word.
+    static func inOnePlace(_ word: [UInt8], in places: [[UInt8]]) -> Found? {
+        inOnePlace(word, in: places, isSeparator: isSeparator)
+    }
+
+    static func runningOn(_ word: [UInt8], in places: [[UInt8]]) -> Found? {
+        runningOn(word, in: places, isSeparator: isSeparator)
+    }
+
+    /// As `inOnePlace` and `runningOn` find a word, for showing where: in characters, so the
+    /// positions are the text's own.
+    static func find(_ word: [Character], in places: [[Character]], orElsewhere elsewhere: Bool) -> Found? {
+        if let found = inOnePlace(word, in: places, isSeparator: isSeparator) { return found }
+        // As typed, somewhere not shown (its folder, owner or description).
+        if elsewhere { return nil }
+        return runningOn(word, in: places, isSeparator: isSeparator)
+    }
+
+    static func lowercased(_ character: Character) -> Character {
         let lower = String(character).lowercased()
         return lower.count == 1 ? Character(lower) : character
     }
@@ -127,5 +196,77 @@ enum FuzzyMatch {
 
     private static func isSeparator(_ character: Character) -> Bool {
         character.isWhitespace || (character.isPunctuation && character != "'") || character.isSymbol
+    }
+}
+
+extension ItemSummary {
+    /// Its website as a result row shows it, and as search looks for letters spread out in
+    /// it: without "https://" in front or a slash at the end.
+    var websiteShown: String {
+        var shown = Substring(url.trimmingCharacters(in: .whitespaces))
+        if let scheme = shown.range(of: "://"), shown[..<scheme.lowerBound].allSatisfy(\.isLetter) {
+            shown = shown[scheme.upperBound...]
+        }
+        if shown.hasSuffix("/") { shown = shown.dropLast() }
+        return String(shown)
+    }
+
+    /// Where search looks for letters spread out: its name first, then its website, username
+    /// and each field's name. Never a field's value: those stay encrypted until the login is
+    /// opened, and some are secret.
+    var searchPlaces: [String] { [name, websiteShown, username] + fields }
+}
+
+/// Why a login came up for what's typed, as quick search and the menu bar panel show it, as
+/// MailMate shows why a mailbox did: the letters typed in bold in its name; and, on the line
+/// under it, where else they are first (its website, a field's name), then what's always
+/// there, its username with the letters typed in bold too.
+struct SearchHighlight {
+    var name: AttributedString
+    var detail: AttributedString
+
+    init(_ item: ItemSummary, query: String) {
+        let words = query.lowercased().precomposedStringWithCanonicalMapping
+            .split(whereSeparator: \.isWhitespace)
+        let texts = item.searchPlaces
+        var bold = [Set<Int>](repeating: [], count: texts.count)
+        if !words.isEmpty {
+            let places = texts.map { $0.map(FuzzyMatch.lowercased) }
+            let typedIn = AppModel.searchText(item)
+            for word in words {
+                // As quick search finds it, so what's in bold is why it came up.
+                let found = FuzzyMatch.find(Array(word), in: places, orElsewhere: typedIn.contains(word))
+                for part in found?.parts ?? [] {
+                    bold[part.place].formUnion(part.positions)
+                }
+            }
+        }
+        name = Self.bolded(texts[0], bold[0])
+        var line: [AttributedString] = []
+        if !bold[1].isEmpty { line.append(Self.bolded(texts[1], bold[1])) }
+        for place in texts.indices.dropFirst(3) where !bold[place].isEmpty {
+            line.append(AttributedString("Field: ") + Self.bolded(texts[place], bold[place]))
+        }
+        // Then as `ItemSummary.subtitle(place:)` has it.
+        if !item.signInName.isEmpty { line.append(AttributedString(item.signInName)) }
+        if !item.username.isEmpty { line.append(Self.bolded(texts[2], bold[2])) }
+        if !item.place.isEmpty { line.append(AttributedString(item.place)) }
+        detail = line.dropFirst().reduce(line.first ?? AttributedString()) {
+            $0 + AttributedString(" \u{00B7} ") + $1
+        }
+    }
+
+    private static func bolded(_ text: String, _ positions: Set<Int>) -> AttributedString {
+        var result = AttributedString(text)
+        guard !positions.isEmpty else { return result }
+        var index = result.characters.startIndex
+        for position in 0..<text.count {
+            let after = result.characters.index(after: index)
+            if positions.contains(position) {
+                result[index..<after].inlinePresentationIntent = .stronglyEmphasized
+            }
+            index = after
+        }
+        return result
     }
 }

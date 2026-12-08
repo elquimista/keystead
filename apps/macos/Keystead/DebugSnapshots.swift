@@ -1301,6 +1301,16 @@ enum DebugSnapshots {
             report += "panel search \"\(search)\": heights \(heights.map(String.init).joined(separator: " → ")), "
                 + "top edge \(tops.count == 1 ? "fixed" : "moved"), visible \(panel.isVisible)\n"
         }
+        // Found by more than the name: "amazonroot" runs on from AWS root's website into its
+        // name, and "backup" is in a field's name; each says where under the name, first.
+        for (name, search) in [("p3b-panel-runs-on", "amazonroot"), ("p3c-panel-field-name", "backup")] {
+            model.search = search
+            try? await Task.sleep(for: .seconds(1))
+            report += "\(name): \(model.pickerResults(search).map(\.name))\n"
+            save(panel, to: directory.appending(path: "\(name).png"))
+        }
+        model.search = ""
+        try? await Task.sleep(for: .seconds(0.5))
         // Recent, once a username and a password were copied, the password's row saying
         // so with the seconds until it clears; then ↓ picks the next login, with its buttons
         // (unless the pointer rests on a row, which picks that one, as in a menu); then

@@ -186,8 +186,7 @@ final class AppModel {
     private(set) var items: [ItemSummary] = [] {
         didSet {
             searchTexts = items.map(Self.searchText)
-            fuzzyNames = items.map { Array(Self.normalized($0.name).utf8) }
-            fuzzyOthers = items.map { Array(Self.normalized("\($0.username) \($0.url)").utf8) }
+            fuzzyPlaces = items.map { $0.searchPlaces.map { Array(Self.normalized($0).utf8) } }
             archivedFolders = Self.workOutArchivedFolders(items)
             itemsRevision += 1
             nameRanks = nil
@@ -205,10 +204,9 @@ final class AppModel {
     /// What search looks in for each of `items`, in the same order: lowercased once when
     /// the list changes, not on every keystroke.
     private(set) var searchTexts: [String] = []
-    /// Each login's name, and its username and website, as fuzzy matching takes them, in the
-    /// order of `items`.
-    @ObservationIgnored private var fuzzyNames: [[UInt8]] = []
-    @ObservationIgnored private var fuzzyOthers: [[UInt8]] = []
+    /// Each login's places to look for letters spread out (its name, website, username and
+    /// field names), as fuzzy matching takes them, in the order of `items`.
+    @ObservationIgnored private var fuzzyPlaces: [[[UInt8]]] = []
     /// Goes up each time `items` changes, for what's worked out from it to know it's stale.
     private(set) var itemsRevision = 0
     /// The folders archived as a whole, by name, as the core works them out from `items`:
@@ -1023,8 +1021,10 @@ final class AppModel {
     /// Quick search's results, and the menu bar panel's: logins with every word typed, those
     /// whose name starts with the first word first, then by name, as always; then, below them,
     /// those with each word's letters in order but spread out, as MailMate's mailbox search
-    /// finds them ("gacc" for Google account): in the name above the username or website,
-    /// letters starting words or running together above scattered ones. At most `limit`.
+    /// finds them ("gacc" for Google account): in the name above the website, username or a
+    /// field's name, letters starting words or running together above scattered ones; then,
+    /// last, those where a word runs on from one of those into another, as "payoneer007" finds
+    /// payo-007 at login.payoneer.com. At most `limit`.
     func quickSearch(_ query: String, limit: Int = 50) -> [ItemSummary] {
         let typed = Self.normalized(query).split(whereSeparator: \.isWhitespace)
         let words = typed.map { Array(String($0).utf8CString) }
@@ -1033,12 +1033,12 @@ final class AppModel {
         let ranks = nameRanks ?? rankByName()
         var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
         for (index, text) in searchTexts.enumerated() where !items[index].isArchived {
-            let exact = text.withCString { text in
-                words.allSatisfy { word in
+            let typedIn = text.withCString { text in
+                words.map { word in
                     word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
                 }
             }
-            if exact {
+            if !typedIn.contains(false) {
                 // The name comes first in the search text.
                 let starts = first.map { word in
                     text.withCString { text in
@@ -1048,18 +1048,24 @@ final class AppModel {
                 hits.append((starts ? 0 : 1, 0, ranks[index], index))
                 continue
             }
+            let places = fuzzyPlaces[index]
             var score = 0
-            for word in letters {
-                if let found = FuzzyMatch.match(word, in: fuzzyNames[index]) {
-                    score += found.score + 20
-                } else if let found = FuzzyMatch.match(word, in: fuzzyOthers[index]) {
-                    score += found.score
+            var runsOn = false
+            var found = true
+            for (word, typed) in zip(letters, typedIn) {
+                if let inOne = FuzzyMatch.inOnePlace(word, in: places) {
+                    score += inOne.score
+                } else if typed {
+                    // As typed, in its folder, owner or description.
+                } else if let across = FuzzyMatch.runningOn(word, in: places) {
+                    score += across.score
+                    runsOn = true
                 } else {
-                    score = -1
+                    found = false
                     break
                 }
             }
-            if score >= 0 { hits.append((2, -score, ranks[index], index)) }
+            if found { hits.append((runsOn ? 3 : 2, -score, ranks[index], index)) }
         }
         hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
         return hits.prefix(limit).map { items[$0.index] }
@@ -1090,14 +1096,16 @@ final class AppModel {
         return ranks
     }
 
-    private static func searchText(_ item: ItemSummary) -> String {
+    /// What search looks in for a login, lowercased: its name first, as quick search takes
+    /// it, then its username, website, folder, owner, description and field names.
+    nonisolated static func searchText(_ item: ItemSummary) -> String {
         normalized(
             "\(item.name) \(item.username) \(item.url) \(item.folder ?? "") \(item.owner ?? "") "
-                + item.description)
+                + "\(item.description) \(item.fields.joined(separator: " "))")
     }
 
     /// Lowercased, with accents composed, so the same text always has the same bytes.
-    private static func normalized(_ text: String) -> String {
+    private nonisolated static func normalized(_ text: String) -> String {
         text.lowercased().precomposedStringWithCanonicalMapping
     }
 

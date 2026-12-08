@@ -456,14 +456,16 @@ private struct PanelRow: View {
     let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        // The letters typed in bold, so it's clear why it came up; found in its website or a
+        // field's name, that comes first under its name.
+        let found = SearchHighlight(item, query: model.search)
+        return HStack(spacing: 10) {
             LoginTile(item, size: 26)
                 .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 26) }
             VStack(alignment: .leading, spacing: 1) {
-                // The letters typed in bold, so it's clear why it came up.
-                Text(FuzzyMatch.highlighted(item.name, query: model.search))
+                Text(found.name)
                     .lineLimit(1)
-                subtitle
+                subtitle(found.detail)
             }
             Spacer(minLength: 0)
             if picked {
@@ -506,7 +508,7 @@ private struct PanelRow: View {
     }
 
     @ViewBuilder
-    private var subtitle: some View {
+    private func subtitle(_ detail: AttributedString) -> some View {
         if model.copiedItemID == item.id, model.copiedName != nil {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Label(copiedText(at: context.date), systemImage: "checkmark.circle.fill")
@@ -515,7 +517,7 @@ private struct PanelRow: View {
                     .lineLimit(1)
             }
         } else {
-            Text(item.subtitle(place: item.place))
+            Text(detail)
                 .font(.caption)
                 .foregroundStyle(picked ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
