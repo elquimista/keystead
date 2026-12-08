@@ -2,6 +2,32 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.30.0
+
+The server is the same as 0.29.0, so updating it is optional. Archived logins and related logins are item format 8, which servers have stored since 0.27.0; with an older server, 0.30.0 apps don't archive or relate logins and say to update the server. Apps from 0.27.0 to 0.29.0 keep both when they save a login, but show an archived login as one in use and don't show related ones, so update everyone's apps before people start archiving; apps before 0.27.0 leave such logins out, saying a newer Keystead saved them.
+
+**Mac app**
+
+- Archive a login whose account is closed or blocked by its admin instead of deleting it: Archive… in the toolbar (the archive box), the Login menu, the right-click menu or the pane shown with several selected asks once, for one login or several, with a place to say why. Archived logins move to Archive in the sidebar (⌘5; Password Health, People and Groups move to ⌘6 to ⌘8), their tiles in grey and their second line saying why and when, and leave All Logins, search, quick search and the menu bar panel. An archived login's page starts with why, with Unarchive, and its fields still show and copy. Password Health and To Change leave archived logins out, though a password the same as an archived login's still counts as reused, and History shows each archiving and why.
+- A folder's list, No Folder's and Shared with Me's end with "N Archived", folded as Password Health folds the logins whose problems you ignore, so it's clear what a folder had; opened, its archived logins show in grey and can be picked, copied and unarchived there.
+- Archive Folder…, in a folder's right-click menu, archives the folder as a whole, with the folders inside it: it moves under Archive in the sidebar, as Mail nests mailboxes, and lists its logins. Unarchive Folder brings back the logins archived with it; those archived on their own stay archived, and Archive's own list shows only those.
+- Related logins: a login can link to others it goes with, each with a label, such as the VoIP account its phone number is on. Its page lists them under Related, a click opening one, then the logins that link to it, archived ones too, so it's clear what depends on a login before it's closed. While editing, Add Related Login… picks one from your logins.
+- Following a link to a login (a related login, the mailbox or account it signs in with, Used to sign in to, Same password as) shows it in its own folder, No Folder, Shared with Me or Archive, rather than in All Logins.
+- Share now works with several logins selected: Share N Logins shares them all with a person or a group at once, greying out with why those you don't manage or that already reach them, with a tick on each as it's shared.
+- With several logins selected, the pane shows Move To…, Archive…, Icon and Delete N Logins… in one column, in the Login menu's order. The toolbar's History button is now a More button, as Finder's Action button, with History… and the Icon submenu.
+- Quick search and the menu bar panel find a login from letters spread out, as MailMate's mailbox search does: "gacc" finds Google account, after the logins with every word as typed, the letters matched in bold. They also look in custom field names (never their values), as the main window's search field now does, and a word can run on from a login's website into its name or the other way round, so "payoneer007" finds payo-007 at login.payoneer.com. A login found by its website or a field's name says so first on the line under its name.
+- When a login came up by a field's name, Command-Return copies that field, cleared after 30 seconds like a password; Return stays the password. In the menu bar panel the picked row has a button for it, and the right-click menu lists every field.
+- Quick search lists the logins you copied lately first, under Recent, as the menu bar panel does, so Return copies the last one again.
+- The menu bar panel closes after every copy, and when it opens the main window, as a menu closes once an item is chosen; each time it opens it starts afresh, with nothing typed.
+- Long lists are quicker: with 5,000 logins, a click on a login takes 0.7 s instead of 2.4 s, and archiving or unarchiving several logins takes one sync and one batched save.
+
+**CLI**
+
+- `archive` (with `--reason`) and `unarchive` put a login away and bring it back; `ls` leaves archived logins out and says how many, and `ls --archived` lists them with when and why.
+- `folder archive` (with `--reason`) and `folder unarchive` archive a folder as a whole and bring it back, and `folder list` marks archived folders.
+- `add` and `edit` take `--related LOGIN[=LABEL]`, `edit` takes `--unrelate`, and `show` takes `--related` and `--linked-from`.
+- `share` takes `--also` for more logins at once.
+
 ## 0.29.0
 
 The server is the same as 0.28.1, so updating it is optional. Logins that sign in without a password are item format 8, which servers have stored since 0.27.0; with an older server, 0.29.0 apps don't offer it and say to update the server. Apps from 0.27.0 to 0.28.1 show such a login as one without a password and keep how it signs in when they save it; apps before 0.27.0 leave it out, saying a newer Keystead saved it.
