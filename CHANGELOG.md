@@ -2,9 +2,11 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
-## 0.30.0
+## 0.30.1
 
-The server is the same as 0.29.0, so updating it is optional. Archived logins and related logins are item format 8, which servers have stored since 0.27.0; with an older server, 0.30.0 apps don't archive or relate logins and say to update the server. Apps from 0.27.0 to 0.29.0 keep both when they save a login, but show an archived login as one in use and don't show related ones, so update everyone's apps before people start archiving; apps before 0.27.0 leave such logins out, saying a newer Keystead saved them.
+0.30.0 was tagged but never published: a new advisory against serde_json, which Keystead uses to read JSON, stopped its checks. 0.30.1 is 0.30.0 with serde_json 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650, so everything below is new since 0.29.0.
+
+The server's code is the same as 0.29.0, and the advisories don't reach it, as it reads requests into fixed shapes, so updating it is optional. The apps and the CLI read JSON from the server and from other people's logins in the ways the advisories affect, so update them. Archived logins and related logins are item format 8, which servers have stored since 0.27.0; with an older server, 0.30.1 apps don't archive or relate logins and say to update the server. Apps from 0.27.0 to 0.29.0 keep both when they save a login, but show an archived login as one in use and don't show related ones, so update everyone's apps before people start archiving; apps before 0.27.0 leave such logins out, saying a newer Keystead saved them.
 
 **Mac app**
 
@@ -27,6 +29,10 @@ The server is the same as 0.29.0, so updating it is optional. Archived logins an
 - `folder archive` (with `--reason`) and `folder unarchive` archive a folder as a whole and bring it back, and `folder list` marks archived folders.
 - `add` and `edit` take `--related LOGIN[=LABEL]`, `edit` takes `--unrelate`, and `show` takes `--related` and `--linked-from`.
 - `share` takes `--also` for more logins at once.
+
+## 0.30.0
+
+Tagged but never published: CI's dependency check stopped it over serde_json, and its changes shipped in 0.30.1.
 
 ## 0.29.0
 
