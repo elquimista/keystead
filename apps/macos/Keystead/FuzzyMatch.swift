@@ -224,6 +224,9 @@ extension ItemSummary {
 struct SearchHighlight {
     var name: AttributedString
     var detail: AttributedString
+    /// The field it came up by, if it did: the first whose name has letters typed, which
+    /// ⌘Return copies.
+    var field: String?
 
     init(_ item: ItemSummary, query: String) {
         let words = query.lowercased().precomposedStringWithCanonicalMapping
@@ -242,6 +245,7 @@ struct SearchHighlight {
             }
         }
         name = Self.bolded(texts[0], bold[0])
+        field = texts.indices.dropFirst(3).first { !bold[$0].isEmpty }.map { texts[$0] }
         var line: [AttributedString] = []
         if !bold[1].isEmpty { line.append(Self.bolded(texts[1], bold[1])) }
         for place in texts.indices.dropFirst(3) where !bold[place].isEmpty {

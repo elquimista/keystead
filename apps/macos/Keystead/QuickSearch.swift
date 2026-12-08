@@ -87,7 +87,9 @@ final class QuickSearch: NSObject, NSWindowDelegate {
         self.panel = panel
         panel.contentView = NSHostingView(rootView: QuickSearchView(
             state: state,
-            copy: { [weak self] item, username in self?.copy(username ? .username : .password, of: item) }))
+            copy: { [weak self] item, username in
+                self?.copy(username ? .username : .password, of: item, query: state.query)
+            }))
         let size = panel.contentView?.fittingSize ?? NSSize(width: 640, height: 400)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
             ?? NSScreen.main
@@ -150,9 +152,11 @@ final class QuickSearch: NSObject, NSWindowDelegate {
                 case kVK_UpArrow:
                     state.move(by: -1)
                 case kVK_Return, kVK_ANSI_KeypadEnter:
-                    let what: Copy = flags.contains(.shift) ? .username
+                    let what: Copy = flags.contains(.command) ? .field
+                        : flags.contains(.shift) ? .username
                         : flags.contains(.option) ? .oneTimeCode : .password
-                    Task { await state.activate { item in self.copy(what, of: item) } }
+                    let query = state.query
+                    Task { await state.activate { item in self.copy(what, of: item, query: query) } }
                 case kVK_Escape:
                     self.close()
                 default:
@@ -164,14 +168,22 @@ final class QuickSearch: NSObject, NSWindowDelegate {
         }
     }
 
-    private enum Copy { case password, username, oneTimeCode }
+    private enum Copy { case password, username, oneTimeCode, field }
 
-    private func copy(_ what: Copy, of item: ItemSummary) {
+    /// Copies and closes. `.field` is ⌘Return: the field the login came up by for `query`,
+    /// or nothing, with the alert sound, when it came up some other way.
+    private func copy(_ what: Copy, of item: ItemSummary, query: String) {
+        let field = what == .field ? SearchHighlight(item, query: query).field : nil
+        if what == .field && field == nil {
+            NSSound.beep()
+            return
+        }
         close()
         switch what {
         case .password: Task { await model.copyPassword(of: item) }
         case .username: model.copyUsername(of: item)
         case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
+        case .field: if let field { Task { await model.copyField(field, of: item) } }
         }
     }
 }
@@ -268,6 +280,7 @@ struct QuickSearchView: View {
             hint
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -296,11 +309,15 @@ struct QuickSearchView: View {
             // another way copies its username with Return alone.
             let results = state.results
             let picked = results.indices.contains(state.selection) ? results[state.selection] : nil
+            // ⌘Return, when the login picked came up by a field's name: that field.
+            let command = Image(systemName: "command")
+            let field = picked.flatMap { SearchHighlight($0, query: state.query).field }
+                .map { Text("    \(command)\(enter) \($0)") } ?? Text(verbatim: "")
             if picked?.signsIn == true {
-                return Text("\(enter) username    \(option)\(enter) one-time code    \(up)\(down) choose    \(escape) close")
+                return Text("\(enter) username    \(option)\(enter) one-time code\(field)    \(up)\(down) choose    \(escape) close")
             }
             let password = picked?.passwordWord ?? "password"
-            return Text("\(enter) \(password)    \(shift)\(enter) username    \(option)\(enter) one-time code    \(up)\(down) choose    \(escape) close")
+            return Text("\(enter) \(password)    \(shift)\(enter) username    \(option)\(enter) one-time code\(field)    \(up)\(down) choose    \(escape) close")
         case .locked:
             return Text("\(enter) unlock    \(escape) close")
         default:

@@ -1375,6 +1375,25 @@ enum DebugSnapshots {
         try? await Task.sleep(for: .seconds(1))
         report += "p7-panel-copy-closes: visible \(panel.isVisible), copied \(model.copiedName ?? "nothing") "
             + "\(model.copiedWhat), icon highlighted \(button.isHighlighted)\n"
+        // ⌘Return copies the field AWS root came up by, "2FA backup codes", and closes it too.
+        button.performClick(nil)
+        let opening = ContinuousClock.now
+        while !panel.isVisible && ContinuousClock.now - opening < .seconds(3) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        model.search = "backup"
+        panel.makeKey()
+        try? await Task.sleep(for: .seconds(0.5))
+        if let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        {
+            NSApp.sendEvent(event)
+        }
+        try? await Task.sleep(for: .seconds(1))
+        report += "p7b-panel-command-return: visible \(panel.isVisible), copied \(model.copiedName ?? "nothing") "
+            + "\(model.copiedWhat)\n"
         button.performClick(nil)
         let reopened = ContinuousClock.now
         var reopenHeights: [Int] = []

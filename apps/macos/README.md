@@ -328,8 +328,9 @@ account back on a new Mac with a Recovery Kit.
   Last come those where a word runs on from one of these into another, as people type a
   site and then which account: "payoneer007" finds payo-007 at login.payoneer.com. Found
   in its website or a field's name, that comes first on the line under the name, in bold
-  too, before the username and folder. The menu bar panel searches the same way; the main
-  window's search field still finds every word as typed, field names included.
+  too, before the username and folder; then Command-Return copies that field, the hint
+  naming it (Return stays the password). The menu bar panel searches the same way; the
+  main window's search field still finds every word as typed, field names included.
   It unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
 - **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for
@@ -343,12 +344,13 @@ account back on a new Mac with a Recovery Kit.
   picture, name and server head it, over the standard search field; before anything is
   typed, the logins you copied lately come first (kept in memory only, until Keystead
   quits), then the rest. The arrows (or the pointer) pick a login, which shows buttons to
-  copy its username, password or one-time code; Return copies its password, ⇧Return its
-  username, ⌥Return its code, as in quick search, and a right-click has them all with
-  Open in Keystead. A click on a login copies its password. Each copy closes the panel, as
-  quick search closes, so the app you were in is in front to paste into; opened again, it
-  starts afresh, with nothing typed, and the row of what was just copied says so with the
-  seconds until the clipboard clears. Locked, it offers what the lock screen
+  copy its username, password or one-time code, and the field it came up by, if it was
+  found by a field's name; Return copies its password, ⇧Return its username, ⌥Return its
+  code, ⌘Return that field, as in quick search, and a right-click has them all, every
+  field and Open in Keystead. A click on a login copies its password. Each copy closes the
+  panel, as quick search closes, so the app you were in is in front to paste into; opened
+  again, it starts afresh, with nothing typed, and the row of what was just copied says so
+  with the seconds until the clipboard clears. Locked, it offers what the lock screen
   does: Touch ID or the Mac's password, or the Keystead password's field. The panel stays
   within a third of the screen's height, as SwiftUI keeps menu bar panels, its list
   scrolling past that.

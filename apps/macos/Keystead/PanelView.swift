@@ -324,13 +324,18 @@ struct PanelView: View {
         let enter = Image(systemName: "return")
         let shift = Image(systemName: "shift")
         let option = Image(systemName: "option")
+        let command = Image(systemName: "command")
         let up = Image(systemName: "arrow.up")
         let down = Image(systemName: "arrow.down")
+        // ⌘Return, when the login picked came up by a field's name: "field", for room (its
+        // button names it), in place of the arrows, which the line has no room left for.
+        let field = picked.flatMap { SearchHighlight($0, query: model.search).field } != nil
+            ? Text("    \(command)\(enter) field") : Text("    \(up)\(down) choose")
         // One literal: joining two would turn the symbols into text. A login that signs in
         // another way copies its username with Return alone.
         let text = picked?.signsIn == true
-            ? Text("\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
-            : Text("\(enter) \(picked?.passwordWord ?? "password")    \(shift)\(enter) username    \(option)\(enter) code    \(up)\(down) choose")
+            ? Text("\(enter) username    \(option)\(enter) code\(field)")
+            : Text("\(enter) \(picked?.passwordWord ?? "password")    \(shift)\(enter) username    \(option)\(enter) code\(field)")
         return text
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -345,9 +350,19 @@ struct PanelView: View {
     }
 
     /// Return copies the picked login's password, or the username of one that signs in
-    /// another way; with ⇧ its username, with ⌥ its one-time code, as quick search does.
+    /// another way; with ⇧ its username, with ⌥ its one-time code, with ⌘ the field it came
+    /// up by (or nothing, with the alert sound, when it came up some other way), as quick
+    /// search does.
     private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
         guard let item = picked else { return }
+        if modifiers.contains(.command) {
+            guard let field = SearchHighlight(item, query: model.search).field else {
+                NSSound.beep()
+                return
+            }
+            copy(.field(field), of: item)
+            return
+        }
         copy(modifiers.contains(.option) ? .oneTimeCode : modifiers.contains(.shift) ? .username : .password, of: item)
     }
 
@@ -364,6 +379,7 @@ struct PanelView: View {
         case .password: Task { await model.copyPassword(of: item) }
         case .username: model.copyUsername(of: item)
         case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
+        case .field(let name): Task { await model.copyField(name, of: item) }
         }
     }
 
@@ -439,12 +455,12 @@ private struct FooterIcon: View {
     }
 }
 
-/// What the panel copies of a login.
-private enum PanelCopy { case password, username, oneTimeCode }
+/// What the panel copies of a login: a field by its name.
+private enum PanelCopy { case password, username, oneTimeCode, field(String) }
 
 /// One login. A click copies its password; picked (by the arrows or the pointer) it shows
-/// buttons to copy its username, password or one-time code, and a right-click has them
-/// with Open in Keystead. Each copy closes the panel. Just after something of it was copied,
+/// buttons to copy its username, password or one-time code, and the field it came up by,
+/// and a right-click has them, every field and Open in Keystead. Each copy closes the panel. Just after something of it was copied,
 /// it says so in place of its username, with the seconds until the clipboard clears.
 private struct PanelRow: View {
     let model: AppModel
@@ -479,6 +495,9 @@ private struct PanelRow: View {
                     if item.hasOneTimeCode {
                         action("123.rectangle", "Copy One-Time Code") { copy(.oneTimeCode) }
                     }
+                    if let field = found.field {
+                        action("list.bullet.rectangle", "Copy \(field)") { copy(.field(field)) }
+                    }
                 }
             }
         }
@@ -500,6 +519,13 @@ private struct PanelRow: View {
             }
             Button("Copy One-Time Code") { copy(.oneTimeCode) }
                 .disabled(!item.hasOneTimeCode)
+            // Every field, in the login's order, however it was found.
+            if !item.fields.isEmpty {
+                Divider()
+                ForEach(Array(item.fields.enumerated()), id: \.offset) { _, field in
+                    Button("Copy \(field)") { copy(.field(field)) }
+                }
+            }
             Divider()
             Button("Open in \(appName)", action: open)
         }
@@ -557,8 +583,34 @@ private struct PanelSearchField: NSViewRepresentable {
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var parent: PanelSearchField
         var focused = 0
+        weak var field: NSSearchField?
+        private var keyMonitor: Any?
 
         init(_ parent: PanelSearchField) { self.parent = parent }
+
+        /// ⌘Return while the field has the typing, as quick search takes it: it isn't a text
+        /// command, and the menu bar's window doesn't pass it on to the field as Return.
+        func watchCommandReturn() {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                // Only plain values cross into the main actor; the event itself isn't Sendable.
+                let commandReturn = [36, 76].contains(event.keyCode) && event.modifierFlags.contains(.command)
+                let flags = event.modifierFlags
+                let windowNumber = event.windowNumber
+                let handled = MainActor.assumeIsolated { () -> Bool in
+                    guard commandReturn, let self, let field = self.field,
+                          windowNumber == field.window?.windowNumber, field.currentEditor() != nil
+                    else { return false }
+                    self.parent.submit(flags)
+                    return true
+                }
+                return handled ? nil : event
+            }
+        }
+
+        func stopWatching() {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSSearchField else { return }
@@ -591,7 +643,13 @@ private struct PanelSearchField: NSViewRepresentable {
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
         field.stringValue = text
+        context.coordinator.field = field
+        context.coordinator.watchCommandReturn()
         return field
+    }
+
+    static func dismantleNSView(_ field: NSSearchField, coordinator: Coordinator) {
+        coordinator.stopWatching()
     }
 
     /// Its height, the large search field's, as SwiftUI should count it whatever AppKit's
