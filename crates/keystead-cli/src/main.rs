@@ -561,6 +561,16 @@ enum FolderCommand {
     Leave { folder: String },
     /// Rename a folder, and the folders inside it you manage (managers)
     Rename { folder: String, name: String },
+    /// Archive a folder as a whole, with its logins and the folders inside it: kept as it is
+    /// for everyone who has it, in Archive in the apps (managers; needs a 0.27.0 server)
+    Archive {
+        folder: String,
+        /// Why, in a few words, such as "Contract ended"
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Bring an archived folder back into use: the logins archived with it (managers)
+    Unarchive { folder: String },
     /// Delete folders for everyone, their logins going to your Recently Deleted; folders
     /// inside them stay, unless --with-inside (managers)
     Delete {
@@ -1317,8 +1327,48 @@ fn run(cli: Cli) -> Result<()> {
             println!("Left {folder}.");
         }
         Command::Folder(FolderCommand::List) => {
-            for name in commands::folders(&home)? {
-                println!("{name}");
+            for (name, archived) in commands::folders_archived(&home)? {
+                if archived {
+                    println!("{name} (archived)");
+                } else {
+                    println!("{name}");
+                }
+            }
+        }
+        Command::Folder(FolderCommand::Archive { folder, reason }) => {
+            let summary =
+                commands::archive_folder(&home, &folder, reason.as_deref().unwrap_or(""))?;
+            println!("Archived {folder}: {} login(s).", summary.changed);
+            if summary.unchanged > 0 {
+                println!(
+                    "{} archived on their own stay as they are.",
+                    summary.unchanged
+                );
+            }
+            if summary.view_only > 0 {
+                println!(
+                    "{} you can only view stay in use, so {folder} stays in use.",
+                    summary.view_only
+                );
+            }
+            if summary.changed_first > 0 {
+                eprintln!(
+                    "warning: {} were changed by someone else first and kept their version",
+                    summary.changed_first
+                );
+            }
+        }
+        Command::Folder(FolderCommand::Unarchive { folder }) => {
+            let summary = commands::unarchive_folder(&home, &folder)?;
+            println!(
+                "Unarchived {folder}: {} login(s) back in use.",
+                summary.changed
+            );
+            if summary.changed_first > 0 {
+                eprintln!(
+                    "warning: {} were changed by someone else first and kept their version",
+                    summary.changed_first
+                );
             }
         }
         Command::Add {

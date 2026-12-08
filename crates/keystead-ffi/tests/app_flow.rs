@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use keystead_core::keys::AccountSecret;
 use keystead_ffi::{
-    CoreError, DeviceSigner, LoginFields, RelatedLogin, Role, SaveOutcome, Vault,
-    account_secret_from_recovery_words, new_device_id, parse_invite, recovery_words,
+    CoreError, DeviceSigner, FolderLogin, LoginFields, RelatedLogin, Role, SaveOutcome, Vault,
+    account_secret_from_recovery_words, archived_folders, new_device_id, parse_invite,
+    recovery_words,
 };
 use keystead_server::AppState;
 use p256::ecdsa::signature::Signer as _;
@@ -657,6 +658,35 @@ fn an_owner_sets_up_invites_approves_and_shares() {
     assert_eq!(row(&member).archive_reason, "Account closed");
     assert_eq!(owner.unarchive_logins(vec![design.clone()]).unwrap(), 1);
     assert_eq!(row(&owner).archived_at, None);
+
+    // Archived as a whole, Production goes to Archive for everyone; unarchived, it's back.
+    let archived = |vault: &Vault| {
+        archived_folders(
+            vault
+                .items()
+                .unwrap()
+                .into_iter()
+                .map(|item| FolderLogin {
+                    folder: item.folder,
+                    archived: item.archived_at.is_some(),
+                    archived_with: item.archived_with,
+                })
+                .collect(),
+        )
+    };
+    assert!(archived(&owner).is_empty());
+    assert!(
+        owner
+            .archive_folder("Production".into(), "Contract ended".into())
+            .unwrap()
+            > 0
+    );
+    assert_eq!(archived(&owner), ["Production"]);
+    assert_eq!(row(&owner).archived_with.as_deref(), Some("Production"));
+    member.sync().unwrap();
+    assert_eq!(archived(&member), ["Production"]);
+    assert!(owner.unarchive_folder("Production".into()).unwrap() > 0);
+    assert!(archived(&owner).is_empty());
 }
 
 #[test]

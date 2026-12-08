@@ -1365,6 +1365,95 @@ fn several_logins_are_archived_and_brought_back_at_once() {
 }
 
 #[test]
+fn a_folder_is_archived_and_brought_back_as_a_whole() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let archived =
+        |vault: &Vault| -> Vec<String> { vault.archived_folders().unwrap().into_iter().collect() };
+
+    // Agency, shared with Bob, has Slack and Figma, and Billing in Retainers inside it.
+    alice.create_folder("Agency").unwrap();
+    alice.create_folder("Agency / Retainers").unwrap();
+    alice.create_folder("Production").unwrap();
+    let mut add = |folder: &str, name: &str| {
+        let (overview, details) = login(name, "pw");
+        alice.add(Some(folder), overview, details).unwrap()
+    };
+    let slack = add("Agency", "Slack");
+    let figma = add("Agency", "Figma");
+    let billing = add("Agency / Retainers", "Billing");
+    add("Production", "Wiki");
+    alice.share_folder("Agency", bob_id, Role::Edit).unwrap();
+
+    // Archiving its logins one at a time, every one, leaves the folder in use.
+    alice
+        .archive_many(&[slack, figma, billing], "Account closed")
+        .unwrap();
+    assert!(archived(&alice).is_empty());
+    alice.unarchive_many(&[figma, billing]).unwrap();
+
+    // Archived as a whole, it's archived, with the folder inside it; Slack, archived on its
+    // own, keeps why and doesn't say the folder.
+    let summary = alice.archive_folder("Agency", " Contract ended ").unwrap();
+    assert_eq!((summary.changed, summary.unchanged), (2, 1));
+    assert_eq!(archived(&alice), ["Agency"]);
+    let rows = alice.list().unwrap();
+    let row = |id| rows.iter().find(|row| row.id == id).unwrap();
+    assert_eq!(row(figma).archive_reason, "Contract ended");
+    assert_eq!(row(billing).archived_with.as_deref(), Some("Agency"));
+    assert_eq!(row(slack).archive_reason, "Account closed");
+    assert_eq!(row(slack).archived_with, None);
+    // Bob sees it archived too, but can't archive or unarchive it: he can only edit it.
+    bob.sync().unwrap();
+    assert_eq!(archived(&bob), ["Agency"]);
+    let error = bob.unarchive_folder("Agency").unwrap_err().to_string();
+    assert!(error.contains("manage access"), "{error}");
+
+    // A login added to it brings it back into use.
+    let (overview, details) = login("Drive", "pw");
+    let drive = bob.add(Some("Agency"), overview, details).unwrap();
+    alice.sync().unwrap();
+    assert!(archived(&alice).is_empty());
+    bob.delete_many(&[drive]).unwrap();
+    alice.sync().unwrap();
+    assert_eq!(archived(&alice), ["Agency"]);
+
+    // Unarchived, the logins archived with it come back; Slack stays archived.
+    let summary = alice.unarchive_folder("Agency").unwrap();
+    assert_eq!((summary.changed, summary.unchanged), (2, 1));
+    assert!(archived(&alice).is_empty());
+    let rows = alice.list().unwrap();
+    let row = |id| rows.iter().find(|row| row.id == id).unwrap();
+    assert!(row(figma).archived_at.is_none() && row(billing).archived_at.is_none());
+    assert_eq!(row(slack).archive_reason, "Account closed");
+
+    // With every login already archived on its own, archiving the folder makes them say it,
+    // keeping when and why.
+    alice
+        .archive_many(&[figma, billing], "Account closed")
+        .unwrap();
+    let at = alice.list().unwrap()[0].archived_at;
+    assert_eq!(alice.archive_folder("Agency", "").unwrap().changed, 3);
+    assert_eq!(archived(&alice), ["Agency"]);
+    let rows = alice.list().unwrap();
+    assert!(
+        rows.iter()
+            .filter(|row| row.folder.as_deref() != Some("Production"))
+            .all(|row| {
+                row.archive_reason == "Account closed"
+                    && row.archived_with.as_deref() == Some("Agency")
+            })
+    );
+    assert_eq!(rows[0].archived_at, at);
+    // An empty folder has nothing to archive.
+    alice.create_folder("Empty").unwrap();
+    assert!(alice.archive_folder("Empty", "").is_err());
+}
+
+#[test]
 fn related_logins_link_both_ways() {
     let fixture = Fixture::start();
     let Team {

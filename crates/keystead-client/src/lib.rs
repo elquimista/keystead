@@ -21,13 +21,13 @@ pub use vault::{
     ApprovedRecovery, ArchivedMany, DeletedMany, DeletedRow, DeviceRow, DeviceSetupLine,
     EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow, GroupRow,
     GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan, ImportSummary,
-    InviteInfo, ItemRow, JoiningDevice, KdbxExport, MAX_ACCOUNT_NAME, MemberRow, NewAccount,
-    NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
+    InviteInfo, ItemRow, JoiningDevice, KdbxExport, LoginPlace, MAX_ACCOUNT_NAME, MemberRow,
+    NewAccount, NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
     PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink,
     RenamedFolder, SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow,
-    UndeletedMany, UserRow, Vault, WebsiteIconJob, Whoami, claim_recovery, finish_recovery,
-    generate_password, generate_password_with, join, recover, recovery_approved, recovery_progress,
-    setup, tile_image_id,
+    UndeletedMany, UserRow, Vault, WebsiteIconJob, Whoami, archived_folders, claim_recovery,
+    finish_recovery, generate_password, generate_password_with, in_folder, join, recover,
+    recovery_approved, recovery_progress, setup, tile_image_id,
 };
 
 use keystead_core::encoding::Bytes;

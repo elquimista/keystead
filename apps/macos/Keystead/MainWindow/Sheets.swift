@@ -17,6 +17,8 @@ struct SheetContent: View {
             DeleteLoginSheet(model: model, item: item)
         case .archiveLogins(let items):
             ArchiveLoginsSheet(model: model, items: items)
+        case .archiveFolder(let folder):
+            ArchiveFolderSheet(model: model, folder: folder)
         case .shareLogin(let item):
             ShareLoginSheet(model: model, item: item)
         case .shareLogins(let items):
@@ -2548,6 +2550,113 @@ private struct ArchiveLoginsSheet: View {
         busy = true
         do {
             try await model.archive(archivable, reason: reason)
+            dismiss()
+        } catch {
+            note = describe(error)
+        }
+        busy = false
+    }
+}
+
+/// Archives a folder as a whole, once asked why, as the Archive sheet does logins: its logins
+/// and those in the folders inside it leave every list but Archive for everyone who has them,
+/// and the folder moves there with them, kept as it is.
+private struct ArchiveFolderSheet: View {
+    let model: AppModel
+    let folder: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var busy = false
+    @State private var note: String?
+
+    private var logins: [ItemSummary] { model.logins(inside: folder) }
+    /// The ones it archives: in use, and yours to edit.
+    private var archivable: Int { logins.filter { !$0.isArchived && $0.role != .view }.count }
+    /// In use, but you can only view them: they stay, and keep the folder in use.
+    private var viewOnly: Int { logins.filter { !$0.isArchived && $0.role == .view }.count }
+    /// Archived one at a time before: they stay as they are.
+    private var onTheirOwn: Int { logins.filter(\.isArchived).count }
+    private var hasFoldersInside: Bool {
+        model.folders.contains { $0.hasPrefix(folder + FolderNode.separator) }
+    }
+
+    /// What archiving does: the logins it takes, where the folder goes, and what stays.
+    private var consequence: String {
+        let kept = hasFoldersInside
+            ? "who has access, the folders inside it, fields and history"
+            : "who has access, fields and history"
+        if archivable == 0 && viewOnly == 0 {
+            return (logins.count == 1 ? "Its one login is" : "Its \(logins.count) logins are")
+                + " already archived, one at a time. Archiving the folder moves it to Archive with "
+                + (logins.count == 1 ? "it" : "them")
+                + ", as it is: \(kept). Each keeps when and why it was archived."
+        }
+        if archivable == 0 {
+            return "You can only view the logins in use here, so the folder stays in use."
+        }
+        let one = archivable == 1
+        let these = hasFoldersInside
+            ? (one ? "The one login in it and the folders inside it" : "The \(archivable) logins in it and the folders inside it")
+            : (one ? "Its one login" : "Its \(archivable) logins")
+        var text = these + (one ? " leaves" : " leave")
+            + " your lists, search, quick search and the menu bar for everyone who has "
+            + (one ? "it" : "them")
+        if viewOnly == 0 {
+            text += ", and the folder moves to Archive as it is: \(kept). Unarchive Folder brings it all back."
+        } else {
+            text += ". " + (viewOnly == 1 ? "One you can only view stays" : "\(viewOnly) you can only view stay")
+                + " in use, so the folder stays in Folders, with the rest folded at the end of its list."
+        }
+        if onTheirOwn > 0 {
+            text += onTheirOwn == 1
+                ? " One already archived on its own stays as it is."
+                : " \(onTheirOwn) already archived on their own stay as they are."
+        }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Archive \u{201C}\(FolderNode.lastPart(of: folder))\u{201D}?")
+                .font(.title3.weight(.semibold))
+            if let note {
+                Text(note)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Close") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text(consequence)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Only for logins it archives: those already archived keep their reasons.
+                if archivable > 0 {
+                    TextField("Why", text: $reason, prompt: Text("Why, such as Contract ended (optional)"))
+                        .onSubmit { Task { await archive() } }
+                }
+                HStack {
+                    Spacer()
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Archive") { Task { await archive() } }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy || (archivable == 0 && viewOnly > 0))
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func archive() async {
+        guard !busy, archivable > 0 || viewOnly == 0 else { return }
+        busy = true
+        do {
+            try await model.archiveFolder(folder, reason: reason)
             dismiss()
         } catch {
             note = describe(error)

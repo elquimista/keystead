@@ -432,6 +432,19 @@ reused. Everything else about the login stays: its folder, who has it, its field
 history. Unarchiving takes `archived` away. Apps keep a key inside it they don't know as it
 is when they save the login.
 
+**An archived folder** (0.30.0 and later) is one archived as a whole, with its logins and
+the folders inside it. Nothing about the folder itself changes: each of its logins is
+archived, and `archived` also has `"folder"`, the folder's ID. A folder counts as archived
+while it and the folders inside it have logins, every one of them is archived, and at least
+one says it was archived with this folder; apps then show it, with the folders inside it, in
+Archive rather than among the folders in use. Archiving logins one at a time doesn't do
+this, even the last one in use, unless others in the folder were archived with it before.
+Archiving a folder leaves logins already archived on their own as they are, unless all of
+them are, when they too say the folder, keeping when and why. Unarchiving the folder brings
+back the logins that say it, and those archived on their own stay archived. Adding a login
+to the folder, moving one into it, or unarchiving one brings the folder back among the
+folders in use.
+
 **Related logins** (0.30.0 and later) are other logins a login goes with, such as the VoIP
 account its phone number is on, or the mailbox its recovery email is: `related` is a list of
 `{"login", "label"}`, in the order shown, at most 20. `login` is the other login's id;

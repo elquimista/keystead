@@ -132,7 +132,9 @@ private struct DetailPane: View {
     /// list has logins. Each row already says what's wrong with its login.
     private var sectionAbout: String? {
         switch model.section {
-        case .archive where model.items.contains(where: \.isArchived):
+        case .archive where model.items.contains(where: { item in
+            item.isArchived && item.folder.map { model.archivedFolder(containing: $0) == nil } != false
+        }):
             "These logins' accounts are no longer in use. Each is kept as it was, for everyone "
                 + "who has it; Unarchive brings one back."
         case .toChange where !model.toChangeByItem.isEmpty:
@@ -409,15 +411,27 @@ private struct Sidebar: View {
             Label("Recently Deleted", systemImage: "trash")
                 .tag(AppModel.Section.recentlyDeleted)
                 .help("Logins deleted in the last 30 days, which can be brought back")
-            Label("Archive", systemImage: "archivebox")
-                .tag(AppModel.Section.archive)
-                .help("Logins whose accounts are no longer in use, kept as they were")
+            if model.archivedFolderRoots.isEmpty {
+                archiveRow
+            } else {
+                // Folders archived as a whole, under Archive, as Mail nests mailboxes in one.
+                DisclosureGroup(isExpanded: Binding(
+                    get: { model.showsArchivedFolders },
+                    set: { model.showsArchivedFolders = $0 }
+                )) {
+                    FolderTree(
+                        model: model,
+                        nodes: model.archivedFolderRoots.map { FolderNode.subtree($0, in: model.folders) })
+                } label: {
+                    archiveRow
+                }
+            }
             Label("Password Health", systemImage: "heart.text.square")
                 .badge(model.healthCount)
                 .tag(AppModel.Section.health)
                 .help("Weak, reused and old passwords among the logins you can change")
             Section("Folders") {
-                FolderTree(model: model, nodes: FolderNode.tree(model.folders))
+                FolderTree(model: model, nodes: FolderNode.tree(model.foldersInUse))
                 Label("No Folder", systemImage: "tray")
                     .tag(AppModel.Section.noFolder)
                     .help("Your logins in no folder: yours alone, unless you share one")
@@ -440,6 +454,16 @@ private struct Sidebar: View {
                     .tag(AppModel.Section.groups)
             }
         }
+        // Made afresh when a folder is archived or comes back: Archive turning into a row that
+        // opens, or back, and a folder moving between it and Folders, otherwise leave rows
+        // behind where they were.
+        .id(model.archivedFolderRoots)
+    }
+
+    private var archiveRow: some View {
+        Label("Archive", systemImage: "archivebox")
+            .tag(AppModel.Section.archive)
+            .help("Logins whose accounts are no longer in use, and folders archived as a whole, kept as they were")
     }
 
     private func footer(_ identity: Identity) -> some View {
@@ -509,8 +533,24 @@ struct FolderNode: Identifiable {
 
     static let separator = " / "
 
+    /// The last part of a folder's name, "Databases" for "Engineering / Databases".
+    static func lastPart(of name: String) -> String {
+        name.components(separatedBy: separator).last ?? name
+    }
+
     static func tree(_ folders: [String]) -> [FolderNode] {
         build(folders.map { $0.components(separatedBy: separator) }, under: [])
+    }
+
+    /// A folder and the folders inside it, named from it: an archived folder in Archive,
+    /// "Old Agency" for "Clients / Old Agency".
+    static func subtree(_ root: String, in folders: [String]) -> FolderNode {
+        let path = root.components(separatedBy: separator)
+        let inside = folders.filter { $0.hasPrefix(root + separator) }
+            .map { Array($0.components(separatedBy: separator).dropFirst(path.count)) }
+        return FolderNode(
+            id: root, name: path.last ?? root, isFolder: folders.contains(root),
+            children: build(inside, under: path))
     }
 
     private static func build(_ paths: [[String]], under prefix: [String]) -> [FolderNode] {
@@ -582,11 +622,24 @@ private struct FolderRow: View {
 
     @ViewBuilder
     private func menu(for folder: String) -> some View {
-        Button("New Login in \u{201C}\(node.name)\u{201D}") {
-            model.startNewLogin(in: folder)
+        if let archived = model.archivedFolder(containing: folder) {
+            // In Archive: nothing new goes in, which would bring it back; Unarchive does.
+            if model.manages(folder: archived) {
+                Button(archived == folder
+                    ? "Unarchive Folder"
+                    : "Unarchive \u{201C}\(FolderNode.lastPart(of: archived))\u{201D}"
+                ) {
+                    Task { await model.unarchiveFolder(archived) }
+                }
+                Divider()
+            }
+        } else {
+            Button("New Login in \u{201C}\(node.name)\u{201D}") {
+                model.startNewLogin(in: folder)
+            }
+            .disabled(model.folderRoles[folder] == .view)
+            Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
         }
-        .disabled(model.folderRoles[folder] == .view)
-        Button("New Folder Inside…") { model.sheet = .newFolder(inside: folder) }
         if model.manages(folder: folder) {
             Button("Share \u{201C}\(node.name)\u{201D}…") {
                 model.show(.share(folder: folder, user: nil), making: [folder])
@@ -596,6 +649,11 @@ private struct FolderRow: View {
         if model.manages(folder: folder) {
             Divider()
             Button("Rename…") { model.show(.renameFolder(folder), making: [folder]) }
+            if model.archivedFolder(containing: folder) == nil {
+                // Something to archive: an empty folder is for deleting.
+                Button("Archive Folder…") { model.sheet = .archiveFolder(folder) }
+                    .disabled(model.logins(inside: folder).isEmpty)
+            }
             Button("Delete Folder…", role: .destructive) {
                 model.show(.deleteFolders([folder]), making: [folder])
             }
@@ -1326,6 +1384,11 @@ private struct LoginList: View {
             ContentUnavailableView(
                 "Nothing shared", systemImage: "shared.with.you",
                 description: Text("Logins people share with you one by one show up here."))
+        } else if section == .archive && !model.archivedFolders.isEmpty {
+            ContentUnavailableView(
+                "Only folders", systemImage: "archivebox",
+                description: Text("Archive has no logins of its own, only folders: each lists "
+                    + "its logins, under Archive in the sidebar."))
         } else if section == .archive {
             ContentUnavailableView(
                 "Nothing archived", systemImage: "archivebox",

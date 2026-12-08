@@ -55,7 +55,7 @@ mod settings;
 mod share_many;
 mod tiles;
 
-pub use archive::ArchivedMany;
+pub use archive::{ArchivedMany, LoginPlace, archived_folders, in_folder};
 pub use share_many::{ShareWith, SharedMany};
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
@@ -586,6 +586,9 @@ pub struct ItemRow {
     pub archived_at: Option<i64>,
     /// Why it was archived, in a few words, or empty.
     pub archive_reason: String,
+    /// The folder it was archived with, by name, when its whole folder was
+    /// ([`Vault::archive_folder`]) and that's one of yours.
+    pub archived_with: Option<String>,
     /// Other logins it goes with, in order, each with what it is to this one. They may be
     /// ones you can't open.
     pub related: Vec<RelatedLink>,
@@ -3283,6 +3286,19 @@ impl Vault {
                     .as_ref()
                     .map(|archived| archived.reason.clone())
                     .unwrap_or_default(),
+                archived_with: match overview
+                    .archived
+                    .as_ref()
+                    .and_then(|archived| archived.folder)
+                {
+                    Some(with) if Some(with) == item.folder_id => {
+                        folder.map(|(_, name)| name.clone())
+                    }
+                    Some(with) if self.profile.folders.contains_key(&with) => {
+                        Some(self.profile.folder_name(&self.keys, &self.groups, with)?)
+                    }
+                    _ => None,
+                },
                 related: overview
                     .related
                     .iter()

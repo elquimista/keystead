@@ -877,10 +877,44 @@ enum DebugSnapshots {
                 model.showDemoItems(itemsBeforeArchive)
             }),
         ]
+        // Old Agency, with Retainers inside it, archived as a whole: asked why, then under
+        // Archive in the sidebar with its logins, Retainers' too; Archive lists only logins
+        // archived on their own, here none, then some; unarchived, it's back under Folders.
+        let archiveFolderSteps: [(String, () -> Void)] = [
+            ("af1-archive-folder-asked", {
+                model.showDemoAgency(true)
+                model.selectInSidebar([.folder("Old Agency")])
+                model.selectInList([])
+                model.sheet = .archiveFolder("Old Agency")
+            }),
+            ("af2-folder-in-archive", {
+                model.sheet = nil
+                Task { try? await model.archiveFolder("Old Agency", reason: "Contract ended") }
+            }),
+            ("af2b-folder-inside-in-archive", {
+                model.setFolder("Old Agency", expanded: true)
+                model.selectInSidebar([.folder("Old Agency / Retainers")])
+            }),
+            ("af3-archive-only-folders", { model.selectInSidebar([.archive]) }),
+            ("af3b-archive-lists-the-rest", {
+                model.showDemoItems(model.items + AppModel.demoArchivedLogins)
+            }),
+            ("af4-folder-back", {
+                let loose = Set(AppModel.demoArchivedLogins.map(\.id))
+                model.showDemoItems(model.items.filter { !loose.contains($0.id) })
+                model.selectInSidebar([.folder("Old Agency")])
+                Task { await model.unarchiveFolder("Old Agency") }
+            }),
+            ("af5-as-before", {
+                model.selectInSidebar([.allLogins])
+                model.setFolder("Old Agency", expanded: false)
+                model.showDemoAgency(false)
+            }),
+        ]
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(
                 contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps
-                    + archiveSteps + relatedSteps,
+                    + archiveSteps + archiveFolderSteps + relatedSteps,
                 at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))

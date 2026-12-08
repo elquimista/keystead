@@ -470,6 +470,15 @@ pub struct RelatedLogin {
     pub label: String,
 }
 
+/// Where a login is, for [`archived_folders`]: its folder, whether it's archived, and the
+/// folder it was archived with, as its `ItemSummary` says.
+#[derive(uniffi::Record)]
+pub struct FolderLogin {
+    pub folder: Option<String>,
+    pub archived: bool,
+    pub archived_with: Option<String>,
+}
+
 /// A login deleted in the last 30 days, which can still be brought back.
 #[derive(uniffi::Record)]
 pub struct DeletedLogin {
@@ -750,6 +759,10 @@ pub struct ItemSummary {
     pub archived_at: Option<i64>,
     /// Why it was archived, in a few words, or empty.
     pub archive_reason: String,
+    /// The folder it was archived with, when its whole folder was and that's one of yours.
+    /// [`archived_folders`] says which folders are archived.
+    #[uniffi(default = None)]
+    pub archived_with: Option<String>,
     /// Other logins it goes with, in order, each with a label. They may be ones you can't
     /// open.
     pub related: Vec<RelatedLogin>,
@@ -1239,6 +1252,7 @@ impl Vault {
                     .unwrap_or_default(),
                 archived_at: row.archived_at,
                 archive_reason: row.archive_reason,
+                archived_with: row.archived_with,
                 related: row
                     .related
                     .into_iter()
@@ -1307,6 +1321,23 @@ impl Vault {
             .map(|id| item_id_from(id))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(count(self.vault()?.unarchive_many(&ids)?.changed))
+    }
+
+    /// Archives a folder as a whole, for everyone who has it: every login in it and in the
+    /// folders inside it, with why in a few words (or empty), so the folder goes to Archive
+    /// with them. Logins already archived on their own stay as they are, and ones you can only
+    /// view stay in use, keeping the folder in use. Needs manage access to the folder.
+    /// Returns how many were archived.
+    pub fn archive_folder(&self, folder: String, reason: String) -> Result<u32, CoreError> {
+        Ok(count(
+            self.vault()?.archive_folder(&folder, &reason)?.changed,
+        ))
+    }
+
+    /// Brings an archived folder back into use, for everyone who has it: the logins archived
+    /// with it. Needs manage access to the folder. Returns how many came back.
+    pub fn unarchive_folder(&self, folder: String) -> Result<u32, CoreError> {
+        Ok(count(self.vault()?.unarchive_folder(&folder)?.changed))
     }
 
     /// The logins that may hold the mailbox or account a login signs in with, by id, to
@@ -2298,6 +2329,24 @@ pub fn one_time_code_secret(link: String) -> Result<String, CoreError> {
 }
 
 /// The version of the core this app was built with.
+/// The folders archived as a whole, by name: ones whose logins, and those in the folders
+/// inside them, are all archived, at least one with that folder. Apps show them, with the
+/// folders inside them, in Archive rather than among the folders in use.
+#[uniffi::export]
+pub fn archived_folders(logins: Vec<FolderLogin>) -> Vec<String> {
+    let places: Vec<keystead_client::LoginPlace<'_>> = logins
+        .iter()
+        .map(|login| keystead_client::LoginPlace {
+            folder: login.folder.as_deref(),
+            archived: login.archived,
+            archived_with: login.archived_with.as_deref(),
+        })
+        .collect();
+    keystead_client::archived_folders(&places)
+        .into_iter()
+        .collect()
+}
+
 #[uniffi::export]
 pub fn core_version() -> String {
     keystead_core::VERSION.to_owned()

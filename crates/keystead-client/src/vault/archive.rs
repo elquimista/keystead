@@ -1,7 +1,9 @@
 //! Archiving logins whose accounts are no longer in use: closed, or blocked by their admin.
 //! An archived login keeps everything it has; apps show it apart from the rest, and leave it
-//! out of search and password checks (see docs/format.md).
+//! out of search and password checks. A folder can be archived as a whole, with its logins
+//! (see docs/format.md).
 
+use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -9,7 +11,76 @@ use keystead_core::api::Role;
 use keystead_core::ids::ItemId;
 use keystead_core::items::{Archived, MAX_ARCHIVE_REASON, Overview};
 
-use super::{DELETE_STEP_LOGINS, EditOutcome, People, Vault, without_password};
+use super::{DELETE_STEP_LOGINS, EditOutcome, FOLDER_SEPARATOR, People, Vault, without_password};
+
+/// Where a login is, as far as working out which folders are archived goes.
+#[derive(Clone, Copy, Debug)]
+pub struct LoginPlace<'a> {
+    /// Its folder, by name, if it's in one of yours.
+    pub folder: Option<&'a str>,
+    pub archived: bool,
+    /// The folder it was archived with, by name, if it was archived with its whole folder
+    /// and that's one of yours.
+    pub archived_with: Option<&'a str>,
+}
+
+/// Whether `folder` is `inside` or one of the folders in it.
+pub fn in_folder(folder: &str, inside: &str) -> bool {
+    folder
+        .strip_prefix(inside)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(FOLDER_SEPARATOR))
+}
+
+/// The folders archived as a whole, by name: ones with logins in them or in the folders inside
+/// them, every one archived, and at least one with that folder ([`Vault::archive_folder`]).
+/// Archiving logins one at a time doesn't make a folder one, unless others in it were archived
+/// with it before. Apps show these, with the folders inside them, in Archive rather than among
+/// the folders in use.
+pub fn archived_folders(logins: &[LoginPlace<'_>]) -> BTreeSet<String> {
+    let candidates: BTreeSet<&str> = logins
+        .iter()
+        .filter(|login| login.archived)
+        .filter_map(|login| {
+            let with = login.archived_with?;
+            login
+                .folder
+                .is_some_and(|folder| in_folder(folder, with))
+                .then_some(with)
+        })
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|&candidate| {
+            logins
+                .iter()
+                .filter(|login| {
+                    login
+                        .folder
+                        .is_some_and(|folder| in_folder(folder, candidate))
+                })
+                .all(|login| login.archived)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Now, in seconds since 1970.
+fn now() -> Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("the clock is before 1970")?
+        .as_secs()
+        .try_into()
+        .unwrap_or(i64::MAX))
+}
+
+fn checked_reason(reason: &str) -> Result<String> {
+    let reason = reason.trim();
+    if reason.chars().count() > MAX_ARCHIVE_REASON {
+        bail!("why it's archived can be at most {MAX_ARCHIVE_REASON} characters");
+    }
+    Ok(reason.to_owned())
+}
 
 /// What archiving or unarchiving several logins did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -34,33 +105,13 @@ impl Vault {
     /// everyone who has it. One already archived keeps when it was, and takes the new
     /// reason. Needs edit access.
     pub fn archive(&mut self, item_id: ItemId, reason: &str) -> Result<EditOutcome> {
-        let reason = reason.trim();
-        if reason.chars().count() > MAX_ARCHIVE_REASON {
-            bail!("why it's archived can be at most {MAX_ARCHIVE_REASON} characters");
-        }
+        let reason = checked_reason(reason)?;
         self.sync()?;
         self.check_can_edit(item_id)?;
         let (mut overview, details) = self.open_item(item_id)?;
-        let at = match &overview.archived {
-            Some(archived) if archived.reason == reason => return self.unchanged(item_id),
-            Some(archived) => archived.at,
-            None => SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .context("the clock is before 1970")?
-                .as_secs()
-                .try_into()
-                .unwrap_or(i64::MAX),
-        };
-        let unknown = overview
-            .archived
-            .take()
-            .map(|archived| archived.unknown)
-            .unwrap_or_default();
-        overview.archived = Some(Archived {
-            at,
-            reason: reason.to_owned(),
-            unknown,
-        });
+        if !rearchive(&mut overview, &reason, now()?) {
+            return self.unchanged(item_id);
+        }
         self.update(item_id, &overview, &details)
     }
 
@@ -79,34 +130,101 @@ impl Vault {
     /// sync, a batch at a time with a 0.19.0 server: much quicker than one by one. Ones you
     /// can only view, and ones already archived for that reason, stay as they are.
     pub fn archive_many(&mut self, item_ids: &[ItemId], reason: &str) -> Result<ArchivedMany> {
-        let reason = reason.trim().to_owned();
-        if reason.chars().count() > MAX_ARCHIVE_REASON {
-            bail!("why it's archived can be at most {MAX_ARCHIVE_REASON} characters");
+        let reason = checked_reason(reason)?;
+        let now = now()?;
+        self.change_many(item_ids, |overview| rearchive(overview, &reason, now))
+    }
+
+    /// Archives a folder as a whole, for everyone who has it: every login in it and in the
+    /// folders inside it, with why in a few words (empty for none), each saying it was
+    /// archived with this folder, so the folder goes to Archive with them. Logins already
+    /// archived on their own stay as they are, unless all of them are: then they too say this
+    /// folder, keeping when and why. Logins you can only view stay in use, and so the folder
+    /// stays among those in use. Needs manage access to the folder.
+    pub fn archive_folder(&mut self, folder: &str, reason: &str) -> Result<ArchivedMany> {
+        let reason = checked_reason(reason)?;
+        self.sync()?;
+        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        if self.profile.folder_role(folder_id) != Role::Manage {
+            bail!("you need manage access to archive {folder:?}");
         }
-        let now: i64 = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("the clock is before 1970")?
-            .as_secs()
-            .try_into()
-            .unwrap_or(i64::MAX);
-        self.change_many(item_ids, |overview| {
-            let at = match &overview.archived {
-                Some(archived) if archived.reason == reason => return false,
-                Some(archived) => archived.at,
-                None => now,
-            };
-            let unknown = overview
-                .archived
-                .take()
-                .map(|archived| archived.unknown)
-                .unwrap_or_default();
-            overview.archived = Some(Archived {
-                at,
-                reason: reason.clone(),
-                unknown,
-            });
-            true
+        let inside: Vec<_> = self
+            .list()?
+            .into_iter()
+            .filter(|row| {
+                row.folder
+                    .as_deref()
+                    .is_some_and(|name| in_folder(name, folder))
+            })
+            .collect();
+        if inside.is_empty() {
+            bail!("{folder:?} has no logins to archive; delete it instead");
+        }
+        let all_archived = inside.iter().all(|row| row.archived_at.is_some());
+        let ids: Vec<ItemId> = inside.iter().map(|row| row.id).collect();
+        let now = now()?;
+        self.change_many(&ids, |overview| match &mut overview.archived {
+            None => {
+                overview.archived = Some(Archived {
+                    at: now,
+                    reason: reason.clone(),
+                    folder: Some(folder_id),
+                    ..Archived::default()
+                });
+                true
+            }
+            Some(archived) if all_archived && archived.folder != Some(folder_id) => {
+                archived.folder = Some(folder_id);
+                true
+            }
+            Some(_) => false,
         })
+    }
+
+    /// Brings an archived folder back into use, for everyone who has it: the logins in it and
+    /// in the folders inside it that were archived with it. Those archived on their own stay
+    /// archived. Needs manage access to the folder.
+    pub fn unarchive_folder(&mut self, folder: &str) -> Result<ArchivedMany> {
+        self.sync()?;
+        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        if self.profile.folder_role(folder_id) != Role::Manage {
+            bail!("you need manage access to unarchive {folder:?}");
+        }
+        let ids: Vec<ItemId> = self
+            .list()?
+            .into_iter()
+            .filter(|row| {
+                row.folder
+                    .as_deref()
+                    .is_some_and(|name| in_folder(name, folder))
+            })
+            .filter(|row| row.archived_at.is_some())
+            .map(|row| row.id)
+            .collect();
+        self.change_many(&ids, |overview| {
+            let with_it = overview
+                .archived
+                .as_ref()
+                .is_some_and(|archived| archived.folder == Some(folder_id));
+            if with_it {
+                overview.archived = None;
+            }
+            with_it
+        })
+    }
+
+    /// The folders archived as a whole, by name ([`archived_folders`]), from the local copy.
+    pub fn archived_folders(&self) -> Result<BTreeSet<String>> {
+        let rows = self.list()?;
+        let places: Vec<LoginPlace<'_>> = rows
+            .iter()
+            .map(|row| LoginPlace {
+                folder: row.folder.as_deref(),
+                archived: row.archived_at.is_some(),
+                archived_with: row.archived_with.as_deref(),
+            })
+            .collect();
+        Ok(archived_folders(&places))
     }
 
     /// Brings several archived logins back into use at once, each as
@@ -165,5 +283,26 @@ impl Vault {
             bail!("you can only view this login, so you can't archive or unarchive it");
         }
         Ok(())
+    }
+}
+
+/// Archives a login with `reason`, `now`; one already archived keeps when it was, the folder
+/// it was archived with, and keys a newer app added, and takes the new reason. Returns
+/// whether that changed it.
+fn rearchive(overview: &mut Overview, reason: &str, now: i64) -> bool {
+    match &mut overview.archived {
+        Some(archived) if archived.reason == reason => false,
+        Some(archived) => {
+            reason.clone_into(&mut archived.reason);
+            true
+        }
+        None => {
+            overview.archived = Some(Archived {
+                at: now,
+                reason: reason.to_owned(),
+                ..Archived::default()
+            });
+            true
+        }
     }
 }

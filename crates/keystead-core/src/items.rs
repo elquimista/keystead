@@ -274,6 +274,11 @@ pub struct Archived {
     /// Why, in a few words, such as "Account closed"; empty for no reason given.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
+    /// The folder it was archived with, when its whole folder was: while every login in that
+    /// folder and the folders inside it is archived, apps show the folder in Archive, not
+    /// among the folders in use. None for a login archived on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderId>,
     /// Keys a newer app added, kept as they are.
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -1732,8 +1737,31 @@ mod tests {
             item.open_overview(&key).unwrap().archived,
             archived.archived
         );
-        // Unarchived, it goes back to the format it would otherwise be.
+        // Archived with its folder, it says which.
+        let folder = FolderId::random();
+        let with_folder = Overview {
+            archived: Some(Archived {
+                folder: Some(folder),
+                ..archived.archived.clone().unwrap()
+            }),
+            ..f.overview.clone()
+        };
         let at = ItemVersion { version: 3, ..at };
+        let item = EncryptedItem::seal(
+            at,
+            &key,
+            plain.keys.clone(),
+            &f.alice,
+            &with_folder,
+            &details,
+        )
+        .unwrap();
+        assert_eq!(item.format, 8);
+        let opened = item.open_overview(&key).unwrap().archived.unwrap();
+        assert_eq!(opened.folder, Some(folder));
+        assert_eq!(opened.reason, "Account closed");
+        // Unarchived, it goes back to the format it would otherwise be.
+        let at = ItemVersion { version: 4, ..at };
         let item = EncryptedItem::seal(
             at,
             &key,

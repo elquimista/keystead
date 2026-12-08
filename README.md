@@ -193,6 +193,17 @@ keystead ls --archived                  # archived logins, with when and why
 keystead unarchive "Old CRM"
 ```
 
+A whole folder can be archived, with its logins and the folders inside it: the apps then
+show it in Archive rather than among the folders in use. Archiving logins one at a time
+doesn't move their folder. Logins already archived on their own keep when and why, and stay
+archived when the folder comes back (managers):
+
+```sh
+keystead folder archive "Old Agency" --reason "Contract ended"
+keystead folder list                    # "Old Agency (archived)"
+keystead folder unarchive "Old Agency"
+```
+
 A login can link other logins it goes with, each with a label: the VoIP account its phone
 number is on, or the mailbox its recovery email is. The other login lists what links to
 it, so it's clear what depends on it before it's closed (needs a 0.27.0 server; apps before

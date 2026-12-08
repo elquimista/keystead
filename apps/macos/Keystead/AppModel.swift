@@ -92,6 +92,8 @@ final class AppModel {
         case deleteLogins([ItemSummary])
         /// One login or several, archived once asked why.
         case archiveLogins([ItemSummary])
+        /// A folder archived as a whole, with its logins and the folders inside it.
+        case archiveFolder(String)
         case shareLogin(ItemSummary)
         /// Several selected logins, shared at once with a person or a group.
         case shareLogins([ItemSummary])
@@ -139,6 +141,7 @@ final class AppModel {
             case .deleteLogin(let item): "delete-\(item.id)"
             case .deleteLogins(let items): "delete-\(items.map(\.id).joined(separator: ","))"
             case .archiveLogins(let items): "archive-\(items.map(\.id).joined(separator: ","))"
+            case .archiveFolder(let folder): "archive-folder-\(folder)"
             case .shareLogin(let item): "share-login-\(item.id)"
             case .shareLogins(let items): "share-logins-\(items.map(\.id).joined(separator: ","))"
             case .newFolder(let parent): "new-folder-\(parent ?? "")"
@@ -185,6 +188,7 @@ final class AppModel {
             searchTexts = items.map(Self.searchText)
             fuzzyNames = items.map { Array(Self.normalized($0.name).utf8) }
             fuzzyOthers = items.map { Array(Self.normalized("\($0.username) \($0.url)").utf8) }
+            archivedFolders = Self.workOutArchivedFolders(items)
             itemsRevision += 1
             nameRanks = nil
             // The login being edited is gone (deleted, or access removed, by someone else):
@@ -207,6 +211,9 @@ final class AppModel {
     @ObservationIgnored private var fuzzyOthers: [[UInt8]] = []
     /// Goes up each time `items` changes, for what's worked out from it to know it's stale.
     private(set) var itemsRevision = 0
+    /// The folders archived as a whole, by name, as the core works them out from `items`:
+    /// shown in Archive in the sidebar, with the folders inside them, not under Folders.
+    private(set) var archivedFolders: Set<String> = []
     /// The menu bar panel's last results, worked out once per search as it's drawn.
     @ObservationIgnored private var pickerMemo: (query: String, revision: Int, results: [ItemSummary])?
     private(set) var folders: [String] = []
@@ -405,7 +412,8 @@ final class AppModel {
     var newLoginPlace: String?? {
         switch section ?? .allLogins {
         case .allLogins, .noFolder: .some(nil)
-        case .folder(let folder): folderRoles[folder] == .view ? nil : .some(folder)
+        case .folder(let folder):
+            folderRoles[folder] == .view || archivedFolder(containing: folder) != nil ? nil : .some(folder)
         default: nil
         }
     }
@@ -891,6 +899,44 @@ final class AppModel {
         }
     }
 
+    /// Adds Old Agency, with Retainers inside it, for snapshots of archiving a folder: three
+    /// logins in it and one in Retainers, all in use. Or takes them away.
+    func showDemoAgency(_ shown: Bool) {
+        let agency = "Old Agency", retainers = "Old Agency / Retainers"
+        let login = { (number: Int, folder: String, name: String, color: String, icon: String) in
+            ItemSummary(
+                id: String(format: "00000000-0000-4000-8000-0000000000%02d", 40 + number),
+                folder: folder, name: name, username: "ops@example.com",
+                url: "https://\(name.lowercased().replacingOccurrences(of: " ", with: "-")).example.com",
+                owner: nil, sharedWith: [], sharedWithGroups: ["Engineering"], sharedWithMe: false,
+                role: .manage, hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+                tileColor: color, tileIcon: icon, tileImageId: "", signIn: "", signInName: "",
+                signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
+        }
+        let logins = [
+            login(1, agency, "Agency Drive", "blue", "symbol:cloud"),
+            login(2, agency, "Agency Figma", "purple", "symbol:tools"),
+            login(3, agency, "Agency Slack", "pink", "symbol:chat"),
+            login(4, retainers, "Agency billing", "green", "symbol:card"),
+        ]
+        if shown {
+            folders = (folders + [agency, retainers]).sorted()
+            for folder in [agency, retainers] {
+                folderIDs[folder] = "demo-folder-\(folder)"
+                folderRoles[folder] = .manage
+            }
+            items += logins
+        } else {
+            folders.removeAll { $0 == agency || $0 == retainers }
+            for folder in [agency, retainers] {
+                folderIDs[folder] = nil
+                folderRoles[folder] = nil
+            }
+            let ids = Set(logins.map(\.id))
+            items.removeAll { ids.contains($0.id) }
+        }
+    }
+
     /// Adds Clients / Acme, so Clients is a level that isn't a folder; or takes it away.
     func showDemoLevel(_ shown: Bool) {
         let acme = "Clients / Acme"
@@ -945,9 +991,11 @@ final class AppModel {
         let words = Self.normalized(query).split(whereSeparator: \.isWhitespace)
             .map { Array(String($0).utf8CString) }
         var found: [ItemSummary] = []
+        // Archived logins show in Archive only, and in an archived folder, and only they do.
+        let archivedOnly = section == .archive
+            || section.folderName.map { archivedFolder(containing: $0) != nil } == true
         for (item, text) in zip(items, searchTexts) {
-            // Archived logins show in Archive only, and only they do.
-            if (section == .archive) != item.isArchived { continue }
+            if archivedOnly != item.isArchived { continue }
             switch section {
             case .folder(let folder): guard item.folder == folder else { continue }
             case .folders(let folders):
@@ -956,7 +1004,11 @@ final class AppModel {
             case .noFolder: guard item.folder == nil && !item.sharedWithMe else { continue }
             case .toChange: guard toChangeByItem[item.id] != nil else { continue }
             case .health: guard healthByItem[item.id] != nil else { continue }
-            case .allLogins, .archive, .people, .groups, .recentlyDeleted: break
+            case .archive:
+                // Those in an archived folder are in that folder, under Archive, as Mail's
+                // mailbox leaves out what's in the mailboxes inside it.
+                guard item.folder.map({ archivedFolder(containing: $0) == nil }) != false else { continue }
+            case .allLogins, .people, .groups, .recentlyDeleted: break
             }
             let matches = words.isEmpty || text.withCString { text in
                 words.allSatisfy { word in
@@ -1110,7 +1162,9 @@ final class AppModel {
     func archivedLogins(in section: Section) -> [ItemSummary] {
         switch section {
         case .folder(let folder):
-            items.filter { $0.isArchived && $0.folder == folder }
+            // An archived folder lists them as its logins, not folded.
+            archivedFolder(containing: folder) != nil
+                ? [] : items.filter { $0.isArchived && $0.folder == folder }
         case .folders(let folders):
             items.filter { $0.isArchived && $0.folder.map(folders.contains) == true }
         case .noFolder:
@@ -1120,6 +1174,54 @@ final class AppModel {
         case .allLogins, .toChange, .health, .archive, .people, .groups, .recentlyDeleted:
             []
         }
+    }
+
+    /// The archived folder `folder` is, or the nearest one it's inside, if any.
+    func archivedFolder(containing folder: String) -> String? {
+        guard !archivedFolders.isEmpty else { return nil }
+        return archivedFolders
+            .filter { folder == $0 || folder.hasPrefix($0 + FolderNode.separator) }
+            .max { $0.count < $1.count }
+    }
+
+    /// The folders in use, by name: those not archived nor inside an archived folder.
+    var foldersInUse: [String] {
+        archivedFolders.isEmpty ? folders : folders.filter { archivedFolder(containing: $0) == nil }
+    }
+
+    /// The archived folders not inside another, by name, as Archive lists them in the sidebar.
+    var archivedFolderRoots: [String] {
+        archivedFolders
+            .filter { folder in
+                !archivedFolders.contains { folder.hasPrefix($0 + FolderNode.separator) }
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The logins in `folder` and the folders inside it.
+    func logins(inside folder: String) -> [ItemSummary] {
+        items.filter { item in
+            item.folder.map { $0 == folder || $0.hasPrefix(folder + FolderNode.separator) } == true
+        }
+    }
+
+    /// Whether Archive shows the archived folders under it in the sidebar. Kept across
+    /// launches.
+    var showsArchivedFolders = UserDefaults.standard.object(forKey: showsArchivedFoldersKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsArchivedFolders, forKey: Self.showsArchivedFoldersKey) }
+    }
+    static let showsArchivedFoldersKey = "showsArchivedFolders"
+
+    /// Which folders are archived, as the core works it out: only a login archived with its
+    /// folder can make one, so with none, as is usual, there's nothing to ask.
+    private static func workOutArchivedFolders(_ items: [ItemSummary]) -> Set<String> {
+        guard items.contains(where: { $0.archivedWith != nil }) else { return [] }
+        let places = items.compactMap { item in
+            item.folder.map {
+                FolderLogin(folder: $0, archived: item.isArchived, archivedWith: item.archivedWith)
+            }
+        }
+        return Set(Keystead.archivedFolders(logins: places))
     }
 
     /// Checks the passwords of the logins you can change: weak, reused or over a year old.
@@ -1215,9 +1317,14 @@ final class AppModel {
             // Where it lives, as Finder's Show in Enclosing Folder goes: its folder, opened in
             // the sidebar; No Folder for one of yours outside folders, Shared with Me for one
             // shared with you directly; Archive, the only list an archived one is in.
-            let home: Section = login.isArchived ? .archive
+            // One in an archived folder goes to that folder, under Archive.
+            let inArchivedFolder = login.folder.map { archivedFolder(containing: $0) != nil } == true
+            let home: Section = login.isArchived && !inArchivedFolder ? .archive
                 : login.folder.map { .folder($0) } ?? (login.sharedWithMe ? .sharedWithMe : .noFolder)
-            if let folder = login.folder, !login.isArchived { reveal(folder: folder) }
+            if let folder = login.folder, !login.isArchived || inArchivedFolder {
+                reveal(folder: folder)
+                if inArchivedFolder { showsArchivedFolders = true }
+            }
             selectInSidebar([home])
         }
         selectInList([id])
@@ -2633,6 +2740,7 @@ final class AppModel {
             var item = item
             item.archivedAt = nil
             item.archiveReason = ""
+            item.archivedWith = nil
             return item
         }
         #if DEBUG
@@ -2640,6 +2748,67 @@ final class AppModel {
         #endif
         do {
             _ = try await perform { try $0.unarchiveLogins(itemIds: Array(ids)) }
+        } catch {
+            message = describe(error)
+        }
+        await reloadLocal()
+    }
+
+    /// Archives a folder as a whole, for everyone who has it: its logins and those in the
+    /// folders inside it, with why in a few words (or nothing), so it moves to Archive with
+    /// them, shown open there. Ones you can only view stay in use, and so does the folder.
+    func archiveFolder(_ folder: String, reason: String) async throws {
+        #if DEBUG
+        if isDemo {
+            // As the core does it.
+            let inside = Set(logins(inside: folder).map(\.id))
+            let allArchived = logins(inside: folder).allSatisfy(\.isArchived)
+            let now = Int64(Date().timeIntervalSince1970)
+            items = items.map { item in
+                guard inside.contains(item.id), item.role != .view else { return item }
+                var item = item
+                if !item.isArchived {
+                    item.archivedAt = now
+                    item.archiveReason = reason.trimmed
+                    item.archivedWith = folder
+                } else if allArchived {
+                    item.archivedWith = folder
+                }
+                return item
+            }
+            showsArchivedFolders = true
+            reveal(folder: folder)
+            return
+        }
+        #endif
+        _ = try await perform { try $0.archiveFolder(folder: folder, reason: reason) }
+        showsArchivedFolders = true
+        reveal(folder: folder)
+        await reloadLocal()
+    }
+
+    /// Brings an archived folder back into use, for everyone who has it: the logins archived
+    /// with it, at once, as `unarchive` does, so it's back under Folders straight away. Those
+    /// archived on their own stay archived, folded in its list.
+    func unarchiveFolder(_ folder: String) async {
+        let ids = Set(logins(inside: folder)
+            .filter { $0.role != .view && $0.isArchived && $0.archivedWith == folder }
+            .map(\.id))
+        guard !ids.isEmpty else { return }
+        items = items.map { item in
+            guard ids.contains(item.id) else { return item }
+            var item = item
+            item.archivedAt = nil
+            item.archiveReason = ""
+            item.archivedWith = nil
+            return item
+        }
+        reveal(folder: folder)
+        #if DEBUG
+        if isDemo { return }
+        #endif
+        do {
+            _ = try await perform { try $0.unarchiveFolder(folder: folder) }
         } catch {
             message = describe(error)
         }

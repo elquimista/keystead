@@ -233,7 +233,7 @@ account back on a new Mac with a Recovery Kit.
   login in the list shown if it's there, otherwise where it lives, as Finder's Show in
   Enclosing Folder does: its folder, opened in the sidebar; No Folder for one of yours
   outside folders, Shared with Me for one shared with you directly; Archive for an
-  archived one.
+  archived one, or its folder under Archive if the whole folder is archived.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the
   Login menu, the right-click menu or the pane shown with several selected, for one or
@@ -249,6 +249,18 @@ account back on a new Mac with a Recovery Kit.
   Its page starts with why, and Unarchive, there or in the menu, puts it back. Needs a
   0.27.0 server; apps before 0.27.0 skip archived logins, and 0.27.0 to 0.29.0 apps show
   them as any other.
+- **Archiving a folder:** Archive Folder… in a folder's right-click menu, for people who
+  manage it, archives the folder as a whole, with its logins and the folders inside it,
+  after the same sheet with one reason for all. The folder then leaves Folders and shows
+  under Archive in the sidebar, as Mail nests mailboxes, with the folders inside it, and
+  lists its logins, in grey; Archive itself lists only the logins archived on their own.
+  Archiving logins one at a time doesn't move their folder: it stays under Folders with them
+  folded at the end. Logins you can only view stay in use, and keep the folder under
+  Folders; logins already archived on their own keep when and why. Unarchive Folder in its
+  right-click menu brings it back at once with the logins archived with it, and those
+  archived on their own stay archived; adding a login to it, moving one in or unarchiving
+  one also brings it back. An empty folder can't be archived, only deleted. Who has access
+  stays as it was throughout.
 - **One-time codes:** a login can keep the setup of a site's one-time codes (Edit, then
   type or paste the secret key the site shows into One-time code secret, or use its QR code
   button to read the site's QR code from a screenshot). Editing shows the secret alone; a QR

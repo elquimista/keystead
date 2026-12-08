@@ -627,6 +627,40 @@ fn a_login_can_be_archived_and_brought_back() {
 }
 
 #[test]
+fn a_folder_can_be_archived_and_brought_back() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    commands::create_folder(&alice, "Agency").unwrap();
+    commands::create_folder(&alice, "Production").unwrap();
+    for (folder, name) in [
+        ("Agency", "Slack"),
+        ("Agency", "Figma"),
+        ("Production", "Wiki"),
+    ] {
+        let (overview, details) = login(name, "pw");
+        commands::add(&alice, Some(folder), overview, details).unwrap();
+    }
+    let summary = commands::archive_folder(&alice, "Agency", "Contract ended").unwrap();
+    assert_eq!(summary.changed, 2);
+    assert_eq!(
+        commands::folders_archived(&alice).unwrap(),
+        [
+            ("Agency".to_owned(), true),
+            ("Production".to_owned(), false)
+        ]
+    );
+    let summary = commands::unarchive_folder(&alice, "Agency").unwrap();
+    assert_eq!(summary.changed, 2);
+    assert!(
+        commands::folders_archived(&alice)
+            .unwrap()
+            .iter()
+            .all(|(_, archived)| !archived)
+    );
+}
+
+#[test]
 fn a_login_can_be_related_to_others() {
     let fixture = Fixture::start();
     let alice = fixture.home("alice");

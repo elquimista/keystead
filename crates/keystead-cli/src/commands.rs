@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use keystead_client::{
-    ApprovedRecovery, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan, ImportSummary,
-    ImportedLogin, JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth, RecoveryClaim,
-    RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SharedMany, Vault,
-    claim_recovery, finish_recovery, read_kdbx, recovery_progress,
+    ApprovedRecovery, ArchivedMany, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan,
+    ImportSummary, ImportedLogin, JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth,
+    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SharedMany,
+    Vault, claim_recovery, finish_recovery, read_kdbx, recovery_progress,
 };
 pub use keystead_client::{
     DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HealthRow, HistoryRow, InviteInfo,
@@ -564,6 +564,31 @@ pub fn dismiss(
 
 pub fn folders(home: &Path) -> Result<Vec<String>> {
     refreshed(home)?.folders()
+}
+
+/// Your folders, fetched fresh, each with whether it's archived as a whole.
+pub fn folders_archived(home: &Path) -> Result<Vec<(String, bool)>> {
+    let vault = refreshed(home)?;
+    let archived = vault.archived_folders()?;
+    Ok(vault
+        .folders()?
+        .into_iter()
+        .map(|name| {
+            let is = archived.contains(&name);
+            (name, is)
+        })
+        .collect())
+}
+
+/// Archives a folder as a whole, with its logins and the folders inside it, for everyone
+/// who has it.
+pub fn archive_folder(home: &Path, folder: &str, reason: &str) -> Result<ArchivedMany> {
+    open(home)?.archive_folder(folder, reason)
+}
+
+/// Brings an archived folder back into use: the logins archived with it.
+pub fn unarchive_folder(home: &Path, folder: &str) -> Result<ArchivedMany> {
+    open(home)?.unarchive_folder(folder)
 }
 
 /// Adds a login to a folder, or with no folder as the caller's own.
