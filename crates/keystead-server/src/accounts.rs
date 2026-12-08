@@ -120,6 +120,7 @@ pub(crate) struct PendingRecovery {
 }
 
 /// The signed-in user and device behind a request, from its bearer token.
+#[derive(Clone, Copy)]
 pub(crate) struct Auth {
     pub user_id: UserId,
     pub device_id: DeviceId,

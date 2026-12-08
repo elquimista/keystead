@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use keystead_client::http::Client;
 use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
-    RecoveryLine, ShareWith, SharedMany, Vault, claim_recovery, join, recover, setup,
+    RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join, recover, setup,
 };
 use keystead_core::api::{ApprovalRequest, EscrowRequest, PutItemRequest, Role};
 use keystead_core::directory::{DirectoryEntry, escrow_consent};
@@ -53,6 +53,8 @@ struct Fixture {
     root: PathBuf,
     /// While set, the server answers as one before 0.24.0, without personal settings.
     before_settings: Arc<AtomicBool>,
+    /// While set, the server answers as one before 0.31.0, which can't wait for changes.
+    before_waiting: Arc<AtomicBool>,
 }
 
 /// Answers `/v1/settings` as a server before 0.24.0 would, while asked to.
@@ -63,6 +65,19 @@ async fn as_before_settings(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if before.load(Ordering::Relaxed) && request.uri().path() == "/v1/settings" {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
+
+/// Answers `/v1/sync/wait` as a server before 0.31.0 would, while asked to.
+async fn as_before_waiting(
+    axum::extract::State(before): axum::extract::State<Arc<AtomicBool>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if before.load(Ordering::Relaxed) && request.uri().path() == "/v1/sync/wait" {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
@@ -86,10 +101,16 @@ impl Fixture {
         });
         let url = format!("http://{}", listener.local_addr().unwrap());
         let before_settings = Arc::new(AtomicBool::new(false));
-        let router = keystead_server::router(state).layer(axum::middleware::from_fn_with_state(
-            before_settings.clone(),
-            as_before_settings,
-        ));
+        let before_waiting = Arc::new(AtomicBool::new(false));
+        let router = keystead_server::router(state)
+            .layer(axum::middleware::from_fn_with_state(
+                before_settings.clone(),
+                as_before_settings,
+            ))
+            .layer(axum::middleware::from_fn_with_state(
+                before_waiting.clone(),
+                as_before_waiting,
+            ));
         runtime.spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
@@ -99,6 +120,7 @@ impl Fixture {
             setup_code,
             root,
             before_settings,
+            before_waiting,
         }
     }
 
@@ -5568,4 +5590,84 @@ fn a_persons_picture_reaches_everyone_signed_and_goes_when_taken_away() {
             .iter()
             .all(|user| user.avatar_id.is_empty())
     );
+}
+
+/// Waits as a device does, on a thread of its own, for up to `seconds`: what it came to,
+/// and how long it took.
+fn wait_aside(
+    vault: &mut Vault,
+    seconds: u64,
+) -> std::thread::JoinHandle<(Waited, std::time::Duration)> {
+    let wait = vault.begin_wait();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        (wait.wait(seconds).unwrap(), started.elapsed())
+    })
+}
+
+#[test]
+fn a_wait_ends_when_something_you_see_changes_and_only_then() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    bob.sync().unwrap();
+
+    // The first wait after unlocking answers at once: it can't know what the last sync
+    // saw. A sync after it brings things up to that answer.
+    let (waited, took) = wait_aside(&mut bob, 30).join().unwrap();
+    assert_eq!(waited, Waited::Changed);
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    bob.sync().unwrap();
+    assert_eq!(bob.begin_wait().wait(1).unwrap(), Waited::Quiet);
+
+    // Alice's own login, which Bob can't see, doesn't end his wait.
+    let waiting = wait_aside(&mut bob, 3);
+    let (overview, details) = login("Bank", "pw");
+    let bank = alice.add(None, overview, details).unwrap();
+    let (waited, took) = waiting.join().unwrap();
+    assert_eq!(waited, Waited::Quiet);
+    assert!(took >= std::time::Duration::from_secs(3), "{took:?}");
+
+    // Shared with him, it does, at once; a sync brings it, and the next wait is quiet.
+    let waiting = wait_aside(&mut bob, 30);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    alice.share_item(bank, bob_id, Role::View).unwrap();
+    let (waited, took) = waiting.join().unwrap();
+    assert_eq!(waited, Waited::Changed);
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    bob.sync().unwrap();
+    assert_eq!(bob.list().unwrap()[0].name, "Bank");
+    assert_eq!(bob.begin_wait().wait(1).unwrap(), Waited::Quiet);
+
+    // So does a change to the team's lists: Carol approved.
+    let waiting = wait_aside(&mut bob, 30);
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    assert_eq!(waiting.join().unwrap().0, Waited::Changed);
+
+    // Until a sync brings it, waiting again says so at once.
+    assert_eq!(bob.begin_wait().wait(30).unwrap(), Waited::Changed);
+    bob.sync().unwrap();
+    assert!(
+        bob.known_users()
+            .iter()
+            .any(|user| user.user_id == carol_id && user.approved)
+    );
+    assert_eq!(bob.begin_wait().wait(1).unwrap(), Waited::Quiet);
+}
+
+#[test]
+fn a_server_before_0_31_0_says_it_cant_wait() {
+    let fixture = Fixture::start();
+    let Team { mut bob, .. } = team(&fixture);
+    bob.sync().unwrap();
+    fixture.before_waiting.store(true, Ordering::Relaxed);
+    assert_eq!(bob.begin_wait().wait(30).unwrap(), Waited::Unsupported);
 }

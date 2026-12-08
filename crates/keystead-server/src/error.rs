@@ -12,6 +12,8 @@ pub enum ApiError {
     Forbidden(String),
     NotFound,
     Conflict(String),
+    /// More at once than one device or account may have.
+    TooMany(String),
     /// Someone saved the item first; the body carries their version.
     ItemConflict(Box<EncryptedItem>),
     Internal(String),
@@ -29,6 +31,7 @@ impl IntoResponse for ApiError {
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, message),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found".into()),
             Self::Conflict(message) => (StatusCode::CONFLICT, message),
+            Self::TooMany(message) => (StatusCode::TOO_MANY_REQUESTS, message),
             Self::Internal(detail) => {
                 eprintln!("internal error: {detail}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())

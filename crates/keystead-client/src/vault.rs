@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -19,7 +19,7 @@ use keystead_core::api::{
     PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest,
     RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest,
     ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest,
-    SyncEntry, SyncPage, UpdateGroupRequest,
+    SyncEntry, SyncPage, UpdateGroupRequest, WaitAnswer,
 };
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::DirectoryEntry;
@@ -142,6 +142,11 @@ const PURGE_STEP_LOGINS: usize = 100;
 const HEALTH_KEPT: Duration = Duration::from_secs(5 * 60);
 /// Sign in again this long before the server's session would expire.
 const SESSION_MARGIN: Duration = Duration::from_secs(60);
+/// How long a wait for changes asks the server to hold on (`ChangeWait`): under the 60
+/// seconds proxies such as nginx give a server to answer. The server takes up to 55.
+pub const WAIT_SECONDS: u64 = 50;
+/// How much longer than that the wait gives the server's answer to arrive.
+const WAIT_MARGIN: Duration = Duration::from_secs(30);
 
 /// When to renew a session, and when it can't be used any more.
 #[derive(Clone, Copy, Debug)]
@@ -1158,6 +1163,9 @@ pub struct SyncFetch {
     cursor: i64,
     /// The tags of the lists the vault has, if nothing changed it since it got them.
     tags: SyncTags,
+    /// The view in the last answer to a wait when this began, which this fetch is from
+    /// then on (see `Views`).
+    view: Option<String>,
     fetched: Fetched,
 }
 
@@ -1291,6 +1299,76 @@ fn changed<T, U>(fresh: Fresh<T>, take: impl FnOnce(T) -> U) -> Fresh<U> {
     }
 }
 
+/// What the server said a device sees, as far as waiting for changes needs (`ChangeWait`).
+#[derive(Debug, Default)]
+struct Views {
+    /// The view in the last answer whose changes a sync has since fetched, which the next
+    /// wait sends: anything different from it is a change.
+    synced: Option<String>,
+    /// The view in the last answer.
+    answered: Option<String>,
+}
+
+/// Waiting on the server for something new to sync (0.31.0 and later): `Vault::begin_wait`,
+/// then `wait`, then a sync if it says so. It holds the session but none of the vault's
+/// keys, nor the device key, so an app can leave it waiting on another thread while the
+/// vault is free, and locking frees the keys at once.
+pub struct ChangeWait {
+    /// `None` when the session has ended: the next sync signs in again.
+    client: Option<Client>,
+    cursor: i64,
+    views: Arc<Mutex<Views>>,
+}
+
+/// What waiting on the server came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// Something this device sees changed, or the session needs signing in again: sync.
+    Changed,
+    /// Nothing changed meanwhile: wait again.
+    Quiet,
+    /// The server is older than 0.31.0 and can't wait: sync every few minutes instead.
+    Unsupported,
+}
+
+impl ChangeWait {
+    /// Waits up to `seconds` (the server takes up to 55; see `WAIT_SECONDS`) for anything
+    /// a sync would bring this device. Blocks until the server answers. Fails if the
+    /// server can't be reached.
+    pub fn wait(&self, seconds: u64) -> Result<Waited> {
+        let Some(client) = &self.client else {
+            return Ok(Waited::Changed);
+        };
+        let synced = self.views().synced.clone();
+        let mut query = vec![
+            ("cursor", self.cursor.to_string()),
+            ("seconds", seconds.to_string()),
+        ];
+        query.extend(synced.map(|view| ("view", view)));
+        let timeout = Duration::from_secs(seconds) + WAIT_MARGIN;
+        match client.get_slowly::<WaitAnswer>("/v1/sync/wait", &query, timeout) {
+            Ok(answer) => {
+                self.views().answered = Some(answer.view);
+                Ok(if answer.changed {
+                    Waited::Changed
+                } else {
+                    Waited::Quiet
+                })
+            }
+            Err(Failure::Status { code: 404, .. }) => Ok(Waited::Unsupported),
+            // The server forgot the session, as after a restart: the sync signs in again.
+            Err(Failure::Status { code: 401, .. }) => Ok(Waited::Changed),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn views(&self) -> std::sync::MutexGuard<'_, Views> {
+        self.views
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 pub struct Vault {
     path: PathBuf,
     profile: Tracked,
@@ -1301,6 +1379,9 @@ pub struct Vault {
     /// server says it's the same is the one the tag was given for.
     tags: SyncTags,
     tags_at: Option<u64>,
+    /// What the server said this device sees, for waiting on it (see `ChangeWait`). Kept
+    /// only while unlocked: the first wait after unlocking is answered at once.
+    views: Arc<Mutex<Views>>,
     /// How many changes the profile had when it last held every retired keys' list its
     /// directory calls for (see `fetch_signed_before`).
     signed_before_complete: Option<u64>,
@@ -1398,6 +1479,7 @@ impl Vault {
             connection: Connection::new(&profile.server, profile.device_id, signer),
             tags: SyncTags::default(),
             tags_at: None,
+            views: Arc::default(),
             signed_before_complete: None,
             profile: Tracked {
                 profile,
@@ -1434,6 +1516,7 @@ impl Vault {
             connection: Connection::new(&profile.server, profile.device_id, signer),
             tags: SyncTags::default(),
             tags_at: None,
+            views: Arc::default(),
             signed_before_complete: None,
             profile: Tracked {
                 profile,
@@ -1509,8 +1592,38 @@ impl Vault {
                 Some(at) if at == self.profile.changes => self.tags.clone(),
                 _ => SyncTags::default(),
             },
+            view: self.views().answered.clone(),
             fetched: Fetched::default(),
         }
+    }
+
+    /// Starts waiting on the server for changes (see `ChangeWait`), renewing a session half
+    /// over first, as a sync would, so waiting for hours doesn't end it. Without a session
+    /// that still works, the wait says to sync, which signs in again.
+    pub fn begin_wait(&mut self) -> ChangeWait {
+        let step = |connection: &Connection| {
+            connection
+                .session
+                .map(|session| session.step(Instant::now()))
+        };
+        if step(&self.connection) == Some(SessionStep::Renew) {
+            self.connection.renew();
+        }
+        let usable = matches!(
+            step(&self.connection),
+            Some(SessionStep::Use | SessionStep::Renew)
+        );
+        ChangeWait {
+            client: self.connection.client.clone().filter(|_| usable),
+            cursor: self.profile.cursor,
+            views: self.views.clone(),
+        }
+    }
+
+    fn views(&self) -> std::sync::MutexGuard<'_, Views> {
+        self.views
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Takes in what a sync's fetch brought, then does what it calls for: new keys,
@@ -1599,6 +1712,7 @@ impl Vault {
             changes,
             cursor: _,
             tags,
+            view,
             fetched,
         } = fetch;
         if self.connection.generation == connection_generation {
@@ -1613,6 +1727,10 @@ impl Vault {
         let (pulled, tags) = self.apply_fetched(fetched, tags, summary)?;
         self.tags = tags;
         self.tags_at = Some(self.profile.changes);
+        // Everything up to that answer is here now; the next wait goes on from it.
+        if view.is_some() {
+            self.views().synced = view;
+        }
         Ok(pulled)
     }
 

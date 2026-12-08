@@ -885,6 +885,17 @@ pub struct SyncPage {
     pub escrow_folders: Vec<FolderId>,
 }
 
+/// `GET /v1/sync/wait?cursor=N&view=V&seconds=S` (0.31.0 and later): answered as soon as a
+/// sync would bring the caller something new, or after `seconds` if nothing does.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WaitAnswer {
+    /// Something the caller sees changed: sync, then wait again with this answer's `view`.
+    pub changed: bool,
+    /// A tag of everything a sync fetches for the caller besides their change feed, as of
+    /// this answer.
+    pub view: String,
+}
+
 /// A user's role in each folder they're in and on each login shared with them directly,
 /// the highest of the ways they reach it: themselves or through a group.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

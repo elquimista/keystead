@@ -793,7 +793,7 @@ with, with their roles.
 
 All requests except health, setup, sign-in, accepting an invite and recovery need
 `Authorization: Bearer <token>`. Errors return `{"error": "…"}` with the usual status
-codes (400, 401, 403, 404, 409).
+codes (400, 401, 403, 404, 409, 429).
 
 **Server addresses.** Clients talk to the server over HTTPS, and leave its certificate to
 the operating system, as a browser does: what it trusts counts, a company's own
@@ -883,6 +883,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `GET /v1/settings` | | `PersonalSettings` | Anyone signed in, their own (0.24.0 and later) |
 | `PUT /v1/settings` | `PutSettingsRequest` | 204, or 409 if another device saved first | Anyone signed in, their own (0.24.0 and later) |
 | `GET /v1/sync?cursor=N&limit=M` | | `SyncPage` | Members |
+| `GET /v1/sync/wait?cursor=N&view=V&seconds=S` | | `WaitAnswer` | Anyone signed in (0.31.0 and later) |
 
 `Health` is `{"status", "version", "item_format"}`. `item_format` is the newest item
 format the server stores; servers older than 0.2.0 leave it out and store only format 1,
@@ -903,7 +904,8 @@ already set up 409.
 
 **Too many requests.** A proxy in front of the server may limit how many requests one
 address makes, as the nginx configuration in `deploy/` does, and answer 429 without
-asking the server.
+asking the server. The server answers 429 itself to a device waiting for changes a fifth
+time at once (see Waiting for changes).
 
 **Invites.** An invite's token works once, and (0.16.0 and later) for seven days:
 `Invite` is `{"token", "expires_at"}`. The server keeps only the token's SHA-256, so the
@@ -1143,6 +1145,30 @@ they're the same, and keeps its own; older servers ignore it. Every page carries
 `rekey_needed` and `group_rekey_needed`, plus, from 0.13.0, `restore`, `recovered_key`,
 `escrow_needed` and `escrow_folders` (see Recovering with the owner's help). The prototype in
 `prototypes/change-feed` shows why each item arrives exactly once.
+
+**Waiting for changes** (0.31.0 and later). So that apps sync when something changes rather
+than every few minutes, `GET /v1/sync/wait?cursor=N&view=V&seconds=S` answers `WaitAnswer`,
+`{"changed", "view"}`, as soon as a sync would bring the caller something new. `cursor` is
+where their last sync left their feed. `view` is a tag the server makes of everything else
+a sync fetches for them: the directory, groups, passwords to change, their settings,
+everyone's pictures, and what the feed's last page carries besides entries. The answer is
+`"changed": true` with the view as it is now:
+
+- at once if the feed has entries for them past `cursor`, or the server went back to before
+  it; if the view differs from `view`; or if `view` is left out;
+- otherwise as soon as a write changes either, once writes that come together (an import
+  in batches) have had a quarter of a second to land.
+
+Otherwise, after `seconds` (50 unless asked, 55 at most, under the 60 seconds nginx and
+many proxies give a server to answer), it's `"changed": false` with the same view. A change
+the caller can't see doesn't answer them, so waiting doesn't tell anyone when others are
+busy. A client sends back the `view` of an answer only once a sync that started after
+that answer has worked, so nothing is taken as fetched before it is; the first wait after
+unlocking has none, and is answered at once. A device may wait four times at once: a fifth
+is 429. A server stopping answers every wait at once, unchanged. Waiting doesn't renew the
+session: a client renews a session half over before it waits, and a wait with an ended
+session is 401, after which the client syncs, which signs in again. Servers before 0.31.0
+answer 404, and clients sync every few minutes instead.
 
 ### Signed members
 

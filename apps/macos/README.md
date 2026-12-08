@@ -71,8 +71,12 @@ account back on a new Mac with a Recovery Kit.
   click, or any from 8 to 256 with Other Length…), and whether digits and symbols go in
   with the letters, the symbols listed (- _ . ! @ # % ^ *). Each kind it uses appears at
   least once, as many sites ask, and look-alikes (l, I, O, 0, 1) are left out.
-- **Syncing:** on its own every 5 minutes while unlocked, and when you come back to the app
-  after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs
+- **Syncing:** on its own as soon as something you can see changes, with a server on 0.31.0
+  or later: while unlocked, the Mac waits on the server, one request at a time answered
+  within a minute, and syncs when it says something changed, and at least every 15
+  minutes. If the server can't be reached, it tries again after 5 seconds, then 10, 20 and
+  so on up to 5 minutes. With an older server, every 5 minutes. Also when you come back to
+  the app after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs
   waits for it and then runs once, and a spinner stands in for the sync button meanwhile.
   If the server sends older copies of logins, folders or groups than this Mac has already
   seen, as one restored from a backup does, the Mac keeps its own and says so.
@@ -357,8 +361,9 @@ account back on a new Mac with a Recovery Kit.
 - **Dock icon:** shown by default. Settings > General can turn it off, leaving only the
   menu bar icon.
 - **Approving people:** the owner's Keystead approves whoever joins with an invite line on
-  its own, as the key on the line proves the keys they joined with are theirs; while
-  invites are out it syncs every minute. Someone who joined with a line from an older
+  its own, as the key on the line proves the keys they joined with are theirs, as soon as
+  they join (with a server before 0.31.0, within a minute: while invites are out it syncs
+  every minute). Someone who joined with a line from an older
   Keystead, or whose keys don't match the invite (a warning says so), waits for the owner to
   type in the fingerprint they read out (in person or on a call). Keystead checks it
   against the keys they joined with, ignoring spaces, dashes and capitals.

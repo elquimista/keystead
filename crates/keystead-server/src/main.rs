@@ -58,8 +58,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         keystead_core::VERSION,
         data.display()
     );
+    let stopping = state.clone();
     axum::serve(listener, keystead_server::router(state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Requests waiting for changes would hold the server up to a minute.
+            stopping.stop_waiting();
+        })
         .await?;
     println!("keystead-server stopped");
     Ok(())

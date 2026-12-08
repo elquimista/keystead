@@ -181,6 +181,8 @@ final class AppModel {
     /// Another sync was asked for during this one; it runs right after.
     @ObservationIgnored private var syncAgain = false
     @ObservationIgnored private var lastSync: ContinuousClock.Instant?
+    /// The last sync couldn't reach the server, or the server refused it.
+    @ObservationIgnored private var lastSyncFailed = false
     @ObservationIgnored private var autoSyncTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     private(set) var items: [ItemSummary] = [] {
@@ -2209,17 +2211,49 @@ final class AppModel {
         signer.stopAsking()
     }
 
-    /// Keeps this Mac's copy fresh without a button: every five minutes while unlocked, and
-    /// when Keystead comes back to the front after a minute or more. Every minute while the
-    /// owner has invites out, so whoever joins with one is approved soon after.
+    /// Keeps this Mac's copy fresh without a button. With a server that can (0.31.0 and
+    /// later), it waits on the server and syncs as soon as anything it can see changes, and
+    /// at least every 15 minutes. With an older one, every five minutes, or every minute
+    /// while the owner has invites out, so whoever joins with one is approved soon after.
+    /// Also when Keystead comes back to the front after a minute or more.
     private func startAutoSync() {
         autoSyncTask?.cancel()
         autoSyncTask = Task { [weak self] in
+            // Waits and syncs that failed in a row: each waits longer before the next try.
+            var failures = 0
             while !Task.isCancelled {
-                let waiting = self.map { $0.isOwner && !$0.invites.isEmpty } ?? false
-                try? await Task.sleep(for: .seconds(waiting ? 60 : 300))
-                guard let self, !Task.isCancelled, self.phase == .unlocked else { return }
-                await self.refresh()
+                guard let self, self.phase == .unlocked, self.vault != nil else { return }
+                let outcome = await self.waitForChanges()
+                guard !Task.isCancelled, self.phase == .unlocked else { return }
+                switch outcome {
+                case .changed?:
+                    // At most every two seconds, while someone saves a lot at once.
+                    if let lastSync = self.lastSync {
+                        let since = ContinuousClock.now - lastSync
+                        if since < .seconds(2) { try? await Task.sleep(for: .seconds(2) - since) }
+                    }
+                    await self.refresh()
+                    failures = self.lastSyncFailed ? failures + 1 : 0
+                case .quiet?:
+                    failures = 0
+                    if let lastSync = self.lastSync, ContinuousClock.now - lastSync < .seconds(15 * 60) {
+                        continue
+                    }
+                    await self.refresh()
+                case .unsupported?:
+                    failures = 0
+                    let invited = self.isOwner && !self.invites.isEmpty
+                    try? await Task.sleep(for: .seconds(invited ? 60 : 300))
+                    guard !Task.isCancelled, self.phase == .unlocked else { return }
+                    await self.refresh()
+                case nil:
+                    failures += 1
+                }
+                if failures > 0 {
+                    // 5 seconds, then 10, 20 and so on, up to five minutes.
+                    let seconds = min(5 << min(failures - 1, 6), 300)
+                    try? await Task.sleep(for: .seconds(seconds))
+                }
             }
         }
         if activationObserver == nil {
@@ -2229,6 +2263,14 @@ final class AppModel {
                 Task { @MainActor in self?.syncIfStale() }
             }
         }
+    }
+
+    /// Waits on the server, up to about a minute, for anything a sync would bring. The wait
+    /// holds none of the vault's keys, so locking meanwhile frees them at once. Nil if the
+    /// server couldn't be reached.
+    private func waitForChanges() async -> WaitOutcome? {
+        guard let wait = try? await perform({ try $0.beginWait() }) else { return nil }
+        return try? await Task.detached { try wait.wait() }.value
     }
 
     private func syncIfStale() {
@@ -2261,6 +2303,7 @@ final class AppModel {
     private func syncOnce() async {
         do {
             let result = try await perform { try $0.sync() }
+            lastSyncFailed = false
             // The sync fetched the directory already.
             update(\.users, to: try await perform { try $0.knownUsers() })
             update(\.identity, to: try await perform { try $0.identity() })
@@ -2288,6 +2331,7 @@ final class AppModel {
                 message = nil
             }
         } catch {
+            lastSyncFailed = true
             // Locked meanwhile, as to sign in again: the lock screen says why.
             guard phase == .unlocked else { return }
             message = "Couldn't sync (\(describe(error))). Showing the copy on this Mac."

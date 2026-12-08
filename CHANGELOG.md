@@ -2,6 +2,18 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## Unreleased
+
+Changes arriving at once need the server and the apps on this version. With an older server, apps sync every five minutes as before, and older apps work with this server as they did.
+
+**Server**
+
+- Apps can wait on the server for changes (`GET /v1/sync/wait`): it answers as soon as anything a person can see changes, from the logins and folders they reach to the team's people, groups and pictures, and otherwise within 55 seconds, under the 60 seconds nginx gives it. A change somewhere they can't see doesn't answer them, so waiting doesn't tell anyone when others are busy. A device may wait four times at once, and stopping the server answers every wait at once instead of being held up for a minute.
+
+**Mac app**
+
+- Changes arrive within a second or two instead of up to five minutes later: with a 0.31.0 server, the Mac app waits on it while unlocked and syncs as soon as something you can see changes, such as a login shared with you or its password changed, someone joining or approved, or a picture set. It still syncs at least every 15 minutes, and when the server can't be reached it tries again after 5 seconds, then 10, 20 and so on up to five minutes.
+
 ## 0.30.1
 
 0.30.0 was tagged but never published: a new advisory against serde_json, which Keystead uses to read JSON, stopped its checks. 0.30.1 is 0.30.0 with serde_json 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650, so everything below is new since 0.29.0.

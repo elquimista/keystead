@@ -6,6 +6,7 @@
 
 mod accounts;
 mod avatars;
+mod changes;
 mod error;
 mod groups;
 mod settings;
@@ -333,6 +334,8 @@ pub struct AppState {
     sessions: Arc<Mutex<HashMap<[u8; 32], accounts::SessionInfo>>>,
     challenges: Arc<Mutex<HashMap<Vec<u8>, accounts::PendingChallenge>>>,
     recoveries: Arc<Mutex<HashMap<Vec<u8>, accounts::PendingRecovery>>>,
+    /// Word of writes for the requests waiting for changes (`GET /v1/sync/wait`).
+    changes: Arc<changes::Changes>,
 }
 
 impl AppState {
@@ -404,7 +407,14 @@ impl AppState {
             sessions: Arc::default(),
             challenges: Arc::default(),
             recoveries: Arc::default(),
+            changes: Arc::new(changes::Changes::new()),
         })
+    }
+
+    /// Answers the requests waiting for changes at once, and any that come later, so the
+    /// server can stop without waiting up to a minute for them. Call it on the way out.
+    pub fn stop_waiting(&self) {
+        self.changes.stop();
     }
 
     /// The setup code, until someone has used it or it has run out.
@@ -631,6 +641,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/deleted/purge", post(vault::purge_items))
         .route("/v1/deleted/{item_id}", delete(vault::purge_item))
         .route("/v1/sync", get(vault::sync))
+        .route("/v1/sync/wait", get(changes::wait))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            changes::note_writes,
+        ))
         .with_state(state)
 }
 

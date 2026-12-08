@@ -1220,6 +1220,14 @@ impl Vault {
         Ok(self.vault()?.finish_sync(fetch)?.into())
     }
 
+    /// Starts waiting on the server for changes; call `wait` on what this returns, off the
+    /// main thread. It holds none of the vault's keys, so locking meanwhile frees them.
+    pub fn begin_wait(&self) -> Result<Arc<ChangeWait>, CoreError> {
+        Ok(Arc::new(ChangeWait {
+            inner: self.vault()?.begin_wait(),
+        }))
+    }
+
     /// Every login's searchable fields, from the local copy.
     pub fn items(&self) -> Result<Vec<ItemSummary>, CoreError> {
         Ok(self
@@ -2536,6 +2544,36 @@ pub fn account_secret_from_recovery_words(words: String) -> Result<Vec<u8>, Core
 /// one-time key with the setup line, shows the code to type there, and waits for the
 /// account secret. Then `Vault::recover`, with the line's server and owner fingerprint,
 /// finishes.
+/// Waiting on the server for something new to sync (`Vault::begin_wait`).
+#[derive(uniffi::Object)]
+pub struct ChangeWait {
+    inner: keystead_client::ChangeWait,
+}
+
+/// What waiting on the server came to.
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaitOutcome {
+    /// Something you see changed, or signing in again is due: sync now.
+    Changed,
+    /// Nothing changed meanwhile: wait again.
+    Quiet,
+    /// The server is older than 0.31.0 and can't wait: sync every few minutes instead.
+    Unsupported,
+}
+
+#[uniffi::export]
+impl ChangeWait {
+    /// Waits up to about a minute for anything a sync would bring. Blocks until the server
+    /// answers; fails if it can't be reached.
+    pub fn wait(&self) -> Result<WaitOutcome, CoreError> {
+        Ok(match self.inner.wait(keystead_client::WAIT_SECONDS)? {
+            keystead_client::Waited::Changed => WaitOutcome::Changed,
+            keystead_client::Waited::Quiet => WaitOutcome::Quiet,
+            keystead_client::Waited::Unsupported => WaitOutcome::Unsupported,
+        })
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct DeviceJoin {
     inner: keystead_client::JoiningDevice,

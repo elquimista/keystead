@@ -96,6 +96,11 @@ pub(crate) async fn groups(
             former: Vec::new(),
         }));
     }
+    Ok(Json(team_groups(&mut conn).await?))
+}
+
+/// Every group, its entries and its members, as anyone approved gets them.
+pub(crate) async fn team_groups(conn: &mut SqliteConnection) -> Result<Groups, ApiError> {
     let rows: Vec<(String, bool)> =
         sqlx::query_as("SELECT id, needs_rekey FROM team_groups ORDER BY rowid")
             .fetch_all(&mut *conn)
@@ -104,8 +109,8 @@ pub(crate) async fn groups(
     for (group_id, needs_rekey) in rows {
         let group_id = parse_group(&group_id)?;
         groups.push(GroupInfo {
-            entries: entries(&mut conn, group_id).await?,
-            members: group_member_ids(&mut conn, group_id).await?,
+            entries: entries(conn, group_id).await?,
+            members: group_member_ids(conn, group_id).await?,
             needs_rekey,
         });
     }
@@ -126,7 +131,7 @@ pub(crate) async fn groups(
             .expect("pushed above")
             .push(serde_json::from_str(&body)?);
     }
-    Ok(Json(Groups { groups, former }))
+    Ok(Groups { groups, former })
 }
 
 /// `POST /v1/groups/{group_id}/members`: a manager in the group adds someone, with the

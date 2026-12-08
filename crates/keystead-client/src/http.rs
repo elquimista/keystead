@@ -172,6 +172,21 @@ impl Client {
         read(request.call())
     }
 
+    /// A GET the server may take up to `timeout` to answer, as waiting for changes does,
+    /// instead of the 30 seconds other requests get.
+    pub fn get_slowly<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        timeout: Duration,
+    ) -> Result<T, Failure> {
+        let mut request = self.request("GET", path).timeout(timeout);
+        for (name, value) in query {
+            request = request.query(name, value);
+        }
+        read(request.call())
+    }
+
     /// A GET that sends the tag of what the client has (`If-None-Match`), if it has one;
     /// a server on 0.19.0 or later answers 304 while it's still the same. Older servers
     /// answer in full, without a tag.

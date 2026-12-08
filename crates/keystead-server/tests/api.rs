@@ -13,7 +13,7 @@ use keystead_core::api::{
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole, Member,
     MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
     RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
-    SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
+    SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup, WaitAnswer,
 };
 use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::api::{
@@ -4136,4 +4136,120 @@ async fn each_person_sets_their_own_picture_and_everyone_gets_them() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     assert_eq!(list(&alice).await.len(), 1);
+}
+
+/// Asks to wait for changes as `person`, from a task of its own, as a device would while
+/// doing other things.
+fn wait_in_background(
+    server: &Server,
+    person: &Person,
+    query: String,
+) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+    let router = server.router.clone();
+    let token = person.token.clone();
+    tokio::spawn(async move {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/v1/sync/wait?{query}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    })
+}
+
+#[tokio::test]
+async fn waiting_answers_a_write_ends_on_time_and_when_the_server_stops() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let (status, body) = alice.call(&server, Method::GET, "/v1/sync", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cursor = decode::<SyncPage>(body).cursor;
+
+    // Without a view, the answer comes at once, as a change, with the view to wait from.
+    let started = std::time::Instant::now();
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync/wait?cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let first: WaitAnswer = decode(body);
+    assert!(first.changed);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+    // With it and nothing new, the answer comes when asked, the view the same.
+    let waiting = format!("cursor={cursor}&view={}", first.view);
+    let started = std::time::Instant::now();
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync/wait?{waiting}&seconds=1"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let quiet: WaitAnswer = decode(body);
+    assert!(!quiet.changed);
+    assert_eq!(quiet.view, first.view);
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+
+    // A write she sees answers at once: a login of hers.
+    let task = wait_in_background(&server, &alice, format!("{waiting}&seconds=30"));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let started = std::time::Instant::now();
+    let (item, _) = private_item(&server, &alice, "Bank").await;
+    let (status, body) = task.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: WaitAnswer = decode(body);
+    assert!(answer.changed);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let (_, body) = alice
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync?cursor={cursor}"),
+            None,
+        )
+        .await;
+    let page: SyncPage = decode(body);
+    assert_eq!(item_entries(&page), [(item.id, 1)]);
+    let waiting = format!("cursor={}&view={}", page.cursor, answer.view);
+
+    // One device waits at most four times at once.
+    let tasks: Vec<_> = (0..4)
+        .map(|_| wait_in_background(&server, &alice, format!("{waiting}&seconds=30")))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let (status, _) = alice
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync/wait?{waiting}&seconds=30"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // A server stopping answers them at once, and nothing changed.
+    let started = std::time::Instant::now();
+    server.state.stop_waiting();
+    for task in tasks {
+        let (status, body) = task.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!decode::<WaitAnswer>(body).changed);
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }

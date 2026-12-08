@@ -1884,6 +1884,38 @@ pub(crate) async fn sync(
     Ok(Json(page))
 }
 
+/// Whether a sync from `cursor` would bring this user any entries, or follow a server that
+/// went back to before it, as one restored from a backup does (`GET /v1/sync/wait`).
+pub(crate) async fn feed_moved(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    cursor: i64,
+) -> Result<bool, ApiError> {
+    let newest: i64 = sqlx::query_scalar("SELECT last_seq FROM feed_counter WHERE id = 1")
+        .fetch_one(&mut *conn)
+        .await?;
+    if cursor > newest {
+        return Ok(true);
+    }
+    let first: Option<FeedRow> = sqlx::query_as(FEED_QUERY)
+        .bind(user.0)
+        .bind(cursor)
+        .bind(1_i64)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(first.is_some())
+}
+
+/// A tag of what a sync's last page tells this user besides its entries: what to do, and
+/// their roles (`GET /v1/sync/wait`).
+pub(crate) async fn last_page_tag(
+    conn: &mut SqliteConnection,
+    user: UserId,
+) -> Result<String, ApiError> {
+    let page = page_without_entries(conn, user, false, None).await?;
+    Ok(content_tag(&serde_json::to_vec(&page)?))
+}
+
 /// What a sync page carries besides its entries: what this user should do, and on the
 /// last page their roles, unless `roles_tag` says the client has them.
 async fn page_without_entries(
