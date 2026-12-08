@@ -270,6 +270,7 @@ struct PanelView: View {
         .onChange(of: model.search) { pickedID = rows.first?.id }
         #if DEBUG
         .onChange(of: model.demoPanelMoves) { move(by: 1) }
+        .onChange(of: model.demoPanelOpens) { openMainWindow() }
         #endif
     }
 
@@ -415,9 +416,12 @@ struct PanelView: View {
         }
     }
 
+    /// Opens the main window and closes the panel, as choosing a menu item that opens a
+    /// window closes the menu.
     private func openMainWindow() {
         openWindow(id: MainWindow.id)
         NSApp.activate()
+        dismiss()
     }
 }
 

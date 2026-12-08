@@ -1407,6 +1407,12 @@ enum DebugSnapshots {
             + "\(reopenHeights.map(String.init).joined(separator: " → ")), "
             + "content \(Int(panel.contentLayoutRect.height)), top edge \(Int(panel.frame.maxY))\n"
         save(panel, to: directory.appending(path: "p8-panel-reopened.png"))
+        // Open Keystead brings the main window in front and closes the panel, as a menu
+        // closes once an item that opens a window is chosen.
+        model.demoPanelOpens += 1
+        try? await Task.sleep(for: .seconds(1))
+        report += "p9-panel-open-main-window: panel visible \(panel.isVisible), main window "
+            + "\(mainWindow().map { $0.isVisible ? "visible" : "hidden" } ?? "missing")\n"
         panel.orderOut(nil)
         return report
     }

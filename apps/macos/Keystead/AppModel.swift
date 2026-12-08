@@ -730,6 +730,8 @@ final class AppModel {
     var demoShowsRelatedChooser = false
     /// Goes up for each ↓ the menu bar panel should take, for snapshots.
     var demoPanelMoves = 0
+    /// Goes up each time the menu bar panel's Open Keystead should be clicked, for snapshots.
+    var demoPanelOpens = 0
 
     /// Gives the demo's owner a picture, or takes it away.
     func showDemoAvatar(_ png: Data?) {
