@@ -74,8 +74,8 @@ account back on a new Mac with a Recovery Kit.
 - **Syncing:** on its own as soon as something you can see changes, with a server on 0.31.0
   or later: while unlocked, the Mac waits on the server, one request at a time answered
   within a minute, and syncs when it says something changed, and at least every 15
-  minutes. If the server can't be reached, it tries again after 5 seconds, then 10, 20 and
-  so on up to 5 minutes. With an older server, every 5 minutes. Also when you come back to
+  minutes. If waiting fails, it tries again after 5 seconds, then 10, 20 and so on up to 5
+  minutes, and syncs every 5 minutes meanwhile. With an older server, every 5 minutes. Also when you come back to
   the app after a minute or more; Vault › Sync (⌘R) syncs now. A sync asked for while one runs
   waits for it and then runs once, and a spinner stands in for the sync button meanwhile.
   If the server sends older copies of logins, folders or groups than this Mac has already

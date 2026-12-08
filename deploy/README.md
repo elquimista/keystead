@@ -479,6 +479,13 @@ unchanged, so apps before 0.28.0 keep working with it and show initials. Picture
 encrypted, as names aren't: each is signed by its owner, and apps check that before showing
 it.
 
+**Updating to 0.31.0.** Update the server and the apps in any order. With a 0.31.0 server,
+0.31.0 apps wait on it for changes and sync as soon as something changes, instead of every
+five minutes; with an older one, they sync every five minutes as before. Each unlocked app
+keeps one request open, answered within 55 seconds, under the 60 seconds nginx gives the
+server by default (`proxy_read_timeout`); if you lowered it, raise it to 60 seconds or
+more, or apps fall back to syncing every five minutes.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`

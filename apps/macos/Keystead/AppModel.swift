@@ -2213,8 +2213,9 @@ final class AppModel {
 
     /// Keeps this Mac's copy fresh without a button. With a server that can (0.31.0 and
     /// later), it waits on the server and syncs as soon as anything it can see changes, and
-    /// at least every 15 minutes. With an older one, every five minutes, or every minute
-    /// while the owner has invites out, so whoever joins with one is approved soon after.
+    /// at least every 15 minutes, or every five while waiting fails. With an older one,
+    /// every five minutes, or every minute while the owner has invites out, so whoever
+    /// joins with one is approved soon after.
     /// Also when Keystead comes back to the front after a minute or more.
     private func startAutoSync() {
         autoSyncTask?.cancel()
@@ -2248,6 +2249,10 @@ final class AppModel {
                     await self.refresh()
                 case nil:
                     failures += 1
+                    // Waits keep failing, as when a proxy cuts them short: sync as before.
+                    if self.lastSync.map({ ContinuousClock.now - $0 >= .seconds(300) }) ?? true {
+                        await self.refresh()
+                    }
                 }
                 if failures > 0 {
                     // 5 seconds, then 10, 20 and so on, up to five minutes.

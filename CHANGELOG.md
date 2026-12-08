@@ -2,9 +2,9 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
-## Unreleased
+## 0.31.0
 
-Changes arriving at once need the server and the apps on this version. With an older server, apps sync every five minutes as before, and older apps work with this server as they did.
+Update the server and the apps in any order. Changes arriving at once need both on 0.31.0: with an older server, 0.31.0 apps sync every five minutes as before, and older apps work with a 0.31.0 server as they did. Logins and the data format are unchanged.
 
 **Server**
 
@@ -12,7 +12,7 @@ Changes arriving at once need the server and the apps on this version. With an o
 
 **Mac app**
 
-- Changes arrive within a second or two instead of up to five minutes later: with a 0.31.0 server, the Mac app waits on it while unlocked and syncs as soon as something you can see changes, such as a login shared with you or its password changed, someone joining or approved, or a picture set. It still syncs at least every 15 minutes, and when the server can't be reached it tries again after 5 seconds, then 10, 20 and so on up to five minutes.
+- Changes arrive within a second or two instead of up to five minutes later: with a 0.31.0 server, the Mac app waits on it while unlocked and syncs as soon as something you can see changes, such as a login shared with you or its password changed, someone joining or approved, or a picture set. It still syncs at least every 15 minutes; when waiting fails it tries again after 5 seconds, then 10, 20 and so on up to five minutes, and syncs every five minutes meanwhile.
 
 ## 0.30.1
 
