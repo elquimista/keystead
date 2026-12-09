@@ -2,7 +2,9 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
-## Unreleased
+## 0.34.0
+
+Update the server and everyone's apps in any order. The new protection for logins shared with someone outside their folder needs both on 0.34.0; older apps keep working with a 0.34.0 server, and 0.34.0 apps with an older one. The database is unchanged.
 
 **Server**
 
@@ -11,7 +13,6 @@ What each release changes, newest first. The release workflow puts a version's s
 **Mac app and CLI**
 
 - Someone a login in a folder is shared with directly, without being in the folder, now goes by the folder's signed roles as its members do: their app turns away a change by someone the folder only lets view, even if the server took it. The first list a Mac is shown is taken at the server's word, unless it was added from another Mac or set up from the Recovery Kit, which pass on the list they had; after that, only additions to it count. It needs the server on 0.34.0; with an older one, nothing changes.
-
 - Sharing many logins at once is much faster: they're saved in batches, one request each, rather than one request and one write of your local copy per login. Sharing 1,000 logins with someone went from 12 seconds to under a second, measured with the server on the same Mac; with a server across the internet, it saves a round trip per login too. Progress moves a batch at a time, as when deleting or archiving several.
 
 ## 0.33.0
