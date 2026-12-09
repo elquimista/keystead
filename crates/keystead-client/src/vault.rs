@@ -1893,7 +1893,13 @@ impl Vault {
                 signed_before,
             };
             match self.call(|client| client.put::<_, ()>(&path, &request)) {
-                Ok(Ok(())) => self.server_keeps_removals = Some(true),
+                // Kept here at once, as when removing someone, not only from the next sync.
+                Ok(Ok(())) => {
+                    self.server_keeps_removals = Some(true);
+                    self.profile.removals.insert(user);
+                    let _ = self.profile.add_signed_before(request.signed_before);
+                    let _ = self.save();
+                }
                 Ok(Err(Failure::Status {
                     code: 404 | 405, ..
                 })) => {

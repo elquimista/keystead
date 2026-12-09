@@ -6150,6 +6150,7 @@ fn the_owners_app_signs_removals_from_before() {
         mut alice,
         bob,
         mut carol,
+        alice_signer,
         ..
     } = team(&fixture);
     let bob_id = bob.whoami().user_id;
@@ -6157,14 +6158,23 @@ fn the_owners_app_signs_removals_from_before() {
     alice
         .approve(carol_identity.user_id, &carol_identity.fingerprint)
         .unwrap();
-    alice.remove_user(bob_id).unwrap();
-    // As a server before 0.32.0 would have it: removed, unsigned.
-    fixture.lie(&format!(
-        "UPDATE users SET removal = NULL, removal_signed = NULL WHERE id = {bob_id}"
-    ));
+    // Removed as by an app before 0.32.0: unsigned.
+    let mut as_alice = Client::new(&fixture.url);
+    as_alice
+        .sign_in(alice.profile().device_id, alice_signer.as_ref())
+        .unwrap();
+    let unsigned = keystead_core::api::RemoveUserRequest {
+        promotions: Vec::new(),
+        removal: None,
+        signed_before: None,
+    };
+    let path = format!("/v1/users/{bob_id}/removal");
+    as_alice.post::<_, ()>(&path, &unsigned).unwrap();
     carol.sync().unwrap();
     assert!(!carol.profile().removals.contains(&bob_id));
+    // The owner's app signs it at its next sync, and keeps it at once.
     alice.sync().unwrap();
+    assert!(alice.profile().removals.contains(&bob_id));
     carol.sync().unwrap();
     assert!(carol.profile().removals.contains(&bob_id));
     assert!(
