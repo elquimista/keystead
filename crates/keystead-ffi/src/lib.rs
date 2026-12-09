@@ -2612,6 +2612,33 @@ impl DeviceJoin {
     pub fn poll(&self) -> Result<Option<Vec<u8>>, CoreError> {
         Ok(self.inner.poll()?.map(|secret| secret.as_bytes().to_vec()))
     }
+
+    /// Registers this device once `poll` has the secret, as `Vault.recover` does, on the
+    /// line's server with its owner, starting from what the other device had seen. Sync
+    /// afterwards to fetch folders and logins.
+    pub fn finish(
+        &self,
+        profile_path: String,
+        account_secret: Vec<u8>,
+        device_id: String,
+        device_name: String,
+        signer: Arc<dyn DeviceSigner>,
+    ) -> Result<Arc<Vault>, CoreError> {
+        let secret = account_secret_from(account_secret)?;
+        let vault = self.inner.finish(
+            Path::new(&profile_path),
+            NewAccount {
+                server: &self.inner.line().server,
+                secret: &secret,
+                device_id: device_id_from(&device_id)?,
+                device_name: &device_name,
+                signer: Arc::new(SignerAdapter(signer)),
+            },
+        )?;
+        Ok(Arc::new(Vault {
+            inner: Mutex::new(vault),
+        }))
+    }
 }
 
 /// Reads a line from the owner for recovering with their help.

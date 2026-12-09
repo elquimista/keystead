@@ -7,10 +7,12 @@ What each release changes, newest first. The release workflow puts a version's s
 **Server**
 
 - Removing someone from the team now keeps the owner's signature on it, with the owner's list of what they had signed by then, and the owner can sign removals made before (`PUT /v1/users/{id}/removal`); the server refuses either one the owner didn't sign. Older apps work as before.
+- Adding a device from another passes on what that device has seen along with the account, sealed so the server can't read or change it. Older apps work as before.
 
 **Mac app and CLI**
 
 - A removal can't be taken back by a server that's been broken into. Your app signs each removal, with a list of everything that person had signed by then, and signs those made before on its next sync. Every app keeps them: it won't share anything with that person again, won't give them a folder's or group's new key even if the server lists them, and takes only what's on the list from them, so everything they saved before still counts, on a new Mac or in a folder shared later, and nothing they sign afterwards does. A manager's app gives a folder or group still naming them a new key without waiting for the server to ask.
+- A Mac added from another device starts out knowing what that one has seen: the newest version of each login, folder and group, everyone's latest keys, removals, and that you turned escrow off. So a server that's been broken into can't show it an older password, someone's keys from before they recovered, a removal taken back, or escrow as still on. It needs the server and the other device on 0.32.0; otherwise the new Mac starts with nothing, as before, and so does one set up from a Recovery Kit.
 
 ## 0.31.0
 

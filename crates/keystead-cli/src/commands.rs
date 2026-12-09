@@ -252,11 +252,7 @@ pub fn add_this_device(
         device_name: name,
         signer: key.clone(),
     };
-    let mut vault = keystead_client::recover(
-        &profile_path(home),
-        account,
-        Some(&joining.line().owner_fingerprint),
-    )?;
+    let mut vault = joining.finish(&profile_path(home), account)?;
     DeviceFile::new(&key, &secret).save(home)?;
     if let Err(error) = vault.sync() {
         eprintln!("warning: added, but couldn't sync yet ({error:#}); run `keystead sync`");

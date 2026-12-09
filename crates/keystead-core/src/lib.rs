@@ -9,6 +9,7 @@ pub mod directory;
 pub mod encoding;
 pub mod folders;
 pub mod groups;
+pub mod handover;
 pub mod ids;
 pub mod invites;
 pub mod items;

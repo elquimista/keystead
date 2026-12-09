@@ -139,6 +139,21 @@ impl Fixture {
         });
     }
 
+    /// Reads one text value from the server's database.
+    fn read(&self, sql: &str) -> String {
+        let path = self.root.join("server.sqlite");
+        self._runtime.block_on(async {
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&path);
+            let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+            let value: String = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+            value
+        })
+    }
+
     fn profile(&self, who: &str) -> PathBuf {
         self.root.join(who).join("profile.json")
     }
@@ -1738,18 +1753,18 @@ fn a_new_device_joins_from_one_the_account_already_has() {
 
     // The laptop gets the secret and registers itself as recovery does.
     let secret = joining.poll().unwrap().expect("sent");
-    let mut laptop = recover(
-        &fixture.profile("alice-laptop"),
-        NewAccount {
-            server: &joining.line().server,
-            secret: &secret,
-            device_id: DeviceId::random(),
-            device_name: "Laptop",
-            signer: Arc::new(SoftwareDeviceKey::generate()),
-        },
-        Some(&joining.line().owner_fingerprint),
-    )
-    .unwrap();
+    let mut laptop = joining
+        .finish(
+            &fixture.profile("alice-laptop"),
+            NewAccount {
+                server: &joining.line().server,
+                secret: &secret,
+                device_id: DeviceId::random(),
+                device_name: "Laptop",
+                signer: Arc::new(SoftwareDeviceKey::generate()),
+            },
+        )
+        .unwrap();
     assert_eq!(laptop.whoami().user_id, alice.whoami().user_id);
     laptop.sync().unwrap();
     assert_eq!(laptop.open_item(bank).unwrap().1.password, "s3cret");
@@ -4287,6 +4302,151 @@ fn a_login_put_in_a_folder_by_someone_outside_it_doesnt_open() {
 /// Puts an older signed version of a login back on the server as its current one, with
 /// the history it had then, as a server restored from a backup has it, or one that keeps
 /// newer versions back.
+/// Adds a device to `from`'s account from it, as the apps do, saved as `name`. `between`
+/// runs once the secret is sent, before the new device asks for it.
+fn add_from(
+    fixture: &Fixture,
+    from: &mut Vault,
+    secret: &AccountSecret,
+    name: &str,
+    between: impl FnOnce(),
+) -> Vault {
+    let line = from.start_adding_device().unwrap();
+    let joining = JoiningDevice::start(line, name).unwrap();
+    from.send_account_to_new_device(joining.code(), secret)
+        .unwrap();
+    between();
+    let secret = joining.poll().unwrap().expect("sent");
+    joining
+        .finish(
+            &fixture.profile(name),
+            NewAccount {
+                server: &fixture.url,
+                secret: &secret,
+                device_id: DeviceId::random(),
+                device_name: name,
+                signer: Arc::new(SoftwareDeviceKey::generate()),
+            },
+        )
+        .unwrap()
+}
+
+/// A device added from another starts where that one is, so a server can't show it what
+/// the other already turns away: an older copy of a login, a removal taken back, someone's
+/// keys from before they recovered, an agreement to escrow that was withdrawn. The server
+/// can still leave all that out; the new device then starts with nothing, as before
+/// 0.32.0.
+#[test]
+fn a_device_added_from_another_starts_from_what_that_one_has_seen() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        alice_secret,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+    let removed = |vault: &Vault| {
+        vault
+            .known_users()
+            .iter()
+            .any(|user| user.user_id == carol_id && user.removed)
+    };
+
+    // Alice changes a login and removes Carol from the team. The server then puts the
+    // login's first version back, and takes the removal back.
+    alice.create_folder("Production").unwrap();
+    let (overview, details) = login("AWS root", "first");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    let first = alice.profile().items[&aws].clone();
+    alice.edit(aws, "second").unwrap();
+    alice.remove_user(carol_id).unwrap();
+    put_back(&fixture, &first);
+    fixture.lie(&format!(
+        "UPDATE users SET removed_at = NULL, removal = NULL, removal_signed = NULL
+         WHERE id = {carol_id}"
+    ));
+
+    // Dave recovers with Alice's help, so the keys he has now are his second. The server
+    // then shows his first ones again, which Alice approved too, back then.
+    let dave = invited(&fixture, &mut alice, "Dave", true);
+    alice.sync().unwrap();
+    assert!(alice.profile().trusted_entry(dave).is_some());
+    let first_keys = fixture.read(&format!(
+        "SELECT hex(encryption_key) || ',' || hex(signing_key) || ',' || hex(approval)
+         FROM users WHERE id = {dave}"
+    ));
+    approve_new_device(&fixture, &mut alice, dave);
+    alice.sync().unwrap();
+    assert_eq!(alice.profile().key_revisions.get(&dave), Some(&1));
+    let [encryption, signing, approval] = first_keys.split(',').collect::<Vec<_>>()[..] else {
+        panic!("three columns");
+    };
+    fixture.lie(&format!(
+        "UPDATE users SET encryption_key = x'{encryption}', signing_key = x'{signing}',
+                          approval = x'{approval}', revision = 0
+         WHERE id = {dave}"
+    ));
+    let daves_keys = |vault: &Vault| {
+        vault
+            .profile()
+            .trusted_entry(dave)
+            .map(|entry| entry.revision)
+    };
+
+    // A server that leaves out what Alice's Mac had seen gets its way with a laptop added
+    // from it: the laptop takes the first version as current, and Carol as on the team.
+    let mut laptop = add_from(&fixture, &mut alice, &alice_secret, "alice-laptop", || {
+        fixture.lie("UPDATE device_transfers SET handover = NULL")
+    });
+    assert_eq!(laptop.sync().unwrap().older, 0);
+    assert_eq!(laptop.open_item(aws).unwrap().1.password, "first");
+    assert!(!removed(&laptop));
+    assert_eq!(daves_keys(&laptop), Some(0));
+
+    // Passed on, it can't. The next device turns the first version away, keeps Carol
+    // removed, and doesn't take Dave's first keys.
+    let mut mini = add_from(&fixture, &mut alice, &alice_secret, "alice-mini", || {});
+    assert_eq!(mini.profile().key_revisions, alice.profile().key_revisions);
+    for folder_id in alice.profile().folders.keys() {
+        assert!(mini.profile().folder_pins.contains_key(folder_id));
+    }
+    assert_eq!(mini.sync().unwrap().older, 1);
+    assert!(mini.open_item(aws).is_err());
+    assert!(removed(&mini));
+    assert_eq!(daves_keys(&mini), None);
+    // Alice's next change goes past what anyone saw, and reaches it as usual.
+    alice.edit(aws, "third").unwrap();
+    mini.sync().unwrap();
+    assert_eq!(mini.open_item(aws).unwrap().1.password, "third");
+
+    // Bob turns escrow on, then off, and the server shows his agreement again.
+    bob.set_escrow(true).unwrap();
+    bob.set_escrow(false).unwrap();
+    let bob_keys = AccountKeys::derive(&bob_secret);
+    let owner = AccountKeys::derive(&alice_secret).public();
+    fixture.lie(&format!(
+        "UPDATE users SET escrow_on = 1, escrow_consent = x'{}', escrow = '{}'
+         WHERE id = {bob_id}",
+        hex(&escrow_consent(&bob_keys, bob_id, (0, 1)).0),
+        serde_json::to_string(&bob_keys.wrap_personal_key_for(&owner, bob_id).unwrap()).unwrap()
+    ));
+    // A device he adds from his Mac keeps it off; one the server kept that from doesn't.
+    let kept = add_from(&fixture, &mut bob, &bob_secret, "bob-laptop", || {});
+    assert!(!kept.whoami().escrow);
+    let left_out = add_from(&fixture, &mut bob, &bob_secret, "bob-mini", || {
+        fixture.lie("UPDATE device_transfers SET handover = NULL")
+    });
+    assert!(left_out.whoami().escrow);
+}
+
 fn put_back(fixture: &Fixture, older: &EncryptedItem) {
     fixture.lie(&format!(
         "UPDATE feed_counter SET last_seq = last_seq + 1;

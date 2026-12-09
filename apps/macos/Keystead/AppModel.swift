@@ -1473,15 +1473,14 @@ final class AppModel {
         }
         joiningCode = nil
         guard let received, !Task.isCancelled else { return }
-        let server = join.server()
-        let ownerFingerprint = join.ownerFingerprint()
         await enroll(
             working: "Adding this Mac…", secret: SymmetricKey(data: received), password: password
         ) {
             profilePath, secret, deviceId, deviceName, signer in
-            try Vault.recover(
-                profilePath: profilePath, server: server, ownerFingerprint: ownerFingerprint,
-                accountSecret: secret, deviceId: deviceId, deviceName: deviceName, signer: signer)
+            // Starts from what the other device had seen, so it turns away what that one would.
+            try join.finish(
+                profilePath: profilePath, accountSecret: secret, deviceId: deviceId,
+                deviceName: deviceName, signer: signer)
         }
     }
 

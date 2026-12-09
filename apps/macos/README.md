@@ -380,7 +380,10 @@ account back on a new Mac with a Recovery Kit.
   paste into the new Mac's welcome screen (Add this Mac). The new Mac shows a code; typing
   it here and confirming with Touch ID sends the account across, sealed so only that Mac
   can open it, and it adds itself. Needs a 0.8.0 server; without another device, the
-  Recovery Kit still works.
+  Recovery Kit still works. From 0.32.0 (the server and both devices), what the other
+  device has seen goes with it, signed by your account, so the new Mac turns away what
+  that one would: older versions, someone's keys from before they recovered, a removal
+  or escrow taken back.
 - **Your picture:** click your picture in the sidebar (or on your page in People, or in
   Settings › Account) for a popover: a round well a picture can be dropped or pasted on,
   Choose Image…, Use My Mac's Picture (the one the Mac's login window shows, if Keystead

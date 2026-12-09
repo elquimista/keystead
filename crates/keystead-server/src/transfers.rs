@@ -5,6 +5,8 @@
 //! that the key it relayed is the one the new device made, by typing the code the new
 //! device shows into the other one (see `keystead_core::keys::transfer_code`). The new
 //! device then registers itself the way recovery does, proving it holds the secret.
+//! What the other device has seen comes with the secret, sealed and signed the same way
+//! (see `keystead_core::handover`); the server can't open that either.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -139,20 +141,27 @@ pub(crate) async fn state(
     }))
 }
 
-/// `PUT /v1/device-transfers/{id}/secret`: the account secret, sealed for the new device.
+/// `PUT /v1/device-transfers/{id}/secret`: the account secret, sealed for the new device,
+/// with what this device has seen.
 pub(crate) async fn send_secret(
     State(state): State<AppState>,
     auth: Auth,
     Path(id): Path<String>,
     Json(request): Json<SendAccountSecretRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let handover = request
+        .handover
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
     let mut tx = state.writer.begin().await?;
     let sent = sqlx::query(AssertSqlSafe(format!(
-        "UPDATE device_transfers SET wrapped_secret = ?
+        "UPDATE device_transfers SET wrapped_secret = ?, handover = ?
          WHERE id = ? AND user_id = ? AND transfer_key IS NOT NULL AND wrapped_secret IS NULL
            AND expires_at >= {NOW}"
     )))
     .bind(serde_json::to_string(&request.wrapped_secret)?)
+    .bind(handover)
     .bind(&id)
     .bind(auth.user_id.0)
     .execute(&mut *tx)
@@ -188,16 +197,19 @@ pub(crate) async fn claim(
             .await?
             .ok_or(ApiError::NotFound)?;
     if waiting.is_none() {
-        return Ok(Json(ClaimedAccountSecret {
-            wrapped_secret: None,
-        }));
+        return Ok(Json(ClaimedAccountSecret::default()));
     }
     let mut tx = state.writer.begin().await?;
-    let wrapped_secret = sqlx::query_scalar::<_, Option<String>>(AssertSqlSafe(sealed.as_str()))
+    let (wrapped_secret, handover): (Option<String>, Option<String>) =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT wrapped_secret, handover FROM device_transfers
+             WHERE token_hash = ? AND transfer_key IS NOT NULL AND expires_at >= {NOW}"
+        )))
         .bind(&token_hash[..])
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(ApiError::NotFound)?
+        .ok_or(ApiError::NotFound)?;
+    let wrapped_secret = wrapped_secret
         .map(|wrapped| serde_json::from_str(&wrapped))
         .transpose()?;
     if wrapped_secret.is_some() {
@@ -207,7 +219,15 @@ pub(crate) async fn claim(
             .await?;
     }
     tx.commit().await?;
-    Ok(Json(ClaimedAccountSecret { wrapped_secret }))
+    Ok(Json(ClaimedAccountSecret {
+        handover: match &wrapped_secret {
+            Some(_) => handover
+                .map(|handover| serde_json::from_str(&handover))
+                .transpose()?,
+            None => None,
+        },
+        wrapped_secret,
+    }))
 }
 
 /// `DELETE /v1/device-transfers/{id}`: stops waiting for a new device.

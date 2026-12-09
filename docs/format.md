@@ -222,6 +222,48 @@ hand the account secret to a new one, without the recovery kit:
    opens it, and then registers itself exactly as recovery does, with the line's owner
    fingerprint, so a secret the server made up wouldn't match the owner-signed directory.
 
+**What the device has seen** (0.32.0 and later) goes with the secret, so the new device
+starts where the one adding it is, instead of taking whatever the server shows on its
+first sync (see Older copies, Signed removals, and escrow above). The device adding it
+writes a **handover**, a JSON object whose empty fields are left out:
+
+- `items`: each item's newest version it has seen, held or dropped, by item id;
+- `folders`: each folder's `[generation, revision]`, likewise;
+- `groups`: the revision of each group's latest entry;
+- `key_revisions`: the highest key revision the owner approved for each person, by user id;
+- `removals`: the user ids whose removal the owner signed;
+- `folder_pins`: for each folder it has had, its first key's fingerprint,
+  `SHA-256(transcript("keystead/folder-key-pin/v1", folder id, first key))`. Every later
+  key's chain leads back to it (see Removing access, and new keys), so a device keeping it
+  takes no key for the folder that isn't one of its own;
+- `membership`: 1 once the server has kept folders' and groups' signed members, 2 once it
+  has kept folders' signed roles too;
+- `escrow_off_at`: the number of the agreement to escrow the account withdrew last;
+- `recovered_personal_keys`: the account's earlier personal keys, after recovering with
+  the owner's help.
+
+It's sealed with HPKE for the transfer key like the secret (info
+`keystead/device-handover/v1`, associated data
+`transcript("keystead/device-handover/v1", token, transfer key)`), and the account signs
+`transcript("keystead/device-handover-signed/v1", token, transfer key, scheme,
+encapsulated key, ciphertext)`. Both go in `SendAccountSecretRequest.handover` as
+`{sealed, signature}`, and come back in `ClaimedAccountSecret.handover` with the secret.
+Item versions are left out if the handover would be more than 1.4 MB of JSON (about 30,000
+items), so the request stays under the 2 MB a request can be.
+
+The new device checks the signature against the account keys from the secret it opened,
+and stops if it doesn't verify: the server made it up, or passed on one from another
+transfer. Before its first sync it takes the newer of each: what it remembers of items,
+folders and groups, as for ones it dropped; the higher key revision; every removal; each
+folder pin it doesn't have; the higher `membership` and `escrow_off_at`; and each earlier
+personal key that opens with the account's keys (eight at most). It then turns away what
+the other device would.
+
+The server can't read the handover, change it or pass on another, but it can leave it
+out, and a server or an app before 0.32.0 doesn't pass one on: the new device then starts
+with nothing, as before. A device set up from a Recovery Kit, or recovered with the
+owner's help, has no other device to start from.
+
 Transfers expire after ten minutes, an account has at most three open at once, and a
 claimed or cancelled one is gone. The server only ever sees the public key and the sealed
 secret.
@@ -294,8 +336,9 @@ folder keys in escrow. So:
 - With a server before 0.18.0 a device signs no number, as before, and can't tell a
   withdrawn agreement from a new one.
 
-A device that never saw escrow turned off, such as a new one, can still be shown a
-withdrawn agreement as standing.
+A device that never saw escrow turned off, such as a new one set up from a Recovery Kit,
+can still be shown a withdrawn agreement as standing. One added from another device takes
+that device's number (0.32.0 and later; see Adding a device from another).
 
 When approving, the owner's app opens the escrowed key and wraps it the same way for the
 new keys; the person's sync gets it as `recovered_key`, opens their own items with it
@@ -687,7 +730,8 @@ server says later, fetch its list once, and from then on:
   or in a folder joined later, and nothing they sign afterwards does. Until a device has
   the list, nothing of theirs counts. A server can still hold back a removal from a device
   that hasn't seen it, as it can hold back anything, and what it left off the list stops
-  counting;
+  counting. A device added from another starts with the removals that one keeps (see
+  Adding a device from another);
 - if they manage a folder or group whose latest signed entry still names the person,
   give it a new key without them, whether or not the server asks (`rekey_needed`), as
   one that hides the removal wouldn't. A folder shared with a group waiting for its new
@@ -1320,8 +1364,9 @@ save their recent changes again. Their newer copies are what they edit, and thei
 past the versions others saw.
 
 **What this doesn't cover.** A device that has never seen something has nothing to compare
-with: a new device, or one that never had a folder, can be shown an older state as the
-current one. Only a log of every change, signed and kept by every device, would close that.
+with: one that never had a folder, or a new device not added from another (see Adding a
+device from another), can be shown an older state as the current one. Only a log of every
+change, signed and kept by every device, would close that.
 
 ### Signed roles
 
@@ -1397,8 +1442,8 @@ key, is written down as a manager, like everyone from before roles.
 **What this doesn't cover.** Roles on a single item shared directly, and so what someone
 outside a folder may do to an item in it. Someone who could once edit a folder can still
 be passed off as the author of a later version, since nothing signed says when a version
-was written. A new device, which a server can show an earlier state of a folder (see Older
-copies), can be shown one from before its roles were signed. (A group's managers were
+was written. A new device not added from another, which a server can show an earlier
+state of a folder (see Older copies), can be shown one from before its roles were signed. (A group's managers were
 signed from the start: only the owner, or a manager the previous entry names, signs a
 group's next entry; see Groups.)
 

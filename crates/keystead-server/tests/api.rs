@@ -18,6 +18,10 @@ use keystead_core::api::{
 };
 use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::api::{
+    ClaimDeviceTransferRequest, ClaimedAccountSecret, DeviceTransfer, JoinDeviceTransferRequest,
+    SendAccountSecretRequest,
+};
+use keystead_core::api::{
     DeletedItems, FolderEntryRequest, Health, Invites, PersonalSettings, PurgeItemsRequest,
     PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
@@ -26,13 +30,14 @@ use keystead_core::directory::{DirectoryEntry, InviteProof, SignedBefore, sign_r
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries};
+use keystead_core::handover::Handover;
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{
     Details, EncryptedItem, FolderInfo, GroupKeyCopy, ItemKeys, ItemVersion, Overview, PersonKey,
 };
 use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
-    SoftwareDeviceKey, device_key_message, recovery_message, sign_in_message,
+    SoftwareDeviceKey, TransferKey, device_key_message, recovery_message, sign_in_message,
 };
 use keystead_core::settings::{HealthProblem, Settings};
 use keystead_server::{AppState, router};
@@ -1374,7 +1379,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 22);
+    assert_eq!(version, 23);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -3654,6 +3659,74 @@ async fn an_account_has_at_most_ten_devices() {
         .call(&server, Method::POST, "/v1/device-transfers", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Adding a device from another passes on what that device has seen, sealed with the
+/// secret, and it's gone with the secret once claimed.
+#[tokio::test]
+async fn a_new_device_gets_what_the_other_one_has_seen_with_the_secret() {
+    let server = Server::new().await;
+    let secret = AccountSecret::generate();
+    let alice = set_up(&server, Person::with_secret("Alice", &secret)).await;
+    let (status, body) = alice
+        .call(&server, Method::POST, "/v1/device-transfers", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let transfer: DeviceTransfer = decode(body);
+    let key = TransferKey::generate();
+    let request = json(&JoinDeviceTransferRequest {
+        token: transfer.token.clone(),
+        device_name: "Laptop".into(),
+        transfer_key: key.public(),
+    });
+    let (status, body) = server
+        .call(Method::POST, "/v1/device-transfers/join", None, request)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let handover = Handover {
+        removals: [UserId(3)].into(),
+        membership: 2,
+        ..Handover::default()
+    };
+    let request = json(&SendAccountSecretRequest {
+        wrapped_secret: secret
+            .seal_for_new_device(&key.public(), &transfer.token)
+            .unwrap(),
+        handover: Some(
+            handover
+                .seal(&alice.keys, &key.public(), &transfer.token)
+                .unwrap(),
+        ),
+    });
+    let path = format!("/v1/device-transfers/{}/secret", transfer.id);
+    let (status, body) = alice.call(&server, Method::PUT, &path, request).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let claim = json(&ClaimDeviceTransferRequest {
+        token: transfer.token.clone(),
+    });
+    let (status, body) = server
+        .call(
+            Method::POST,
+            "/v1/device-transfers/claim",
+            None,
+            claim.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let claimed: ClaimedAccountSecret = decode(body);
+    assert!(claimed.wrapped_secret.is_some());
+    let opened = claimed
+        .handover
+        .expect("passed on")
+        .open(&key, &transfer.token, &alice.keys.public())
+        .unwrap();
+    assert_eq!(opened, handover);
+    let (status, _) = server
+        .call(Method::POST, "/v1/device-transfers/claim", None, claim)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

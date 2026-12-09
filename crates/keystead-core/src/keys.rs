@@ -249,12 +249,23 @@ fn hpke_unwrap(
     info: &[u8],
     aad: &[u8],
 ) -> Result<[u8; 32], Error> {
+    let plaintext = hpke_open(private, wrapped, info, aad)?;
+    plaintext.as_slice().try_into().map_err(|_| Error::Decrypt)
+}
+
+/// Opens what [`hpke_seal`] sealed, of any length.
+fn hpke_open(
+    private: &KemPrivateKey,
+    wrapped: &WrappedKey,
+    info: &[u8],
+    aad: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, Error> {
     if wrapped.scheme != WrapScheme::HpkeX25519Sha256ChaCha20Poly1305 {
         return Err(Error::UnsupportedScheme(wrapped.scheme));
     }
     let encapped =
         EncappedKey::from_bytes(wrapped.encapsulated_key.as_slice()).map_err(|_| Error::Decrypt)?;
-    let plaintext = Zeroizing::new(
+    Ok(Zeroizing::new(
         hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, Kem>(
             &OpModeR::Base,
             private,
@@ -264,13 +275,22 @@ fn hpke_unwrap(
             aad,
         )
         .map_err(|_| Error::Decrypt)?,
-    );
-    plaintext.as_slice().try_into().map_err(|_| Error::Decrypt)
+    ))
 }
 
 fn hpke_wrap(
     recipient: &Key32,
     key: &[u8; 32],
+    info: &[u8],
+    aad: &[u8],
+) -> Result<WrappedKey, Error> {
+    hpke_seal(recipient, key, info, aad)
+}
+
+/// Seals bytes of any length for an X25519 public key, with HPKE, as keys are wrapped.
+pub(crate) fn hpke_seal(
+    recipient: &Key32,
+    plaintext: &[u8],
     info: &[u8],
     aad: &[u8],
 ) -> Result<WrappedKey, Error> {
@@ -280,7 +300,7 @@ fn hpke_wrap(
         &OpModeS::Base,
         &recipient,
         info,
-        key,
+        plaintext,
         aad,
     )
     .map_err(|_| Error::InvalidKey)?;
@@ -547,6 +567,16 @@ impl TransferKey {
             &transfer_aad(transfer, &self.public),
         )
         .map(AccountSecret)
+    }
+
+    /// Opens bytes of any length sealed for this key ([`hpke_seal`]).
+    pub(crate) fn open(
+        &self,
+        sealed: &WrappedKey,
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        hpke_open(&self.private, sealed, info, aad)
     }
 }
 

@@ -14,6 +14,7 @@ use keystead_core::directory::{DirectoryEntry, SignedBefore};
 use keystead_core::encoding::{Bytes, Key32};
 use keystead_core::folders::{FolderEntry, verify_folder_entries};
 use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries_with};
+use keystead_core::handover::Handover;
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, FolderInfo, Sealed};
 use keystead_core::keys::{AccountKeys, AccountPublicKeys, FolderKey, WrappedKey};
@@ -44,6 +45,10 @@ impl RoleLookup<'_> {
 
 /// The owner is always the server's first user.
 pub const OWNER: UserId = UserId(1);
+
+/// The most earlier personal keys a device keeps after recoveries: a server could send any
+/// key wrapped for this account, and a few are plenty.
+pub const MAX_RECOVERED_KEYS: usize = 8;
 
 #[derive(Serialize, Deserialize)]
 pub struct FolderRecord {
@@ -495,6 +500,43 @@ impl Profile {
             [folder_id] => Ok(*folder_id),
             [] => bail!("no folder named {name:?}"),
             _ => bail!("several folders are named {name:?}"),
+        }
+    }
+
+    /// Takes in what the device that added this one had seen (see
+    /// `keystead_core::handover`), before this device's first sync, so it turns away what
+    /// that device would. Where both have something, the newer stays.
+    pub fn take_handover(&mut self, handover: Handover, keys: &AccountKeys) {
+        for (item_id, version) in handover.items {
+            let seen = self.seen.items.entry(item_id).or_insert(0);
+            *seen = (*seen).max(version);
+        }
+        for (folder_id, (generation, revision)) in handover.folders {
+            let seen = self.seen.folders.entry(folder_id).or_insert((0, 0));
+            *seen = (seen.0.max(generation), seen.1.max(revision));
+        }
+        for (group_id, revision) in handover.groups {
+            let seen = self.seen.groups.entry(group_id).or_insert(0);
+            *seen = (*seen).max(revision);
+        }
+        for (user, revision) in handover.key_revisions {
+            let pinned = self.key_revisions.entry(user).or_insert(0);
+            *pinned = (*pinned).max(revision);
+        }
+        self.removals.extend(handover.removals);
+        for (folder_id, pin) in handover.folder_pins {
+            self.folder_pins.entry(folder_id).or_insert(pin);
+        }
+        self.membership |= handover.membership >= 1;
+        self.signed_roles |= handover.membership >= 2;
+        self.escrow_off_at = self.escrow_off_at.max(handover.escrow_off_at);
+        for wrapped in handover.recovered_personal_keys {
+            if self.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
+                && !self.recovered_personal_keys.contains(&wrapped)
+                && keys.unwrap_personal_key(&wrapped, self.user_id).is_ok()
+            {
+                self.recovered_personal_keys.push(wrapped);
+            }
         }
     }
 

@@ -9,6 +9,7 @@ use crate::directory::{DirectoryEntry, SignedBefore};
 use crate::encoding::{Bytes, Key32};
 use crate::folders::FolderEntry;
 use crate::groups::GroupEntry;
+use crate::handover::SealedHandover;
 use crate::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use crate::items::{EncryptedItem, Sealed};
 use crate::keys::{AccountPublicKeys, DevicePublicKey, WrappedKey};
@@ -707,6 +708,10 @@ pub struct DeviceTransferState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SendAccountSecretRequest {
     pub wrapped_secret: WrappedKey,
+    /// What the sending device has seen, sealed for the new device too (0.32.0 and later;
+    /// older servers drop it). See `keystead_core::handover`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<SealedHandover>,
 }
 
 /// `POST /v1/device-transfers/claim` (the new device, without a session).
@@ -721,6 +726,9 @@ pub struct ClaimDeviceTransferRequest {
 pub struct ClaimedAccountSecret {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_secret: Option<WrappedKey>,
+    /// What the other device had seen, as it sent it, with the secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<SealedHandover>,
 }
 
 /// A deleted item that can still be brought back: its signed deletion marker, and the last

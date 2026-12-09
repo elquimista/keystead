@@ -26,6 +26,7 @@ use keystead_core::directory::{DirectoryEntry, SignedBefore, sign_removal};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring};
+use keystead_core::handover::Handover;
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::invites::InviteKey;
 use keystead_core::items::{
@@ -385,6 +386,9 @@ impl InviteInfo {
     }
 }
 
+/// The most a handover may be as JSON before its logins are left out (see `Vault::handover`).
+const HANDOVER_MOST: usize = 1_400_000;
+
 const BROKEN_INVITE_KEY: &str =
     "the invite's key, after --key, is cut short or mistyped. Copy the whole invite line again";
 
@@ -437,11 +441,13 @@ impl DeviceSetupLine {
 
 /// A new device waiting to join its account: it has sent its one-time key, shows a code
 /// for the person to type on their other device, and asks for the account secret until
-/// it arrives. Then [`recover`] finishes, with the line's owner fingerprint.
+/// it arrives. Then [`finish`](Self::finish) registers it.
 pub struct JoiningDevice {
     line: DeviceSetupLine,
     key: TransferKey,
     code: String,
+    /// What the other device had seen, once it came with the secret.
+    handover: Mutex<Option<Handover>>,
 }
 
 impl JoiningDevice {
@@ -462,7 +468,12 @@ impl JoiningDevice {
             Err(error) => return Err(error.into()),
         }
         let code = transfer_code(&line.token, &key.public());
-        Ok(Self { line, key, code })
+        Ok(Self {
+            line,
+            key,
+            code,
+            handover: Mutex::new(None),
+        })
     }
 
     /// The code to type on the other device.
@@ -474,7 +485,8 @@ impl JoiningDevice {
         &self.line
     }
 
-    /// Asks once whether the other device has sent the account secret yet.
+    /// Asks once whether the other device has sent the account secret yet. What it had
+    /// seen comes with it, from 0.32.0, and must be signed by the account.
     pub fn poll(&self) -> Result<Option<AccountSecret>> {
         let request = ClaimDeviceTransferRequest {
             token: self.line.token.clone(),
@@ -487,14 +499,41 @@ impl JoiningDevice {
                 ),
                 Err(error) => return Err(error.into()),
             };
-        claimed
-            .wrapped_secret
-            .map(|wrapped| {
-                self.key
-                    .open_account_secret(&wrapped, &self.line.token)
-                    .context("what arrived wasn't sealed for this device; start again")
-            })
-            .transpose()
+        let Some(wrapped) = claimed.wrapped_secret else {
+            return Ok(None);
+        };
+        let secret = self
+            .key
+            .open_account_secret(&wrapped, &self.line.token)
+            .context("what arrived wasn't sealed for this device; start again")?;
+        if let Some(sealed) = claimed.handover {
+            let account = AccountKeys::derive(&secret).public();
+            let handover = sealed.open(&self.key, &self.line.token, &account).context(
+                "what came with the account secret isn't from your other device. Don't \
+                     trust this server",
+            )?;
+            *self
+                .handover
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handover);
+        }
+        Ok(Some(secret))
+    }
+
+    /// Registers this device once [`poll`](Self::poll) has the account secret, as
+    /// [`recover`] does, on the line's server with its owner, and starting from what the
+    /// other device had seen. Call `sync` afterwards to fetch folders and logins.
+    pub fn finish(&self, path: &Path, account: NewAccount<'_>) -> Result<Vault> {
+        let handover = self
+            .handover
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let account = NewAccount {
+            server: &self.line.server,
+            ..account
+        };
+        recover_with(path, account, Some(&self.line.owner_fingerprint), handover)
     }
 }
 
@@ -962,6 +1001,17 @@ pub fn recover(
     account: NewAccount<'_>,
     owner_fingerprint: Option<&str>,
 ) -> Result<Vault> {
+    recover_with(path, account, owner_fingerprint, None)
+}
+
+/// [`recover`], starting from what another device of the account had seen, when it added
+/// this one.
+fn recover_with(
+    path: &Path,
+    account: NewAccount<'_>,
+    owner_fingerprint: Option<&str>,
+    handover: Option<Handover>,
+) -> Result<Vault> {
     const ADVICE: &str = "check the owner's fingerprint on your recovery kit";
     check_server_address(account.server)?;
     let keys = AccountKeys::derive(account.secret);
@@ -1036,6 +1086,9 @@ pub fn recover(
         account.device_id,
         owner.keys.clone(),
     );
+    if let Some(handover) = handover {
+        profile.take_handover(handover, &keys);
+    }
     profile.set_directory(directory.entries);
     Vault::create(path, profile, keys, account.signer)
 }
@@ -4075,11 +4128,68 @@ impl Vault {
         }
         let request = SendAccountSecretRequest {
             wrapped_secret: secret.seal_for_new_device(&key, &token)?,
+            handover: Some(self.handover()?.seal(&self.keys, &key, &token)?),
         };
         let path = format!("/v1/device-transfers/{id}/secret");
         let () = self.call(|client| client.put(&path, &request))??;
         self.adding_device = None;
         Ok(state.device_name.unwrap_or_else(|| "the new device".into()))
+    }
+
+    /// How far this device has seen everything, and what it keeps whatever the server
+    /// says, for a new device of this account to start from (see
+    /// `keystead_core::handover`). Each login's version is left out if there are so many
+    /// that it wouldn't fit in a request.
+    fn handover(&self) -> Result<Handover> {
+        let profile = &self.profile;
+        let mut items = profile.seen.items.clone();
+        for item in profile.items.values() {
+            let seen = items.entry(item.id).or_insert(0);
+            *seen = (*seen).max(item.version);
+        }
+        let mut folders = profile.seen.folders.clone();
+        let mut folder_pins = profile.folder_pins.clone();
+        for (&folder_id, record) in &profile.folders {
+            let (generation, revision) = record.reach();
+            let seen = folders.entry(folder_id).or_insert((0, 0));
+            *seen = (seen.0.max(generation), seen.1.max(revision));
+            if let std::collections::btree_map::Entry::Vacant(pin) = folder_pins.entry(folder_id)
+                && let Ok(first) = record.key_at(&self.keys, &self.groups, folder_id, 0)
+            {
+                pin.insert(first.pin(folder_id));
+            }
+        }
+        let group_ids = profile
+            .team_groups
+            .iter()
+            .filter_map(|info| info.entries.first().map(|entry| entry.group_id))
+            .chain(profile.groups.keys().copied())
+            .chain(profile.seen.groups.keys().copied());
+        let groups = group_ids
+            .map(|group_id| (group_id, self.group_seen(group_id)))
+            .filter(|&(_, revision)| revision > 0)
+            .collect();
+        let mut handover = Handover {
+            items,
+            folders,
+            groups,
+            key_revisions: profile.key_revisions.clone(),
+            removals: profile.removals.clone(),
+            folder_pins,
+            membership: if profile.signed_roles {
+                2
+            } else {
+                u8::from(profile.membership)
+            },
+            escrow_off_at: profile.escrow_off_at,
+            recovered_personal_keys: profile.recovered_personal_keys.clone(),
+        };
+        // Sealed, in base64 and with the secret, it must stay under the 2 MB a request
+        // can be: about 30,000 logins.
+        if serde_json::to_vec(&handover)?.len() > HANDOVER_MOST {
+            handover.items.clear();
+        }
+        Ok(handover)
     }
 
     /// Stops waiting for a new device; the setup line stops working.

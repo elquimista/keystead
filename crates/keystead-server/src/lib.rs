@@ -323,6 +323,9 @@ const MIGRATIONS: &[&str] = &[
     // owner's list of what they had signed by then.
     "ALTER TABLE users ADD COLUMN removal BLOB;
      ALTER TABLE users ADD COLUMN removal_signed TEXT;",
+    // 23 (0.32.0): what a device has seen, sealed for the new device it adds, passed on
+    // with the account secret.
+    "ALTER TABLE device_transfers ADD COLUMN handover TEXT;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in

@@ -23,10 +23,7 @@ use keystead_core::keys::{AccountKeys, ItemKey, WrappedKey};
 
 use super::{EditOutcome, NewAccount, Owner, People, SyncSummary, Vault, check_owner, owner_entry};
 use crate::http::{Client, Failure, check_server_address};
-use crate::profile::{OWNER, Profile};
-
-/// How many earlier personal keys a device keeps after recoveries.
-const MAX_RECOVERED_KEYS: usize = 8;
+use crate::profile::{MAX_RECOVERED_KEYS, OWNER, Profile};
 
 /// Recovering with the owner's help, and escrow, came with 0.13.0.
 const NEEDS_0_13: &str = "the server is older than Keystead 0.13.0 and can't help anyone \
