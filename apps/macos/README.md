@@ -124,7 +124,10 @@ account back on a new Mac with a Recovery Kit.
   greyed out. The owner removes someone from the team under People. In a folder, roles
   are signed by its managers (0.17.0 server): the app goes by that, not by what the
   server says, so a change by someone who only views a folder is ignored, and the
-  sync says so.
+  sync says so. A removal from the team is signed by the owner (0.32.0 server), and
+  removals from before on the owner's next sync: every app keeps it, shares nothing
+  with them again, gives them no new key whoever the server lists, and ignores any
+  change they sign afterwards.
 - **Sharing several logins:** with several selected, Share (the toolbar, the Login menu,
   the right-click menu or the pane) shares them all with one person or group, as Finder's
   Get Info for several files only adds: it lists them, greys out any that stays as it is

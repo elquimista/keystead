@@ -19,10 +19,10 @@ use keystead_core::api::{
     PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest,
     RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest,
     ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest,
-    SyncEntry, SyncPage, UpdateGroupRequest, WaitAnswer,
+    SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, WaitAnswer,
 };
 use keystead_core::avatars::Avatar;
-use keystead_core::directory::DirectoryEntry;
+use keystead_core::directory::{DirectoryEntry, SignedBefore, sign_removal};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring};
@@ -836,8 +836,9 @@ pub enum EditOutcome {
 #[derive(Debug, Default)]
 pub struct SyncSummary {
     pub received: usize,
-    /// Items dropped because their author isn't approved, the signature failed, or the
-    /// folder's signed roles never let the author do more than view.
+    /// Items dropped because their author isn't approved, the signature failed, the owner
+    /// signed the author's removal from the team, or the folder's signed roles never let
+    /// the author do more than view.
     pub rejected: usize,
     /// Folders this account manages that got a new key after someone lost access.
     pub rekeyed: usize,
@@ -1396,6 +1397,9 @@ pub struct Vault {
     /// Whether the server keeps personal settings (0.24.0 and later), once a sync or a
     /// save has asked.
     server_keeps_settings: Option<bool>,
+    /// Whether the server keeps the owner's signature on removals (0.32.0 and later), once
+    /// the owner's app has asked it to keep one from before.
+    server_keeps_removals: Option<bool>,
     /// Password Health's verdict on each login's password, weak or not, for the version
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
@@ -1491,6 +1495,7 @@ impl Vault {
             server_takes_batches: None,
             server_purges_batches: None,
             server_keeps_settings: None,
+            server_keeps_removals: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1528,6 +1533,7 @@ impl Vault {
             server_takes_batches: None,
             server_purges_batches: None,
             server_keeps_settings: None,
+            server_keeps_removals: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1632,7 +1638,16 @@ impl Vault {
     /// may be from before that, so it fetches again here instead.
     pub fn finish_sync(&mut self, fetch: SyncFetch) -> Result<SyncSummary> {
         let mut summary = SyncSummary::default();
-        let (mut folders, groups, mut duties) = self.take_fetched(fetch, &mut summary)?;
+        let (mut folders, mut groups, mut duties) = self.take_fetched(fetch, &mut summary)?;
+        // Removals from before they were signed get the owner's signature.
+        self.sign_removals_from_before();
+        // Groups and folders still naming someone the owner signed out of the team get a
+        // new key from this app if it manages them, whether the server asks or not.
+        for group_id in self.groups_naming_removed() {
+            if !groups.contains(&group_id) {
+                groups.push(group_id);
+            }
+        }
         // If it doesn't work out, they stay waiting: the next sync tries again, and the
         // owner can still approve them by comparing fingerprints, which says what's wrong.
         summary.approved = self.approve_invited().unwrap_or_default();
@@ -1653,6 +1668,11 @@ impl Vault {
             }
             (folders, _, duties) = self.pull(&mut summary)?;
         }
+        for folder_id in self.folders_naming_removed() {
+            if !folders.contains(&folder_id) {
+                folders.push(folder_id);
+            }
+        }
         let rekeyed = self.rekey_folders(folders, &mut summary);
         // This account's own folders came back from escrow after a recovery: take them,
         // give them new keys too, as the lost device had the old ones, and put those in
@@ -1663,6 +1683,102 @@ impl Vault {
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
         Ok(summary)
+    }
+
+    /// Groups this account manages whose latest signed entry still lists someone whose
+    /// removal from the team the owner signed.
+    fn groups_naming_removed(&self) -> Vec<GroupId> {
+        let me = self.profile.user_id;
+        self.profile
+            .team_groups
+            .iter()
+            .filter_map(|info| {
+                let latest = self.profile.verify_group(&info.entries).ok()?;
+                let named = latest.members.as_ref()?;
+                (latest.managers.contains(&me)
+                    && self.profile.groups.contains_key(&latest.group_id)
+                    && named
+                        .iter()
+                        .any(|user| self.profile.removals.contains(user)))
+                .then_some(latest.group_id)
+            })
+            .collect()
+    }
+
+    /// Folders this account manages whose latest signed entry still lists someone whose
+    /// removal from the team the owner signed. Not one shared with a group that's waiting
+    /// for its own new key: the server takes the folder's only after.
+    fn folders_naming_removed(&self) -> Vec<FolderId> {
+        let me = self.profile.user_id;
+        let waiting = |group: &GroupId| {
+            self.profile.team_groups.iter().any(|info| {
+                info.needs_rekey && info.entries.first().is_some_and(|e| e.group_id == *group)
+            })
+        };
+        self.profile
+            .folders
+            .iter()
+            .filter_map(|(&folder_id, record)| {
+                let latest = record.entries.last()?;
+                let manages = latest
+                    .role_of(me, |group, user| self.profile.in_group(group, user, true))
+                    == Some(Role::Manage);
+                let names = latest
+                    .members
+                    .iter()
+                    .any(|user| self.profile.removals.contains(user));
+                (manages && names && !latest.groups.iter().any(waiting)).then_some(folder_id)
+            })
+            .collect()
+    }
+
+    /// As the team's owner: signs the removals made before removals were signed, with the
+    /// list of what the server holds that they signed, so every app can hold on to them. A
+    /// server that can't keep them (before 0.32.0) isn't asked again this session; any
+    /// other failure waits for the next sync.
+    fn sign_removals_from_before(&mut self) {
+        if self.profile.user_id != OWNER || self.server_keeps_removals == Some(false) {
+            return;
+        }
+        let unsigned: Vec<UserId> = self
+            .profile
+            .directory
+            .iter()
+            .filter(|entry| {
+                entry.removed
+                    && entry.user_id != OWNER
+                    && !entry.removal_verifies(&self.profile.owner)
+            })
+            .map(|entry| entry.user_id)
+            .collect();
+        for user in unsigned {
+            let path = format!("/v1/users/{user}/removal");
+            let listed = match self.call(|client| client.get::<Removal>(&path, &[])) {
+                Ok(Ok(removal)) => removal.signed,
+                Ok(Err(Failure::Status {
+                    code: 404 | 405, ..
+                })) => {
+                    self.server_keeps_removals = Some(false);
+                    return;
+                }
+                _ => return,
+            };
+            let (removal, signed_before) = self.removal_of(user, listed);
+            let request = SignedRemoval {
+                removal,
+                signed_before,
+            };
+            match self.call(|client| client.put::<_, ()>(&path, &request)) {
+                Ok(Ok(())) => self.server_keeps_removals = Some(true),
+                Ok(Err(Failure::Status {
+                    code: 404 | 405, ..
+                })) => {
+                    self.server_keeps_removals = Some(false);
+                    return;
+                }
+                _ => return,
+            }
+        }
     }
 
     /// Someone lost access to these folders: gives each a new key, so what's saved from now
@@ -1857,7 +1973,7 @@ impl Vault {
                 name: entry.name.clone(),
                 approved: self.profile.trusted_entry(entry.user_id) == Some(entry),
                 is_owner: entry.user_id == OWNER,
-                removed: entry.removed,
+                removed: self.profile.is_removed(entry.user_id),
                 fingerprint: entry.keys.fingerprint(),
                 escrow: entry.consented_to_escrow(),
                 recovering: entry.recovering,
@@ -1984,7 +2100,7 @@ impl Vault {
             return false;
         };
         entry.user_id != OWNER
-            && !entry.removed
+            && !self.profile.is_removed(entry.user_id)
             && entry.revision == 0
             && !self.profile.key_revisions.contains_key(&entry.user_id)
             && self.profile.directory.iter().all(|other| {
@@ -2591,12 +2707,16 @@ impl Vault {
                  it needs one of its managers"
             );
         }
-        let members: Members = if signs {
+        let mut members: Members = if signs {
             self.folder_members_now(folder_id)?
         } else {
             let path = format!("/v1/folders/{folder_id}/members");
             self.call(|client| client.get(&path, &[]))??
         };
+        // Nor to anyone the owner removed from the team, whatever the server lists.
+        members
+            .members
+            .retain(|member| !self.profile.is_removed(member.user_id));
         let roles = signs && self.signed_roles()?;
         let record = &self.profile.folders[&folder_id];
         let key = FolderKey::generate();
@@ -2706,10 +2826,19 @@ impl Vault {
     pub fn remove_user(&mut self, user: UserId) -> Result<String> {
         let name = self.profile.user_name(user);
         match self.new_managers_after(user)? {
-            Some(promotions) => {
+            Some((promotions, signed)) => {
                 let path = format!("/v1/users/{user}/removal");
-                let request = RemoveUserRequest { promotions };
+                // Signed, with what they had signed by now, so no server can take it back
+                // or pass anything off as theirs from then on (0.32.0 and later keep it).
+                let (removal, list) = self.removal_of(user, signed);
+                let request = RemoveUserRequest {
+                    promotions,
+                    removal: Some(removal),
+                    signed_before: Some(list.clone()),
+                };
                 let () = self.call(|client| client.post(&path, &request))??;
+                self.profile.removals.insert(user);
+                self.profile.add_signed_before(list)?;
             }
             None => {
                 let path = format!("/v1/users/{user}");
@@ -2727,8 +2856,12 @@ impl Vault {
     ///
     /// The server says which folders and suggests whom, whoever has been in each longest.
     /// This signs only where the folder's own entries check out and make `user` one of
-    /// its managers, and only for someone they name who is still on the team.
-    fn new_managers_after(&mut self, user: UserId) -> Result<Option<Vec<FolderEntry>>> {
+    /// its managers, and only for someone they name who is still on the team. With them,
+    /// what the server lists of everything `user` signed (0.32.0 and later).
+    fn new_managers_after(
+        &mut self,
+        user: UserId,
+    ) -> Result<Option<(Vec<FolderEntry>, Vec<Bytes>)>> {
         if !self.signed_roles()? {
             return Ok(None);
         }
@@ -2763,7 +2896,41 @@ impl Vault {
             entry.sign(me, &self.keys);
             promotions.push(entry);
         }
-        Ok(Some(promotions))
+        Ok(Some((promotions, removal.signed)))
+    }
+
+    /// As the team's owner: the signature removing `user` from the team, and the list of
+    /// what they had signed by then: what the server lists (`listed`), and what this app
+    /// holds that they signed, in case it left any out.
+    fn removal_of(&self, user: UserId, listed: Vec<Bytes>) -> (Bytes, SignedBefore) {
+        let entry = self.profile.trusted_entry(user);
+        let keys = entry.map(|entry| &entry.keys);
+        let signed = |verify: &dyn Fn(&AccountPublicKeys) -> bool| keys.is_some_and(verify);
+        let items = self
+            .profile
+            .items
+            .values()
+            .filter(|item| item.author == user && signed(&|keys| item.verify(keys).is_ok()))
+            .map(EncryptedItem::signature_digest);
+        let groups = self
+            .profile
+            .team_groups
+            .iter()
+            .flat_map(|group| &group.entries)
+            .filter(|entry| entry.signer == user && signed(&|keys| entry.verify(keys).is_ok()))
+            .map(GroupEntry::signature_digest);
+        let folders = self
+            .profile
+            .folders
+            .values()
+            .flat_map(|record| &record.entries)
+            .filter(|entry| entry.signer == user && signed(&|keys| entry.verify(keys).is_ok()))
+            .map(FolderEntry::signature_digest);
+        let revision = entry.map_or(0, |entry| entry.revision);
+        let digests = listed.into_iter().chain(items).chain(groups).chain(folders);
+        let mut list = SignedBefore::new(user, revision, digests).for_removal();
+        list.approve(&self.keys);
+        (sign_removal(&self.keys, user), list)
     }
 
     // MARK: Groups
@@ -2992,10 +3159,11 @@ impl Vault {
             self.keys
                 .unwrap_group_secret(&record.wrapped_secret, group_id, record.generation)?;
         let signs = self.membership()?;
-        let (members, entries) = {
+        let (mut members, entries) = {
             let (info, _) = self.profile.team_group(group_id)?;
             (info.members.clone(), info.entries.clone())
         };
+        members.retain(|&user| !self.profile.is_removed(user));
         let latest = self.profile.verify_group(&entries)?;
         if latest.generation != record.generation {
             bail!("the group's key changed; sync and try again");
@@ -5034,6 +5202,12 @@ impl Vault {
                     bail!("the server answered with a different login");
                 }
                 if !self.profile.signed_by_author(&theirs) {
+                    if self.profile.is_removed(theirs.author) {
+                        bail!(
+                            "the newer version is by someone removed from the team, signed \
+                             after. Don't trust this server"
+                        );
+                    }
                     bail!("the newer version isn't signed by an approved author");
                 }
                 if !self.profile.author_could_save(&theirs) {

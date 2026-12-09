@@ -893,7 +893,8 @@ pub struct PasswordHealth {
 #[derive(uniffi::Record)]
 pub struct SyncResult {
     pub received: u32,
-    /// Items ignored because no approved user signed them.
+    /// Items ignored because no approved user signed them, their author was removed from
+    /// the team, or could only view the folder.
     pub rejected: u32,
     /// Why a folder or group you manage didn't get the new key it needs; the next sync
     /// retries.

@@ -657,6 +657,47 @@ lost device until then.
 Unsigned flags show who has `escrow` on, as the server says, and who is `recovering`. Clients before 0.13.0
 can't check a revision above 0, and stop trusting that person until they're updated.
 
+**Signed removals** (0.32.0 and later). `"removed": true` is the server's word, which only
+takes access away, so apps have always acted on it. A server could also leave it out, or
+take it back, so the owner signs each removal too:
+
+```
+transcript("keystead/team-removal/v1", user id)
+```
+
+for good, whatever keys the person has or had, and never the owner's own. The entry of
+someone removed carries it as `removal`. With it, the owner signs a list of what the
+person's keys had signed by then, as after a recovery (`SignedBefore`, of their current
+revision), with `"removal": true`, signed as
+
+```
+transcript("keystead/signed-before-removal/v1", user id, revision, digest, digest, …)
+```
+
+from what the server holds that they signed (`GET /v1/users/{id}/removal`'s `signed`:
+every login version, current or in history, every folder and group entry) and what the
+owner's app holds, and served like a recovery's at `GET /v1/users/{id}/retired/{revision}`.
+Clients keep every removal whose signature verifies against the pinned owner, whatever the
+server says later, fetch its list once, and from then on:
+
+- treat the person as removed: share nothing with them, and wrap no key for them, a
+  folder's or group's new key included, whoever the server lists;
+- take a signature of theirs only if it's on the list, wherever and whenever they first
+  see what it signed: what they signed before the removal still counts, on a new device
+  or in a folder joined later, and nothing they sign afterwards does. Until a device has
+  the list, nothing of theirs counts. A server can still hold back a removal from a device
+  that hasn't seen it, as it can hold back anything, and what it left off the list stops
+  counting;
+- if they manage a folder or group whose latest signed entry still names the person,
+  give it a new key without them, whether or not the server asks (`rekey_needed`), as
+  one that hides the removal wouldn't. A folder shared with a group waiting for its new
+  key waits for it, as the server takes the folder's only after.
+
+The owner's app signs removals from before 0.32.0, which have neither, at its next sync,
+with `PUT /v1/users/{id}/removal` (`{"removal", "signed_before"}`), the list made from what
+the server holds then. Servers before 0.32.0 answer 405 or 404, and removals stay
+unsigned; other apps then act on the server's word as before.
+
 ### Approving with an invite's key
 
 (0.18.0 and later; `"invite_keys": true` in `GET /v1/health`.) An invite can stand in for
@@ -832,6 +873,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `DELETE /v1/users/{id}` | | 204 | Owner, for anyone but themselves |
 | `GET /v1/users/{id}/removal` | | `Removal` | Owner (0.17.0) |
 | `POST /v1/users/{id}/removal` | `RemoveUserRequest` | 204 | Owner, for anyone but themselves (0.17.0) |
+| `PUT /v1/users/{id}/removal` | `SignedRemoval` | 204, or 409 if they're still on the team | Owner, for anyone removed but themselves (0.32.0) |
 | `POST /v1/users/{id}/recovery` | | `RecoveryStarted` | Owner, for anyone approved but themselves |
 | `GET /v1/users/{id}/recovery` | | `RecoveryInProgress` | Owner |
 | `DELETE /v1/users/{id}/recovery` | | 204 | Owner, or the person themselves |
@@ -1026,7 +1068,11 @@ still has. A folder left without a manager, a person or a group, gets one: whoev
 been in it longest. Where the folder's roles are signed, the owner signs that person in
 (see Signed roles), and a plain `DELETE` answers 409. An item outside folders left
 without one is managed by everyone it was shared with. Clients drop removed people's
-copies from items as they save them.
+copies from items as they save them. From 0.32.0 the owner's client removes with
+`POST /v1/users/{id}/removal`, sending its signature as `removal` and its list as
+`signed_before` (see Signed removals); the server refuses either without the other, and
+a signature or list that doesn't verify against the owner's keys, is for someone else or
+another revision, or is a recovery's list (400). Servers before 0.32.0 ignore them.
 
 **History** (0.7.0 and later). When a version replaces another, the server keeps the one
 replaced, as stored, with when it was saved (`saved_at`, seconds since 1970, set by the

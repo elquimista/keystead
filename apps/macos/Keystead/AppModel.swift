@@ -2324,8 +2324,8 @@ final class AppModel {
                     + " If it was restored from a backup, save your recent changes again. "
                     + "If not, don't trust it."
             } else if result.rejected > 0 {
-                message = "Ignored \(result.rejected) change(s) by someone who isn't approved, or who can "
-                    + "only view the folder."
+                message = "Ignored \(result.rejected) change(s) by someone who isn't approved, who was "
+                    + "removed from the team, or who can only view the folder."
             } else if let problem = result.rekeyProblems.first {
                 // Copies for someone who recovered say what they are; new keys don't.
                 let what = problem.hasPrefix("couldn't")

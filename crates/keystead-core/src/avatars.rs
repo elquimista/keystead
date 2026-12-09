@@ -110,6 +110,7 @@ mod tests {
             keys: keys.public(),
             approval: None,
             removed: false,
+            removal: None,
             revision: 0,
             retired: Vec::new(),
             escrow: false,

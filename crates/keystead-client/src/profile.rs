@@ -2,7 +2,7 @@
 //! server, the pinned owner keys, the feed cursor, and the encrypted copy of folders,
 //! items, groups and the directory. Stored as `profile.json`, the same on every platform.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -162,6 +162,11 @@ pub struct Profile {
     /// earlier revision are never trusted again, so a server can't swap them back in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_revisions: BTreeMap<UserId, u32>,
+    /// People whose removal from the team the owner signed, as this device has seen,
+    /// kept whatever the server says later. Their keys count only for what the owner's list
+    /// of what they had signed names (see `signed_by`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub removals: BTreeSet<UserId>,
     /// After recovering with the owner's help: this account's earlier personal keys,
     /// wrapped for its current keys, to open its own items sealed with them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -296,6 +301,7 @@ impl Profile {
             team_groups: Vec::new(),
             exposures: Vec::new(),
             key_revisions: BTreeMap::new(),
+            removals: BTreeSet::new(),
             recovered_personal_keys: Vec::new(),
             signed_before: Vec::new(),
             folder_pins: BTreeMap::new(),
@@ -492,17 +498,23 @@ impl Profile {
         }
     }
 
-    /// Whether the owner removed this user from the team.
+    /// Whether the owner removed this user from the team: as the server says, or as the
+    /// owner signed, which a server can't take back.
     pub fn is_removed(&self, user: UserId) -> bool {
-        self.directory
-            .iter()
-            .any(|entry| entry.user_id == user && entry.removed)
+        self.removals.contains(&user)
+            || self
+                .directory
+                .iter()
+                .any(|entry| entry.user_id == user && entry.removed)
     }
 
     /// Takes the directory from the server, and remembers the highest key revision the
     /// owner approved for each person.
     pub fn set_directory(&mut self, entries: Vec<DirectoryEntry>) {
         for entry in &entries {
+            if entry.removal_verifies(&self.owner) {
+                self.removals.insert(entry.user_id);
+            }
             if entry.verify(&self.owner).is_ok() {
                 let pinned = self.key_revisions.entry(entry.user_id).or_insert(0);
                 *pinned = (*pinned).max(entry.revision);
@@ -520,9 +532,12 @@ impl Profile {
         })
     }
 
-    /// A user's keys, if the pinned owner approved their directory entry: the keys to
-    /// share with them.
+    /// A user's keys, if the pinned owner approved their directory entry and they're still
+    /// on the team: the keys to share with them.
     pub fn trusted_keys(&self, user: UserId) -> Option<AccountPublicKeys> {
+        if self.is_removed(user) {
+            return None;
+        }
         self.trusted_entry(user).map(|entry| entry.keys.clone())
     }
 
@@ -581,7 +596,13 @@ impl Profile {
         let Some(entry) = self.trusted_entry(user) else {
             return false;
         };
-        verify(&entry.keys)
+        // Someone the owner removed: only what they had signed by then, as the owner
+        // listed it. Nothing until this device has the list.
+        let counts = !self.removals.contains(&user)
+            || self
+                .signed_before(user, entry.revision)
+                .is_some_and(|list| list.removal && list.contains(digest));
+        (counts && verify(&entry.keys))
             || entry.retired_keys(&self.owner).into_iter().any(|retired| {
                 self.signed_before(user, retired.revision)
                     .is_some_and(|list| list.contains(digest))
@@ -607,7 +628,8 @@ impl Profile {
         Ok(())
     }
 
-    /// Retired keys of approved people whose list of what they had signed isn't here yet.
+    /// Retired keys of approved people, and keys of people the owner removed, whose list of
+    /// what they had signed isn't here yet.
     pub fn missing_signed_before(&self) -> Vec<(UserId, u32)> {
         let mut missing = Vec::new();
         for entry in &self.directory {
@@ -621,6 +643,12 @@ impl Profile {
                 {
                     missing.push((entry.user_id, retired.revision));
                 }
+            }
+            // And of their keys now, if the owner signed their removal.
+            if self.removals.contains(&entry.user_id)
+                && self.signed_before(entry.user_id, entry.revision).is_none()
+            {
+                missing.push((entry.user_id, entry.revision));
             }
         }
         missing

@@ -17,9 +17,11 @@ use keystead_core::api::{
     InviteRequest, Invites, ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge,
     RecoveryChallengeRequest, RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState,
     RecoveryTokenRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session,
-    SetupRequest, SignInRequest,
+    SetupRequest, SignInRequest, SignedRemoval,
 };
-use keystead_core::directory::{DirectoryEntry, SignedBefore, verify_escrow_consent};
+use keystead_core::directory::{
+    DirectoryEntry, SignedBefore, verify_escrow_consent, verify_removal,
+};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::GroupEntry;
@@ -874,7 +876,10 @@ pub(crate) async fn removal(
             });
         }
     }
-    Ok(Json(Removal { folders }))
+    Ok(Json(Removal {
+        folders,
+        signed: signed_digests(&mut conn, UserId(user_id)).await?,
+    }))
 }
 
 /// Who would manage a folder if `leaving` were gone and nobody else could: whoever has
@@ -912,12 +917,12 @@ pub(crate) async fn remove_user_with(
 ) -> Result<StatusCode, ApiError> {
     let user = UserId(user_id);
     let mut tx = state.writer.begin().await?;
-    require_owner(&mut tx, auth.user_id).await?;
+    let owner = require_owner(&mut tx, auth.user_id).await?;
     if user == auth.user_id {
         return Err(ApiError::BadRequest("the owner can't be removed".into()));
     }
-    match user_entry(&mut tx, user).await? {
-        Some(entry) if !entry.removed => {}
+    let entry = match user_entry(&mut tx, user).await? {
+        Some(entry) if !entry.removed => entry,
         // Already removed. Whatever device is still there goes too, so removing again is
         // the way to evict one that got in around the removal (possible up to 0.14.2).
         Some(_) => {
@@ -930,10 +935,22 @@ pub(crate) async fn remove_user_with(
             return Err(ApiError::NotFound);
         }
         None => return Err(ApiError::NotFound),
-    }
+    };
+    let (removal, signed_before) = match (&request.removal, &request.signed_before) {
+        (Some(removal), Some(list)) => {
+            check_removal(&owner, &entry, removal, list)?;
+            (Some(removal.0.clone()), Some(serde_json::to_string(list)?))
+        }
+        (None, None) => (None, None),
+        _ => return Err(both_or_neither()),
+    };
     sqlx::query(
-        "UPDATE users SET removed_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = ?",
+        "UPDATE users SET removed_at = CAST(strftime('%s', 'now') AS INTEGER), removal = ?,
+                          removal_signed = ?
+         WHERE id = ?",
     )
+    .bind(removal)
+    .bind(signed_before)
     .bind(user.0)
     .execute(&mut *tx)
     .await?;
@@ -1030,6 +1047,68 @@ pub(crate) async fn remove_user_with(
     tx.commit().await?;
     forget_sessions(&state, user);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /v1/users/{user_id}/removal` (owner only): the owner's signature on the removal of
+/// someone removed before removals were signed (0.32.0 and later).
+pub(crate) async fn sign_removal(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(user_id): Path<i64>,
+    Json(request): Json<SignedRemoval>,
+) -> Result<StatusCode, ApiError> {
+    let user = UserId(user_id);
+    let mut tx = state.writer.begin().await?;
+    let owner = require_owner(&mut tx, auth.user_id).await?;
+    let entry = match user_entry(&mut tx, user).await? {
+        Some(entry) if entry.removed => entry,
+        Some(_) => {
+            return Err(ApiError::Conflict(
+                "they're on the team: remove them instead".into(),
+            ));
+        }
+        None => return Err(ApiError::NotFound),
+    };
+    check_removal(&owner, &entry, &request.removal, &request.signed_before)?;
+    sqlx::query("UPDATE users SET removal = ?, removal_signed = ? WHERE id = ?")
+        .bind(request.removal.0)
+        .bind(serde_json::to_string(&request.signed_before)?)
+        .bind(user.0)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Refuses a removal the owner didn't sign, or one of the owner, or one whose list of what
+/// they had signed isn't the owner's, for their keys now, made at a removal.
+fn check_removal(
+    owner: &DirectoryEntry,
+    removed: &DirectoryEntry,
+    removal: &Bytes,
+    list: &SignedBefore,
+) -> Result<(), ApiError> {
+    let user = removed.user_id;
+    if user == owner.user_id
+        || verify_removal(&owner.keys, user, removal).is_err()
+        || !list.removal
+        || list.user_id != user
+        || list.revision != removed.revision
+        || list.verify(&owner.keys).is_err()
+    {
+        return Err(ApiError::BadRequest(
+            "the removal, or the list of what they had signed, isn't signed by the team's \
+             owner for them"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn both_or_neither() -> ApiError {
+    ApiError::BadRequest(
+        "a removal is signed with the list of what they had signed: both or neither".into(),
+    )
 }
 
 /// Makes the people an entry of the owner's names as managers the managers of a folder
@@ -1231,7 +1310,8 @@ async fn signed_digests(conn: &mut SqliteConnection, user: UserId) -> Result<Vec
 }
 
 /// `GET /v1/users/{user_id}/retired/{revision}`: the owner's list of what someone's keys
-/// at that revision had signed when they were replaced, for anyone signed in.
+/// at that revision had signed when they were replaced, or (0.32.0 and later) when the
+/// owner removed them from the team, for anyone signed in.
 pub(crate) async fn signed_before(
     State(state): State<AppState>,
     _auth: Auth,
@@ -1244,7 +1324,20 @@ pub(crate) async fn signed_before(
     .bind(revision)
     .fetch_optional(&state.readers)
     .await?;
-    let list = list.flatten().ok_or(ApiError::NotFound)?;
+    let list = match list.flatten() {
+        Some(list) => list,
+        // Their keys now, if the owner removed them with a list (0.32.0 and later).
+        None => sqlx::query_scalar(
+            "SELECT removal_signed FROM users
+             WHERE id = ? AND revision = ? AND removed_at IS NOT NULL",
+        )
+        .bind(user_id)
+        .bind(revision)
+        .fetch_optional(&state.readers)
+        .await?
+        .flatten()
+        .ok_or(ApiError::NotFound)?,
+    };
     Ok(Json(serde_json::from_str(&list)?))
 }
 

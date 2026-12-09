@@ -2,6 +2,16 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## Unreleased
+
+**Server**
+
+- Removing someone from the team now keeps the owner's signature on it, with the owner's list of what they had signed by then, and the owner can sign removals made before (`PUT /v1/users/{id}/removal`); the server refuses either one the owner didn't sign. Older apps work as before.
+
+**Mac app and CLI**
+
+- A removal can't be taken back by a server that's been broken into. Your app signs each removal, with a list of everything that person had signed by then, and signs those made before on its next sync. Every app keeps them: it won't share anything with that person again, won't give them a folder's or group's new key even if the server lists them, and takes only what's on the list from them, so everything they saved before still counts, on a new Mac or in a folder shared later, and nothing they sign afterwards does. A manager's app gives a folder or group still naming them a new key without waiting for the server to ask.
+
 ## 0.31.0
 
 Update the server and the apps in any order. Changes arriving at once need both on 0.31.0: with an older server, 0.31.0 apps sync every five minutes as before, and older apps work with a 0.31.0 server as they did. Logins and the data format are unchanged.

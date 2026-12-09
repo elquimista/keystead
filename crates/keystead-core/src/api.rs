@@ -487,6 +487,10 @@ pub struct RoleRequest {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Removal {
     pub folders: Vec<ManagerlessFolder>,
+    /// Digests of everything they signed that the server holds (0.32.0 and later), as for
+    /// a recovery, for the owner's list of it (see `SignedBefore`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signed: Vec<Bytes>,
 }
 
 /// A folder about to lose its only manager, for the owner to sign someone else in.
@@ -505,6 +509,21 @@ pub struct ManagerlessFolder {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoveUserRequest {
     pub promotions: Vec<FolderEntry>,
+    /// The owner's signature removing them (0.32.0 and later; see
+    /// `directory::sign_removal`), with the owner's list of what they had signed by then.
+    /// Both or neither. Older servers ignore them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<Bytes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_before: Option<SignedBefore>,
+}
+
+/// `PUT /v1/users/{user_id}/removal` (owner, 0.32.0 and later): the owner's signature on
+/// a removal made before removals were signed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignedRemoval {
+    pub removal: Bytes,
+    pub signed_before: SignedBefore,
 }
 
 /// One link of a folder's or group's key chain: the key of `generation - 1`, sealed with

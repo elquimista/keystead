@@ -13,7 +13,8 @@ use keystead_core::api::{
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole, Member,
     MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
     RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
-    SetupRequest, SignInRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup, WaitAnswer,
+    SetupRequest, SignInRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
+    WaitAnswer,
 };
 use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::api::{
@@ -21,7 +22,7 @@ use keystead_core::api::{
     PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
 use keystead_core::avatars::Avatar;
-use keystead_core::directory::{DirectoryEntry, InviteProof};
+use keystead_core::directory::{DirectoryEntry, InviteProof, SignedBefore, sign_removal};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries};
@@ -1373,7 +1374,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -3465,6 +3466,8 @@ async fn a_folders_roles_are_signed_once_an_entry_has_them() {
     let remove = async |entry: &FolderEntry| {
         let request = RemoveUserRequest {
             promotions: vec![entry.clone()],
+            removal: None,
+            signed_before: None,
         };
         alice
             .call(&server, Method::POST, &removal_path, json(&request))
@@ -4252,4 +4255,158 @@ async fn waiting_answers_a_write_ends_on_time_and_when_the_server_stops() {
         assert!(!decode::<WaitAnswer>(body).changed);
     }
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_removal_keeps_only_the_owners_signature_and_list_for_that_person() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    approve(&server, &alice, &bob).await;
+    let carol = invite(&server, &alice, "Carol").await;
+    approve(&server, &alice, &carol).await;
+    let (bank, _) = private_item(&server, &bob, "Bank").await;
+    let removal_of = |person: &Person| format!("/v1/users/{}/removal", person.user_id);
+    let list_of = |person: &Person, digests: Vec<Bytes>, by: &AccountKeys| {
+        let mut list = SignedBefore::new(person.user_id, 0, digests).for_removal();
+        list.approve(by);
+        list
+    };
+    let remove = |removal: Option<Bytes>, list: Option<SignedBefore>| {
+        json(&RemoveUserRequest {
+            promotions: Vec::new(),
+            removal,
+            signed_before: list,
+        })
+    };
+    let entry_of = async |person: &Person| {
+        let (_, body) = alice
+            .call(&server, Method::GET, "/v1/directory", None)
+            .await;
+        decode::<Directory>(body)
+            .entries
+            .into_iter()
+            .find(|entry| entry.user_id == person.user_id)
+            .unwrap()
+    };
+
+    // The owner's app lists what Bob signed from what the server says.
+    let (status, body) = alice
+        .call(&server, Method::GET, &removal_of(&bob), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let signed = decode::<Removal>(body).signed;
+    assert_eq!(signed, [bank.signature_digest()]);
+    let signature = sign_removal(&alice.keys, bob.user_id);
+    let list = list_of(&bob, signed.clone(), &alice.keys);
+
+    // Not signed by the owner, not for Bob, not a removal's list, not for his keys now,
+    // or one without the other: no. Nor asked by anyone but the owner.
+    let mut recovery = SignedBefore::new(bob.user_id, 0, signed.clone());
+    recovery.approve(&alice.keys);
+    let mut later = SignedBefore::new(bob.user_id, 1, signed.clone()).for_removal();
+    later.approve(&alice.keys);
+    let refused = [
+        remove(
+            Some(sign_removal(&bob.keys, bob.user_id)),
+            Some(list.clone()),
+        ),
+        remove(
+            Some(sign_removal(&alice.keys, carol.user_id)),
+            Some(list.clone()),
+        ),
+        remove(
+            Some(signature.clone()),
+            Some(list_of(&bob, signed.clone(), &bob.keys)),
+        ),
+        remove(Some(signature.clone()), Some(recovery)),
+        remove(Some(signature.clone()), Some(later)),
+        remove(Some(signature.clone()), None),
+        remove(None, Some(list.clone())),
+    ];
+    for request in refused {
+        let (status, _) = alice
+            .call(&server, Method::POST, &removal_of(&bob), request)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let request = remove(Some(signature.clone()), Some(list.clone()));
+    let (status, _) = carol
+        .call(&server, Method::POST, &removal_of(&bob), request.clone())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!entry_of(&bob).await.removed);
+
+    // The owner's own: both kept, the list for anyone signed in to fetch.
+    let (status, body) = alice
+        .call(&server, Method::POST, &removal_of(&bob), request)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let entry = entry_of(&bob).await;
+    assert!(entry.removed && entry.removal_verifies(&alice.keys.public()));
+    let (status, body) = carol
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/users/{}/retired/0", bob.user_id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(decode::<SignedBefore>(body), list);
+
+    // A removal from before, unsigned, gets the owner's signature and list afterwards;
+    // someone still on the team doesn't.
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::DELETE,
+            &format!("/v1/users/{}", carol.user_id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(entry_of(&carol).await.removal, None);
+    let put = |removal, signed_before| {
+        json(&SignedRemoval {
+            removal,
+            signed_before,
+        })
+    };
+    let carols = list_of(&carol, Vec::new(), &alice.keys);
+    let (status, _) = alice
+        .call(
+            &server,
+            Method::PUT,
+            &removal_of(&carol),
+            put(signature, carols.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let for_carol = sign_removal(&alice.keys, carol.user_id);
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::PUT,
+            &removal_of(&carol),
+            put(for_carol, carols),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        entry_of(&carol)
+            .await
+            .removal_verifies(&alice.keys.public())
+    );
+    let dan = invite(&server, &alice, "Dan").await;
+    let for_dan = sign_removal(&alice.keys, dan.user_id);
+    let (status, _) = alice
+        .call(
+            &server,
+            Method::PUT,
+            &removal_of(&dan),
+            put(for_dan, list_of(&dan, Vec::new(), &alice.keys)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }

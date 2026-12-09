@@ -12,6 +12,10 @@
 //! earlier one. The earlier keys stay listed, `retired`, so what they signed still
 //! verifies, but only what they had signed by then: when approving, the owner signs a
 //! list of it ([`SignedBefore`]), so whoever has the lost device can't sign anything new.
+//!
+//! Removing someone from the team is signed by the owner too (0.32.0 and later), so a
+//! server can't take it back: apps remember it, never share with them again, and refuse
+//! what they sign from then on (see [`DirectoryEntry::removal`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -28,10 +32,15 @@ pub struct DirectoryEntry {
     /// The owner's signature over the user id, name and keys. `None` until approved.
     pub approval: Option<Bytes>,
     /// The owner removed this person from the team. Their entry stays, so what they
-    /// signed still verifies, but nobody shares with them any more. Not signed: it only
-    /// ever takes access away.
+    /// signed still verifies, but nobody shares with them any more. The server's word: it
+    /// only ever takes access away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// The owner's signature saying so (0.32.0 and later), which apps keep, so a server
+    /// can't put them back. Removals from before have none until the owner's app signs
+    /// them on its next sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<Bytes>,
     /// 0 for the keys someone joined with; one more each time the owner approves new keys
     /// for them after a recovery. Signed from 1 on.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -149,6 +158,7 @@ impl DirectoryEntry {
             keys,
             approval: None,
             removed: false,
+            removal: None,
             revision: 0,
             retired: Vec::new(),
             escrow: false,
@@ -172,6 +182,13 @@ impl DirectoryEntry {
 
     pub fn approval_message(&self) -> Vec<u8> {
         approval_message(self.user_id, self.revision, &self.name, &self.keys)
+    }
+
+    /// Whether the owner signed this person's removal from the team. Never the owner's own.
+    pub fn removal_verifies(&self, owner: &AccountPublicKeys) -> bool {
+        self.removal.as_ref().is_some_and(|removal| {
+            verify_removal(owner, self.user_id, removal).is_ok() && self.user_id != OWNER
+        })
     }
 
     /// Whether the person agreed to escrow with their current keys.
@@ -221,6 +238,28 @@ impl DirectoryEntry {
     }
 }
 
+/// The team owner's account: user 1, who set the server up.
+const OWNER: UserId = UserId(1);
+
+/// The owner's signature removing `user_id` from the team, for good: whatever keys they
+/// have or had (0.32.0 and later).
+pub fn sign_removal(owner: &AccountKeys, user_id: UserId) -> Bytes {
+    owner.sign(&removal_message(user_id))
+}
+
+/// Checks the owner's signature removing `user_id` from the team.
+pub fn verify_removal(
+    owner: &AccountPublicKeys,
+    user_id: UserId,
+    removal: &Bytes,
+) -> Result<(), Error> {
+    owner.verify(&removal_message(user_id), removal.as_slice())
+}
+
+fn removal_message(user_id: UserId) -> Vec<u8> {
+    transcript("keystead/team-removal/v1", &[&user_id.to_be_bytes()])
+}
+
 /// Someone's agreement to escrow, signed with their keys at `revision`, as the
 /// `sequence`th time they turn it on (0.18.0 and later), or with `sequence` 0 as before,
 /// signing no number.
@@ -260,12 +299,19 @@ fn escrow_consent_message(user_id: UserId, revision: u32, sequence: u64) -> Vec<
 /// after a recovery: SHA-256 digests of the signatures, of login versions and group
 /// changes, in order. Signed by the owner. Those keys verify nothing else from then on,
 /// so whoever has the lost device can't sign anything new in that person's name.
+///
+/// The owner makes one when removing someone from the team too (0.32.0 and later), of
+/// their current keys, with `removal` set: from then on those keys verify only what's on
+/// it, so nothing they sign afterwards counts, and everything they signed before does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedBefore {
     pub user_id: UserId,
     pub revision: u32,
     pub digests: Vec<Bytes>,
     pub approval: Bytes,
+    /// Made when removing them from the team, not after a recovery; signed apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removal: bool,
 }
 
 impl SignedBefore {
@@ -279,6 +325,15 @@ impl SignedBefore {
             revision,
             digests,
             approval: Bytes::default(),
+            removal: false,
+        }
+    }
+
+    /// The same, as the list of what someone removed from the team had signed.
+    pub fn for_removal(self) -> Self {
+        Self {
+            removal: true,
+            ..self
         }
     }
 
@@ -307,7 +362,12 @@ impl SignedBefore {
             .into_iter()
             .chain(self.digests.iter().map(Bytes::as_slice))
             .collect();
-        transcript("keystead/signed-before-recovery/v1", &parts)
+        let context = if self.removal {
+            "keystead/signed-before-removal/v1"
+        } else {
+            "keystead/signed-before-recovery/v1"
+        };
+        transcript(context, &parts)
     }
 }
 
@@ -319,6 +379,34 @@ mod tests {
     fn entry(name: &str) -> (DirectoryEntry, AccountKeys) {
         let keys = AccountKeys::derive(&AccountSecret::generate());
         (DirectoryEntry::new(UserId(2), name, keys.public()), keys)
+    }
+
+    #[test]
+    fn only_the_owners_signature_removes_someone_and_only_them() {
+        let owner = AccountKeys::derive(&AccountSecret::generate());
+        let (mut bob, bob_keys) = entry("Bob");
+        assert!(!bob.removal_verifies(&owner.public()));
+        bob.removal = Some(sign_removal(&bob_keys, bob.user_id));
+        assert!(!bob.removal_verifies(&owner.public()));
+        bob.removal = Some(sign_removal(&owner, UserId(3)));
+        assert!(!bob.removal_verifies(&owner.public()));
+        bob.removal = Some(sign_removal(&owner, bob.user_id));
+        assert!(bob.removal_verifies(&owner.public()));
+        let mut owners = DirectoryEntry::new(OWNER, "Alice", owner.public());
+        owners.removal = Some(sign_removal(&owner, OWNER));
+        assert!(!owners.removal_verifies(&owner.public()));
+    }
+
+    #[test]
+    fn a_list_made_at_a_removal_isnt_one_made_at_a_recovery() {
+        let owner = AccountKeys::derive(&AccountSecret::generate());
+        let digests = [Bytes(vec![1; 32]), Bytes(vec![2; 32])];
+        let mut removal = SignedBefore::new(UserId(2), 0, digests.clone()).for_removal();
+        removal.approve(&owner);
+        assert!(removal.verify(&owner.public()).is_ok());
+        let mut recovery = SignedBefore::new(UserId(2), 0, digests);
+        recovery.approval = removal.approval.clone();
+        assert!(recovery.verify(&owner.public()).is_err());
     }
 
     #[test]

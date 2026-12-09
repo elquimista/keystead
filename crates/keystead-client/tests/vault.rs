@@ -5671,3 +5671,169 @@ fn a_server_before_0_31_0_says_it_cant_wait() {
     fixture.before_waiting.store(true, Ordering::Relaxed);
     assert_eq!(bob.begin_wait().wait(30).unwrap(), Waited::Unsupported);
 }
+
+/// The owner signs a removal, with a list of what they had signed by then, so a server
+/// can't take it back: apps keep it, don't share with them again, and take from them only
+/// what's on the list. What they saved before still reaches a device that was off
+/// meanwhile.
+#[test]
+fn a_signed_removal_stays_and_what_they_sign_afterwards_is_refused() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    alice
+        .approve(carol_identity.user_id, &carol_identity.fingerprint)
+        .unwrap();
+    let password = |vault: &Vault, item| vault.open_item(item).unwrap().1.password.clone();
+    let removed = |vault: &Vault| {
+        vault
+            .known_users()
+            .iter()
+            .any(|user| user.user_id == bob_id && user.removed)
+    };
+    alice.create_folder("Production").unwrap();
+    let (overview, details) = login("AWS root", "first");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    alice
+        .share_folder("Production", carol_identity.user_id, Role::Edit)
+        .unwrap();
+    bob.sync().unwrap();
+    carol.sync().unwrap();
+
+    // Bob changes the password twice before he's removed. The server holds the second
+    // change back, as one that lies would, to pass it on later as if from before.
+    bob.edit(aws, "bobs").unwrap();
+    let before = bob.profile().items[&aws].clone();
+    bob.edit(aws, "bobs-later").unwrap();
+    let later = bob.profile().items[&aws].clone();
+    put_back(&fixture, &before);
+    alice.remove_user(bob_id).unwrap();
+
+    // Carol's Mac was off meanwhile: its sync brings the removal, and Bob's first change,
+    // which is on the list, so it counts.
+    let summary = carol.sync().unwrap();
+    assert_eq!(summary.rejected, 0);
+    assert_eq!(password(&carol, aws), "bobs");
+    assert!(removed(&carol));
+
+    // The second isn't on the list: refused, as anything he signs after the removal.
+    put_back(&fixture, &later);
+    let summary = carol.sync().unwrap();
+    assert_eq!(summary.rejected, 1);
+    assert_eq!(password(&carol, aws), "bobs");
+
+    // The server takes the removal back: Carol's app keeps it, and won't share with him.
+    fixture.lie(&format!(
+        "UPDATE users SET removed_at = NULL, removal = NULL, removal_signed = NULL
+         WHERE id = {bob_id}"
+    ));
+    carol.sync().unwrap();
+    assert!(removed(&carol));
+    let (overview, details) = login("Bank", "pw");
+    let bank = carol.add(None, overview, details).unwrap();
+    assert!(carol.share_item(bank, bob_id, Role::View).is_err());
+}
+
+/// A folder still naming someone the owner removed gets a new key from a manager's app,
+/// even if the server never asks for one; the new key isn't for them.
+#[test]
+fn a_folder_naming_someone_removed_gets_a_new_key_unasked() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    alice
+        .approve(carol_identity.user_id, &carol_identity.fingerprint)
+        .unwrap();
+    carol.sync().unwrap();
+    carol.create_folder("Ops").unwrap();
+    carol.share_folder("Ops", bob_id, Role::Edit).unwrap();
+    let ops = *carol.profile().folders.keys().next().unwrap();
+    assert_eq!(carol.profile().folders[&ops].generation, 0);
+
+    // Alice removes Bob; the server keeps quiet about the folder needing a new key, and
+    // lists him in it still.
+    let wrapped: String = {
+        let path = fixture.root.join("server.sqlite");
+        fixture._runtime.block_on(async {
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&path);
+            let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+            let sql = format!("SELECT wrapped_key FROM members WHERE user_id = {bob_id}");
+            let wrapped = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+            wrapped
+        })
+    };
+    alice.remove_user(bob_id).unwrap();
+    fixture.lie(&format!(
+        "UPDATE folders SET needs_rekey = 0;
+         INSERT INTO members (user_id, folder_id, joined_seq, wrapped_key, role)
+             SELECT {bob_id}, id, 1, '{wrapped}', 'edit' FROM folders"
+    ));
+    // Carol's app makes a new key without being asked, but not for Bob; the server won't
+    // take it without him, and she's told.
+    let summary = carol.sync().unwrap();
+    assert_eq!(summary.rekeyed, 0);
+    assert_eq!(summary.rekey_problems.len(), 1);
+    assert_eq!(carol.profile().folders[&ops].generation, 0);
+
+    // Once it stops listing him, the new key goes through, for Carol alone.
+    fixture.lie(&format!("DELETE FROM members WHERE user_id = {bob_id}"));
+    let summary = carol.sync().unwrap();
+    assert_eq!(summary.rekeyed, 1, "{:?}", summary.rekey_problems);
+    carol.sync().unwrap();
+    let record = &carol.profile().folders[&ops];
+    assert_eq!(record.generation, 1);
+    assert!(!record.entries.last().unwrap().members.contains(&bob_id));
+}
+
+/// Removals from before they were signed get the owner's signature on the owner's next
+/// sync, and other apps keep them from then on.
+#[test]
+fn the_owners_app_signs_removals_from_before() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    alice
+        .approve(carol_identity.user_id, &carol_identity.fingerprint)
+        .unwrap();
+    alice.remove_user(bob_id).unwrap();
+    // As a server before 0.32.0 would have it: removed, unsigned.
+    fixture.lie(&format!(
+        "UPDATE users SET removal = NULL, removal_signed = NULL WHERE id = {bob_id}"
+    ));
+    carol.sync().unwrap();
+    assert!(!carol.profile().removals.contains(&bob_id));
+    alice.sync().unwrap();
+    carol.sync().unwrap();
+    assert!(carol.profile().removals.contains(&bob_id));
+    assert!(
+        carol
+            .profile()
+            .signed_before(bob_id, 0)
+            .is_some_and(|list| list.removal)
+    );
+}

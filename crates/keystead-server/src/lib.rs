@@ -319,6 +319,10 @@ const MIGRATIONS: &[&str] = &[
          version INTEGER NOT NULL,
          body TEXT NOT NULL
      );",
+    // 22 (0.32.0): the owner's signature on someone's removal from the team, and the
+    // owner's list of what they had signed by then.
+    "ALTER TABLE users ADD COLUMN removal BLOB;
+     ALTER TABLE users ADD COLUMN removal_signed TEXT;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -518,7 +522,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/users/{user_id}", delete(accounts::remove_user))
         .route(
             "/v1/users/{user_id}/removal",
-            get(accounts::removal).post(accounts::remove_user_with),
+            get(accounts::removal)
+                .post(accounts::remove_user_with)
+                .put(accounts::sign_removal),
         )
         .route(
             "/v1/users/{user_id}/recovery",
@@ -729,6 +735,7 @@ type UserRow = (
     bool,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
 );
 
 const USER_COLUMNS: &str = "SELECT id, name, encryption_key, signing_key, approval, \
@@ -740,7 +747,8 @@ const USER_COLUMNS: &str = "SELECT id, name, encryption_key, signing_key, approv
                             CASE WHEN approval IS NULL AND removed_at IS NULL \
                                  THEN invite_nonce END, \
                             CASE WHEN approval IS NULL AND removed_at IS NULL \
-                                 THEN invite_proof END \
+                                 THEN invite_proof END, \
+                            CASE WHEN removed_at IS NOT NULL THEN removal END \
                             FROM users";
 
 type RetiredRow = (
@@ -817,6 +825,7 @@ fn entry_from_row(
         recovering,
         invite_nonce,
         invite_proof,
+        removal,
     ): UserRow,
     retired: Vec<RetiredRow>,
 ) -> Result<DirectoryEntry, ApiError> {
@@ -829,6 +838,7 @@ fn entry_from_row(
         },
         approval: approval.map(Into::into),
         removed,
+        removal: removal.map(Into::into),
         revision,
         retired: retired
             .into_iter()

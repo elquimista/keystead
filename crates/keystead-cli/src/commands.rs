@@ -1159,8 +1159,8 @@ pub fn warn_rejected(summary: &SyncSummary) {
     }
     if summary.rejected > 0 {
         eprintln!(
-            "warning: ignored {} change(s) by someone who isn't approved, or who can only \
-             view the folder",
+            "warning: ignored {} change(s) by someone who isn't approved, who was removed \
+             from the team, or who can only view the folder",
             summary.rejected
         );
     }
