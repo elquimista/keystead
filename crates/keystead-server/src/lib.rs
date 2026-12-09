@@ -334,6 +334,15 @@ const MIGRATIONS: &[&str] = &[
          body TEXT NOT NULL,
          PRIMARY KEY (item_id, revision)
      ) WITHOUT ROWID;",
+    // 25 (0.33.0): each device's copy of what it has seen, sealed so only its account can
+    // open it, for a device set up from the Recovery Kit to start from.
+    "CREATE TABLE seen_copies (
+         user_id INTEGER NOT NULL,
+         device_id TEXT NOT NULL,
+         body TEXT NOT NULL,
+         saved_at INTEGER NOT NULL,
+         PRIMARY KEY (user_id, device_id)
+     ) WITHOUT ROWID;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -527,6 +536,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/recover", post(accounts::recover))
         .route("/v1/devices", get(accounts::devices))
         .route("/v1/devices/key", put(accounts::replace_device_key))
+        .route(
+            "/v1/devices/seen",
+            get(accounts::seen_copies).put(accounts::put_seen_copy),
+        )
         .route("/v1/devices/{device_id}", delete(accounts::remove_device))
         .route("/v1/sign-out", post(accounts::sign_out))
         .route("/v1/users/{user_id}/approval", post(accounts::approve))

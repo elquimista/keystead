@@ -375,7 +375,9 @@ account back on a new Mac with a Recovery Kit.
   (People › You, or Settings › Account). The owner is asked to save one right after setup.
   Recovering on a new Mac checks the owner's fingerprint from the kit before registering
   anything (the owner can leave it out); the old Mac can then be removed from the device
-  list under People › You. Needs a 0.2.0 server.
+  list under People › You. Needs a 0.2.0 server. With a 0.33.0 server the new Mac starts
+  from what your devices had seen, from the copies each keeps on the server, sealed, after
+  a sync (at most hourly), so it turns away older versions a server hands it.
 - **Adding a device:** Add a Device… (People › You, under Your devices) shows a line to
   paste into the new Mac's welcome screen (Add this Mac). The new Mac shows a code; typing
   it here and confirming with Touch ID sends the account across, sealed so only that Mac

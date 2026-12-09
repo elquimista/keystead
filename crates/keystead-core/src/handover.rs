@@ -12,6 +12,12 @@
 //! The server can't read it, change it, or pass on one from another transfer. It can only
 //! leave it out, as a server before 0.32.0 does: then the new device starts with nothing,
 //! as before.
+//!
+//! From 0.33.0 each device also keeps a copy of its handover on the server ([`SeenCopy`]),
+//! sealed with the account's personal key and signed with its account key, for a device
+//! set up from the Recovery Kit, which has no other device to start from. The server can't
+//! read or make one up, but it can hold copies back or hand back older ones, so this
+//! protects less than a handover from a device.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,13 +25,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::encoding::{Bytes, Key32, transcript};
-use crate::ids::{FolderId, GroupId, ItemId, UserId};
+use crate::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
+use crate::items::{Sealed, open_part, seal_part};
 use crate::keys::{AccountKeys, AccountPublicKeys, TransferKey, WrappedKey, hpke_seal};
 
 /// HPKE's info, and the label of its associated data.
 const SEALED: &str = "keystead/device-handover/v1";
 /// The label of what the account signs.
 const SIGNED: &str = "keystead/device-handover-signed/v1";
+/// The associated data's label of a copy kept on the server.
+const COPY_SEALED: &str = "keystead/seen-copy/v1";
+/// The label of what the account signs of a copy kept on the server.
+const COPY_SIGNED: &str = "keystead/seen-copy-signed/v1";
 
 /// How far a device has seen everything, and what it keeps whatever the server says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +110,69 @@ impl Handover {
         let signature = keys.sign(&signed_message(transfer, recipient, &sealed));
         Ok(SealedHandover { sealed, signature })
     }
+}
+
+/// A device's handover kept on the server for the account's other devices, as one set up
+/// from the Recovery Kit (0.33.0 and later): sealed with the account's personal key, bound
+/// to the account and the device that made it, and signed with the account's key, so the
+/// team's owner can't make one up either, even holding the personal key in escrow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenCopy {
+    pub sealed: Sealed,
+    /// The account's signature over the account, the device, and `sealed`.
+    pub signature: Bytes,
+}
+
+impl Handover {
+    /// Seals this as `device`'s copy, for account `user` to keep on the server.
+    pub fn seal_copy(
+        &self,
+        keys: &AccountKeys,
+        user: UserId,
+        device: DeviceId,
+    ) -> Result<SeenCopy, Error> {
+        let plaintext = serde_json::to_vec(self)?;
+        let sealed = seal_part(&keys.personal_cipher(), &copy_aad(user, device), &plaintext);
+        let signature = keys.sign(&copy_message(user, device, &sealed));
+        Ok(SeenCopy { sealed, signature })
+    }
+}
+
+impl SeenCopy {
+    /// Checks the account's signature, then opens `device`'s copy of account `user`.
+    pub fn open(
+        &self,
+        keys: &AccountKeys,
+        user: UserId,
+        device: DeviceId,
+    ) -> Result<Handover, Error> {
+        keys.public().verify(
+            &copy_message(user, device, &self.sealed),
+            self.signature.as_slice(),
+        )?;
+        let plaintext = open_part(
+            &keys.personal_cipher(),
+            &copy_aad(user, device),
+            &self.sealed,
+        )?;
+        Ok(serde_json::from_slice(&plaintext)?)
+    }
+}
+
+fn copy_aad(user: UserId, device: DeviceId) -> Vec<u8> {
+    transcript(COPY_SEALED, &[&user.to_be_bytes(), device.as_bytes()])
+}
+
+fn copy_message(user: UserId, device: DeviceId, sealed: &Sealed) -> Vec<u8> {
+    transcript(
+        COPY_SIGNED,
+        &[
+            &user.to_be_bytes(),
+            device.as_bytes(),
+            sealed.nonce.as_slice(),
+            sealed.ciphertext.as_slice(),
+        ],
+    )
 }
 
 impl SealedHandover {
@@ -193,6 +267,32 @@ mod tests {
         let mut changed = sealed.clone();
         changed.sealed.ciphertext.0[0] ^= 1;
         assert!(changed.open(&key, "token", &account.public()).is_err());
+    }
+
+    #[test]
+    fn a_copy_on_the_server_opens_only_for_its_account_and_device() {
+        let secret = AccountSecret::generate();
+        let account = AccountKeys::derive(&secret);
+        let (me, device) = (UserId(2), DeviceId::random());
+        let kept = handover();
+        let copy = kept.seal_copy(&account, me, device).unwrap();
+        assert_eq!(copy.open(&account, me, device).unwrap(), kept);
+
+        // Passed off as another device's, or another account's.
+        assert!(copy.open(&account, me, DeviceId::random()).is_err());
+        assert!(copy.open(&account, UserId(3), device).is_err());
+        let other = AccountKeys::derive(&AccountSecret::generate());
+        assert!(copy.open(&other, me, device).is_err());
+        // Sealed by another account, with this one's signature; or a byte changed.
+        let forged = Handover::default().seal_copy(&other, me, device).unwrap();
+        let resigned = SeenCopy {
+            sealed: forged.sealed,
+            signature: copy.signature.clone(),
+        };
+        assert!(resigned.open(&account, me, device).is_err());
+        let mut changed = copy.clone();
+        changed.sealed.ciphertext.0[0] ^= 1;
+        assert!(changed.open(&account, me, device).is_err());
     }
 
     #[test]

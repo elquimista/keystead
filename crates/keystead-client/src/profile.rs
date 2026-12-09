@@ -198,6 +198,10 @@ pub struct Profile {
     /// later). Once seen it stays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub item_roles: bool,
+    /// SHA-256 of the copy of what this device has seen that it last kept on the server
+    /// (see `Vault::keep_seen_copy`), so an unchanged one isn't sent again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_copy: Option<Bytes>,
     /// Whom each login is shared with directly and their roles, as its managers signed it,
     /// oldest entry first: the longest this device has seen, whatever the server sends
     /// later, and checked when used (see `author_could_save`).
@@ -330,6 +334,7 @@ impl Profile {
             membership: false,
             signed_roles: false,
             item_roles: false,
+            seen_copy: None,
             item_entries: BTreeMap::new(),
             former_groups: Vec::new(),
             seen: Seen::default(),

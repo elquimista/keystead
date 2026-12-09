@@ -4,6 +4,14 @@ What each release changes, newest first. The release workflow puts a version's s
 
 ## Unreleased
 
+**Server**
+
+- Each device can keep a copy of what it has seen (`PUT /v1/devices/seen`), sealed so only its own account can open it, and a device of the account can fetch them (`GET /v1/devices/seen`). The server keeps a removed device's copy too, as that's the one a lost device leaves. Older apps work as before.
+
+**Mac app and CLI**
+
+- A Mac set up from the Recovery Kit starts out knowing what your other devices had seen, as one added from another device has since 0.32.0: each device keeps a sealed copy on the server after a sync, at most once an hour, and the new Mac takes them in first. A server that's been broken into can't read or change them, but it can hold them back or hand back older ones, so this protects less than adding a Mac from another one. It needs the server on 0.33.0.
+
 **Releases**
 
 - The Mac app is now signed only after it's built and tested, with a key that can't be exported, which exists on the build machine for that one step. Before, the build ran with the key unlocked, so code from the app's dependencies could have copied it.

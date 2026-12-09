@@ -263,8 +263,27 @@ the other device would.
 
 The server can't read the handover, change it or pass on another, but it can leave it
 out, and a server or an app before 0.32.0 doesn't pass one on: the new device then starts
-with nothing, as before. A device set up from a Recovery Kit, or recovered with the
-owner's help, has no other device to start from.
+with nothing, as before, apart from the copies below.
+
+**Copies kept on the server** (0.33.0 and later) are for a device set up from a Recovery
+Kit, which has no other device to start from. After a sync, each device keeps its own
+handover on the server (`PUT /v1/devices/seen`), when it has changed since the one it kept
+last and at most once an hour, as it may be large, plus at the first sync each time the
+app opens the vault. It's sealed like personal settings, with XChaCha20-Poly1305 under the
+account's personal key, associated data `transcript("keystead/seen-copy/v1", user id,
+device id)`, and the account signs `transcript("keystead/seen-copy-signed/v1", user id,
+device id, nonce, ciphertext)`: `{"sealed": {"nonce", "ciphertext"}, "signature"}`. So the
+server can't read one or make one up, and neither can the team's owner, who holds the
+personal key of anyone with escrow on but not their account key.
+
+The server keeps each device's latest copy, also after the device is removed, as a lost
+device's copy is the one that's needed, up to an account's ten newest, and gives them only
+to its own account's devices (`GET /v1/devices/seen`). A device recovering with its kit,
+or added from another, takes each copy that checks out against the account's keys, the
+newer of each as from a handover, before its first sync. The server can hold copies back
+or hand back older ones, so they protect less than a handover from a device: they're as
+current as the last one kept. A device recovered with the owner's help has new keys, and
+can't open the copies made with the old ones.
 
 Transfers expire after ten minutes, an account has at most three open at once, and a
 claimed or cancelled one is gone. The server only ever sees the public key and the sealed
@@ -338,9 +357,10 @@ folder keys in escrow. So:
 - With a server before 0.18.0 a device signs no number, as before, and can't tell a
   withdrawn agreement from a new one.
 
-A device that never saw escrow turned off, such as a new one set up from a Recovery Kit,
-can still be shown a withdrawn agreement as standing. One added from another device takes
-that device's number (0.32.0 and later; see Adding a device from another).
+A device that never saw escrow turned off, such as a new one, can still be shown a
+withdrawn agreement as standing. One added from another device takes that device's number
+(0.32.0 and later), and one set up from a Recovery Kit the highest in the copies its
+account's devices kept on the server (0.33.0 and later; see Adding a device from another).
 
 When approving, the owner's app opens the escrowed key and wraps it the same way for the
 new keys; the person's sync gets it as `recovered_key`, opens their own items with it
@@ -935,6 +955,8 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `GET /v1/device-transfers/{id}` | | `DeviceTransferState` | The account that started it |
 | `PUT /v1/device-transfers/{id}/secret` | `SendAccountSecretRequest` | 204 | The account that started it |
 | `POST /v1/device-transfers/claim` | `ClaimDeviceTransferRequest` | `ClaimedAccountSecret` | The new device, with the token |
+| `PUT /v1/devices/seen` | `SeenCopy` | 204 | Any signed-in device, its own copy (0.33.0 and later) |
+| `GET /v1/devices/seen` | | `SeenCopies` | Any signed-in device, its account's copies (0.33.0 and later) |
 | `DELETE /v1/device-transfers/{id}` | | 204 | The account that started it |
 | `POST /v1/folders` | `CreateFolderRequest` | 201 | Members; they manage it |
 | `POST /v1/folders/{id}/members` | `AddMemberRequest` | 204 | Folder managers |
@@ -1367,8 +1389,10 @@ save their recent changes again. Their newer copies are what they edit, and thei
 past the versions others saw.
 
 **What this doesn't cover.** A device that has never seen something has nothing to compare
-with: one that never had a folder, or a new device not added from another (see Adding a
-device from another), can be shown an older state as the current one. Only a log of every
+with: one that never had a folder, or a new device not added from another and set up
+before its account's devices kept copies of what they've seen on the server (see Adding a
+device from another), can be shown an older state as the current one. A device set up from
+a Recovery Kit is only as safe as the newest copy the server gives it. Only a log of every
 change, signed and kept by every device, would close that.
 
 ### Signed roles

@@ -9,7 +9,7 @@ use crate::directory::{DirectoryEntry, SignedBefore};
 use crate::encoding::{Bytes, Key32};
 use crate::folders::FolderEntry;
 use crate::groups::GroupEntry;
-use crate::handover::SealedHandover;
+use crate::handover::{SealedHandover, SeenCopy};
 use crate::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use crate::items::{EncryptedItem, Sealed};
 use crate::keys::{AccountPublicKeys, DevicePublicKey, WrappedKey};
@@ -734,6 +734,21 @@ pub struct SendAccountSecretRequest {
     /// older servers drop it). See `keystead_core::handover`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover: Option<SealedHandover>,
+}
+
+/// `GET /v1/devices/seen` (0.33.0 and later): the copies of what the caller's account's
+/// devices have seen, as each kept it with `PUT /v1/devices/seen` (a [`SeenCopy`]), for a
+/// device set up from the Recovery Kit to start from. Devices since removed keep theirs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SeenCopies {
+    pub copies: Vec<DeviceSeenCopy>,
+}
+
+/// One device's copy of what it has seen.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeviceSeenCopy {
+    pub device_id: DeviceId,
+    pub copy: SeenCopy,
 }
 
 /// `POST /v1/device-transfers/claim` (the new device, without a session).

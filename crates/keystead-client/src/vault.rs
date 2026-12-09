@@ -18,7 +18,7 @@ use keystead_core::api::{
     ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members,
     PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
     RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal,
-    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems,
+    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
     SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
     WaitAnswer,
 };
@@ -42,6 +42,7 @@ use keystead_core::otp::{self, OneTimeCode};
 use keystead_core::shares::ItemEntry;
 use rand::Rng;
 use rand::rngs::OsRng;
+use sha2::{Digest, Sha256};
 
 use crate::DeviceSigner;
 use crate::export::{KdbxWriter, MIN_EXPORT_PASSPHRASE};
@@ -390,6 +391,9 @@ impl InviteInfo {
 
 /// The most a handover may be as JSON before its logins are left out (see `Vault::handover`).
 const HANDOVER_MOST: usize = 1_400_000;
+
+/// How often a device keeps a copy of what it has seen on the server, at most.
+const SEEN_COPY_EVERY: Duration = Duration::from_secs(60 * 60);
 
 const BROKEN_INVITE_KEY: &str =
     "the invite's key, after --key, is cut short or mistyped. Copy the whole invite line again";
@@ -1091,6 +1095,16 @@ fn recover_with(
     if let Some(handover) = handover {
         profile.take_handover(handover, &keys);
     }
+    // And what the account's devices kept on the server (0.33.0 and later), as for one
+    // set up from the Recovery Kit, which has no device adding it: the newer of each. The
+    // server can hold copies back, or hand back older ones, but can't read or make one up.
+    if let Ok(kept) = client.get::<SeenCopies>("/v1/devices/seen", &[]) {
+        for kept in kept.copies {
+            if let Ok(handover) = kept.copy.open(&keys, enrolled.user_id, kept.device_id) {
+                profile.take_handover(handover, &keys);
+            }
+        }
+    }
     profile.set_directory(directory.entries);
     Vault::create(path, profile, keys, account.signer)
 }
@@ -1455,6 +1469,11 @@ pub struct Vault {
     /// Whether the server keeps the owner's signature on removals (0.32.0 and later), once
     /// the owner's app has asked it to keep one from before.
     server_keeps_removals: Option<bool>,
+    /// Whether the server keeps devices' copies of what they've seen (0.33.0 and later),
+    /// once known in this run.
+    server_keeps_seen: Option<bool>,
+    /// When this run last kept a copy of what this device has seen on the server.
+    seen_copy_at: Option<Instant>,
     /// Password Health's verdict on each login's password, weak or not, for the version
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
@@ -1551,6 +1570,8 @@ impl Vault {
             server_purges_batches: None,
             server_keeps_settings: None,
             server_keeps_removals: None,
+            server_keeps_seen: None,
+            seen_copy_at: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1589,6 +1610,8 @@ impl Vault {
             server_purges_batches: None,
             server_keeps_settings: None,
             server_keeps_removals: None,
+            server_keeps_seen: None,
+            seen_copy_at: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1738,7 +1761,48 @@ impl Vault {
             let rekeyed = self.rekey_folders(folders, &mut summary);
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
+        self.keep_seen_copy();
         Ok(summary)
+    }
+
+    /// Keeps a copy of what this device has seen on the server, for a device of this
+    /// account set up from the Recovery Kit to start from (see
+    /// `keystead_core::handover::SeenCopy`): when it has changed, and at most once an hour
+    /// as it may be large. If it doesn't work out, a later sync tries again.
+    fn keep_seen_copy(&mut self) {
+        if self.server_keeps_seen == Some(false)
+            || self
+                .seen_copy_at
+                .is_some_and(|at| at.elapsed() < SEEN_COPY_EVERY)
+        {
+            return;
+        }
+        let Ok(handover) = self.handover() else {
+            return;
+        };
+        let Ok(json) = serde_json::to_vec(&handover) else {
+            return;
+        };
+        let digest = Bytes(Sha256::digest(&json).to_vec());
+        if self.profile.seen_copy.as_ref() == Some(&digest) {
+            return;
+        }
+        let (me, device) = (self.profile.user_id, self.profile.device_id);
+        let Ok(copy) = handover.seal_copy(&self.keys, me, device) else {
+            return;
+        };
+        match self.call(|client| client.put::<_, ()>("/v1/devices/seen", &copy)) {
+            Ok(Ok(())) => {
+                self.server_keeps_seen = Some(true);
+                self.seen_copy_at = Some(Instant::now());
+                self.profile.seen_copy = Some(digest);
+                let _ = self.save();
+            }
+            Ok(Err(Failure::Status {
+                code: 404 | 405, ..
+            })) => self.server_keeps_seen = Some(false),
+            _ => {}
+        }
     }
 
     /// Signs whom logins are shared with directly, where this account manages them apart

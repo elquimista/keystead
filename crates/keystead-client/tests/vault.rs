@@ -3892,7 +3892,9 @@ fn a_folder_from_before_signed_members_gets_them_from_a_manager() {
         "{error:#}"
     );
 
-    // Alice manages it: her next sync signs for who's in it, once.
+    // Alice manages it: her next sync signs for who's in it, once. (On a server as old as
+    // that, her other device kept no copy of what it had seen of the folder.)
+    fixture.lie("DELETE FROM seen_copies");
     let mut alice = recover(
         &fixture.profile("alice-2"),
         device(&alice_secret, "Alice's new Mac"),
@@ -4622,6 +4624,67 @@ fn a_device_added_from_another_starts_from_what_that_one_has_seen() {
         fixture.lie("UPDATE device_transfers SET handover = NULL")
     });
     assert!(left_out.whoami().escrow);
+}
+
+/// Each device keeps a copy of what it has seen on the server, sealed and signed by its
+/// account, so a Mac set up from the Recovery Kit, with no device to start from, still
+/// turns away an older copy of a login the server hands back. A server can hold the copies
+/// back: that Mac then starts with nothing, as before 0.33.0. Other accounts don't get them.
+#[test]
+fn a_mac_set_up_from_the_recovery_kit_starts_from_what_the_accounts_devices_kept() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        bob,
+        alice_secret,
+        alice_signer,
+        bob_signer,
+        ..
+    } = team(&fixture);
+    let (overview, details) = login("AWS root", "first");
+    let aws = alice.add(None, overview, details).unwrap();
+    let first = alice.profile().items[&aws].clone();
+    alice.edit(aws, "second").unwrap();
+    // A copy is kept at most once an hour, and again each time the app opens the vault.
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &alice_secret, alice_signer).unwrap();
+    alice.sync().unwrap();
+    let kept = fixture.read("SELECT CAST(COUNT(*) AS TEXT) FROM seen_copies");
+    assert_eq!(kept, "1", "Alice's");
+    // Bob's devices get only their own account's copies: none.
+    let mut as_bob = Client::new(&fixture.url);
+    as_bob
+        .sign_in(bob.profile().device_id, bob_signer.as_ref())
+        .unwrap();
+    let copies: keystead_core::api::SeenCopies = as_bob.get("/v1/devices/seen", &[]).unwrap();
+    assert!(copies.copies.is_empty());
+    put_back(&fixture, &first);
+    let from_kit = |name: &str| {
+        recover(
+            &fixture.profile(name),
+            NewAccount {
+                server: &fixture.url,
+                secret: &alice_secret,
+                device_id: DeviceId::random(),
+                device_name: name,
+                signer: Arc::new(SoftwareDeviceKey::generate()),
+            },
+            None,
+        )
+        .unwrap()
+    };
+
+    // From the copy: the older version is turned away.
+    let mut kit = from_kit("alice-kit");
+    assert_eq!(kit.profile().seen.items.get(&aws), Some(&2));
+    assert_eq!(kit.sync().unwrap().older, 1);
+    assert!(kit.open_item(aws).is_err());
+
+    // Held back: the next Mac takes the older version as current.
+    fixture.lie("DELETE FROM seen_copies");
+    let mut held_back = from_kit("alice-kit-2");
+    assert_eq!(held_back.sync().unwrap().older, 0);
+    assert_eq!(held_back.open_item(aws).unwrap().1.password, "first");
 }
 
 fn put_back(fixture: &Fixture, older: &EncryptedItem) {

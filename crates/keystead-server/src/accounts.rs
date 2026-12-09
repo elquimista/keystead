@@ -13,11 +13,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     AcceptInviteRequest, ApprovalRequest, ApproveRecoveryRequest, Challenge, ChallengeRequest,
-    ClaimRecoveryRequest, DeviceInfo, DeviceList, Directory, Enrolled, EscrowRequest, Invite,
-    InviteRequest, Invites, ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge,
-    RecoveryChallengeRequest, RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState,
-    RecoveryTokenRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session,
-    SetupRequest, SignInRequest, SignedRemoval,
+    ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceSeenCopy, Directory, Enrolled,
+    EscrowRequest, Invite, InviteRequest, Invites, ManagerlessFolder, PendingInvite,
+    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
+    RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
+    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
+    SignInRequest, SignedRemoval,
 };
 use keystead_core::directory::{
     DirectoryEntry, SignedBefore, verify_escrow_consent, verify_removal,
@@ -25,6 +26,7 @@ use keystead_core::directory::{
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::GroupEntry;
+use keystead_core::handover::SeenCopy;
 use keystead_core::ids::{DeviceId, FolderId, UserId};
 use keystead_core::invites::{NONCE_LEN, PROOF_LEN};
 use keystead_core::items::EncryptedItem;
@@ -713,6 +715,69 @@ pub(crate) async fn devices(
         })
         .collect::<Result<_, ApiError>>()?;
     Ok(Json(DeviceList { devices }))
+}
+
+/// How many devices' copies of what they've seen an account keeps: its newest, the most
+/// devices it can have.
+const SEEN_COPIES_KEPT: i64 = MAX_DEVICES;
+
+/// `PUT /v1/devices/seen`: the calling device's copy of what it has seen, in place of the
+/// one it kept before (see `keystead_core::handover::SeenCopy`). The server can't open it.
+/// An account keeps its devices' newest copies, also of devices since removed: a lost
+/// device's is what a device set up from the Recovery Kit needs.
+pub(crate) async fn put_seen_copy(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(copy): Json<SeenCopy>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.writer.begin().await?;
+    sqlx::query(
+        "INSERT INTO seen_copies (user_id, device_id, body, saved_at)
+         VALUES (?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER))
+         ON CONFLICT (user_id, device_id)
+         DO UPDATE SET body = excluded.body, saved_at = excluded.saved_at",
+    )
+    .bind(auth.user_id.0)
+    .bind(auth.device_id.to_string())
+    .bind(serde_json::to_string(&copy)?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM seen_copies WHERE user_id = ?1 AND device_id NOT IN (
+             SELECT device_id FROM seen_copies WHERE user_id = ?1
+             ORDER BY saved_at DESC LIMIT ?2)",
+    )
+    .bind(auth.user_id.0)
+    .bind(SEEN_COPIES_KEPT)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /v1/devices/seen`: the copies the signed-in account's devices kept.
+pub(crate) async fn seen_copies(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> Result<Json<SeenCopies>, ApiError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT device_id, body FROM seen_copies WHERE user_id = ? ORDER BY saved_at DESC",
+    )
+    .bind(auth.user_id.0)
+    .fetch_all(&state.readers)
+    .await?;
+    let copies = rows
+        .into_iter()
+        .map(|(device_id, body)| {
+            Ok(DeviceSeenCopy {
+                device_id: device_id
+                    .parse()
+                    .map_err(|_| ApiError::Internal("stored device id isn't a UUID".into()))?,
+                copy: serde_json::from_str(&body)?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Json(SeenCopies { copies }))
 }
 
 /// `DELETE /v1/devices/{device_id}`: removes one of the user's other devices and ends its
