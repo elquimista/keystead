@@ -2152,6 +2152,8 @@ impl Vault {
             .filter(|page| !page.more)
             .and_then(|page| page.roles.as_mut())
         {
+            let folders = std::mem::take(&mut roles.folder_entries);
+            self.take_outside_folders(folders, summary);
             let entries = std::mem::take(&mut roles.item_entries);
             self.take_item_entries(entries, summary);
         }
@@ -6254,9 +6256,21 @@ impl Vault {
     /// Asks the server again for the signed entries of a login that has some here: true if
     /// newer ones came.
     fn refetch_item_entries(&mut self, item_id: ItemId, summary: &mut SyncSummary) -> bool {
-        let held = |vault: &Self| vault.profile.item_entries.get(&item_id).map_or(0, Vec::len);
+        // And those of the folder it's in, where this device isn't.
+        let outside = self
+            .profile
+            .items
+            .get(&item_id)
+            .and_then(|item| item.folder_id)
+            .filter(|folder_id| !self.profile.folders.contains_key(folder_id));
+        let held = |vault: &Self| {
+            let folder =
+                outside.and_then(|folder_id| vault.profile.outside_folders.get(&folder_id));
+            vault.profile.item_entries.get(&item_id).map_or(0, Vec::len)
+                + folder.map_or(0, Vec::len)
+        };
         let before = held(self);
-        if before == 0 {
+        if before == 0 && outside.is_none() {
             return false;
         }
         let path = format!("/v1/items/{item_id}/people");
@@ -6264,8 +6278,41 @@ impl Vault {
             Ok(Ok(listed)) => listed,
             _ => return false,
         };
+        if outside.is_some() {
+            self.take_outside_folders(listed.entries, summary);
+        }
         self.take_item_entries(listed.item_entries, summary);
         held(self) > before
+    }
+
+    /// Takes in the signed entries of folders this account isn't in but has logins of,
+    /// shared with it directly (see `Profile::outside_folders`): each folder's, if they check
+    /// out and go on from what this device has. The first it's shown is taken at the
+    /// server's word. Fewer, or ones that don't follow on, are an older copy, and it keeps
+    /// its own; a folder it's in goes by its own record.
+    fn take_outside_folders(&mut self, entries: Vec<FolderEntry>, summary: &mut SyncSummary) {
+        let mut by_folder: std::collections::BTreeMap<FolderId, Vec<FolderEntry>> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            by_folder.entry(entry.folder_id).or_default().push(entry);
+        }
+        for (folder_id, entries) in by_folder {
+            if self.profile.folders.contains_key(&folder_id) {
+                continue;
+            }
+            let held = self.profile.outside_folders.get(&folder_id);
+            let known = held.map_or(0, Vec::len);
+            let follows = held.is_none_or(|held| entries.get(..held.len()) == Some(held));
+            if !follows {
+                summary.older += 1;
+                continue;
+            }
+            if entries.len() > known && self.profile.verify_folder(&entries, known).is_ok() {
+                self.profile.outside_folders.insert(folder_id, entries);
+                // What the folder says of each author may have changed.
+                self.could_save.clear();
+            }
+        }
     }
 
     /// Takes in the signed entries of logins shared directly: each login's, if they go on

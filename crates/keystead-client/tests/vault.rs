@@ -4204,6 +4204,98 @@ fn a_folder_of_any_size_reaches_someone_it_is_shared_with_and_a_new_device() {
     all_there(&bob_new);
 }
 
+/// Someone a login in a folder is shared with directly, outside the folder, goes by the
+/// folder's signed entries too, as its members do: the first they're shown, then only what
+/// goes on from them.
+#[test]
+fn someone_outside_a_folder_goes_by_its_signed_roles_too() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+    let folder = alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", carol_id, Role::View)
+        .unwrap();
+    let (overview, details) = login("AWS root", "first");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    // Bob isn't in the folder: the login is shared with him directly, to view.
+    alice.share_item(aws, bob_id, Role::View).unwrap();
+    carol.sync().unwrap();
+    bob.sync().unwrap();
+    let password = |vault: &Vault| vault.open_item(aws).unwrap().1.password.clone();
+    assert!(!bob.profile().folders.contains_key(&folder));
+    assert_eq!(
+        bob.profile().outside_folders[&folder],
+        alice.profile().folders[&folder].entries
+    );
+
+    // The server says Carol, a viewer there, may edit, and takes her change: Bob's app
+    // doesn't, as Alice's doesn't.
+    let shared = alice.profile().items[&aws].clone();
+    fixture.lie(&format!(
+        "UPDATE members SET role = 'edit' WHERE user_id = {carol_id}"
+    ));
+    carol.sync().unwrap();
+    assert!(matches!(
+        carol.edit(aws, "changed by a viewer").unwrap(),
+        EditOutcome::Saved { .. }
+    ));
+    assert_eq!(bob.sync().unwrap().rejected, 1);
+    assert_eq!(password(&bob), "first");
+    assert_eq!(alice.sync().unwrap().rejected, 1);
+
+    // Alice makes her an editor, signed: Bob's next sync brings the entry, and her next
+    // change counts for him.
+    put_back(&fixture, &shared);
+    alice
+        .set_folder_role("Production", carol_id, Role::Edit)
+        .unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.profile().outside_folders[&folder].len(), 3);
+    carol.sync().unwrap();
+    carol.edit(aws, "carols").unwrap();
+    assert_eq!(bob.sync().unwrap().rejected, 0);
+    assert_eq!(password(&bob), "carols");
+
+    // Shown fewer of the folder's entries than he has, he keeps his own.
+    fixture.lie(&format!(
+        "DELETE FROM folder_entries WHERE folder_id = '{folder}' AND revision = 3"
+    ));
+    assert_eq!(bob.sync().unwrap().older, 1);
+    assert_eq!(bob.profile().outside_folders[&folder].len(), 3);
+
+    // Entries whose signatures don't check out aren't taken, even the first time: a Mac set
+    // up from Bob's Recovery Kit, shown them with Carol's role changed, keeps none.
+    fixture.lie(&format!(
+        "UPDATE folder_entries SET body = replace(body, '\"view\"', '\"edit\"')
+         WHERE folder_id = '{folder}' AND revision = 2"
+    ));
+    let mut kit = recover(
+        &fixture.profile("bob-kit"),
+        new_device(
+            &fixture,
+            &bob_secret,
+            DeviceId::random(),
+            Arc::new(SoftwareDeviceKey::generate()),
+        ),
+        Some(&alice.whoami().owner_fingerprint),
+    )
+    .unwrap();
+    kit.sync().unwrap();
+    assert!(!kit.profile().outside_folders.contains_key(&folder));
+}
+
 /// What each person may do in a folder is signed with who is in it, and apps go by that:
 /// a server that says a viewer may edit, or manage, changes nothing for anyone else.
 #[test]

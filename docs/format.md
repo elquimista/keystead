@@ -1540,12 +1540,24 @@ it is now gets the next. That is for an item moved out of its folder: its entrie
 back to the folder's managers, and the mover, its owner now, signs for it again as soon as
 it's moved.
 
-**What this doesn't cover.** Someone outside an item's folder can't tell who manages it
-there, and takes the server's word for its folder's members, as before. (They can't save
-an item in a folder anyway: a client opens one only through the folder's copy of its key;
-see Signed roles.) As in folders, someone who was once an editor can still be passed off
-as the author of a later version, and a new device not added from another can be shown
-an earlier state of an item's entries.
+**Folders seen from outside** (0.34.0 and later). Someone an item in a folder is shared
+with directly, who isn't in the folder, gets the folder's signed entries too, to tell who
+may change the item there as its members do: with their roles at the end of a sync
+(`Roles.folder_entries`, each folder's oldest first, under the same tag), and with the
+item's people (`Members.entries`, for an item in a folder the caller isn't in). A client
+checks them as a member checks a folder's (see Signed roles) except for the key fingerprint
+they name, which it can't check without the key: the first it's shown are taken at the
+server's word, and from then on only entries that go on from those, as with an item's
+entries. Its client then refuses a version by someone those entries make no more than a
+viewer, and checks the item's own entries back to the folder's managers, where before 0.34.0
+it took the server's word for both. Older servers send none, and nothing changes.
+
+**What this doesn't cover.** Someone outside an item's folder takes the server's word for
+the folder's members the first time they're shown them, on each device, as a new device
+isn't handed them by another. (They can't save an item in a folder anyway: a client opens
+one only through the folder's copy of its key; see Signed roles.) As in folders, someone
+who was once an editor can still be passed off as the author of a later version, and a new
+device not added from another can be shown an earlier state of an item's entries.
 
 ### Personal settings
 

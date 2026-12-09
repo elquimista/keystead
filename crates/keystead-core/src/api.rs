@@ -460,8 +460,9 @@ pub struct Members {
     /// Groups it's shared with. Servers before 0.4.0 don't have groups.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupShare>,
-    /// A folder's signed entries, oldest first (0.15.0 and later); none for an item, or a
-    /// folder nobody has signed for yet.
+    /// A folder's signed entries, oldest first (0.15.0 and later); none for a folder nobody
+    /// has signed for yet. For an item, those of its folder if the caller isn't in it
+    /// (0.34.0 and later; none before), as in `Roles::folder_entries`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<FolderEntry>,
     /// An item's signed entries, oldest first (0.32.0 and later); none for a folder, or an
@@ -970,6 +971,11 @@ pub struct Roles {
     /// oldest first (0.32.0 and later).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_entries: Vec<ItemEntry>,
+    /// The signed entries of each folder this user isn't in but has logins of, shared with
+    /// them directly, each folder's oldest first (0.34.0 and later): who may change those
+    /// logins there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_entries: Vec<FolderEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

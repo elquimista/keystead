@@ -1607,10 +1607,27 @@ pub(crate) async fn item_people(
             })
         })
         .collect::<Result<_, ApiError>>()?;
+    // Someone outside its folder gets the folder's entries, to tell who may change it there.
+    let outside = match item.folder_id {
+        Some(folder_id) => {
+            let member: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM access WHERE user_id = ? AND folder_id = ?")
+                    .bind(auth.user_id.0)
+                    .bind(folder_id.to_string())
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            member.is_none().then_some(folder_id)
+        }
+        None => None,
+    };
+    let entries = match outside {
+        Some(folder_id) => folder_entries(&mut conn, folder_id).await?,
+        None => Vec::new(),
+    };
     Ok(Json(Members {
         members,
         groups,
-        entries: Vec::new(),
+        entries,
         item_entries: item_entries(&mut conn, item_id).await?,
     }))
 }
@@ -2787,7 +2804,8 @@ impl RoleLists {
                     })
                 })
                 .collect::<Result<_, ApiError>>()?,
-            item_entries: visible_item_entries(conn, user).await?,
+            item_entries: visible_item_entries(&mut *conn, user).await?,
+            folder_entries: outside_folder_entries(conn, user).await?,
         })
     }
 }
@@ -2815,25 +2833,56 @@ const VISIBLE_ITEM_ENTRIES: &str = "FROM item_entries e JOIN items i ON i.id = e
      WHERE EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
         OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = e.item_id)";
 
+/// The signed entries of each folder they aren't in but have logins of, shared with them
+/// directly (through `item_reach`), as `f`; follows a `SELECT` of its columns.
+const OUTSIDE_FOLDER_ENTRIES: &str = "FROM folder_entries f
+     WHERE f.folder_id IN (
+         SELECT i.folder_id FROM item_reach r JOIN items i ON i.id = r.item_id
+         WHERE r.user_id = ?1 AND i.folder_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM access a
+                           WHERE a.user_id = ?1 AND a.folder_id = i.folder_id))";
+
 /// The tag of `user`'s roles (`roles_tag` on a sync's last page), worked out without reading
 /// them, as every sync and every check for changes needs it: from each way they have a role,
-/// and the id and revision of each login entry they see, as SQLite lists them in one row.
-/// An entry is never changed once stored (`add_item_entry`), so those say what it is. Two
-/// ways to the same role can make a new tag for the same roles, which only sends them again.
+/// and the id and revision of each login entry and outside folder entry they see, as SQLite
+/// lists them in one row. An entry is never changed once stored (`add_item_entry`,
+/// `add_folder_entry`), so those say what it is. Two ways to the same role can make a new
+/// tag for the same roles, which only sends them again.
 async fn roles_tag(conn: &mut SqliteConnection, user: UserId) -> Result<String, ApiError> {
-    let (folders, items, entries): (Option<String>, Option<String>, Option<String>) =
+    let listed: (Option<String>, Option<String>, Option<String>, Option<String>) =
         sqlx::query_as(AssertSqlSafe(format!(
             "SELECT
                (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({FOLDER_ROLES})),
                (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({ITEM_ROLES})),
                (SELECT group_concat(e.item_id || ' ' || e.revision, ','
-                                    ORDER BY e.item_id, e.revision) {VISIBLE_ITEM_ENTRIES})"
+                                    ORDER BY e.item_id, e.revision) {VISIBLE_ITEM_ENTRIES}),
+               (SELECT group_concat(f.folder_id || ' ' || f.revision, ','
+                                    ORDER BY f.folder_id, f.revision) {OUTSIDE_FOLDER_ENTRIES})"
         )))
         .bind(user.0)
         .fetch_one(conn)
         .await?;
-    let listed = [folders, items, entries].map(Option::unwrap_or_default);
+    let (folders, items, entries, outside) = listed;
+    let listed = [folders, items, entries, outside].map(Option::unwrap_or_default);
     Ok(content_tag(listed.join("\n").as_bytes()))
+}
+
+/// The signed entries of each folder `user` isn't in but has logins of, shared with them
+/// directly (see `OUTSIDE_FOLDER_ENTRIES`): each folder's oldest first.
+async fn outside_folder_entries(
+    conn: &mut SqliteConnection,
+    user: UserId,
+) -> Result<Vec<FolderEntry>, ApiError> {
+    let bodies: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT f.body {OUTSIDE_FOLDER_ENTRIES} ORDER BY f.folder_id, f.revision"
+    )))
+    .bind(user.0)
+    .fetch_all(conn)
+    .await?;
+    bodies
+        .iter()
+        .map(|body| Ok(serde_json::from_str(body)?))
+        .collect()
 }
 
 /// The signed entries of every login `user` sees (see `VISIBLE_ITEM_ENTRIES`).

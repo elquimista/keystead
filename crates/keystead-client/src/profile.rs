@@ -209,6 +209,14 @@ pub struct Profile {
     /// later, and checked when used (see `author_could_save`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub item_entries: BTreeMap<ItemId, Vec<ItemEntry>>,
+    /// Who is in each folder this account isn't in but has logins of, shared with it
+    /// directly: the folder's signed entries, oldest first, the longest this device has seen
+    /// (from 0.34.0 servers). They say who may change those logins there, as a folder's own
+    /// record does for its members. The first a device is shown is taken at the server's
+    /// word, as it can't check the key fingerprint they name; from then on only entries
+    /// that go on from those count.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outside_folders: BTreeMap<FolderId, Vec<FolderEntry>>,
     /// The signed entries of groups since deleted, from the last sync: folder entries
     /// their members signed are still checked against them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -342,6 +350,7 @@ impl Profile {
             item_roles: false,
             seen_copy: None,
             item_entries: BTreeMap::new(),
+            outside_folders: BTreeMap::new(),
             former_groups: Vec::new(),
             seen: Seen::default(),
             escrow_off_at: None,
@@ -634,8 +643,9 @@ impl Profile {
     /// checked where this device last had it too, as moving takes changing it there. The
     /// server's word that they may counts for neither.
     ///
-    /// Anyone passes where this device can't tell: in a folder it doesn't have, or one
-    /// from before signed members, and for a login nobody has signed for yet. So does
+    /// Anyone passes where this device can't tell: in a folder it has no signed entries of
+    /// (one from before signed members, or one it isn't in on a server before 0.34.0), and
+    /// for a login nobody has signed for yet. So does
     /// anyone in a folder entry from before roles were signed, when everyone could do
     /// everything.
     pub fn author_could_save(&self, item: &EncryptedItem) -> bool {
@@ -667,16 +677,11 @@ impl Profile {
         let Some(folder_id) = place.folder_id else {
             return (place.owner == Some(author)).then_some(true);
         };
-        let Some(record) = self
-            .folders
-            .get(&folder_id)
-            .filter(|r| !r.entries.is_empty())
-        else {
+        let Some(entries) = self.folder_entries(folder_id) else {
             return Some(true);
         };
-        let latest = record.entries.len();
-        record
-            .entries
+        let latest = entries.len();
+        entries
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
@@ -723,13 +728,10 @@ impl Profile {
 
     /// Whether a login's entries check out (see `keystead_core::shares`), traced back to
     /// whoever manages it in `place`: its owner, or someone its folder's signed entries
-    /// ever made a manager. None if this device can't tell: a folder it doesn't have.
+    /// ever made a manager. None if this device can't tell: a folder it has no entries of.
     pub fn item_entries_check(&self, entries: &[ItemEntry], place: &EncryptedItem) -> Option<bool> {
         if let Some(folder_id) = place.folder_id
-            && self
-                .folders
-                .get(&folder_id)
-                .is_none_or(|record| record.entries.is_empty())
+            && self.folder_entries(folder_id).is_none()
         {
             return None;
         }
@@ -748,21 +750,29 @@ impl Profile {
 
     /// Whether `user` manages a login in `place` apart from its own entries: as its owner,
     /// outside folders, or as someone its folder's signed entries ever made a manager. None
-    /// if this device can't tell: a folder it doesn't have, or one nobody signed for.
+    /// if this device can't tell: a folder it has no entries of (see `folder_entries`).
     pub fn manages_at(&self, place: &EncryptedItem, user: UserId) -> Option<bool> {
         let Some(folder_id) = place.folder_id else {
             return Some(place.owner == Some(user));
         };
-        let record = self
-            .folders
-            .get(&folder_id)
-            .filter(|record| !record.entries.is_empty())?;
-        let latest = record.entries.len();
-        Some(record.entries.iter().enumerate().any(|(index, entry)| {
+        let entries = self.folder_entries(folder_id)?;
+        let latest = entries.len();
+        Some(entries.iter().enumerate().any(|(index, entry)| {
             entry.role_of(user, |group, user| {
                 self.in_group(group, user, index + 1 == latest)
             }) == Some(Role::Manage)
         }))
+    }
+
+    /// A folder's signed entries, as this device has them: its own record's, if it's in the
+    /// folder, or else those it keeps for logins of it shared directly (`outside_folders`).
+    /// None for one nobody has signed for yet, or that it knows nothing of.
+    pub fn folder_entries(&self, folder_id: FolderId) -> Option<&[FolderEntry]> {
+        match self.folders.get(&folder_id) {
+            Some(record) => Some(record.entries.as_slice()),
+            None => self.outside_folders.get(&folder_id).map(Vec::as_slice),
+        }
+        .filter(|entries| !entries.is_empty())
     }
 
     /// Whether this device's folder has signed roles: then its logins open with the
