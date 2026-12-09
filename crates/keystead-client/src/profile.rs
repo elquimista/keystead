@@ -294,6 +294,11 @@ pub struct Seen {
     /// device of this account (see `Profile::take_handover`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub item_entries: BTreeMap<ItemId, u32>,
+    /// Of each folder seen from outside (`Profile::outside_folders`), the latest entry
+    /// another device of this account had, by revision and the SHA-256 of its signature:
+    /// only entries that reach it count here, until this device has them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outside_folders: BTreeMap<FolderId, (u32, Bytes)>,
 }
 
 impl Seen {
@@ -302,6 +307,7 @@ impl Seen {
             && self.folders.is_empty()
             && self.groups.is_empty()
             && self.item_entries.is_empty()
+            && self.outside_folders.is_empty()
     }
 }
 
@@ -562,6 +568,18 @@ impl Profile {
         for (item_id, revision) in handover.item_entries {
             let seen = self.seen.item_entries.entry(item_id).or_insert(0);
             *seen = (*seen).max(revision);
+        }
+        for (folder_id, (revision, digest)) in handover.outside_folders {
+            let reached = self
+                .outside_folders
+                .get(&folder_id)
+                .is_some_and(|held| held.len() >= revision as usize);
+            let seen = self.seen.outside_folders.get(&folder_id);
+            if !reached && seen.is_none_or(|&(held, _)| held < revision) {
+                self.seen
+                    .outside_folders
+                    .insert(folder_id, (revision, digest));
+            }
         }
         for (user, revision) in handover.key_revisions {
             let pinned = self.key_revisions.entry(user).or_insert(0);

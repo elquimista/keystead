@@ -240,6 +240,9 @@ writes a **handover**, a JSON object whose empty fields are left out:
   has kept folders' signed roles too, 3 once it has kept those of items shared directly;
 - `item_entries`: the revision of each item's latest entry (see Signed roles on items
   shared directly);
+- `outside_folders` (0.34.0 and later): for each folder seen from outside (see Folders seen
+  from outside), `[revision, digest]` of the latest entry it has: SHA-256 of that entry's
+  signature, as an entry's `previous` names it;
 - `escrow_off_at`: the number of the agreement to escrow the account withdrew last;
 - `recovered_personal_keys`: the account's earlier personal keys, after recovering with
   the owner's help.
@@ -257,9 +260,11 @@ The new device checks the signature against the account keys from the secret it 
 and stops if it doesn't verify: the server made it up, or passed on one from another
 transfer. Before its first sync it takes the newer of each: what it remembers of items,
 folders, groups and items' entries, as for ones it dropped; the higher key revision; every removal; each
-folder pin it doesn't have; the higher `membership` and `escrow_off_at`; and each earlier
-personal key that opens with the account's keys (eight at most). It then turns away what
-the other device would.
+folder pin it doesn't have; the higher `membership` and `escrow_off_at`; each earlier
+personal key that opens with the account's keys (eight at most); and of each folder seen
+from outside, the later entry. It then turns away what the other device would, and takes
+a folder's entries from outside only if the one at that revision has that digest, until it
+has them: an older copy otherwise, as a member's device's would be.
 
 The server can't read the handover, change it or pass on another, but it can leave it
 out, and a server or an app before 0.32.0 doesn't pass one on: the new device then starts
@@ -1553,8 +1558,9 @@ viewer, and checks the item's own entries back to the folder's managers, where b
 it took the server's word for both. Older servers send none, and nothing changes.
 
 **What this doesn't cover.** Someone outside an item's folder takes the server's word for
-the folder's members the first time they're shown them, on each device, as a new device
-isn't handed them by another. (They can't save an item in a folder anyway: a client opens
+the folder's members the first time they're shown them, unless their device was added from
+another, or set up from the Recovery Kit with another's copy, that had them (see the
+handover's `outside_folders`). (They can't save an item in a folder anyway: a client opens
 one only through the folder's copy of its key; see Signed roles.) As in folders, someone
 who was once an editor can still be passed off as the author of a later version, and a new
 device not added from another can be shown an earlier state of an item's entries.

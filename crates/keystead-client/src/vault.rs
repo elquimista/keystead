@@ -4379,11 +4379,22 @@ impl Vault {
                 *seen = (*seen).max(latest.revision);
             }
         }
+        let mut outside_folders = profile.seen.outside_folders.clone();
+        for (&folder_id, entries) in &profile.outside_folders {
+            if let Some(latest) = entries.last()
+                && outside_folders
+                    .get(&folder_id)
+                    .is_none_or(|&(seen, _)| seen <= latest.revision)
+            {
+                outside_folders.insert(folder_id, (latest.revision, latest.signature_digest()));
+            }
+        }
         let mut handover = Handover {
             items,
             folders,
             groups,
             item_entries,
+            outside_folders,
             key_revisions: profile.key_revisions.clone(),
             removals: profile.removals.clone(),
             folder_pins,
@@ -6303,12 +6314,22 @@ impl Vault {
             let held = self.profile.outside_folders.get(&folder_id);
             let known = held.map_or(0, Vec::len);
             let follows = held.is_none_or(|held| entries.get(..held.len()) == Some(held));
-            if !follows {
+            // As far as another device of this account had them, and the same entries.
+            let seen = self.profile.seen.outside_folders.get(&folder_id);
+            let reaches = seen.is_none_or(|(revision, digest)| {
+                entries
+                    .get((*revision as usize).wrapping_sub(1))
+                    .is_some_and(|entry| {
+                        entry.revision == *revision && entry.signature_digest() == *digest
+                    })
+            });
+            if !follows || !reaches {
                 summary.older += 1;
                 continue;
             }
             if entries.len() > known && self.profile.verify_folder(&entries, known).is_ok() {
                 self.profile.outside_folders.insert(folder_id, entries);
+                self.profile.seen.outside_folders.remove(&folder_id);
                 // What the folder says of each author may have changed.
                 self.could_save.clear();
             }

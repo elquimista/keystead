@@ -54,6 +54,12 @@ pub struct Handover {
     /// (see `crate::shares`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub item_entries: BTreeMap<ItemId, u32>,
+    /// Of each folder the account isn't in but has logins of, shared with it directly, the
+    /// latest signed entry the device has: its revision and the SHA-256 of its signature
+    /// (0.34.0 and later). Those entries are taken at the server's word the first time, so
+    /// a new device takes only ones that reach this one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outside_folders: BTreeMap<FolderId, (u32, Bytes)>,
     /// The highest key revision the owner approved for each person.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_revisions: BTreeMap<UserId, u32>,
@@ -226,6 +232,7 @@ mod tests {
             folders: BTreeMap::from([(FolderId::random(), (2, 5))]),
             groups: BTreeMap::from([(GroupId::random(), 3)]),
             item_entries: BTreeMap::from([(ItemId::random(), 2)]),
+            outside_folders: BTreeMap::from([(FolderId::random(), (3, Bytes(vec![7; 32])))]),
             key_revisions: BTreeMap::from([(UserId(2), 1)]),
             removals: BTreeSet::from([UserId(3)]),
             folder_pins: BTreeMap::from([(FolderId::random(), Key32([9; 32]))]),

@@ -4296,6 +4296,64 @@ fn someone_outside_a_folder_goes_by_its_signed_roles_too() {
     assert!(!kit.profile().outside_folders.contains_key(&folder));
 }
 
+/// A Mac added from another starts from that one's entries of a folder it sees from
+/// outside: a server that then shows it others can't make it take them, even ones that
+/// check out.
+#[test]
+fn a_device_added_from_another_keeps_to_its_entries_of_a_folder_seen_from_outside() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        alice_secret,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let (alice_id, bob_id) = (alice.whoami().user_id, bob.whoami().user_id);
+    let carol_identity = carol.whoami();
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+    let folder = alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", carol_id, Role::View)
+        .unwrap();
+    let (overview, details) = login("AWS root", "first");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice.share_item(aws, bob_id, Role::View).unwrap();
+    bob.sync().unwrap();
+    let entries = bob.profile().outside_folders[&folder].clone();
+    assert_eq!(entries.len(), 2);
+
+    // The server swaps the folder's second entry for another Alice signed, making Carol an
+    // editor: one that checks out, but not the one Bob's Mac has.
+    let mut swapped = entries[1].clone();
+    swapped.put_member(carol_id, Role::Edit);
+    swapped.sign(alice_id, &AccountKeys::derive(&alice_secret));
+    assert_ne!(swapped.signature_digest(), entries[1].signature_digest());
+    fixture.lie(&format!(
+        "UPDATE folder_entries SET body = '{}' WHERE folder_id = '{folder}' AND revision = 2",
+        serde_json::to_string(&swapped).unwrap()
+    ));
+    assert_eq!(bob.sync().unwrap().older, 1);
+    assert_eq!(bob.profile().outside_folders[&folder], entries);
+
+    // Nor does a Mac added from his take it.
+    let mut laptop = add_from(&fixture, &mut bob, &bob_secret, "bob-laptop", || {});
+    assert_eq!(laptop.sync().unwrap().older, 1);
+    assert!(!laptop.profile().outside_folders.contains_key(&folder));
+
+    // Shown the real ones again, it takes them.
+    fixture.lie(&format!(
+        "UPDATE folder_entries SET body = '{}' WHERE folder_id = '{folder}' AND revision = 2",
+        serde_json::to_string(&entries[1]).unwrap()
+    ));
+    laptop.sync().unwrap();
+    assert_eq!(laptop.profile().outside_folders[&folder], entries);
+}
+
 /// What each person may do in a folder is signed with who is in it, and apps go by that:
 /// a server that says a viewer may edit, or manage, changes nothing for anyone else.
 #[test]
