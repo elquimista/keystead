@@ -2,6 +2,12 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## Unreleased
+
+**Releases**
+
+- The Mac app is now signed only after it's built and tested, with a key that can't be exported, which exists on the build machine for that one step. Before, the build ran with the key unlocked, so code from the app's dependencies could have copied it.
+
 ## 0.32.0
 
 Update the server and everyone's apps in any order, the apps soon after the server. The new protections need both on 0.32.0: with an older server, 0.32.0 apps work as 0.31.0 did, and older apps keep working with a 0.32.0 server, except that once a 0.32.0 app has signed whom a login is shared with, they're asked to update before changing that login's sharing or a role on it. Logins and their format are unchanged; the server adds what it keeps of the signatures to its database when it starts.

@@ -10,6 +10,11 @@ name: macOS app
 # for the release
 # workflow, which attaches it to the tag's GitHub release once CI has passed. Other builds
 # are signed ad hoc.
+#
+# Everything is built and tested before the certificate is on the runner: the build runs
+# code from every Rust and Swift dependency, which shouldn't be able to reach the key. The
+# key is then imported so it can't be exported, used once by codesign, and its keychain
+# deleted in the same step.
 on:
   pull_request:
   workflow_call:
@@ -51,7 +56,46 @@ jobs:
         env:
           # The profile Xcode's Release build asks for, so it isn't built twice.
           CONFIGURATION: Release
-      - name: Get the signing certificate ready
+      # Signed ad hoc, also for a release: the certificate isn't on the runner yet.
+      - name: Build the app (Release)
+        run: >
+          xcodebuild -project Keystead.xcodeproj -scheme Keystead -configuration Release
+          -derivedDataPath build/DerivedData build
+      - name: Check the signature is ready for notarization
+        run: |
+          codesign --verify --strict --deep "$APP"
+          codesign -dv "$APP" 2>&1 | grep -q 'runtime'
+          ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP")
+          echo "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'
+          ! echo "$ENTITLEMENTS" | grep -q 'get-task-allow'
+      - name: Secure Enclave prototype tests
+        run: swift test
+        working-directory: prototypes/secure-enclave
+
+      - name: Check the app is the tag's version, for Intel and Apple silicon
+        if: inputs.publish
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Apps carry only the numbers: 0.3.0 for v0.3.0-rc.1.
+          SHORT="${VERSION%%-*}"
+          APP_VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          if [ "$APP_VERSION" != "$SHORT" ]; then
+            echo "::error::The app is $APP_VERSION but the tag is $GITHUB_REF_NAME; set MARKETING_VERSION in apps/macos/Config/Base.xcconfig."
+            exit 1
+          fi
+          ARCHS=$(lipo -archs "$APP/Contents/MacOS/Keystead")
+          for arch in arm64 x86_64; do
+            if [[ " $ARCHS " != *" $arch "* ]]; then
+              echo "::error::The app has only $ARCHS; it should run on arm64 and x86_64."
+              exit 1
+            fi
+          done
+      # The only step the certificate is on the runner for. Its key is imported so it can't
+      # be exported, into a keychain of its own with a random password, which is deleted
+      # when the step ends, whatever happens. Signed as Xcode signs it on the owner's Mac:
+      # the same identifier, entitlements and Hardened Runtime, plus a secure timestamp, so
+      # the signature stays valid after the certificate expires.
+      - name: Sign the app with the team's certificate
         if: inputs.publish
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -61,14 +105,21 @@ jobs:
             echo "::error::Set the MACOS_CERTIFICATE_P12 and MACOS_CERTIFICATE_PASSWORD secrets of the release environment to sign the app; see Publishing the Mac app in README.md."
             exit 1
           fi
-          # A keychain of its own, with a random password, deleted at the end.
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          SEARCH=$(security list-keychains -d user | tr -d '"')
+          finish() {
+            security list-keychains -d user -s $SEARCH
+            security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/certificate.p12"
+          }
+          trap finish EXIT
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security set-keychain-settings -lut 300 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -f pkcs12 \
+          # -x: the private key can't be exported again, by anything.
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -f pkcs12 -x \
             -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/certificate.p12"
           # The team is the certificate's organizational unit, as Apple issues them.
@@ -87,55 +138,31 @@ jobs:
           # Lets codesign use the key without asking.
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
             -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
-          # As Signing.local.xcconfig does on the owner's Mac, plus a secure timestamp, so
-          # the signature stays valid after the certificate expires.
-          cat > Config/Signing.local.xcconfig <<EOF
-          DEVELOPMENT_TEAM = $TEAM_ID
-          CODE_SIGN_IDENTITY = Apple Development
-          OTHER_CODE_SIGN_FLAGS = --keychain $KEYCHAIN --timestamp
-          EOF
-      - name: Build the app (Release)
-        run: >
-          xcodebuild -project Keystead.xcodeproj -scheme Keystead -configuration Release
-          -derivedDataPath build/DerivedData build
-      - name: Check the signature is ready for notarization
-        run: |
-          codesign --verify --strict --deep "$APP"
-          codesign -dv "$APP" 2>&1 | grep -q 'runtime'
-          ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP")
-          echo "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'
-          ! echo "$ENTITLEMENTS" | grep -q 'get-task-allow'
-      - name: Secure Enclave prototype tests
-        run: swift test
-        working-directory: prototypes/secure-enclave
-
-      - name: Check the app is the tag's version, for Intel and Apple silicon, signed by the team
+          security list-keychains -d user -s "$KEYCHAIN" $SEARCH
+          IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN" \
+            | awk '/Apple Development/ { print $2; exit }')
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The certificate's key didn't import as a signing identity."
+            exit 1
+          fi
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --options runtime \
+            --timestamp --generate-entitlement-der --entitlements Config/Keystead.entitlements \
+            "$APP"
+      - name: Check the app is signed by the team, and still ready for notarization
         if: inputs.publish
         run: |
+          codesign --verify --strict --deep "$APP"
           SIGNATURE=$(codesign -dvv "$APP" 2>&1)
           if ! grep -q '^Authority=Apple Development: ' <<< "$SIGNATURE" \
             || ! grep -qx "TeamIdentifier=$TEAM_ID" <<< "$SIGNATURE" \
-            || ! grep -q '^Timestamp=' <<< "$SIGNATURE"; then
-            echo "::error::The app isn't signed with the team's Apple Development certificate and a secure timestamp."
+            || ! grep -q '^Timestamp=' <<< "$SIGNATURE" \
+            || ! grep -q 'flags=.*runtime' <<< "$SIGNATURE"; then
+            echo "::error::The app isn't signed with the team's Apple Development certificate, the Hardened Runtime and a secure timestamp."
             exit 1
           fi
-          VERSION="${GITHUB_REF_NAME#v}"
-          # Apps carry only the numbers: 0.3.0 for v0.3.0-rc.1.
-          SHORT="${VERSION%%-*}"
-          APP_VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
-          if [ "$APP_VERSION" != "$SHORT" ]; then
-            echo "::error::The app is $APP_VERSION but the tag is $GITHUB_REF_NAME; set MARKETING_VERSION in apps/macos/Config/Base.xcconfig."
-            exit 1
-          fi
-          ARCHS=$(lipo -archs "$APP/Contents/MacOS/Keystead")
-          for arch in arm64 x86_64; do
-            if [[ " $ARCHS " != *" $arch "* ]]; then
-              echo "::error::The app has only $ARCHS; it should run on arm64 and x86_64."
-              exit 1
-            fi
-          done
+          ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP")
+          echo "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'
+          ! echo "$ENTITLEMENTS" | grep -q 'get-task-allow'
       - name: Zip the app, with its checksum
         if: inputs.publish
         run: |
@@ -153,8 +180,8 @@ jobs:
           path: apps/macos/build/publish/
           if-no-files-found: error
           retention-days: 7
+      # The signing step deletes its keychain itself; this is in case the runner stopped
+      # it partway.
       - name: Delete the signing keychain
         if: always() && inputs.publish
-        run: |
-          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
-          rm -f Config/Signing.local.xcconfig
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

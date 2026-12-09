@@ -459,8 +459,11 @@ The `release` environment is set, under **Deployment branches and tags**, to tag
 can't read it, whoever wrote it. Keep the two secrets there and not among the repository's
 own secrets, which any workflow can read.
 
-The workflow puts the certificate in a keychain of its own, with a random password, and
-deletes it when the job ends.
+The workflow builds and tests the app first, signed ad hoc, so the certificate isn't on
+the runner while code from the app's Rust and Swift dependencies runs. Only then does one
+step put it in a keychain of its own, with a random password, its key imported so it can't
+be exported again; codesign signs the app as Xcode does on the owner's Mac, with a secure
+timestamp, and the keychain is deleted as the step ends.
 
 The workflows run other people's actions with that certificate and the right to publish.
 Each is pinned to an exact commit (`uses: owner/action@<commit> # v1.2.3`), not to a label
