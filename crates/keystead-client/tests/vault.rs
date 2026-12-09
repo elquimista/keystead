@@ -58,6 +58,20 @@ struct Fixture {
     /// While set, the server's health says it's one before 0.32.0, which keeps no signed
     /// roles for logins shared directly.
     before_item_roles: Arc<AtomicBool>,
+    /// How many times anyone has fetched `/v1/sync`.
+    syncs: Arc<AtomicU32>,
+}
+
+/// Counts requests for `/v1/sync`.
+async fn count_syncs(
+    axum::extract::State(syncs): axum::extract::State<Arc<AtomicU32>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if request.uri().path() == "/v1/sync" {
+        syncs.fetch_add(1, Ordering::Relaxed);
+    }
+    next.run(request).await
 }
 
 /// Answers `/v1/health` as a server before 0.32.0 would, while asked to: it keeps folders'
@@ -129,7 +143,12 @@ impl Fixture {
         let before_settings = Arc::new(AtomicBool::new(false));
         let before_waiting = Arc::new(AtomicBool::new(false));
         let before_item_roles = Arc::new(AtomicBool::new(false));
+        let syncs = Arc::new(AtomicU32::new(0));
         let router = keystead_server::router(state)
+            .layer(axum::middleware::from_fn_with_state(
+                syncs.clone(),
+                count_syncs,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 before_item_roles.clone(),
                 as_before_item_roles,
@@ -153,6 +172,7 @@ impl Fixture {
             before_settings,
             before_waiting,
             before_item_roles,
+            syncs,
         }
     }
 
@@ -3410,6 +3430,49 @@ fn signing_out_their_devices_stops_a_lost_one_cancelling_and_the_kit_still_works
     assert!(keystead_client::recovery_approved(&line).is_err());
 }
 
+/// The first Password Health check scores many passwords at once, spread over threads,
+/// each verdict going to its own login.
+#[test]
+fn password_health_scores_many_passwords_each_for_its_own_login() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let logins: Vec<ImportedLogin> = (0..300)
+        .map(|index| {
+            let (overview, details) = login(
+                &format!("Login {index}"),
+                &if index % 3 == 0 {
+                    format!("password{index}")
+                } else {
+                    keystead_client::generate_password()
+                },
+            );
+            ImportedLogin {
+                folder: None,
+                overview,
+                details,
+            }
+        })
+        .collect();
+    alice.import(&logins, None).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let health = alice.password_health(now).unwrap();
+    assert_eq!(health.checked, 300);
+    let weak: std::collections::BTreeSet<String> = health
+        .rows
+        .iter()
+        .filter(|row| row.weak)
+        .map(|row| row.name.clone())
+        .collect();
+    let expected: std::collections::BTreeSet<String> = (0..300)
+        .step_by(3)
+        .map(|index| format!("Login {index}"))
+        .collect();
+    assert_eq!(weak, expected);
+}
+
 #[test]
 fn password_health_lists_weak_reused_and_old_passwords_you_can_change() {
     let fixture = Fixture::start();
@@ -4405,6 +4468,66 @@ fn a_viewer_of_a_login_shared_directly_cant_have_a_change_taken() {
     };
     let path = format!("/v1/items/{bank}/people/{carol_id}");
     assert!(as_bob.put::<_, ()>(&path, &unsigned).is_err());
+}
+
+/// An action that syncs first doesn't sync again right after a sync, as when the app has
+/// just synced with the vault free; after anything that asks the server or changes the
+/// vault, it does.
+#[test]
+fn an_action_right_after_a_sync_takes_it_as_its_own() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let syncs = || fixture.syncs.load(Ordering::Relaxed);
+    let (overview, details) = login("Bank", "first");
+    let bank = alice.add(None, overview, details).unwrap();
+
+    alice.sync().unwrap();
+    let before = syncs();
+    alice.edit(bank, "second").unwrap();
+    assert_eq!(syncs(), before);
+
+    // The edit changed the vault since: the next action syncs.
+    alice.edit(bank, "third").unwrap();
+    assert!(syncs() > before);
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "third");
+
+    // So does it after a request that changed nothing here, such as an invitation.
+    alice.sync().unwrap();
+    alice.invite("Dave").unwrap();
+    let before = syncs();
+    alice.edit(bank, "fourth").unwrap();
+    assert!(syncs() > before);
+}
+
+/// A login's new entry comes with the next sync of everyone it's shared with, also when
+/// their own role stays the same: the roles' tag, which leaves out roles a device has,
+/// covers the entries too.
+#[test]
+fn a_new_entry_comes_with_the_next_sync_when_your_role_stays_the_same() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        ..
+    } = team(&fixture);
+    let (bob_id, carol_identity) = (bob.whoami().user_id, carol.whoami());
+    alice
+        .approve(carol_identity.user_id, &carol_identity.fingerprint)
+        .unwrap();
+
+    let (overview, details) = login("Bank", "first");
+    let bank = alice.add(None, overview, details).unwrap();
+    alice.share_item(bank, bob_id, Role::View).unwrap();
+    bob.sync().unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.profile().item_entries[&bank].len(), 1);
+
+    alice
+        .share_item(bank, carol_identity.user_id, Role::Edit)
+        .unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.profile().item_entries[&bank].len(), 2);
 }
 
 /// A login shared before the server kept signed roles for it gets them from its owner's

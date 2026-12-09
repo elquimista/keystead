@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::Error;
 use crate::encoding::{Bytes, transcript};
 use crate::ids::UserId;
-use crate::keys::{AccountKeys, AccountPublicKeys};
+use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryEntry {
@@ -178,6 +178,17 @@ impl DirectoryEntry {
     pub fn verify(&self, owner: &AccountPublicKeys) -> Result<(), Error> {
         let approval = self.approval.as_ref().ok_or(Error::BadSignature)?;
         owner.verify(&self.approval_message(), approval.as_slice())
+    }
+
+    /// [`verify`](Self::verify), remembering a good signature in `checked` (see
+    /// [`CheckedSignatures`]).
+    pub fn verify_checked(
+        &self,
+        owner: &AccountPublicKeys,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        let approval = self.approval.as_ref().ok_or(Error::BadSignature)?;
+        owner.verify_checked(&self.approval_message(), approval.as_slice(), checked)
     }
 
     pub fn approval_message(&self) -> Vec<u8> {

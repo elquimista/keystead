@@ -1931,7 +1931,7 @@ pub(crate) async fn sync(
             cursor: next_cursor,
             more: true,
             resume,
-            ..page_without_entries(&mut tx, auth.user_id, true, None).await?
+            ..page_without_entries(&mut tx, auth.user_id, true, RolesWanted::TagOnly).await?
         };
         tx.commit().await?;
         return Ok(Json(page));
@@ -2064,7 +2064,13 @@ pub(crate) async fn sync(
         entries,
         cursor: next_cursor,
         more,
-        ..page_without_entries(&mut tx, auth.user_id, more, params.roles_tag.as_deref()).await?
+        ..page_without_entries(
+            &mut tx,
+            auth.user_id,
+            more,
+            RolesWanted::UnlessTagged(params.roles_tag.as_deref()),
+        )
+        .await?
     };
     tx.commit().await?;
     Ok(Json(page))
@@ -2098,17 +2104,26 @@ pub(crate) async fn last_page_tag(
     conn: &mut SqliteConnection,
     user: UserId,
 ) -> Result<String, ApiError> {
-    let page = page_without_entries(conn, user, false, None).await?;
+    let page = page_without_entries(conn, user, false, RolesWanted::TagOnly).await?;
     Ok(content_tag(&serde_json::to_vec(&page)?))
 }
 
+/// Whether a sync's last page carries the caller's roles, or only their tag.
+#[derive(Clone, Copy)]
+enum RolesWanted<'a> {
+    /// Unless the client sent their tag (`roles_tag`): it has them then.
+    UnlessTagged(Option<&'a str>),
+    /// Only the tag, for a tag of the whole page (`last_page_tag`).
+    TagOnly,
+}
+
 /// What a sync page carries besides its entries: what this user should do, and on the
-/// last page their roles, unless `roles_tag` says the client has them.
+/// last page their roles' tag, and the roles as `roles` says.
 async fn page_without_entries(
     conn: &mut SqliteConnection,
     user: UserId,
     more: bool,
-    roles_tag: Option<&str>,
+    roles: RolesWanted<'_>,
 ) -> Result<SyncPage, ApiError> {
     // Folders wait for the groups they're shared with to get their new keys first.
     let rekey_needed: Vec<String> = sqlx::query_scalar(
@@ -2154,14 +2169,22 @@ async fn page_without_entries(
     .fetch_all(&mut *conn)
     .await?;
     // On the last page, the caller's roles and their tag; the roles only if the client
-    // doesn't have them already.
+    // doesn't have them already, and never for a tag of the page.
     let (roles, roles_tag) = if more {
         (None, None)
     } else {
-        let roles = user_roles(&mut *conn, user).await?;
-        let tag = content_tag(&serde_json::to_vec(&roles)?);
-        let had = roles_tag == Some(tag.as_str());
-        ((!had).then_some(roles), Some(tag))
+        let tag = roles_tag(&mut *conn, user).await?;
+        let had = match roles {
+            RolesWanted::UnlessTagged(sent) => sent == Some(tag.as_str()),
+            RolesWanted::TagOnly => true,
+        };
+        let roles = if had {
+            None
+        } else {
+            let lists = RoleLists::read(&mut *conn, user).await?;
+            Some(lists.into_roles(&mut *conn, user).await?)
+        };
+        (roles, Some(tag))
     };
     Ok(SyncPage {
         entries: Vec::new(),
@@ -2707,72 +2730,120 @@ async fn current_key(
 }
 
 /// `user`'s role in every folder they can open and on every item they reach directly, the
-/// highest of the ways they reach each.
-async fn user_roles(conn: &mut SqliteConnection, user: UserId) -> Result<Roles, ApiError> {
-    let highest_by = |rows: Vec<(String, String)>| -> Result<BTreeMap<String, Role>, ApiError> {
-        let mut best = BTreeMap::new();
-        for (id, role) in rows {
-            let role = parse_role(&role)?;
-            let entry = best.entry(id).or_insert(role);
-            *entry = (*entry).max(role);
-        }
-        Ok(best)
-    };
-    let folders: Vec<(String, String)> = sqlx::query_as(
-        "SELECT folder_id, role FROM members WHERE user_id = ?1 AND NOT pending
-         UNION ALL
-         SELECT fg.folder_id, fg.role FROM folder_groups fg
-         JOIN group_members gm ON gm.group_id = fg.group_id
-         WHERE gm.user_id = ?1 AND NOT gm.pending",
-    )
-    .bind(user.0)
-    .fetch_all(&mut *conn)
-    .await?;
-    let items: Vec<(String, String)> = sqlx::query_as(
-        "SELECT item_id, role FROM item_access WHERE user_id = ?1 AND NOT pending
-         UNION ALL
-         SELECT ig.item_id, ig.role FROM item_groups ig
-         JOIN group_members gm ON gm.group_id = ig.group_id
-         WHERE gm.user_id = ?1 AND NOT gm.pending",
-    )
-    .bind(user.0)
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(Roles {
-        folders: highest_by(folders)?
-            .into_iter()
-            .map(|(folder_id, role)| {
-                Ok(FolderRole {
-                    folder_id: parse_folder(&folder_id)?,
-                    role,
-                })
-            })
-            .collect::<Result<_, ApiError>>()?,
-        items: highest_by(items)?
-            .into_iter()
-            .map(|(item_id, role)| {
-                Ok(ItemRole {
-                    item_id: parse_item(&item_id)?,
-                    role,
-                })
-            })
-            .collect::<Result<_, ApiError>>()?,
-        item_entries: visible_item_entries(conn, user).await?,
-    })
+/// highest of the ways they reach each, by folder and item id.
+struct RoleLists {
+    folders: BTreeMap<String, Role>,
+    items: BTreeMap<String, Role>,
 }
 
-/// The signed entries of every login `user` sees, through a folder or directly, that has
-/// them: each login's oldest first.
+impl RoleLists {
+    async fn read(conn: &mut SqliteConnection, user: UserId) -> Result<Self, ApiError> {
+        let highest_by = |rows: Vec<(String, String)>| -> Result<BTreeMap<String, Role>, ApiError> {
+            let mut best = BTreeMap::new();
+            for (id, role) in rows {
+                let role = parse_role(&role)?;
+                let entry = best.entry(id).or_insert(role);
+                *entry = (*entry).max(role);
+            }
+            Ok(best)
+        };
+        let folders: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(FOLDER_ROLES))
+            .bind(user.0)
+            .fetch_all(&mut *conn)
+            .await?;
+        let items: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(ITEM_ROLES))
+            .bind(user.0)
+            .fetch_all(&mut *conn)
+            .await?;
+        Ok(Self {
+            folders: highest_by(folders)?,
+            items: highest_by(items)?,
+        })
+    }
+
+    async fn into_roles(
+        self,
+        conn: &mut SqliteConnection,
+        user: UserId,
+    ) -> Result<Roles, ApiError> {
+        Ok(Roles {
+            folders: self
+                .folders
+                .into_iter()
+                .map(|(folder_id, role)| {
+                    Ok(FolderRole {
+                        folder_id: parse_folder(&folder_id)?,
+                        role,
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?,
+            items: self
+                .items
+                .into_iter()
+                .map(|(item_id, role)| {
+                    Ok(ItemRole {
+                        item_id: parse_item(&item_id)?,
+                        role,
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?,
+            item_entries: visible_item_entries(conn, user).await?,
+        })
+    }
+}
+
+/// The role in each folder of the user bound as `?1`, each way they have it, as `id` and
+/// `role`.
+const FOLDER_ROLES: &str =
+    "SELECT folder_id AS id, role FROM members WHERE user_id = ?1 AND NOT pending
+     UNION ALL
+     SELECT fg.folder_id, fg.role FROM folder_groups fg
+     JOIN group_members gm ON gm.group_id = fg.group_id
+     WHERE gm.user_id = ?1 AND NOT gm.pending";
+
+/// Their role on each item they reach directly, each way they have it, as `id` and `role`.
+const ITEM_ROLES: &str =
+    "SELECT item_id AS id, role FROM item_access WHERE user_id = ?1 AND NOT pending
+     UNION ALL
+     SELECT ig.item_id, ig.role FROM item_groups ig
+     JOIN group_members gm ON gm.group_id = ig.group_id
+     WHERE gm.user_id = ?1 AND NOT gm.pending";
+
+/// The signed entries of every login they see, through a folder or directly, as `e`;
+/// follows a `SELECT` of its columns.
+const VISIBLE_ITEM_ENTRIES: &str = "FROM item_entries e JOIN items i ON i.id = e.item_id
+     WHERE EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
+        OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = e.item_id)";
+
+/// The tag of `user`'s roles (`roles_tag` on a sync's last page), worked out without reading
+/// them, as every sync and every check for changes needs it: from each way they have a role,
+/// and the id and revision of each login entry they see, as SQLite lists them in one row.
+/// An entry is never changed once stored (`add_item_entry`), so those say what it is. Two
+/// ways to the same role can make a new tag for the same roles, which only sends them again.
+async fn roles_tag(conn: &mut SqliteConnection, user: UserId) -> Result<String, ApiError> {
+    let (folders, items, entries): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT
+               (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({FOLDER_ROLES})),
+               (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({ITEM_ROLES})),
+               (SELECT group_concat(e.item_id || ' ' || e.revision, ','
+                                    ORDER BY e.item_id, e.revision) {VISIBLE_ITEM_ENTRIES})"
+        )))
+        .bind(user.0)
+        .fetch_one(conn)
+        .await?;
+    let listed = [folders, items, entries].map(Option::unwrap_or_default);
+    Ok(content_tag(listed.join("\n").as_bytes()))
+}
+
+/// The signed entries of every login `user` sees (see `VISIBLE_ITEM_ENTRIES`).
 async fn visible_item_entries(
     conn: &mut SqliteConnection,
     user: UserId,
 ) -> Result<Vec<ItemEntry>, ApiError> {
-    let bodies: Vec<String> = sqlx::query_scalar(
-        "SELECT e.body FROM item_entries e JOIN items i ON i.id = e.item_id
-         WHERE EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
-            OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = e.item_id)
-         ORDER BY e.item_id, e.revision",
-    )
+    let bodies: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT e.body {VISIBLE_ITEM_ENTRIES} ORDER BY e.item_id, e.revision"
+    )))
     .bind(user.0)
     .fetch_all(conn)
     .await?;

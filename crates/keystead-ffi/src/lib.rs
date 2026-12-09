@@ -1319,7 +1319,9 @@ impl Vault {
             .iter()
             .map(|id| item_id_from(id))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(count(self.vault()?.archive_many(&ids, &reason)?.changed))
+        Ok(count(
+            self.synced_vault()?.archive_many(&ids, &reason)?.changed,
+        ))
     }
 
     /// Brings archived logins back into use, for everyone who has them. Returns how many
@@ -1329,7 +1331,7 @@ impl Vault {
             .iter()
             .map(|id| item_id_from(id))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(count(self.vault()?.unarchive_many(&ids)?.changed))
+        Ok(count(self.synced_vault()?.unarchive_many(&ids)?.changed))
     }
 
     /// Archives a folder as a whole, for everyone who has it: every login in it and in the
@@ -1339,14 +1341,18 @@ impl Vault {
     /// Returns how many were archived.
     pub fn archive_folder(&self, folder: String, reason: String) -> Result<u32, CoreError> {
         Ok(count(
-            self.vault()?.archive_folder(&folder, &reason)?.changed,
+            self.synced_vault()?
+                .archive_folder(&folder, &reason)?
+                .changed,
         ))
     }
 
     /// Brings an archived folder back into use, for everyone who has it: the logins archived
     /// with it. Needs manage access to the folder. Returns how many came back.
     pub fn unarchive_folder(&self, folder: String) -> Result<u32, CoreError> {
-        Ok(count(self.vault()?.unarchive_folder(&folder)?.changed))
+        Ok(count(
+            self.synced_vault()?.unarchive_folder(&folder)?.changed,
+        ))
     }
 
     /// The logins that may hold the mailbox or account a login signs in with, by id, to
@@ -1418,13 +1424,13 @@ impl Vault {
     /// as [`tile_picture`] drew it, in place of any symbol or emoji; its colour stays.
     pub fn set_tile_image(&self, item_id: String, png: Vec<u8>) -> Result<SaveOutcome, CoreError> {
         let item_id = item_id_from(&item_id)?;
-        Ok(self.vault()?.set_tile_image(item_id, &png)?.into())
+        Ok(self.synced_vault()?.set_tile_image(item_id, &png)?.into())
     }
 
     /// Puts a login's tile back to its letter on the automatic colour.
     pub fn reset_tile(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
         let item_id = item_id_from(&item_id)?;
-        Ok(self.vault()?.reset_tile(item_id)?.into())
+        Ok(self.synced_vault()?.reset_tile(item_id)?.into())
     }
 
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and
@@ -1483,7 +1489,7 @@ impl Vault {
         password: String,
     ) -> Result<SaveOutcome, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .edit(item_id_from(&item_id)?, &password)?
             .into())
     }
@@ -1507,7 +1513,7 @@ impl Vault {
         fields: LoginFields,
     ) -> Result<SaveOutcome, CoreError> {
         let item_id = item_id_from(&item_id)?;
-        let mut vault = self.vault()?;
+        let mut vault = self.synced_vault()?;
         // Start from the current version, so fields the app doesn't edit, like tags, stay.
         let (mut overview, mut details) = vault.open_item(item_id)?;
         overview.name = fields.name;
@@ -1587,7 +1593,7 @@ impl Vault {
     /// Brings back a version from the history last fetched, as a new version.
     pub fn restore_version(&self, item_id: String, version: u64) -> Result<SaveOutcome, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .restore(item_id_from(&item_id)?, version)?
             .into())
     }
@@ -1600,7 +1606,7 @@ impl Vault {
         unfiled_folder: Option<String>,
     ) -> Result<ImportPreview, CoreError> {
         let plan = self
-            .vault()?
+            .synced_vault()?
             .plan_import(&export.logins, unfiled_folder.as_deref())?;
         Ok(ImportPreview {
             folders: plan
@@ -1639,7 +1645,7 @@ impl Vault {
         progress: Arc<dyn JobProgress>,
     ) -> Result<ImportResult, CoreError> {
         let mut report = |done: usize, total: usize| progress.advanced(done as u64, total as u64);
-        let summary = self.vault()?.import_reporting(
+        let summary = self.synced_vault()?.import_reporting(
             &export.logins,
             unfiled_folder.as_deref(),
             &mut report,
@@ -1673,7 +1679,10 @@ impl Vault {
 
     /// Brings back a login from the list last fetched, for everyone who had it.
     pub fn undelete_login(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
-        Ok(self.vault()?.undelete(item_id_from(&item_id)?)?.into())
+        Ok(self
+            .synced_vault()?
+            .undelete(item_id_from(&item_id)?)?
+            .into())
     }
 
     /// Deletes a deleted login for good now, instead of after 30 days.
@@ -1693,7 +1702,7 @@ impl Vault {
             .map(|id| item_id_from(id))
             .collect::<Result<Vec<_>, _>>()?;
         let mut report = |done: usize, total: usize| progress.advanced(done as u64, total as u64);
-        let summary = self.vault()?.undelete_many(&ids, &mut report)?;
+        let summary = self.synced_vault()?.undelete_many(&ids, &mut report)?;
         Ok(UndeletedLogins {
             brought_back: count(summary.brought_back),
             changed_first: count(summary.changed_first),
@@ -1726,14 +1735,14 @@ impl Vault {
         to_folder: Option<String>,
     ) -> Result<SaveOutcome, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .move_item(item_id_from(&item_id)?, to_folder.as_deref())?
             .into())
     }
 
     /// Deletes a login for everyone who can open it.
     pub fn delete_login(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
-        Ok(self.vault()?.delete(item_id_from(&item_id)?)?.into())
+        Ok(self.synced_vault()?.delete(item_id_from(&item_id)?)?.into())
     }
 
     /// Deletes several logins at once, for everyone who can open them. Ones you can only
@@ -1751,7 +1760,9 @@ impl Vault {
         let mut report = |done: usize, total: usize| {
             progress.advanced(done as u64, total as u64);
         };
-        let summary = self.vault()?.delete_many_reporting(&ids, &mut report)?;
+        let summary = self
+            .synced_vault()?
+            .delete_many_reporting(&ids, &mut report)?;
         Ok(DeletedLogins {
             deleted: count(summary.deleted),
             changed_first: count(summary.changed_first),
@@ -1824,7 +1835,7 @@ impl Vault {
 
     /// Renames a folder, and the folders inside it you manage (managers).
     pub fn rename_folder(&self, folder: String, name: String) -> Result<FolderRenamed, CoreError> {
-        let renamed = self.vault()?.rename_folder(&folder, &name)?;
+        let renamed = self.synced_vault()?.rename_folder(&folder, &name)?;
         Ok(FolderRenamed {
             name: renamed.name,
             kept: renamed.kept,
@@ -1835,12 +1846,12 @@ impl Vault {
     /// Makes a level the sidebar shows, with only folders inside it, a folder of yours, if
     /// it isn't one: to share, rename or delete it as one.
     pub fn make_folder(&self, name: String) -> Result<(), CoreError> {
-        Ok(self.vault()?.make_folder(&name)?)
+        Ok(self.synced_vault()?.make_folder(&name)?)
     }
 
     /// What deleting folders would delete, fetched fresh.
     pub fn folder_deletion(&self, folders: Vec<String>) -> Result<FolderDeletion, CoreError> {
-        let plan = self.vault()?.folder_deletion(&folders)?;
+        let plan = self.synced_vault()?.folder_deletion(&folders)?;
         Ok(FolderDeletion {
             folders: plan.folders.into_iter().map(Into::into).collect(),
             inside: plan.inside.into_iter().map(Into::into).collect(),
@@ -1889,9 +1900,9 @@ impl Vault {
         name: String,
         share_like_parent: bool,
     ) -> Result<FolderCreated, CoreError> {
-        let created = self
-            .vault()?
-            .create_folder_inside(&parent, &name, share_like_parent)?;
+        let created =
+            self.synced_vault()?
+                .create_folder_inside(&parent, &name, share_like_parent)?;
         Ok(FolderCreated {
             name: created.name,
             shared_with: created.shared_with,
@@ -1908,7 +1919,7 @@ impl Vault {
         role: Role,
     ) -> Result<String, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .share_folder(&folder, UserId(user_id), role.into())?)
     }
 
@@ -2075,7 +2086,9 @@ impl Vault {
             otp: fields.one_time_code,
             fields: custom_fields(fields.fields),
         };
-        let id = self.vault()?.add(folder.as_deref(), overview, details)?;
+        let id = self
+            .synced_vault()?
+            .add(folder.as_deref(), overview, details)?;
         Ok(id.to_string())
     }
 
@@ -2087,9 +2100,11 @@ impl Vault {
         user_id: i64,
         role: Role,
     ) -> Result<String, CoreError> {
-        Ok(self
-            .vault()?
-            .share_item(item_id_from(&item_id)?, UserId(user_id), role.into())?)
+        Ok(self.synced_vault()?.share_item(
+            item_id_from(&item_id)?,
+            UserId(user_id),
+            role.into(),
+        )?)
     }
 
     /// Shares several logins with a person (`user_id`) or, without one, a group (`group`, by
@@ -2118,9 +2133,9 @@ impl Vault {
         let mut report = |done: usize, total: usize| {
             progress.advanced(done as u64, total as u64);
         };
-        let summary = self
-            .vault()?
-            .share_many_reporting(&ids, with, role.into(), &mut report)?;
+        let summary =
+            self.synced_vault()?
+                .share_many_reporting(&ids, with, role.into(), &mut report)?;
         Ok(SharedLogins {
             shared: count(summary.shared),
             not_managed: count(summary.not_managed),
@@ -2154,7 +2169,7 @@ impl Vault {
     /// Takes away someone's copy of a login (managers). Returns their name.
     pub fn unshare_login(&self, item_id: String, user_id: i64) -> Result<String, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .unshare_item(item_id_from(&item_id)?, UserId(user_id))?)
     }
 
@@ -2189,13 +2204,13 @@ impl Vault {
     /// Makes a group (owner only) with you and these people in it, and you as its manager.
     pub fn create_group(&self, name: String, member_ids: Vec<i64>) -> Result<(), CoreError> {
         let members: Vec<UserId> = member_ids.into_iter().map(UserId).collect();
-        self.vault()?.create_group(&name, &members)?;
+        self.synced_vault()?.create_group(&name, &members)?;
         Ok(())
     }
 
     /// Adds someone to a group (its managers in it). Returns their name.
     pub fn add_to_group(&self, group: String, user_id: i64) -> Result<String, CoreError> {
-        Ok(self.vault()?.add_to_group(&group, UserId(user_id))?)
+        Ok(self.synced_vault()?.add_to_group(&group, UserId(user_id))?)
     }
 
     /// Deletes a group (the owner, or a manager in it): its members lose what only it gave
@@ -2214,7 +2229,7 @@ impl Vault {
     }
 
     pub fn rename_group(&self, group: String, name: String) -> Result<(), CoreError> {
-        Ok(self.vault()?.rename_group(&group, &name)?)
+        Ok(self.synced_vault()?.rename_group(&group, &name)?)
     }
 
     /// Makes someone in a group one of its managers, or not.
@@ -2225,7 +2240,7 @@ impl Vault {
         manager: bool,
     ) -> Result<(), CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .set_group_manager(&group, UserId(user_id), manager)?)
     }
 
@@ -2246,7 +2261,7 @@ impl Vault {
         role: Role,
     ) -> Result<String, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .share_folder_with_group(&folder, &group, role.into())?)
     }
 
@@ -2289,9 +2304,11 @@ impl Vault {
         group: String,
         role: Role,
     ) -> Result<String, CoreError> {
-        Ok(self
-            .vault()?
-            .share_item_with_group(item_id_from(&item_id)?, &group, role.into())?)
+        Ok(self.synced_vault()?.share_item_with_group(
+            item_id_from(&item_id)?,
+            &group,
+            role.into(),
+        )?)
     }
 
     pub fn set_login_group_role(
@@ -2308,7 +2325,7 @@ impl Vault {
     /// Takes a group's copy of a login away (managers). Returns the group's name.
     pub fn unshare_login_group(&self, item_id: String, group: String) -> Result<String, CoreError> {
         Ok(self
-            .vault()?
+            .synced_vault()?
             .unshare_item_group(item_id_from(&item_id)?, &group)?)
     }
 }
@@ -2319,6 +2336,19 @@ impl Vault {
             message: "the vault stopped working after an earlier error; lock and unlock again"
                 .into(),
         })
+    }
+
+    /// The vault, held, for an action that syncs first: synced as `sync` does, with the
+    /// vault free while it waits on the server, and held from then on, so the action's own
+    /// sync has nothing to add (see `keystead_client::Vault::sync_first`). Copying a
+    /// password meanwhile waits only for the action's own requests, and not at all if the
+    /// server can't be reached.
+    fn synced_vault(&self) -> Result<MutexGuard<'_, keystead_client::Vault>, CoreError> {
+        let mut fetch = self.vault()?.begin_sync();
+        fetch.fetch();
+        let mut vault = self.vault()?;
+        vault.finish_sync(fetch)?;
+        Ok(vault)
     }
 }
 

@@ -22,7 +22,7 @@ use crate::Error;
 use crate::api::Role;
 use crate::encoding::{Bytes, Key32, transcript};
 use crate::ids::{FolderId, GroupId, UserId};
-use crate::keys::{AccountKeys, AccountPublicKeys, FolderKey};
+use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures, FolderKey};
 
 /// The team's owner: the server's first user.
 pub const TEAM_OWNER: UserId = UserId(1);
@@ -196,6 +196,16 @@ impl FolderEntry {
     /// Checks this entry's signature alone; [`verify_folder_entries`] checks the folder.
     pub fn verify(&self, signer: &AccountPublicKeys) -> Result<(), Error> {
         signer.verify(&self.signed_message(), self.signature.as_slice())
+    }
+
+    /// [`verify`](Self::verify), remembering a good signature in `checked` (see
+    /// [`CheckedSignatures`]).
+    pub fn verify_checked(
+        &self,
+        signer: &AccountPublicKeys,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        signer.verify_checked(&self.signed_message(), self.signature.as_slice(), checked)
     }
 
     /// SHA-256 of the signature: what the next entry names as `previous`, and what goes on

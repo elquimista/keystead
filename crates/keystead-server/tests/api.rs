@@ -4004,6 +4004,40 @@ async fn unchanged_lists_come_back_as_304_and_roles_by_their_tag() {
     let changed: SyncPage = decode(body);
     assert!(changed.roles.is_some());
     assert_ne!(changed.roles_tag.as_deref(), Some(tag.as_str()));
+
+    // So do they when only his role on a login shared with him directly changes, as for
+    // one nobody has signed entries for yet.
+    let (item, item_key) = private_item(&server, &alice, "Bank").await;
+    let mut keys = item.keys.clone();
+    keys.people.push(copy_for(&bob, &item_key, item.id));
+    alice
+        .put(
+            &server,
+            &next(&alice, &item_key, &item, keys, "s3cret"),
+            Some(1),
+        )
+        .await;
+    let tag = |page: SyncPage| page.roles_tag.unwrap();
+    let shared = tag(decode(
+        bob.call(&server, Method::GET, &with_tag("none"), None)
+            .await
+            .1,
+    ));
+    let path = format!("/v1/items/{}/people/{}", item.id, bob.user_id);
+    let request = json(&RoleRequest {
+        role: Role::Edit,
+        entry: None,
+        item_entry: None,
+    });
+    let (status, body) = alice.call(&server, Method::PUT, &path, request).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, body) = bob
+        .call(&server, Method::GET, &with_tag(&shared), None)
+        .await;
+    let changed: SyncPage = decode(body);
+    let roles = changed.roles.expect("his role changed");
+    assert_eq!(roles.items[0].role, Role::Edit);
+    assert_ne!(changed.roles_tag.as_deref(), Some(shared.as_str()));
 }
 
 /// `POST /v1/items` saves several logins in one go, each as it would be saved alone, and

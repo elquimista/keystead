@@ -395,6 +395,11 @@ const HANDOVER_MOST: usize = 1_400_000;
 /// How often a device keeps a copy of what it has seen on the server, at most.
 const SEEN_COPY_EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How long after a sync an action that syncs first takes it as its own (see
+/// `Vault::sync_first`): long enough for an app to sync with the vault free and then run
+/// the action, short enough that the action works from what the server has now.
+const SYNCED_JUST_NOW: Duration = Duration::from_secs(2);
+
 const BROKEN_INVITE_KEY: &str =
     "the invite's key, after --key, is cut short or mistyped. Copy the whole invite line again";
 
@@ -1474,6 +1479,12 @@ pub struct Vault {
     server_keeps_seen: Option<bool>,
     /// When this run last kept a copy of what this device has seen on the server.
     seen_copy_at: Option<Instant>,
+    /// How many requests this vault has made through `call`.
+    requests: u64,
+    /// When a sync last finished, with the profile's changes and `requests` then: while
+    /// neither has moved, for `SYNCED_JUST_NOW`, an action's first sync has nothing to add
+    /// (see `sync_first`).
+    synced: Option<(u64, u64, Instant)>,
     /// Password Health's verdict on each login's password, weak or not, for the version
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
@@ -1572,6 +1583,8 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
+            requests: 0,
+            synced: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1612,6 +1625,8 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
+            requests: 0,
+            synced: None,
             health_scores: HashMap::new(),
             health: RefCell::new(None),
             server_membership: None,
@@ -1762,7 +1777,25 @@ impl Vault {
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
         self.keep_seen_copy();
+        self.synced = Some((self.profile.changes, self.requests, Instant::now()));
         Ok(summary)
+    }
+
+    /// An action's sync before it changes anything: a sync, unless one has just finished
+    /// and this vault has neither changed nor asked the server anything since, as when an
+    /// app syncs with the vault free and then runs the action (see `SYNCED_JUST_NOW`). The
+    /// action then holds the vault only for its own requests, so copying a password
+    /// meanwhile doesn't wait for the sync as well.
+    fn sync_first(&mut self) -> Result<()> {
+        let fresh = self.synced.is_some_and(|(changes, requests, at)| {
+            changes == self.profile.changes
+                && requests == self.requests
+                && at.elapsed() < SYNCED_JUST_NOW
+        });
+        if !fresh {
+            self.sync()?;
+        }
+        Ok(())
     }
 
     /// Keeps a copy of what this device has seen on the server, for a device of this
@@ -2465,7 +2498,7 @@ impl Vault {
     /// Makes a level a folder, yours, if it isn't one (see `folder_or_level`): to share,
     /// rename or delete it as one.
     pub fn make_folder(&mut self, name: &str) -> Result<()> {
-        self.sync()?;
+        self.sync_first()?;
         self.folder_or_level(name)?;
         Ok(())
     }
@@ -2498,7 +2531,7 @@ impl Vault {
         if name.is_empty() {
             bail!("a folder needs a name");
         }
-        self.sync()?;
+        self.sync_first()?;
         self.folder_or_level(parent)?;
         let full = format!("{parent}{FOLDER_SEPARATOR}{name}");
         if self.folders()?.contains(&full) {
@@ -2540,7 +2573,7 @@ impl Vault {
         if name.is_empty() {
             bail!("a folder needs a name");
         }
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to rename {folder:?}");
@@ -2594,7 +2627,7 @@ impl Vault {
     /// What deleting folders would delete, fetched fresh, to ask about first: each one's
     /// own logins, and each folder inside them, not asked about, with its own.
     pub fn folder_deletion<S: AsRef<str>>(&mut self, folders: &[S]) -> Result<FolderDeletion> {
-        self.sync()?;
+        self.sync_first()?;
         let mut chosen = Vec::new();
         for folder in folders {
             let name = folder.as_ref();
@@ -2810,7 +2843,7 @@ impl Vault {
 
     /// Shares a folder with an approved user by wrapping its current key for them.
     pub fn share_folder(&mut self, folder: &str, user: UserId, role: Role) -> Result<String> {
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         let recipient = self.shareable_keys(user)?;
         let key = self
@@ -3200,7 +3233,7 @@ impl Vault {
             bail!("a group needs a name");
         }
         self.check_server_has_groups()?;
-        self.sync()?;
+        self.sync_first()?;
         if self.profile.find_group(name).is_ok() {
             bail!("there's already a group named {name:?}");
         }
@@ -3241,7 +3274,7 @@ impl Vault {
     /// everything shared with it.
     pub fn add_to_group(&mut self, group: &str, user: UserId) -> Result<String> {
         self.check_server_has_groups()?;
-        self.sync()?;
+        self.sync_first()?;
         let group_id = self.profile.find_group(group)?;
         let recipient = self.shareable_keys(user)?;
         let record = self
@@ -3316,7 +3349,7 @@ impl Vault {
         if name.trim().is_empty() {
             bail!("a group needs a name");
         }
-        self.sync()?;
+        self.sync_first()?;
         let group_id = self.profile.find_group(group)?;
         if self
             .profile
@@ -3330,7 +3363,7 @@ impl Vault {
 
     /// Makes someone in a group one of its managers, or not (the owner and its managers).
     pub fn set_group_manager(&mut self, group: &str, user: UserId, manager: bool) -> Result<()> {
-        self.sync()?;
+        self.sync_first()?;
         let group_id = self.profile.find_group(group)?;
         let (info, _) = self.profile.team_group(group_id)?;
         if !info.members.contains(&user) {
@@ -3451,7 +3484,7 @@ impl Vault {
         role: Role,
     ) -> Result<String> {
         self.check_server_has_groups()?;
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         let group_id = self.profile.find_group(group)?;
         let key = self
@@ -3516,7 +3549,7 @@ impl Vault {
     ) -> Result<String> {
         self.check_server_has_groups()?;
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let group_id = self.profile.find_group(group)?;
         let entry = self.profile.team_group(group_id)?.1.clone();
         match self.share_item_with_group_synced(item_id, group_id, &entry, role)? {
@@ -3563,7 +3596,7 @@ impl Vault {
     /// key where possible.
     pub fn unshare_item_group(&mut self, item_id: ItemId, group: &str) -> Result<String> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let group_id = self.profile.find_group(group)?;
         let name = self.profile.group_name(group_id);
         for _ in 0..3 {
@@ -4025,7 +4058,7 @@ impl Vault {
         let (overview, details) = self.open_version(&last)?;
         self.check_server_takes_items()?;
         let details = self.prepare_details(details)?;
-        self.sync()?;
+        self.sync_first()?;
         let current = self
             .profile
             .items
@@ -4051,7 +4084,7 @@ impl Vault {
         progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> Result<UndeletedMany> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let mut summary = UndeletedMany::default();
         let total = item_ids.len();
         let mut done = 0;
@@ -4188,7 +4221,7 @@ impl Vault {
         let (overview, details) = self.history_version(item_id, version)?;
         self.check_server_takes_items()?;
         let details = self.prepare_details(details)?;
-        self.sync()?;
+        self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         if current.version == version {
             bail!("that's already the current version");
@@ -4460,7 +4493,7 @@ impl Vault {
         self.check_server_takes_items()?;
         let overview = self.prepare_overview(&overview)?;
         let details = without_password(&overview, self.prepare_details(details)?);
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = folder
             .map(|folder| self.folder_or_level(folder))
             .transpose()?;
@@ -4676,7 +4709,7 @@ impl Vault {
         logins: &[ImportedLogin],
         unfiled: Option<&str>,
     ) -> Result<ImportPlan> {
-        self.sync()?;
+        self.sync_first()?;
         Ok(self.plan(logins, unfiled)?.0)
     }
 
@@ -4707,7 +4740,7 @@ impl Vault {
                 bail!(NEEDS_0_6);
             }
         }
-        self.sync()?;
+        self.sync_first()?;
         let (plan, destinations) = self.plan(logins, unfiled)?;
         let fields_into_notes = plan.fields_into_notes;
         let mut summary = ImportSummary {
@@ -4944,7 +4977,7 @@ impl Vault {
             bail!("a login can't be related to itself");
         }
         let details = without_password(&overview, self.prepare_details(details.clone())?);
-        self.sync()?;
+        self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         let outcome = self.save_version(&current, &overview, &details, People::Same)?;
         self.save()?;
@@ -4956,7 +4989,7 @@ impl Vault {
     /// deleted and the local copy takes their version, so it can be looked at first.
     pub fn delete(&mut self, item_id: ItemId) -> Result<EditOutcome> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         let (_, keys) = self.next_keys(&current)?;
         let tombstone = EncryptedItem::tombstone(self.next_version(&current), keys, &self.keys);
@@ -4982,7 +5015,7 @@ impl Vault {
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<DeletedMany> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let mut summary = DeletedMany::default();
         let mut deletable = Vec::new();
         {
@@ -5077,7 +5110,7 @@ impl Vault {
     /// Saves a new password on top of the latest version this device has seen.
     pub fn edit(&mut self, item_id: ItemId, password: &str) -> Result<EditOutcome> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         let key = self.item_key(&current)?;
         let overview = current.open_overview(&key)?;
@@ -5097,7 +5130,7 @@ impl Vault {
         if self.server_version()? < (0, 12) {
             bail!(NEEDS_0_12);
         }
-        self.sync()?;
+        self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         let me = self.profile.user_id;
         if current.owner.is_some_and(|owner| owner != me) {
@@ -5184,7 +5217,7 @@ impl Vault {
     /// version. They see that login only, not the rest of its folder.
     pub fn share_item(&mut self, item_id: ItemId, user: UserId, role: Role) -> Result<String> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let name = self.profile.user_name(user);
         let recipient = self.shareable_keys(user)?;
         match self.share_item_synced(item_id, user, &recipient, role)? {
@@ -5228,7 +5261,7 @@ impl Vault {
     /// key where possible, and their devices drop it.
     pub fn unshare_item(&mut self, item_id: ItemId, user: UserId) -> Result<String> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let name = self.profile.user_name(user);
         for _ in 0..3 {
             let current = self.live_item(item_id)?.clone();
@@ -6343,6 +6376,7 @@ impl Vault {
         &mut self,
         request: impl Fn(&Client) -> Result<T, Failure>,
     ) -> Result<Result<T, Failure>> {
+        self.requests += 1;
         self.connection.call(request)
     }
 

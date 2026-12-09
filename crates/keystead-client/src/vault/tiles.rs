@@ -125,7 +125,7 @@ impl Vault {
     /// of any symbol or emoji, as the apps' tile popover does; its colour stays. Saves
     /// nothing new if it already shows that picture.
     pub fn set_tile_image(&mut self, item_id: ItemId, png: &[u8]) -> Result<EditOutcome> {
-        self.sync()?;
+        self.sync_first()?;
         let (mut overview, details) = self.open_item(item_id)?;
         if overview.tile_image.as_slice() == png && overview.tile_icon.is_empty() {
             return self.unchanged(item_id);
@@ -138,7 +138,7 @@ impl Vault {
     /// Puts a login's tile back to its letter on the automatic colour: no colour, symbol,
     /// emoji or website icon of its own. Saves nothing new if it has none.
     pub fn reset_tile(&mut self, item_id: ItemId) -> Result<EditOutcome> {
-        self.sync()?;
+        self.sync_first()?;
         let (mut overview, details) = self.open_item(item_id)?;
         if overview.tile_color.is_empty()
             && overview.tile_icon.is_empty()

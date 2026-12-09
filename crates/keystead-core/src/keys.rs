@@ -5,6 +5,9 @@
 //! keys for each person an item is shared with directly. Every wrapped key names the
 //! scheme that wrapped it, so each platform can use what its hardware supports.
 
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
 use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
@@ -39,6 +42,8 @@ const GROUP_ENCRYPTION_INFO: &[u8] = b"keystead/group/encryption/v1";
 const GROUP_CHAIN_INFO: &[u8] = b"keystead/group/chain/v1";
 const DEVICE_TRANSFER_INFO: &[u8] = b"keystead/device-transfer/v1";
 const PERSONAL_KEY_INFO: &[u8] = b"keystead/personal-key/v1";
+/// Names a signature `CheckedSignatures` remembers; never signed or sent.
+const CHECKED_SIGNATURE: &str = "keystead/checked-signature/v1";
 
 /// The 32 random bytes every account key comes from. Devices store it wrapped by their
 /// hardware key; it never reaches the server unwrapped.
@@ -423,6 +428,43 @@ impl Key32 {
     }
 }
 
+/// Account signatures a device has already found good, so checking the same one again,
+/// as a device does with signed entries at each sync, costs a SHA-256 hash rather than an
+/// Ed25519 verification. Each is remembered by a digest of the key, the message and the
+/// signature together, so it vouches for that signature alone; bad ones aren't remembered.
+/// In memory only, up to [`CheckedSignatures::MAX`], then started again.
+#[derive(Debug, Default)]
+pub struct CheckedSignatures(Mutex<HashSet<[u8; 32]>>);
+
+impl CheckedSignatures {
+    /// About 4 MB at most.
+    pub const MAX: usize = 100_000;
+
+    fn contains(&self, id: &[u8; 32]) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(id)
+    }
+
+    fn insert(&self, id: [u8; 32]) {
+        let mut checked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if checked.len() >= Self::MAX {
+            checked.clear();
+        }
+        checked.insert(id);
+    }
+
+    /// How many it remembers.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// A user's public keys, as published in the directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountPublicKeys {
@@ -475,6 +517,27 @@ impl AccountPublicKeys {
         let signature = Signature::from_slice(signature).map_err(|_| Error::BadSignature)?;
         key.verify_strict(message, &signature)
             .map_err(|_| Error::BadSignature)
+    }
+
+    /// [`verify`](Self::verify), skipping the check for a signature `checked` already
+    /// found good, and remembering this one if it is.
+    pub fn verify_checked(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        let id: [u8; 32] = Sha256::digest(transcript(
+            CHECKED_SIGNATURE,
+            &[&self.signing.0, message, signature],
+        ))
+        .into();
+        if checked.contains(&id) {
+            return Ok(());
+        }
+        self.verify(message, signature)?;
+        checked.insert(id);
+        Ok(())
     }
 
     /// The code people compare to confirm they hold the right keys: the first 16 bytes
@@ -871,6 +934,81 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+
+    #[test]
+    fn a_remembered_signature_vouches_for_itself_alone() {
+        let keys = AccountKeys::derive(&AccountSecret::generate());
+        let other = AccountKeys::derive(&AccountSecret::generate());
+        let signature = keys.sign(b"Bob may view the bank login");
+        let checked = CheckedSignatures::default();
+
+        // A bad one isn't remembered, and still fails the second time.
+        for _ in 0..2 {
+            assert!(
+                keys.public()
+                    .verify_checked(b"Bob may edit it", signature.as_slice(), &checked)
+                    .is_err()
+            );
+        }
+        assert!(checked.is_empty());
+
+        // A good one is, and passes again.
+        for _ in 0..2 {
+            keys.public()
+                .verify_checked(
+                    b"Bob may view the bank login",
+                    signature.as_slice(),
+                    &checked,
+                )
+                .unwrap();
+        }
+        assert_eq!(checked.len(), 1);
+
+        // It counts for nothing else: another message, signature or key is checked in full.
+        let mut changed = signature.0.clone();
+        changed[0] ^= 1;
+        assert!(
+            keys.public()
+                .verify_checked(b"Bob may edit it", signature.as_slice(), &checked)
+                .is_err()
+        );
+        assert!(
+            keys.public()
+                .verify_checked(b"Bob may view the bank login", &changed, &checked)
+                .is_err()
+        );
+        assert!(
+            other
+                .public()
+                .verify_checked(
+                    b"Bob may view the bank login",
+                    signature.as_slice(),
+                    &checked
+                )
+                .is_err()
+        );
+        assert_eq!(checked.len(), 1);
+    }
+
+    #[test]
+    fn checked_signatures_start_again_when_full() {
+        let keys = AccountKeys::derive(&AccountSecret::generate());
+        let checked = CheckedSignatures::default();
+        for index in 0..CheckedSignatures::MAX {
+            checked.insert(
+                [index as u8, (index >> 8) as u8, (index >> 16) as u8, 1]
+                    .repeat(8)
+                    .try_into()
+                    .unwrap(),
+            );
+        }
+        assert_eq!(checked.len(), CheckedSignatures::MAX);
+        let signature = keys.sign(b"one more");
+        keys.public()
+            .verify_checked(b"one more", signature.as_slice(), &checked)
+            .unwrap();
+        assert_eq!(checked.len(), 1);
+    }
 
     #[test]
     fn recovery_words_follow_bip_39() {

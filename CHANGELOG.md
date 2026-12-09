@@ -7,10 +7,14 @@ What each release changes, newest first. The release workflow puts a version's s
 **Server**
 
 - Each device can keep a copy of what it has seen (`PUT /v1/devices/seen`), sealed so only its own account can open it, and a device of the account can fetch them (`GET /v1/devices/seen`). The server keeps a removed device's copy too, as that's the one a lost device leaves. Older apps work as before.
+- Syncs and checks for changes no longer read every login entry a person sees to tell whether their roles changed. For someone with 1,000 logins shared with them directly, a sync with nothing new went from about 9 ms to under 4 ms, measured with the server on the same Mac.
 
 **Mac app and CLI**
 
 - A Mac set up from the Recovery Kit starts out knowing what your other devices had seen, as one added from another device has since 0.32.0: each device keeps a sealed copy on the server after a sync, at most once an hour, and the new Mac takes them in first. A server that's been broken into can't read or change them, but it can hold them back or hand back older ones, so this protects less than adding a Mac from another one. It needs the server on 0.33.0.
+- Syncing with many logins shared directly is faster: each sync checked every one's signed entries again, about 0.1 ms each, and now remembers the signatures it has already found good. With 1,000 logins each shared with a person and a group, a sync with nothing new went from 98 ms to 10 ms, and so did the start of every change you make.
+- Saving, sharing, moving, archiving or deleting a login, and changing folders and groups, no longer keeps you from copying a password while it waits on the server: the sync each starts with runs with your logins free, as background syncs do. If the server can't be reached, copying doesn't wait at all.
+- The first Password Health check scores passwords on all of the Mac's cores: four times faster here.
 
 **Releases**
 

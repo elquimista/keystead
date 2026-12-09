@@ -767,76 +767,115 @@ fn an_owner_recovers_on_a_new_mac_from_the_kit() {
     assert!(!std::path::Path::new(&server.profile("new-mac")).exists());
 }
 
+/// An owner's vault with one login, Bank, whose password is "s3cret", and the id of that
+/// login, with the vault's server moved to one that takes each connection and never
+/// answers, until told to let go.
+struct SilentServer {
+    vault: Arc<Vault>,
+    bank: String,
+    taken: std::sync::mpsc::Receiver<()>,
+    release: std::sync::mpsc::Sender<()>,
+    holding: std::thread::JoinHandle<()>,
+}
+
+impl SilentServer {
+    fn start(server: &Server) -> Self {
+        let secret = account_secret();
+        let path = server.profile("owner");
+        let owner = Vault::setup(
+            path.clone(),
+            server.url.clone(),
+            server.setup_code.clone(),
+            "Olivia".into(),
+            secret.clone(),
+            new_device_id(),
+            "Test Mac".into(),
+            signer(),
+        )
+        .unwrap();
+        owner
+            .add_login(
+                None,
+                LoginFields {
+                    name: "Bank".into(),
+                    username: "olivia".into(),
+                    url: String::new(),
+                    password: "s3cret".into(),
+                    notes: String::new(),
+                    one_time_code: String::new(),
+                    fields: Vec::new(),
+                    description: String::new(),
+                    password_label: String::new(),
+                    tile_color: String::new(),
+                    tile_icon: String::new(),
+                    tile_image: None,
+                    sign_in: String::new(),
+                    sign_in_login: String::new(),
+                    related: Vec::new(),
+                },
+            )
+            .unwrap();
+        let bank = owner.items().unwrap()[0].id.clone();
+        drop(owner);
+
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let file = std::path::Path::new(&path);
+        let mut profile = keystead_client::profile::Profile::load(file).unwrap();
+        profile.server = format!("http://{}", silent.local_addr().unwrap());
+        profile.save(file).unwrap();
+        let vault = Vault::open(path, secret, signer()).unwrap();
+        let (taken, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let holding = std::thread::spawn(move || {
+            let (connection, _) = silent.accept().unwrap();
+            taken.0.send(()).unwrap();
+            release.1.recv().unwrap();
+            drop(connection);
+        });
+        Self {
+            vault,
+            bank,
+            taken: taken.1,
+            release: release.0,
+            holding,
+        }
+    }
+
+    /// Runs `work` on another thread until it's waiting on the server, then copies the
+    /// password, which mustn't wait for it; then lets the server go, and says whether
+    /// `work` failed, as it should.
+    fn copy_while<T: Send + 'static>(
+        self,
+        work: impl FnOnce(Arc<Vault>) -> Result<T, CoreError> + Send + 'static,
+    ) -> bool {
+        let working = {
+            let vault = self.vault.clone();
+            std::thread::spawn(move || work(vault))
+        };
+        self.taken.recv().unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(self.vault.password(self.bank).unwrap(), "s3cret");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        self.release.send(()).unwrap();
+        self.holding.join().unwrap();
+        working.join().unwrap().is_err()
+    }
+}
+
 /// Copying a password doesn't wait for a sync stuck on the server: the sync leaves the
-/// vault free while it waits. Here the server takes the connection and never answers.
+/// vault free while it waits.
 #[test]
 fn copying_a_password_doesnt_wait_for_a_sync() {
     let server = Server::start();
-    let secret = account_secret();
-    let path = server.profile("owner");
-    let owner = Vault::setup(
-        path.clone(),
-        server.url.clone(),
-        server.setup_code.clone(),
-        "Olivia".into(),
-        secret.clone(),
-        new_device_id(),
-        "Test Mac".into(),
-        signer(),
-    )
-    .unwrap();
-    owner
-        .add_login(
-            None,
-            LoginFields {
-                name: "Bank".into(),
-                username: "olivia".into(),
-                url: String::new(),
-                password: "s3cret".into(),
-                notes: String::new(),
-                one_time_code: String::new(),
-                fields: Vec::new(),
-                description: String::new(),
-                password_label: String::new(),
-                tile_color: String::new(),
-                tile_icon: String::new(),
-                tile_image: None,
-                sign_in: String::new(),
-                sign_in_login: String::new(),
-                related: Vec::new(),
-            },
-        )
-        .unwrap();
-    let bank = owner.items().unwrap()[0].id.clone();
-    drop(owner);
+    let silent = SilentServer::start(&server);
+    assert!(silent.copy_while(|vault| vault.sync()));
+}
 
-    // The same Mac, with its server moved to one that never answers.
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let file = std::path::Path::new(&path);
-    let mut profile = keystead_client::profile::Profile::load(file).unwrap();
-    profile.server = format!("http://{}", silent.local_addr().unwrap());
-    profile.save(file).unwrap();
-    let vault = Vault::open(path, secret, signer()).unwrap();
-    let (taken, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
-    let holding = std::thread::spawn(move || {
-        let (connection, _) = silent.accept().unwrap();
-        taken.0.send(()).unwrap();
-        release.1.recv().unwrap();
-        drop(connection);
-    });
-    let syncing = {
-        let vault = vault.clone();
-        std::thread::spawn(move || vault.sync())
-    };
-    taken.1.recv().unwrap();
-
-    // The sync is waiting on the server; copying doesn't.
-    let started = std::time::Instant::now();
-    assert_eq!(vault.password(bank).unwrap(), "s3cret");
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
-
-    // Once the server lets go, the sync says it couldn't sync.
-    release.0.send(()).unwrap();
-    holding.join().unwrap();
-    assert!(syncing.join().unwrap().is_err());
+/// Nor for an action that syncs first, such as changing a password: it syncs with the vault
+/// free too, so copying waits at most for the action's own requests.
+#[test]
+fn copying_a_password_doesnt_wait_for_an_action_stuck_on_the_server() {
+    let server = Server::start();
+    let silent = SilentServer::start(&server);
+    let bank = silent.bank.clone();
+    assert!(silent.copy_while(move |vault| vault.change_password(bank, "new".into())));
 }

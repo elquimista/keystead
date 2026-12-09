@@ -17,7 +17,9 @@ use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries_with};
 use keystead_core::handover::Handover;
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, FolderInfo, Sealed};
-use keystead_core::keys::{AccountKeys, AccountPublicKeys, FolderKey, WrappedKey};
+use keystead_core::keys::{
+    AccountKeys, AccountPublicKeys, CheckedSignatures, FolderKey, WrappedKey,
+};
 use keystead_core::shares::{ItemEntry, verify_item_entries};
 use serde::{Deserialize, Serialize};
 
@@ -229,6 +231,10 @@ pub struct Profile {
     /// unlocking.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub avatars: Vec<Avatar>,
+    /// Signatures on directory, folder, group and login entries already found good while
+    /// this profile is open, as each sync checks them all again. Never saved.
+    #[serde(skip)]
+    pub checked: CheckedSignatures,
 }
 
 /// This account's personal settings as this device has them: the server's latest version
@@ -341,6 +347,7 @@ impl Profile {
             escrow_off_at: None,
             settings: SettingsRecord::default(),
             avatars: Vec::new(),
+            checked: CheckedSignatures::default(),
         }
     }
 
@@ -586,7 +593,7 @@ impl Profile {
             if entry.removal_verifies(&self.owner) {
                 self.removals.insert(entry.user_id);
             }
-            if entry.verify(&self.owner).is_ok() {
+            if entry.verify_checked(&self.owner, &self.checked).is_ok() {
                 let pinned = self.key_revisions.entry(entry.user_id).or_insert(0);
                 *pinned = (*pinned).max(entry.revision);
             }
@@ -599,7 +606,9 @@ impl Profile {
     pub fn trusted_entry(&self, user: UserId) -> Option<&DirectoryEntry> {
         let pinned = self.key_revisions.get(&user).copied().unwrap_or(0);
         self.directory.iter().find(|entry| {
-            entry.user_id == user && entry.revision >= pinned && entry.verify(&self.owner).is_ok()
+            entry.user_id == user
+                && entry.revision >= pinned
+                && entry.verify_checked(&self.owner, &self.checked).is_ok()
         })
     }
 
@@ -728,7 +737,7 @@ impl Profile {
             entries,
             |entry| {
                 self.signed_by(entry.signer, &entry.signature_digest(), |keys| {
-                    entry.verify(keys).is_ok()
+                    entry.verify_checked(keys, &self.checked).is_ok()
                 })
             },
             |user| self.manages_at(place, user) == Some(true),
@@ -847,7 +856,7 @@ impl Profile {
     pub fn verify_group<'a>(&self, entries: &'a [GroupEntry]) -> Result<&'a GroupEntry> {
         Ok(verify_entries_with(entries, OWNER, |entry| {
             self.signed_by(entry.signer, &entry.signature_digest(), |keys| {
-                entry.verify(keys).is_ok()
+                entry.verify_checked(keys, &self.checked).is_ok()
             })
         })?)
     }
@@ -891,7 +900,7 @@ impl Profile {
             entries,
             |entry| {
                 self.signed_by(entry.signer, &entry.signature_digest(), |keys| {
-                    entry.verify(keys).is_ok()
+                    entry.verify_checked(keys, &self.checked).is_ok()
                 })
             },
             |group, user, latest| {

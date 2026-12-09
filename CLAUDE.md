@@ -44,7 +44,9 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   `cargo run --release -p keystead-proto-unlock-search`,
   `cargo run --release -p keystead-proto-change-feed`,
   `cargo run --release -p keystead-client --example vault_bench -- 5000` (the Mac app's
-  side: `-demo big -measure`, see apps/macos/README.md)
+  side: `-demo big -measure`, see apps/macos/README.md),
+  `cargo run --release -p keystead-client --example sync_bench -- 1000` (syncs with many
+  logins shared directly, against a server on a local port; Password Health)
 - Secure Enclave prototype: `swift test` in `prototypes/secure-enclave`; `se-proto unlock`
   shows a Touch ID or password prompt, so a person must run it
 

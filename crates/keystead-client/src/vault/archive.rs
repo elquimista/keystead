@@ -106,7 +106,7 @@ impl Vault {
     /// reason. Needs edit access.
     pub fn archive(&mut self, item_id: ItemId, reason: &str) -> Result<EditOutcome> {
         let reason = checked_reason(reason)?;
-        self.sync()?;
+        self.sync_first()?;
         self.check_can_edit(item_id)?;
         let (mut overview, details) = self.open_item(item_id)?;
         if !rearchive(&mut overview, &reason, now()?) {
@@ -117,7 +117,7 @@ impl Vault {
 
     /// Brings an archived login back into use, for everyone who has it, as it was before.
     pub fn unarchive(&mut self, item_id: ItemId) -> Result<EditOutcome> {
-        self.sync()?;
+        self.sync_first()?;
         self.check_can_edit(item_id)?;
         let (mut overview, details) = self.open_item(item_id)?;
         if overview.archived.take().is_none() {
@@ -143,7 +143,7 @@ impl Vault {
     /// stays among those in use. Needs manage access to the folder.
     pub fn archive_folder(&mut self, folder: &str, reason: &str) -> Result<ArchivedMany> {
         let reason = checked_reason(reason)?;
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to archive {folder:?}");
@@ -185,7 +185,7 @@ impl Vault {
     /// in the folders inside it that were archived with it. Those archived on their own stay
     /// archived. Needs manage access to the folder.
     pub fn unarchive_folder(&mut self, folder: &str) -> Result<ArchivedMany> {
-        self.sync()?;
+        self.sync_first()?;
         let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to unarchive {folder:?}");
@@ -242,7 +242,7 @@ impl Vault {
         mut change: impl FnMut(&mut Overview) -> bool,
     ) -> Result<ArchivedMany> {
         self.check_server_takes_items()?;
-        self.sync()?;
+        self.sync_first()?;
         let mut summary = ArchivedMany::default();
         let mut edits = Vec::new();
         for &item_id in item_ids {

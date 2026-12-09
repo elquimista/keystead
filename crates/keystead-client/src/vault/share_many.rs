@@ -53,7 +53,7 @@ impl Vault {
         if let ShareWith::Group(_) = with {
             self.check_server_has_groups()?;
         }
-        self.sync()?;
+        self.sync_first()?;
         let recipient = match with {
             ShareWith::User(user) => Recipient::User(user, self.shareable_keys(user)?),
             ShareWith::Group(name) => {

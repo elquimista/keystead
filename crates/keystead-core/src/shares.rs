@@ -21,7 +21,7 @@ use crate::api::Role;
 use crate::encoding::{Bytes, transcript};
 use crate::folders::{EntryRoles, drop_one, put, role_code};
 use crate::ids::{GroupId, ItemId, UserId};
-use crate::keys::{AccountKeys, AccountPublicKeys};
+use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures};
 
 /// One revision of whom a login is shared with directly, signed by whoever made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +130,16 @@ impl ItemEntry {
     /// Checks this entry's signature alone; [`verify_item_entries`] checks the login's.
     pub fn verify(&self, signer: &AccountPublicKeys) -> Result<(), Error> {
         signer.verify(&self.signed_message(), self.signature.as_slice())
+    }
+
+    /// [`verify`](Self::verify), remembering a good signature in `checked` (see
+    /// [`CheckedSignatures`]).
+    pub fn verify_checked(
+        &self,
+        signer: &AccountPublicKeys,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        signer.verify_checked(&self.signed_message(), self.signature.as_slice(), checked)
     }
 
     /// SHA-256 of the signature: what the next entry names as `previous`, and what goes on

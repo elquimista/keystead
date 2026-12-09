@@ -137,15 +137,48 @@ impl HealthCheck {
                 Err(error) => self.failure = Some(error),
             }
         }
-        for (check, password, inputs) in self.to_score.drain(..) {
-            let inputs = [inputs[0].as_str(), inputs[1].as_str(), inputs[2].as_str()];
-            let weak = !matches!(
-                zxcvbn(&password, &inputs).score(),
-                Score::Three | Score::Four
-            );
+        // Spread over the cores, at least `SCORED_TOGETHER` to a thread: the first check
+        // scores every password, about 0.1 ms each, more for long ones.
+        let to_score = std::mem::take(&mut self.to_score);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .min(to_score.len().div_ceil(SCORED_TOGETHER))
+            .max(1);
+        let batch = to_score.len().div_ceil(threads).max(1);
+        let scored: Vec<(usize, bool)> = std::thread::scope(|scope| {
+            let batches: Vec<_> = to_score
+                .chunks(batch)
+                .map(|batch| {
+                    scope.spawn(move || {
+                        batch
+                            .iter()
+                            .map(|(check, password, inputs)| (*check, weak(password, inputs)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            batches
+                .into_iter()
+                .flat_map(|batch| batch.join().expect("scoring a password doesn't panic"))
+                .collect()
+        });
+        for (check, weak) in scored {
             self.checks[check].weak = Some(weak);
         }
     }
+}
+
+/// The fewest passwords scored on a thread of their own.
+const SCORED_TOGETHER: usize = 64;
+
+/// Whether zxcvbn estimates a password falls within 10^10 guesses (a score below 3), given
+/// the login's name, username and address, which it shouldn't be made of.
+fn weak(password: &str, inputs: &[String; 3]) -> bool {
+    let inputs = [inputs[0].as_str(), inputs[1].as_str(), inputs[2].as_str()];
+    !matches!(
+        zxcvbn(password, &inputs).score(),
+        Score::Three | Score::Four
+    )
 }
 
 /// How each of `members`, logins with the same password, is named to the others: by its

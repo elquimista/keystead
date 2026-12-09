@@ -25,7 +25,7 @@ use crate::api::KeyLink;
 use crate::encoding::{Bytes, Key32, transcript};
 use crate::ids::{GroupId, UserId};
 use crate::items::{Sealed, open_part, seal_part};
-use crate::keys::{AccountKeys, AccountPublicKeys, GroupKeys, GroupSecret};
+use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures, GroupKeys, GroupSecret};
 
 /// One revision of a group's public facts, signed by whoever made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +120,16 @@ impl GroupEntry {
     /// Checks this revision's signature alone; [`verify_entries`] checks the whole group.
     pub fn verify(&self, signer: &AccountPublicKeys) -> Result<(), Error> {
         signer.verify(&self.signed_message(), self.signature.as_slice())
+    }
+
+    /// [`verify`](Self::verify), remembering a good signature in `checked` (see
+    /// [`CheckedSignatures`]).
+    pub fn verify_checked(
+        &self,
+        signer: &AccountPublicKeys,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        signer.verify_checked(&self.signed_message(), self.signature.as_slice(), checked)
     }
 
     /// SHA-256 of the signature: what goes on the owner's list of what someone's keys had
