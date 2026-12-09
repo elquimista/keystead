@@ -2,6 +2,12 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## Unreleased
+
+**Mac app and CLI**
+
+- Sharing many logins at once is much faster: they're saved in batches, one request each, rather than one request and one write of your local copy per login. Sharing 1,000 logins with someone went from 12 seconds to under a second, measured with the server on the same Mac; with a server across the internet, it saves a round trip per login too. Progress moves a batch at a time, as when deleting or archiving several.
+
 ## 0.33.0
 
 Update the server and everyone's apps in any order. A Mac set up from the Recovery Kit starts from what your other devices had seen once the server and their apps are on 0.33.0: each device keeps its copy from its next sync. Older apps keep working with a 0.33.0 server, and 0.33.0 apps with an older one; the server adds a table for the copies when it starts.

@@ -4110,7 +4110,7 @@ impl Vault {
                 let details = self.prepare_details(details)?;
                 let (item, ..) =
                     self.seal_version(&current, &overview, &details, People::Same, false)?;
-                versions.push((current, item));
+                versions.push(NewVersion::plain(current, item));
             }
             done += step.len();
             let (saved, changed_first) = self.put_versions(versions)?;
@@ -4118,7 +4118,7 @@ impl Vault {
                 self.deleted.remove(item_id);
             }
             summary.brought_back += saved.len();
-            summary.changed_first += changed_first;
+            summary.changed_first += changed_first.len();
             go_on = progress(done, total);
         }
         self.save()?;
@@ -5038,12 +5038,12 @@ impl Vault {
                 let (_, keys) = self.next_keys(current)?;
                 let tombstone =
                     EncryptedItem::tombstone(self.next_version(current), keys, &self.keys);
-                chunk.push((current.clone(), tombstone));
+                chunk.push(NewVersion::plain(current.clone(), tombstone));
             }
             done += step.len();
             let (saved, changed_first) = self.put_versions(chunk)?;
             summary.deleted += saved.len();
-            summary.changed_first += changed_first;
+            summary.changed_first += changed_first.len();
             progress(done, total);
         }
         self.save()?;
@@ -5053,32 +5053,33 @@ impl Vault {
     /// Saves each new version on top of the current one it goes with, all in one request
     /// with a 0.19.0 server. One the server refuses whole, such as for a login someone
     /// changed first, goes one by one, leaving such a login as they saved it. Returns the
-    /// logins saved, and how many someone changed first. The caller saves the profile.
-    fn put_versions(
-        &mut self,
-        versions: Vec<(EncryptedItem, EncryptedItem)>,
-    ) -> Result<(Vec<ItemId>, usize)> {
+    /// logins saved, and those someone changed first. The caller saves the profile.
+    fn put_versions(&mut self, versions: Vec<NewVersion>) -> Result<(Vec<ItemId>, Vec<ItemId>)> {
         if versions.len() > 1 && self.server_takes_batches != Some(false) {
             let batch = PutItemsRequest {
                 items: versions
                     .iter()
-                    .map(|(current, item)| PutItemRequest {
-                        base_version: Some(current.version),
-                        item: item.clone(),
-                        roles: Vec::new(),
-                        group_roles: Vec::new(),
-                        password_changed: false,
-                        entry: None,
+                    .map(|version| PutItemRequest {
+                        base_version: Some(version.current.version),
+                        item: version.item.clone(),
+                        roles: version.roles.clone(),
+                        group_roles: version.group_roles.clone(),
+                        password_changed: version.password_changed,
+                        entry: version.entry.clone(),
                     })
                     .collect(),
             };
             match self.call(|client| client.post::<_, SavedItems>("/v1/items", &batch))? {
                 Ok(saved) if saved.items.len() == batch.items.len() => {
                     let mut ids = Vec::new();
-                    for (request, saved) in batch.items.iter().zip(saved.items) {
+                    for (request, saved) in batch.items.into_iter().zip(saved.items) {
                         let saved = kept(&request.item, saved)?;
-                        // Deleted, the server forgets who could have seen the password too.
-                        if saved.deleted {
+                        if let Some(entry) = request.entry {
+                            self.keep_item_entry(entry);
+                        }
+                        // Deleted, or with a new password, the server forgets who could
+                        // have seen the old one too.
+                        if request.password_changed || saved.deleted {
                             self.profile
                                 .exposures
                                 .retain(|exposure| exposure.item_id != saved.id);
@@ -5087,7 +5088,7 @@ impl Vault {
                         self.profile.items.insert(saved.id, saved);
                     }
                     self.server_takes_batches = Some(true);
-                    return Ok((ids, 0));
+                    return Ok((ids, Vec::new()));
                 }
                 Err(Failure::Status {
                     code: 404 | 405, ..
@@ -5097,11 +5098,18 @@ impl Vault {
             }
         }
         let mut ids = Vec::new();
-        let mut changed_first = 0;
-        for (current, item) in versions {
-            match self.put_version(&current, item, Vec::new(), Vec::new(), false)? {
-                EditOutcome::Saved { .. } => ids.push(current.id),
-                EditOutcome::Conflict { .. } => changed_first += 1,
+        let mut changed_first = Vec::new();
+        for version in versions {
+            let id = version.current.id;
+            let outcome = self.put_version_with(
+                &version.current,
+                version.item,
+                (version.roles, version.group_roles, version.entry),
+                version.password_changed,
+            )?;
+            match outcome {
+                EditOutcome::Saved { .. } => ids.push(id),
+                EditOutcome::Conflict { .. } => changed_first.push(id),
             }
         }
         Ok((ids, changed_first))
@@ -5376,9 +5384,13 @@ impl Vault {
         {
             return Ok(latest.next());
         }
+        let mut entry = ItemEntry::first(current.id);
+        // Shared directly with nobody, as no copy of its key says: nobody to ask about.
+        if current.keys.people.is_empty() && current.keys.groups.is_empty() {
+            return Ok(entry);
+        }
         let path = format!("/v1/items/{}/people", current.id);
         let listed: Members = self.call(|client| client.get(&path, &[]))??;
-        let mut entry = ItemEntry::first(current.id);
         for member in listed.members {
             if Some(member.user_id) != current.owner {
                 entry.put_member(member.user_id, member.role);
@@ -6410,6 +6422,32 @@ enum Shared {
 }
 
 /// How a save changes who has a login directly.
+/// A login's next version, sealed, to save with others (`Vault::put_versions`), with what
+/// saving it alone would send along: roles for whoever it's newly shared with, its next
+/// signed entry, and whether its password is new.
+struct NewVersion {
+    current: EncryptedItem,
+    item: EncryptedItem,
+    roles: Vec<Member>,
+    group_roles: Vec<GroupShare>,
+    entry: Option<ItemEntry>,
+    password_changed: bool,
+}
+
+impl NewVersion {
+    /// A version that changes nothing about whom the login is shared with.
+    fn plain(current: EncryptedItem, item: EncryptedItem) -> Self {
+        Self {
+            current,
+            item,
+            roles: Vec::new(),
+            group_roles: Vec::new(),
+            entry: None,
+            password_changed: false,
+        }
+    }
+}
+
 enum People<'a> {
     Same,
     Add(UserId, &'a AccountPublicKeys, Role),

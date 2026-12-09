@@ -7,7 +7,7 @@ use keystead_core::groups::{GroupEntry, GroupKeyring};
 use keystead_core::ids::{GroupId, ItemId, UserId};
 use keystead_core::keys::AccountPublicKeys;
 
-use super::{Shared, Vault};
+use super::{DELETE_STEP_LOGINS, NewVersion, People, Shared, Vault};
 
 /// Whom several logins are shared with.
 #[derive(Debug, Clone, Copy)]
@@ -39,9 +39,10 @@ enum Recipient {
 
 impl Vault {
     /// Shares several logins with a person or a group, each as `share_item` or
-    /// `share_item_with_group` does, in the order given. Ones you don't manage, or that
-    /// already reach them directly, stay as they are; the summary says how many. `progress`
-    /// hears how many of the rest are done.
+    /// `share_item_with_group` does, in the order given, a batch at a time: one request and
+    /// one write of the profile each, rather than one per login. Ones you don't manage, or
+    /// that already reach them directly, stay as they are; the summary says how many.
+    /// `progress` hears how many of the rest are done.
     pub fn share_many_reporting(
         &mut self,
         item_ids: &[ItemId],
@@ -87,7 +88,40 @@ impl Vault {
         }
         let total = shareable.len();
         progress(0, total);
-        for (index, item_id) in shareable.into_iter().enumerate() {
+        let mut done = 0;
+        let mut again = Vec::new();
+        for step in shareable.chunks(DELETE_STEP_LOGINS) {
+            let mut versions = Vec::new();
+            for &item_id in step {
+                let current = self.live_item(item_id)?.clone();
+                let change = match &recipient {
+                    Recipient::User(user, keys) => People::Add(*user, keys, role),
+                    Recipient::Group(_, entry) => People::AddGroup(entry, role),
+                };
+                let key = self.item_key(&current)?;
+                let overview = current.open_overview(&key)?;
+                let details = current.open_details(&key)?;
+                let entry = self.next_item_entry(&current, &change)?;
+                let (item, roles, group_roles, password_changed) =
+                    self.seal_version(&current, &overview, &details, change, true)?;
+                versions.push(NewVersion {
+                    current,
+                    item,
+                    roles,
+                    group_roles,
+                    entry,
+                    password_changed,
+                });
+            }
+            let (saved, changed_first) = self.put_versions(versions)?;
+            summary.shared += saved.len();
+            again.extend(changed_first);
+            self.save()?;
+            done += step.len();
+            progress(done, total);
+        }
+        // Ones someone saved meanwhile: shared on top of their version, one at a time.
+        for item_id in again {
             let outcome = match &recipient {
                 Recipient::User(user, keys) => {
                     self.share_item_synced(item_id, *user, keys, role)?
@@ -101,7 +135,6 @@ impl Vault {
                 Shared::Already => summary.already += 1,
                 Shared::ChangedFirst => summary.changed_first += 1,
             }
-            progress(index + 1, total);
         }
         Ok(summary)
     }

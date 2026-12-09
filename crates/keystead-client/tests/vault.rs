@@ -60,16 +60,29 @@ struct Fixture {
     before_item_roles: Arc<AtomicBool>,
     /// How many times anyone has fetched `/v1/sync`.
     syncs: Arc<AtomicU32>,
+    /// How many logins anyone has saved one at a time (`PUT /v1/items/{id}`).
+    single_saves: Arc<AtomicU32>,
 }
 
-/// Counts requests for `/v1/sync`.
-async fn count_syncs(
-    axum::extract::State(syncs): axum::extract::State<Arc<AtomicU32>>,
+/// Counts requests for `/v1/sync`, and logins saved one at a time.
+async fn count_requests(
+    axum::extract::State((syncs, single_saves)): axum::extract::State<(
+        Arc<AtomicU32>,
+        Arc<AtomicU32>,
+    )>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    if request.uri().path() == "/v1/sync" {
+    let path = request.uri().path();
+    if path == "/v1/sync" {
         syncs.fetch_add(1, Ordering::Relaxed);
+    }
+    if request.method() == axum::http::Method::PUT
+        && path
+            .strip_prefix("/v1/items/")
+            .is_some_and(|rest| !rest.contains('/'))
+    {
+        single_saves.fetch_add(1, Ordering::Relaxed);
     }
     next.run(request).await
 }
@@ -144,10 +157,11 @@ impl Fixture {
         let before_waiting = Arc::new(AtomicBool::new(false));
         let before_item_roles = Arc::new(AtomicBool::new(false));
         let syncs = Arc::new(AtomicU32::new(0));
+        let single_saves = Arc::new(AtomicU32::new(0));
         let router = keystead_server::router(state)
             .layer(axum::middleware::from_fn_with_state(
-                syncs.clone(),
-                count_syncs,
+                (syncs.clone(), single_saves.clone()),
+                count_requests,
             ))
             .layer(axum::middleware::from_fn_with_state(
                 before_item_roles.clone(),
@@ -173,6 +187,7 @@ impl Fixture {
             before_waiting,
             before_item_roles,
             syncs,
+            single_saves,
         }
     }
 
@@ -1673,7 +1688,8 @@ fn several_logins_are_shared_at_once_leaving_those_you_dont_manage() {
             changed_first: 0
         }
     );
-    assert_eq!(reports, [(0, 2), (1, 2), (2, 2)]);
+    // In batches, as one request each.
+    assert_eq!(reports, [(0, 2), (2, 2)]);
     bob.sync().unwrap();
     let rows = bob.list().unwrap();
     for id in &mine {
@@ -1695,6 +1711,76 @@ fn several_logins_are_shared_at_once_leaving_those_you_dont_manage() {
         .map(|row| row.name)
         .collect();
     assert_eq!(names, ["Bank", "Mail", "VPN"]);
+}
+
+/// Logins shared at once are saved in batches, each with its signed entry, and one someone
+/// saved meanwhile, which the server refuses the batch for, is shared on top of theirs.
+#[test]
+fn logins_shared_at_once_are_signed_and_keep_changes_made_meanwhile() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_identity = carol.whoami();
+    alice
+        .approve(carol_identity.user_id, &carol_identity.fingerprint)
+        .unwrap();
+    let password = |vault: &Vault, item| vault.open_item(item).unwrap().1.password.clone();
+
+    let mut mine = Vec::new();
+    for name in ["Bank", "Mail", "VPN"] {
+        let (overview, details) = login(name, "first");
+        mine.push(alice.add(None, overview, details).unwrap());
+    }
+    // Carol may change VPN, and does, after Alice's last sync.
+    alice
+        .share_item(mine[2], carol_identity.user_id, Role::Edit)
+        .unwrap();
+    carol.sync().unwrap();
+    alice.sync().unwrap();
+    carol.edit(mine[2], "carols").unwrap();
+
+    let summary = alice
+        .share_many_reporting(&mine, ShareWith::User(bob_id), Role::Edit, &mut |_, _| {})
+        .unwrap();
+    assert_eq!((summary.shared, summary.changed_first), (3, 0));
+    let entries = |id| alice.profile().item_entries.get(&id).map_or(0, Vec::len);
+    assert_eq!(
+        [entries(mine[0]), entries(mine[1]), entries(mine[2])],
+        [1, 1, 2]
+    );
+    assert_eq!(password(&alice, mine[2]), "carols");
+
+    // Bob, made an editor by those entries, changes each, and Alice's app takes them.
+    bob.sync().unwrap();
+    for &id in &mine {
+        bob.edit(id, "bobs").unwrap();
+    }
+    assert_eq!(alice.sync().unwrap().rejected, 0);
+    assert!(mine.iter().all(|&id| password(&alice, id) == "bobs"));
+
+    // With nothing changed meanwhile, they go in one request, each signed.
+    let mut more = Vec::new();
+    for name in ["Wiki", "Git"] {
+        let (overview, details) = login(name, "first");
+        more.push(alice.add(None, overview, details).unwrap());
+    }
+    let single_saves = fixture.single_saves.load(Ordering::Relaxed);
+    let summary = alice
+        .share_many_reporting(&more, ShareWith::User(bob_id), Role::Edit, &mut |_, _| {})
+        .unwrap();
+    assert_eq!(summary.shared, 2);
+    assert_eq!(fixture.single_saves.load(Ordering::Relaxed), single_saves);
+    let entries = |id| alice.profile().item_entries.get(&id).map_or(0, Vec::len);
+    assert_eq!([entries(more[0]), entries(more[1])], [1, 1]);
+    bob.sync().unwrap();
+    bob.edit(more[0], "bobs").unwrap();
+    assert_eq!(alice.sync().unwrap().rejected, 0);
+    assert_eq!(password(&alice, more[0]), "bobs");
 }
 
 #[test]

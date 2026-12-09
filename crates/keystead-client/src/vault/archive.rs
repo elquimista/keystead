@@ -11,7 +11,9 @@ use keystead_core::api::Role;
 use keystead_core::ids::ItemId;
 use keystead_core::items::{Archived, MAX_ARCHIVE_REASON, Overview};
 
-use super::{DELETE_STEP_LOGINS, EditOutcome, FOLDER_SEPARATOR, People, Vault, without_password};
+use super::{
+    DELETE_STEP_LOGINS, EditOutcome, FOLDER_SEPARATOR, NewVersion, People, Vault, without_password,
+};
 
 /// Where a login is, as far as working out which folders are archived goes.
 #[derive(Clone, Copy, Debug)]
@@ -267,11 +269,11 @@ impl Vault {
                 let details = without_password(&overview, self.prepare_details(details.clone())?);
                 let (item, ..) =
                     self.seal_version(current, &overview, &details, People::Same, true)?;
-                versions.push((current.clone(), item));
+                versions.push(NewVersion::plain(current.clone(), item));
             }
             let (saved, changed_first) = self.put_versions(versions)?;
             summary.changed += saved.len();
-            summary.changed_first += changed_first;
+            summary.changed_first += changed_first.len();
         }
         self.save()?;
         Ok(summary)
