@@ -221,13 +221,8 @@ impl FolderEntry {
         // domain of its own, so an entry can't pass for one without them.
         let mut domain = "keystead/folder-entry/v1";
         if let Some(roles) = &self.roles {
-            let code = |role: &Role| match role {
-                Role::View => 1u8,
-                Role::Edit => 2,
-                Role::Manage => 3,
-            };
-            parts.push(roles.members.iter().map(code).collect());
-            parts.push(roles.groups.iter().map(code).collect());
+            parts.push(roles.members.iter().map(role_code).collect());
+            parts.push(roles.groups.iter().map(role_code).collect());
             domain = "keystead/folder-entry/v2";
         }
         let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
@@ -235,8 +230,22 @@ impl FolderEntry {
     }
 }
 
+/// A role as one signed byte: 1 view, 2 edit, 3 manage.
+pub(crate) fn role_code(role: &Role) -> u8 {
+    match role {
+        Role::View => 1,
+        Role::Edit => 2,
+        Role::Manage => 3,
+    }
+}
+
 /// Adds `id` to a sorted list, with its role in the list beside it, or changes its role.
-fn put<T: Ord + Copy>(ids: &mut Vec<T>, roles: Option<&mut Vec<Role>>, id: T, role: Role) {
+pub(crate) fn put<T: Ord + Copy>(
+    ids: &mut Vec<T>,
+    roles: Option<&mut Vec<Role>>,
+    id: T,
+    role: Role,
+) {
     match (ids.binary_search(&id), roles) {
         (Ok(at), Some(roles)) => roles[at] = role,
         (Ok(_), None) => {}
@@ -249,7 +258,7 @@ fn put<T: Ord + Copy>(ids: &mut Vec<T>, roles: Option<&mut Vec<Role>>, id: T, ro
     }
 }
 
-fn drop_one<T: Ord + Copy>(ids: &mut Vec<T>, roles: Option<&mut Vec<Role>>, id: T) {
+pub(crate) fn drop_one<T: Ord + Copy>(ids: &mut Vec<T>, roles: Option<&mut Vec<Role>>, id: T) {
     if let Ok(at) = ids.binary_search(&id) {
         ids.remove(at);
         if let Some(roles) = roles {

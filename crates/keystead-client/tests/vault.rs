@@ -11,7 +11,7 @@ use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
     RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join, recover, setup,
 };
-use keystead_core::api::{ApprovalRequest, EscrowRequest, PutItemRequest, Role};
+use keystead_core::api::{ApprovalRequest, EscrowRequest, PutItemRequest, Role, RoleRequest};
 use keystead_core::directory::{DirectoryEntry, escrow_consent};
 use keystead_core::encoding::Bytes;
 use keystead_core::groups::GroupKeyring;
@@ -55,6 +55,32 @@ struct Fixture {
     before_settings: Arc<AtomicBool>,
     /// While set, the server answers as one before 0.31.0, which can't wait for changes.
     before_waiting: Arc<AtomicBool>,
+    /// While set, the server's health says it's one before 0.32.0, which keeps no signed
+    /// roles for logins shared directly.
+    before_item_roles: Arc<AtomicBool>,
+}
+
+/// Answers `/v1/health` as a server before 0.32.0 would, while asked to: it keeps folders'
+/// signed roles, but not those of logins shared directly.
+async fn as_before_item_roles(
+    axum::extract::State(before): axum::extract::State<Arc<AtomicBool>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let health = request.uri().path() == "/v1/health";
+    let response = next.run(request).await;
+    if !health || !before.load(Ordering::Relaxed) {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    json["membership"] = 2.into();
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    axum::response::Response::from_parts(
+        parts,
+        axum::body::Body::from(serde_json::to_vec(&json).unwrap()),
+    )
 }
 
 /// Answers `/v1/settings` as a server before 0.24.0 would, while asked to.
@@ -102,7 +128,12 @@ impl Fixture {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let before_settings = Arc::new(AtomicBool::new(false));
         let before_waiting = Arc::new(AtomicBool::new(false));
+        let before_item_roles = Arc::new(AtomicBool::new(false));
         let router = keystead_server::router(state)
+            .layer(axum::middleware::from_fn_with_state(
+                before_item_roles.clone(),
+                as_before_item_roles,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 before_settings.clone(),
                 as_before_settings,
@@ -121,6 +152,7 @@ impl Fixture {
             root,
             before_settings,
             before_waiting,
+            before_item_roles,
         }
     }
 
@@ -615,6 +647,7 @@ fn one_login_from_a_folder_can_be_shared_alone() {
                 roles: Vec::new(),
                 group_roles: Vec::new(),
                 password_changed: false,
+                entry: None,
             },
         )
         .unwrap();
@@ -678,6 +711,7 @@ fn one_login_from_a_folder_can_be_shared_alone() {
                 roles: Vec::new(),
                 group_roles: Vec::new(),
                 password_changed: false,
+                entry: None,
             },
         )
         .unwrap();
@@ -4302,6 +4336,149 @@ fn a_login_put_in_a_folder_by_someone_outside_it_doesnt_open() {
 /// Puts an older signed version of a login back on the server as its current one, with
 /// the history it had then, as a server restored from a backup has it, or one that keeps
 /// newer versions back.
+/// A login shared directly has signed roles too. A server that lies can't have a viewer's
+/// change taken as if they could edit, nor change a role without the next signed entry.
+#[test]
+fn a_viewer_of_a_login_shared_directly_cant_have_a_change_taken() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        bob_signer,
+        ..
+    } = team(&fixture);
+    let (bob_id, carol_identity) = (bob.whoami().user_id, carol.whoami());
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+    let password = |vault: &Vault, item| vault.open_item(item).unwrap().1.password.clone();
+
+    // Alice's own login, shared with Bob to view and Carol to edit: signed, each time.
+    let (overview, details) = login("Bank", "first");
+    let bank = alice.add(None, overview, details).unwrap();
+    alice.share_item(bank, bob_id, Role::View).unwrap();
+    alice.share_item(bank, carol_id, Role::Edit).unwrap();
+    assert_eq!(alice.profile().item_entries[&bank].len(), 2);
+    bob.sync().unwrap();
+    carol.sync().unwrap();
+    assert_eq!(bob.profile().item_entries[&bank].len(), 2);
+
+    // The server makes Bob an editor, and takes his change. Nobody else's app does.
+    let shared = alice.profile().items[&bank].clone();
+    fixture.lie(&format!(
+        "UPDATE item_access SET role = 'edit' WHERE item_id = '{bank}' AND user_id = {bob_id}"
+    ));
+    bob.edit(bank, "bobs").unwrap();
+    assert_eq!(alice.sync().unwrap().rejected, 1);
+    assert_eq!(carol.sync().unwrap().rejected, 1);
+    assert_eq!(password(&alice, bank), "first");
+
+    // With that version gone again, Carol's change, as an editor, counts.
+    put_back(&fixture, &shared);
+    carol.edit(bank, "carols").unwrap();
+    assert_eq!(alice.sync().unwrap().rejected, 0);
+    assert_eq!(password(&alice, bank), "carols");
+
+    // Alice makes Bob an editor, signed: his next change counts.
+    alice.set_item_role(bank, bob_id, Role::Edit).unwrap();
+    assert_eq!(alice.profile().item_entries[&bank].len(), 3);
+    bob.edit(bank, "bobs again").unwrap();
+    assert_eq!(alice.sync().unwrap().rejected, 0);
+    assert_eq!(password(&alice, bank), "bobs again");
+
+    // A role changed without its entry, as by an app before 0.32.0, is refused.
+    let mut as_bob = Client::new(&fixture.url);
+    as_bob
+        .sign_in(bob.profile().device_id, bob_signer.as_ref())
+        .unwrap();
+    fixture.lie(&format!(
+        "UPDATE item_access SET role = 'manage' WHERE item_id = '{bank}' AND user_id = {bob_id}"
+    ));
+    let unsigned = RoleRequest {
+        role: Role::View,
+        entry: None,
+        item_entry: None,
+    };
+    let path = format!("/v1/items/{bank}/people/{carol_id}");
+    assert!(as_bob.put::<_, ()>(&path, &unsigned).is_err());
+}
+
+/// A login shared before the server kept signed roles for it gets them from its owner's
+/// app, once the server does; then the lie above doesn't work on it either.
+#[test]
+fn a_login_shared_before_signed_roles_gets_them_from_its_owner() {
+    let fixture = Fixture::start();
+    fixture.before_item_roles.store(true, Ordering::Relaxed);
+    let Team {
+        mut alice,
+        mut bob,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let (overview, details) = login("Bank", "first");
+    let bank = alice.add(None, overview, details).unwrap();
+    alice.share_item(bank, bob_id, Role::View).unwrap();
+    assert!(!alice.profile().item_entries.contains_key(&bank));
+
+    // The server is updated, and Alice opens Keystead again: it signs for the login.
+    fixture.before_item_roles.store(false, Ordering::Relaxed);
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &alice_secret, alice_signer).unwrap();
+    alice.sync().unwrap();
+    let entries = &alice.profile().item_entries[&bank];
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].member_role(bob_id), Some(Role::View));
+
+    fixture.lie(&format!(
+        "UPDATE item_access SET role = 'edit' WHERE item_id = '{bank}' AND user_id = {bob_id}"
+    ));
+    bob.edit(bank, "bobs").unwrap();
+    assert_eq!(alice.sync().unwrap().rejected, 1);
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "first");
+}
+
+/// A login moved out of a folder becomes its mover's own: its entries trace back to the
+/// folder's managers, who don't manage it now. The mover's app signs for it again at once,
+/// so what someone it's shared with directly to edit saves still counts.
+#[test]
+fn a_moved_logins_roles_are_signed_again_where_it_went() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let (bob_id, carol_identity) = (bob.whoami().user_id, carol.whoami());
+    let carol_id = carol_identity.user_id;
+    alice
+        .approve(carol_id, &carol_identity.fingerprint)
+        .unwrap();
+    // Alice manages Production, where Bob edits; the login in it is shared with Carol,
+    // outside it, to edit.
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("Router", "first");
+    let router = alice.add(Some("Production"), overview, details).unwrap();
+    alice.share_item(router, carol_id, Role::Edit).unwrap();
+    bob.sync().unwrap();
+
+    // Bob takes it out of the folder as his own, and signs for it at once.
+    bob.move_item(router, None).unwrap();
+    let entries = &bob.profile().item_entries[&router];
+    assert_eq!((entries.len(), entries[1].signer), (2, bob_id));
+    carol.sync().unwrap();
+    carol.edit(router, "carols").unwrap();
+    assert_eq!(bob.sync().unwrap().rejected, 0);
+    assert_eq!(bob.open_item(router).unwrap().1.password, "carols");
+}
+
 /// Adds a device to `from`'s account from it, as the apps do, saved as `name`. `between`
 /// runs once the secret is sent, before the new device asks for it.
 fn add_from(

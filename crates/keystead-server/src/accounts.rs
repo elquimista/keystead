@@ -31,6 +31,7 @@ use keystead_core::items::EncryptedItem;
 use keystead_core::keys::{
     AccountPublicKeys, DevicePublicKey, device_key_message, recovery_message, sign_in_message,
 };
+use keystead_core::shares::ItemEntry;
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::Deserialize;
@@ -1296,9 +1297,18 @@ async fn signed_digests(conn: &mut SqliteConnection, user: UserId) -> Result<Vec
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
-    let mut digests = Vec::with_capacity(items.len() + groups.len() + folders.len());
+    let shares: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM item_entries WHERE json_extract(body, '$.signer') = ?",
+    )
+    .bind(user.0)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut digests = Vec::with_capacity(items.len() + groups.len() + folders.len() + shares.len());
     for body in folders {
         digests.push(serde_json::from_str::<FolderEntry>(&body)?.signature_digest());
+    }
+    for body in shares {
+        digests.push(serde_json::from_str::<ItemEntry>(&body)?.signature_digest());
     }
     for body in items {
         digests.push(serde_json::from_str::<EncryptedItem>(&body)?.signature_digest());

@@ -39,6 +39,10 @@ pub struct Handover {
     /// The revision of each group's latest entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<GroupId, u32>,
+    /// The revision of the latest signed entry of whom each login is shared with directly
+    /// (see `crate::shares`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_entries: BTreeMap<ItemId, u32>,
     /// The highest key revision the owner approved for each person.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_revisions: BTreeMap<UserId, u32>,
@@ -49,7 +53,8 @@ pub struct Handover {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folder_pins: BTreeMap<FolderId, Key32>,
     /// What the server has been seen to keep signed: 1 folders' and groups' members, 2
-    /// folders' roles too (`membership` in `/v1/health`).
+    /// folders' roles too, 3 the roles of logins shared directly too (`membership` in
+    /// `/v1/health`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub membership: u8,
     /// The number of the agreement to escrow the account withdrew last.
@@ -146,6 +151,7 @@ mod tests {
             items: BTreeMap::from([(ItemId::random(), 7)]),
             folders: BTreeMap::from([(FolderId::random(), (2, 5))]),
             groups: BTreeMap::from([(GroupId::random(), 3)]),
+            item_entries: BTreeMap::from([(ItemId::random(), 2)]),
             key_revisions: BTreeMap::from([(UserId(2), 1)]),
             removals: BTreeSet::from([UserId(3)]),
             folder_pins: BTreeMap::from([(FolderId::random(), Key32([9; 32]))]),

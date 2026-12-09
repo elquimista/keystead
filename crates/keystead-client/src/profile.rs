@@ -18,6 +18,7 @@ use keystead_core::handover::Handover;
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, FolderInfo, Sealed};
 use keystead_core::keys::{AccountKeys, AccountPublicKeys, FolderKey, WrappedKey};
+use keystead_core::shares::{ItemEntry, verify_item_entries};
 use serde::{Deserialize, Serialize};
 
 /// [`Profile::item_role`] for many items, with the role lists as maps
@@ -193,6 +194,15 @@ pub struct Profile {
     /// The server keeps folders' signed roles too (0.17.0 and later). Once seen it stays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_roles: bool,
+    /// The server keeps the signed roles of logins shared directly too (0.32.0 and
+    /// later). Once seen it stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item_roles: bool,
+    /// Whom each login is shared with directly and their roles, as its managers signed it,
+    /// oldest entry first: the longest this device has seen, whatever the server sends
+    /// later, and checked when used (see `author_could_save`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_entries: BTreeMap<ItemId, Vec<ItemEntry>>,
     /// The signed entries of groups since deleted, from the last sync: folder entries
     /// their members signed are still checked against them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -262,11 +272,18 @@ pub struct Seen {
     /// The revision of each group's latest entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<GroupId, u32>,
+    /// The revision of the latest entry of whom each login is shared with, from another
+    /// device of this account (see `Profile::take_handover`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_entries: BTreeMap<ItemId, u32>,
 }
 
 impl Seen {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.folders.is_empty() && self.groups.is_empty()
+        self.items.is_empty()
+            && self.folders.is_empty()
+            && self.groups.is_empty()
+            && self.item_entries.is_empty()
     }
 }
 
@@ -312,6 +329,8 @@ impl Profile {
             folder_pins: BTreeMap::new(),
             membership: false,
             signed_roles: false,
+            item_roles: false,
+            item_entries: BTreeMap::new(),
             former_groups: Vec::new(),
             seen: Seen::default(),
             escrow_off_at: None,
@@ -519,6 +538,10 @@ impl Profile {
             let seen = self.seen.groups.entry(group_id).or_insert(0);
             *seen = (*seen).max(revision);
         }
+        for (item_id, revision) in handover.item_entries {
+            let seen = self.seen.item_entries.entry(item_id).or_insert(0);
+            *seen = (*seen).max(revision);
+        }
         for (user, revision) in handover.key_revisions {
             let pinned = self.key_revisions.entry(user).or_insert(0);
             *pinned = (*pinned).max(revision);
@@ -529,6 +552,7 @@ impl Profile {
         }
         self.membership |= handover.membership >= 1;
         self.signed_roles |= handover.membership >= 2;
+        self.item_roles |= handover.membership >= 3;
         self.escrow_off_at = self.escrow_off_at.max(handover.escrow_off_at);
         for wrapped in handover.recovered_personal_keys {
             if self.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
@@ -590,31 +614,141 @@ impl Profile {
         })
     }
 
-    /// Whether a version of a login in one of this device's folders could be its author's
-    /// to save, by the folder's signed roles: not if the most they ever were there is a
-    /// viewer. The server's word that they may edit doesn't count against that.
+    /// Whether a version of a login could be its author's to save: by the signed roles of
+    /// its folder, if this device has the folder and they name the author, and otherwise by
+    /// the login's own signed entries, if it has them. A version that moves the login is
+    /// checked where this device last had it too, as moving takes changing it there. The
+    /// server's word that they may counts for neither.
     ///
-    /// Anyone the folder's entries never named passes: someone the login was shared with
-    /// directly, whose role only the server keeps. So does anyone in an entry from before
-    /// roles were signed, when everyone could do everything.
+    /// Anyone passes where this device can't tell: in a folder it doesn't have, or one
+    /// from before signed members, and for a login nobody has signed for yet. So does
+    /// anyone in a folder entry from before roles were signed, when everyone could do
+    /// everything.
     pub fn author_could_save(&self, item: &EncryptedItem) -> bool {
-        let Some(record) = item.folder_id.and_then(|folder| self.folders.get(&folder)) else {
-            return true;
+        self.author_could_save_with(item, |place| self.folder_says(item.author, place))
+    }
+
+    /// [`author_could_save`](Self::author_could_save), with what a folder says worked out
+    /// by `folder_says`, as for a cache of it.
+    pub fn author_could_save_with(
+        &self,
+        item: &EncryptedItem,
+        mut folder_says: impl FnMut(&EncryptedItem) -> Option<bool>,
+    ) -> bool {
+        let held = self
+            .items
+            .get(&item.id)
+            .filter(|held| (held.folder_id, held.owner) != (item.folder_id, item.owner));
+        [Some(item), held].into_iter().flatten().all(|place| {
+            folder_says(place)
+                .unwrap_or_else(|| self.could_save_directly(item.author, item.id, place))
+        })
+    }
+
+    /// What a login's place says of whether `author` could save it there: yes for its
+    /// owner, outside folders; by its folder's signed entries if they name the author, as
+    /// the most they ever were there; none if it's for the login's own entries to say. Yes
+    /// where this device can't tell.
+    pub fn folder_says(&self, author: UserId, place: &EncryptedItem) -> Option<bool> {
+        let Some(folder_id) = place.folder_id else {
+            return (place.owner == Some(author)).then_some(true);
+        };
+        let Some(record) = self
+            .folders
+            .get(&folder_id)
+            .filter(|r| !r.entries.is_empty())
+        else {
+            return Some(true);
         };
         let latest = record.entries.len();
-        let most = record
+        record
             .entries
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
                 // A group's members now, for the folder's latest entry; anyone it ever
                 // had, for the ones before.
-                entry.role_of(item.author, |group, user| {
+                entry.role_of(author, |group, user| {
                     self.in_group(group, user, index + 1 == latest)
                 })
             })
-            .max();
-        most != Some(Role::View)
+            .max()
+            .map(|most| most != Role::View)
+    }
+
+    /// Whether `author` could save a login by its own signed entries: if they ever made
+    /// them an editor or a manager, and the entries trace back to whoever manages the
+    /// login in `place`. Yes for a login without entries here, and where this device can't
+    /// tell who manages it.
+    fn could_save_directly(&self, author: UserId, item_id: ItemId, place: &EncryptedItem) -> bool {
+        let Some(entries) = self
+            .item_entries
+            .get(&item_id)
+            .filter(|entries| !entries.is_empty())
+        else {
+            return true;
+        };
+        match self.item_entries_check(entries, place) {
+            None => true,
+            Some(false) => false,
+            Some(true) => {
+                let latest = entries.len();
+                let most = entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, entry)| {
+                        entry.role_of(author, |group, user| {
+                            self.in_group(group, user, index + 1 == latest)
+                        })
+                    })
+                    .max();
+                most >= Some(Role::Edit)
+            }
+        }
+    }
+
+    /// Whether a login's entries check out (see `keystead_core::shares`), traced back to
+    /// whoever manages it in `place`: its owner, or someone its folder's signed entries
+    /// ever made a manager. None if this device can't tell: a folder it doesn't have.
+    pub fn item_entries_check(&self, entries: &[ItemEntry], place: &EncryptedItem) -> Option<bool> {
+        if let Some(folder_id) = place.folder_id
+            && self
+                .folders
+                .get(&folder_id)
+                .is_none_or(|record| record.entries.is_empty())
+        {
+            return None;
+        }
+        let verified = verify_item_entries(
+            entries,
+            |entry| {
+                self.signed_by(entry.signer, &entry.signature_digest(), |keys| {
+                    entry.verify(keys).is_ok()
+                })
+            },
+            |user| self.manages_at(place, user) == Some(true),
+            |group, user, latest| self.in_group(group, user, latest),
+        );
+        Some(verified.is_ok())
+    }
+
+    /// Whether `user` manages a login in `place` apart from its own entries: as its owner,
+    /// outside folders, or as someone its folder's signed entries ever made a manager. None
+    /// if this device can't tell: a folder it doesn't have, or one nobody signed for.
+    pub fn manages_at(&self, place: &EncryptedItem, user: UserId) -> Option<bool> {
+        let Some(folder_id) = place.folder_id else {
+            return Some(place.owner == Some(user));
+        };
+        let record = self
+            .folders
+            .get(&folder_id)
+            .filter(|record| !record.entries.is_empty())?;
+        let latest = record.entries.len();
+        Some(record.entries.iter().enumerate().any(|(index, entry)| {
+            entry.role_of(user, |group, user| {
+                self.in_group(group, user, index + 1 == latest)
+            }) == Some(Role::Manage)
+        }))
     }
 
     /// Whether this device's folder has signed roles: then its logins open with the

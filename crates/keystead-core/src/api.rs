@@ -13,6 +13,7 @@ use crate::handover::SealedHandover;
 use crate::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use crate::items::{EncryptedItem, Sealed};
 use crate::keys::{AccountPublicKeys, DevicePublicKey, WrappedKey};
+use crate::shares::ItemEntry;
 
 /// What someone may do with a folder or a login they can open. Roles are kept and enforced
 /// by the server; what anyone can read comes from the keys they hold.
@@ -61,7 +62,8 @@ pub struct Health {
     #[serde(default = "item_format_1")]
     pub item_format: u8,
     /// 1 if the server keeps folders' and groups' signed members (0.15.0 and later), 2 if
-    /// it keeps folders' signed roles too (0.17.0 and later); 0, or left out, if it only
+    /// it keeps folders' signed roles too (0.17.0 and later), 3 if it keeps the signed
+    /// roles of logins shared directly too (0.32.0 and later); 0, or left out, if it only
     /// keeps its own lists.
     #[serde(default)]
     pub membership: u8,
@@ -462,6 +464,10 @@ pub struct Members {
     /// folder nobody has signed for yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<FolderEntry>,
+    /// An item's signed entries, oldest first (0.32.0 and later); none for a folder, or an
+    /// item nobody has signed for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_entries: Vec<ItemEntry>,
 }
 
 /// `PUT /v1/folders/{folder_id}/entries` (managers): the first signed entry of a folder
@@ -481,6 +487,18 @@ pub struct RoleRequest {
     /// once the folder's roles are signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<FolderEntry>,
+    /// For a login: its next signed entry, with the new role (0.32.0 and later). Needed
+    /// once the login has entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_entry: Option<ItemEntry>,
+}
+
+/// `PUT /v1/items/{item_id}/entries` (managers, 0.32.0 and later): the first signed entry
+/// of a login shared directly before, naming whom it's shared with now; or the next entry,
+/// changing nothing, signed by someone who manages it where it is now.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ItemEntryRequest {
+    pub entry: ItemEntry,
 }
 
 /// `GET /v1/users/{user_id}/removal` (owner): the folders with signed roles that removing
@@ -591,6 +609,10 @@ pub struct PutItemRequest {
     /// Servers before 0.5.0 ignore it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub password_changed: bool,
+    /// The item's next signed entry, when this version changes whom it's shared with
+    /// directly (0.32.0 and later). Needed once the item has entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<ItemEntry>,
 }
 
 /// `POST /v1/items` (0.19.0 and later): several versions saved in one go, each as with
@@ -929,6 +951,10 @@ pub struct WaitAnswer {
 pub struct Roles {
     pub folders: Vec<FolderRole>,
     pub items: Vec<ItemRole>,
+    /// The signed entries of every login this user sees that has them, each login's
+    /// oldest first (0.32.0 and later).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_entries: Vec<ItemEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

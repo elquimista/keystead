@@ -326,6 +326,14 @@ const MIGRATIONS: &[&str] = &[
     // 23 (0.32.0): what a device has seen, sealed for the new device it adds, passed on
     // with the account secret.
     "ALTER TABLE device_transfers ADD COLUMN handover TEXT;",
+    // 24 (0.32.0): whom each login is shared with directly and their roles, signed by its
+    // managers (see `keystead_core::shares`).
+    "CREATE TABLE item_entries (
+         item_id TEXT NOT NULL,
+         revision INTEGER NOT NULL,
+         body TEXT NOT NULL,
+         PRIMARY KEY (item_id, revision)
+     ) WITHOUT ROWID;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -629,6 +637,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/items/{item_id}", put(vault::put_item))
         .route("/v1/items/{item_id}/people", get(vault::item_people))
         .route("/v1/items/{item_id}/history", get(vault::item_history))
+        .route("/v1/items/{item_id}/entries", put(vault::put_item_entry))
         .route(
             "/v1/items/{item_id}/people/{user_id}",
             put(vault::set_item_role),
@@ -663,7 +672,7 @@ async fn health() -> Json<Health> {
         status: "ok".into(),
         version: keystead_core::VERSION.into(),
         item_format: keystead_core::items::ITEM_FORMAT,
-        membership: 2,
+        membership: 3,
         escrow: 2,
         invite_keys: true,
         settings: true,

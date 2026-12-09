@@ -20,15 +20,16 @@ use axum::http::StatusCode;
 use keystead_core::api::{
     AddFolderGroupRequest, AddMemberRequest, CreateFolderRequest, DeletedItem, DeletedItems,
     EscrowedFolder, Exposure, Exposures, FolderEntryRequest, FolderEscrowRequest, FolderMember,
-    FolderRole, GroupMember, GroupShare, ItemHistory, ItemRole, KeyLink, Member, Members,
-    PasswordAge, PasswordAges, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RekeyRequest,
-    Restore, RestoreFolderKeyRequest, Role, RoleRequest, Roles, SavedItems, SavedVersion,
-    SyncEntry, SyncPage, ViaGroup,
+    FolderRole, GroupMember, GroupShare, ItemEntryRequest, ItemHistory, ItemRole, KeyLink, Member,
+    Members, PasswordAge, PasswordAges, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
+    RekeyRequest, Restore, RestoreFolderKeyRequest, Role, RoleRequest, Roles, SavedItems,
+    SavedVersion, SyncEntry, SyncPage, ViaGroup,
 };
 use keystead_core::folders::{FolderEntry, verify_folder_step};
 use keystead_core::ids::{FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, ITEM_FORMAT, Sealed};
 use keystead_core::keys::WrappedKey;
+use keystead_core::shares::{ItemEntry, verify_item_step};
 use serde::Deserialize;
 use sqlx::AssertSqlSafe;
 use sqlx::SqliteConnection;
@@ -191,6 +192,7 @@ pub(crate) async fn members(
         members: folder_members(&mut conn, folder_id).await?,
         groups: folder_groups(&mut conn, folder_id).await?,
         entries: folder_entries(&mut conn, folder_id).await?,
+        item_entries: Vec::new(),
     }))
 }
 
@@ -598,7 +600,13 @@ pub(crate) async fn delete_folder(
     .bind(&folder)
     .fetch_all(&mut *tx)
     .await?;
-    for table in ["item_access", "item_groups", "item_history", "exposures"] {
+    for table in [
+        "item_access",
+        "item_groups",
+        "item_history",
+        "exposures",
+        "item_entries",
+    ] {
         sqlx::query(AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE item_id IN (SELECT id FROM items WHERE folder_id = ?)"
         )))
@@ -1314,6 +1322,19 @@ async fn save_item(
             .await?;
     }
 
+    // Once its sharing is signed, a change to it comes with the next entry, which says
+    // what the lists now say. Dropping people removed from the team, or deleted groups,
+    // is anyone's to do and needs none: the entries keep naming them until the next.
+    let shares_changed = !added.is_empty() || dropped_active || groups_changed;
+    item_entry_needed(
+        &mut *tx,
+        &item,
+        caller,
+        request.entry.as_ref(),
+        shares_changed,
+    )
+    .await?;
+
     // Nobody who lost access earlier knows a new password. (A deleted item keeps its
     // exposures, for if it's brought back; the listing leaves it out meanwhile.)
     if request.password_changed {
@@ -1590,6 +1611,7 @@ pub(crate) async fn item_people(
         members,
         groups,
         entries: Vec::new(),
+        item_entries: item_entries(&mut conn, item_id).await?,
     }))
 }
 
@@ -1624,6 +1646,14 @@ pub(crate) async fn set_item_role(
     if updated == 0 {
         return Err(ApiError::NotFound);
     }
+    item_entry_needed(
+        &mut tx,
+        &item,
+        auth.user_id,
+        request.item_entry.as_ref(),
+        true,
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1653,8 +1683,164 @@ pub(crate) async fn set_item_group_role(
     if updated == 0 {
         return Err(ApiError::NotFound);
     }
+    item_entry_needed(
+        &mut tx,
+        &item,
+        auth.user_id,
+        request.item_entry.as_ref(),
+        true,
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /v1/items/{item_id}/entries`: a manager signs whom a login is shared with: its
+/// first entry, naming whom the server lists now, for a login shared before 0.32.0; or
+/// its next, changing nothing, as when it moved and someone who manages it in its new
+/// place signs for it again.
+pub(crate) async fn put_item_entry(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(item_id): Path<ItemId>,
+    Json(request): Json<ItemEntryRequest>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.writer.begin().await?;
+    let item = stored_item(&mut tx, item_id).await?;
+    require(
+        item_role(&mut tx, auth.user_id, &item).await?,
+        Role::Manage,
+        "sign for whom this login is shared with",
+    )?;
+    if let Some(latest) = item_entries(&mut tx, item_id).await?.last()
+        && !request.entry.same_shares(latest)
+    {
+        return Err(ApiError::Conflict(
+            "whom this login is shared with changed; sync and try again".into(),
+        ));
+    }
+    add_item_entry(&mut tx, &item, auth.user_id, &request.entry).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A login's signed entries, oldest first; none for one nobody has signed for.
+pub(crate) async fn item_entries(
+    conn: &mut SqliteConnection,
+    item_id: ItemId,
+) -> Result<Vec<ItemEntry>, ApiError> {
+    let bodies: Vec<String> =
+        sqlx::query_scalar("SELECT body FROM item_entries WHERE item_id = ? ORDER BY revision")
+            .bind(item_id.to_string())
+            .fetch_all(conn)
+            .await?;
+    bodies
+        .iter()
+        .map(|body| Ok(serde_json::from_str(body)?))
+        .collect()
+}
+
+/// After whom a login is shared with, or a role there, changed: takes its next entry if
+/// one came, and refuses the change without one (409) if `changed` and the login's sharing
+/// is signed already. A login without entries may get its first this way.
+async fn item_entry_needed(
+    conn: &mut SqliteConnection,
+    item: &EncryptedItem,
+    caller: UserId,
+    entry: Option<&ItemEntry>,
+    changed: bool,
+) -> Result<(), ApiError> {
+    match entry {
+        Some(entry) => add_item_entry(conn, item, caller, entry).await,
+        None if changed && !item_entries(conn, item.id).await?.is_empty() => {
+            Err(ApiError::Conflict(
+                "whom this login is shared with is signed, and this change isn't; update \
+                 Keystead"
+                    .into(),
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Checks a login's next entry and stores it. It must be the caller's own, follow the
+/// latest, and say what the server's lists say now: each person (its owner aside) and
+/// group with their role. Someone or a group the lists no longer have, as after a removal
+/// from the team, may stay named with the role they had. Clients check who signed it.
+async fn add_item_entry(
+    conn: &mut SqliteConnection,
+    item: &EncryptedItem,
+    signer: UserId,
+    entry: &ItemEntry,
+) -> Result<(), ApiError> {
+    let entries = item_entries(conn, item.id).await?;
+    let latest = entries.last();
+    let revision = latest.map_or(1, |latest| latest.revision + 1);
+    if entry.revision != revision {
+        return Err(ApiError::Conflict(format!(
+            "whom this login is shared with is at revision {}; sync and try again",
+            revision - 1
+        )));
+    }
+    if entry.item_id != item.id || entry.signer != signer {
+        return Err(ApiError::BadRequest(
+            "you can only send entries you signed, for this login".into(),
+        ));
+    }
+    verify_item_step(latest, entry).map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    let people: Vec<(i64, String)> =
+        sqlx::query_as("SELECT user_id, role FROM item_access WHERE item_id = ?")
+            .bind(item.id.to_string())
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut listed_people = HashMap::new();
+    for (user, role) in people {
+        if Some(UserId(user)) != item.owner {
+            listed_people.insert(UserId(user), parse_role(&role)?);
+        }
+    }
+    let groups: Vec<(String, String)> =
+        sqlx::query_as("SELECT group_id, role FROM item_groups WHERE item_id = ?")
+            .bind(item.id.to_string())
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut listed_groups = HashMap::new();
+    for (group, role) in groups {
+        listed_groups.insert(parse_group(&group)?, parse_role(&role)?);
+    }
+    let people_match = listed_people
+        .iter()
+        .all(|(&user, &role)| entry.member_role(user) == Some(role))
+        && entry.members.iter().all(|user| {
+            listed_people.contains_key(user)
+                || latest.and_then(|latest| latest.member_role(*user)) == entry.member_role(*user)
+        });
+    let groups_match = listed_groups
+        .iter()
+        .all(|(&group, &role)| entry.group_role(group) == Some(role))
+        && entry.groups.iter().all(|group| {
+            listed_groups.contains_key(group)
+                || latest.and_then(|latest| latest.group_role(*group)) == entry.group_role(*group)
+        });
+    if !people_match || !groups_match {
+        return Err(ApiError::Conflict(
+            "whom this login is shared with changed; sync and try again".into(),
+        ));
+    }
+    let keys = user_entry(conn, signer)
+        .await?
+        .ok_or(ApiError::Unauthorized)?
+        .keys;
+    entry
+        .verify(&keys)
+        .map_err(|_| ApiError::BadRequest("the login's entry signature does not verify".into()))?;
+    sqlx::query("INSERT INTO item_entries (item_id, revision, body) VALUES (?, ?, ?)")
+        .bind(item.id.to_string())
+        .bind(entry.revision)
+        .bind(serde_json::to_string(entry)?)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Checks what the server can see of an item: its format, that it has a folder or an
@@ -2571,7 +2757,29 @@ async fn user_roles(conn: &mut SqliteConnection, user: UserId) -> Result<Roles, 
                 })
             })
             .collect::<Result<_, ApiError>>()?,
+        item_entries: visible_item_entries(conn, user).await?,
     })
+}
+
+/// The signed entries of every login `user` sees, through a folder or directly, that has
+/// them: each login's oldest first.
+async fn visible_item_entries(
+    conn: &mut SqliteConnection,
+    user: UserId,
+) -> Result<Vec<ItemEntry>, ApiError> {
+    let bodies: Vec<String> = sqlx::query_scalar(
+        "SELECT e.body FROM item_entries e JOIN items i ON i.id = e.item_id
+         WHERE EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
+            OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = e.item_id)
+         ORDER BY e.item_id, e.revision",
+    )
+    .bind(user.0)
+    .fetch_all(conn)
+    .await?;
+    bodies
+        .iter()
+        .map(|body| Ok(serde_json::from_str(body)?))
+        .collect()
 }
 
 /// Makes `user` a member of a folder themselves.

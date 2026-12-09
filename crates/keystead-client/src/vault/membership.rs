@@ -31,11 +31,17 @@ impl Vault {
         Ok(self.membership_level()? >= 2)
     }
 
-    /// What the server keeps signed: 0 nothing, 1 members, 2 roles too. Asked once per
-    /// run, unless this device already knows it keeps both.
+    /// Whether the server keeps the signed roles of logins shared directly too (0.32.0 and
+    /// later). Once a server has, this device never goes back to taking its word for them.
+    pub(super) fn item_roles(&mut self) -> Result<bool> {
+        Ok(self.membership_level()? >= 3)
+    }
+
+    /// What the server keeps signed: 0 nothing, 1 members, 2 folders' roles too, 3 logins'
+    /// roles too. Asked once per run, unless this device already knows it keeps them all.
     fn membership_level(&mut self) -> Result<u8> {
-        if self.profile.signed_roles {
-            return Ok(2);
+        if self.profile.item_roles {
+            return Ok(3);
         }
         let level = match self.server_membership {
             Some(level) => level,
@@ -45,9 +51,28 @@ impl Vault {
                 health.membership
             }
         };
-        self.profile.membership |= level >= 1;
-        self.profile.signed_roles |= level >= 2;
-        Ok(level.max(u8::from(self.profile.membership)))
+        // Set only if new, so asking leaves an unchanged profile unwritten.
+        let remembered = [
+            self.profile.membership,
+            self.profile.signed_roles,
+            self.profile.item_roles,
+        ];
+        let reached = [level >= 1, level >= 2, level >= 3];
+        if reached
+            .iter()
+            .zip(remembered)
+            .any(|(&reached, remembered)| reached && !remembered)
+        {
+            self.profile.membership |= reached[0];
+            self.profile.signed_roles |= reached[1];
+            self.profile.item_roles |= reached[2];
+        }
+        let known = if self.profile.signed_roles {
+            2
+        } else {
+            u8::from(self.profile.membership)
+        };
+        Ok(level.max(known))
     }
 
     /// A folder entry about to get its first roles: each member's and group's as the

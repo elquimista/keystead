@@ -237,7 +237,9 @@ writes a **handover**, a JSON object whose empty fields are left out:
   key's chain leads back to it (see Removing access, and new keys), so a device keeping it
   takes no key for the folder that isn't one of its own;
 - `membership`: 1 once the server has kept folders' and groups' signed members, 2 once it
-  has kept folders' signed roles too;
+  has kept folders' signed roles too, 3 once it has kept those of items shared directly;
+- `item_entries`: the revision of each item's latest entry (see Signed roles on items
+  shared directly);
 - `escrow_off_at`: the number of the agreement to escrow the account withdrew last;
 - `recovered_personal_keys`: the account's earlier personal keys, after recovering with
   the owner's help.
@@ -254,7 +256,7 @@ items), so the request stays under the 2 MB a request can be.
 The new device checks the signature against the account keys from the secret it opened,
 and stops if it doesn't verify: the server made it up, or passed on one from another
 transfer. Before its first sync it takes the newer of each: what it remembers of items,
-folders and groups, as for ones it dropped; the higher key revision; every removal; each
+folders, groups and items' entries, as for ones it dropped; the higher key revision; every removal; each
 folder pin it doesn't have; the higher `membership` and `escrow_off_at`; and each earlier
 personal key that opens with the account's keys (eight at most). It then turns away what
 the other device would.
@@ -963,6 +965,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `POST /v1/deleted/purge` | `PurgeItemsRequest` | 204, or the first one's error | As `DELETE` for each; at most 500, all or none (0.23.0 and later) |
 | `PUT /v1/items/{id}/people/{user}` | `RoleRequest` | 204 | Managers of the item |
 | `PUT /v1/items/{id}/groups/{group}` | `RoleRequest` | 204 | Managers of the item |
+| `PUT /v1/items/{id}/entries` | `ItemEntryRequest` | 204 | Managers of the item (0.32.0 and later; see Signed roles on items shared directly) |
 | `DELETE /v1/items/{id}/exposures/{user}` | | 204 | Editors and managers of the item |
 | `GET /v1/exposures` | | `Exposures` | Members; only items they can change |
 | `GET /v1/password-ages` | | `PasswordAges` | Members; items they can open |
@@ -978,8 +981,8 @@ one-time codes (0.6.0 and later) 4, with custom fields (0.21.0 and later) 5, wit
 password names (0.25.0 and later) 6, with tile colours and icons (0.26.0 and later) 7,
 and with website icons (0.27.0 and later) 8.
 Later
-servers add `membership` (see Signed members and
-Signed roles), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
+servers add `membership` (see Signed members, Signed roles and Signed roles on items
+shared directly), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
 key) and `settings` (see Personal settings); a field left out means the server doesn't do
 that.
 
@@ -1057,8 +1060,8 @@ one way (through a folder, directly, through groups) gets the highest role. A fo
 always keeps at least one manager, a person or a group. Members and shares from before roles existed are managers, since everyone could
 do everything then. The server keeps and enforces roles; reading depends only on the keys
 someone holds. In a folder, roles are also signed by its managers, and clients go by that
-(0.17.0 and later; see Signed roles). On a single item shared directly they are the
-server's alone.
+(0.17.0 and later; see Signed roles); so are those of an item shared directly (0.32.0 and
+later; see Signed roles on items shared directly).
 
 ### Removing access, and new keys
 
@@ -1439,13 +1442,86 @@ server lists (`PUT /v1/folders/{id}/entries`). That once, the server's list of r
 taken at its word. Someone it no longer lists, who stays named until the folder's next
 key, is written down as a manager, like everyone from before roles.
 
-**What this doesn't cover.** Roles on a single item shared directly, and so what someone
-outside a folder may do to an item in it. Someone who could once edit a folder can still
+**What this doesn't cover.** Someone who could once edit a folder can still
 be passed off as the author of a later version, since nothing signed says when a version
 was written. A new device not added from another, which a server can show an earlier
 state of a folder (see Older copies), can be shown one from before its roles were signed. (A group's managers were
 signed from the start: only the owner, or a manager the previous entry names, signs a
 group's next entry; see Groups.)
+
+### Signed roles on items shared directly
+
+(0.32.0 and later; `"membership": 3` in `GET /v1/health`.) Sharing an item with someone
+or a group is a version with their copy of its key, which its author signs; their role
+there was the server's word alone. A server that lied could let someone it was shared
+with to view save a change everyone took. So an item shared directly also has signed
+**item entries**, like a folder's: whom it's shared with and each one's role.
+
+```json
+{ "item_id": "…", "revision": 2, "members": [3, 5], "groups": ["…"],
+  "roles": { "members": ["view", "edit"], "groups": ["edit"] },
+  "previous": "…", "signer": 1, "signature": "…" }
+```
+
+`members` (sorted) are the people it's shared with directly, its owner aside, and
+`groups` (sorted) the groups, with `roles` as a folder entry's. `previous` is SHA-256 of
+the previous entry's signature, left out in the first. The signer signs
+
+```
+transcript("keystead/item-entry/v1", item id, revision (4 bytes),
+           number of members (4 bytes), each member's user id,
+           number of groups (4 bytes), each group id, previous, signer,
+           each member's role (1 byte each: 1 view, 2 edit, 3 manage), each group's role)
+```
+
+An item's entries aren't rooted in themselves, as a folder's are, but in whoever manages
+the item apart from them where it is now: its owner, outside folders, or anyone the
+folder's signed entries ever made a manager. Clients check, oldest first:
+
+- The first has revision 1; each next one revision one more, the same item, and the
+  previous entry's digest. Each is signed by an approved person (see Directory).
+- The latest is signed by someone who manages the item apart from its entries, or by a
+  manager the entry before names (themselves or through a group they're in), which in
+  turn was, back to someone who does. That one vouches for everything before it, which
+  its entry follows.
+
+**Saving.** A client refuses a version whose author the item's place doesn't let save
+it (its owner, outside folders; the folder's entries, if they name the author) and its
+entries never made an editor or a manager: the version counts as not signed. A version
+that moves the item is checked where the client last had it too, as moving takes being
+able to change it there. A client takes an item's entries only if they go on from those
+it has; fewer, or ones that don't follow on, are an older copy, and it keeps its own.
+
+The entries of every item a user sees come with their roles at the end of a sync
+(`Roles.item_entries`, under the same tag), and with an item's people
+(`Members.item_entries`). A client takes them in before the sync's items, as those may be
+by people they make editors, and asks for an item's again before refusing a version of
+it.
+
+**Changing things.** Every change to whom an item is shared with, or a role there, comes
+with its next entry, signed by the one making it: `PutItemRequest.entry` with the version
+that adds or drops a copy, and `RoleRequest.item_entry` with a change of role. The server
+checks the entry follows the latest and says what its own lists now say, everyone it
+lists (the owner aside) with their role; someone or a group it no longer lists, as after
+a removal from the team, may stay named with the role they had. Once an item has entries,
+a change without one is refused (409). Dropping the copies of people removed from the
+team, or of deleted groups, is anyone's to do and needs none.
+
+**Items from before, and moves.** `PUT /v1/items/{id}/entries` (`{"entry": …}`, managers)
+takes an item's first entry, naming whom the server lists now, or its next one, changing
+nothing. At each sync, a client signs one wherever it manages an item apart from its
+entries: an item shared directly with no entries gets its first, the server's list taken
+at its word that once; one whose entries don't trace back to anyone who manages it where
+it is now gets the next. That is for an item moved out of its folder: its entries trace
+back to the folder's managers, and the mover, its owner now, signs for it again as soon as
+it's moved.
+
+**What this doesn't cover.** Someone outside an item's folder can't tell who manages it
+there, and takes the server's word for its folder's members, as before. (They can't save
+an item in a folder anyway: a client opens one only through the folder's copy of its key;
+see Signed roles.) As in folders, someone who was once an editor can still be passed off
+as the author of a later version, and a new device not added from another can be shown
+an earlier state of an item's entries.
 
 ### Personal settings
 
@@ -1526,7 +1602,4 @@ unlocking. A server before 0.28.0 answers 404, and apps don't offer pictures.
 
 ## Not in this format yet
 
-- Signed roles on single items. In a folder roles are signed (see Signed roles), and a
-  group's managers are named in its signed entries; on an item shared directly, roles are
-  kept and enforced by the server alone.
 - Groups inside groups (on purpose: no loops, and access stays easy to follow).

@@ -16,6 +16,7 @@ pub mod items;
 pub mod keys;
 pub mod otp;
 pub mod settings;
+pub mod shares;
 
 use std::fmt;
 
@@ -49,6 +50,9 @@ pub enum Error {
     InvalidGroup(String),
     /// A folder's signed entries don't check out, and why.
     InvalidFolder(&'static str),
+    /// A login's signed entries of whom it's shared with directly don't check out, and
+    /// why.
+    InvalidShares(&'static str),
     /// A one-time code setup that can't make codes, and why (never the secret itself).
     OneTimeCode(String),
 }
@@ -75,6 +79,12 @@ impl fmt::Display for Error {
             Self::InvalidGroup(reason) => write!(f, "this group can't be trusted: {reason}"),
             Self::InvalidFolder(reason) => {
                 write!(f, "this folder's members can't be trusted: {reason}")
+            }
+            Self::InvalidShares(reason) => {
+                write!(
+                    f,
+                    "whom this login is shared with can't be trusted: {reason}"
+                )
             }
             Self::OneTimeCode(reason) => {
                 write!(f, "that isn't a valid one-time code secret: {reason}")

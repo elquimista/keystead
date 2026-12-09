@@ -15,11 +15,12 @@ use keystead_core::api::{
     CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceList, DeviceTransfer,
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
-    ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members, PendingInvite,
-    PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RecoverRequest,
-    RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal, RemoveUserRequest,
-    ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SendAccountSecretRequest, SetupRequest,
-    SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, WaitAnswer,
+    ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members,
+    PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
+    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal,
+    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems,
+    SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
+    WaitAnswer,
 };
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::{DirectoryEntry, SignedBefore, sign_removal};
@@ -38,6 +39,7 @@ use keystead_core::keys::{
     TransferKey, device_key_message, normalize_fingerprint, recovery_message, transfer_code,
 };
 use keystead_core::otp::{self, OneTimeCode};
+use keystead_core::shares::ItemEntry;
 use rand::Rng;
 use rand::rngs::OsRng;
 
@@ -1463,7 +1465,7 @@ pub struct Vault {
     server_membership: Option<u8>,
     /// Whether an author could save into a folder, by its signed roles, while a sync
     /// applies logins (see `apply_item`).
-    could_save: HashMap<(FolderId, UserId), bool>,
+    could_save: HashMap<(FolderId, UserId), Option<bool>>,
     /// The keys of the groups this account is in, from the profile.
     groups: GroupKeyring,
     /// Login histories fetched this session, by login, newest first; kept encrypted.
@@ -1710,6 +1712,7 @@ impl Vault {
             let _ = self.save_settings();
         }
         self.sign_members_from_before();
+        self.sign_item_entries_from_before();
         // Someone left these groups: give each a new key first, as folders shared with them
         // wait for it.
         if !groups.is_empty() {
@@ -1736,6 +1739,74 @@ impl Vault {
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
         Ok(summary)
+    }
+
+    /// Signs whom logins are shared with directly, where this account manages them apart
+    /// from their entries: as their owner, or a manager of their folder. A login shared
+    /// before 0.32.0 gets its first entry, naming whom the server lists, its word taken
+    /// that once. One whose latest entry doesn't trace back to anyone who manages it where
+    /// it is now, as after it moved, gets the next, changing nothing. If it doesn't work
+    /// out, the next sync tries again.
+    fn sign_item_entries_from_before(&mut self) {
+        if !self.item_roles().unwrap_or(false) {
+            return;
+        }
+        let due: Vec<EncryptedItem> = self
+            .profile
+            .items
+            .values()
+            .filter(|item| self.item_entry_due(item))
+            .cloned()
+            .collect();
+        for item in due {
+            let _ = self.sign_item_entry(&item);
+        }
+    }
+
+    /// `sign_item_entries_from_before` for one login.
+    fn sign_item_entry_if_due(&mut self, item_id: ItemId) {
+        if !self.item_roles().unwrap_or(false) {
+            return;
+        }
+        if let Some(item) = self
+            .profile
+            .items
+            .get(&item_id)
+            .filter(|item| self.item_entry_due(item))
+            .cloned()
+        {
+            let _ = self.sign_item_entry(&item);
+        }
+    }
+
+    /// Whether this account should sign for whom a login is shared with: it manages the
+    /// login apart from its entries, and it's shared directly without any, or its entries
+    /// don't trace back to anyone who manages it where it is now.
+    fn item_entry_due(&self, item: &EncryptedItem) -> bool {
+        let profile = &*self.profile;
+        let entries = profile
+            .item_entries
+            .get(&item.id)
+            .filter(|entries| !entries.is_empty());
+        let shared = !item.keys.people.is_empty() || !item.keys.groups.is_empty();
+        !item.deleted
+            && (entries.is_some() || shared)
+            && profile.manages_at(item, profile.user_id) == Some(true)
+            && entries
+                .is_none_or(|entries| profile.item_entries_check(entries, item) == Some(false))
+    }
+
+    /// Signs a login's next entry as `sign_item_entries_from_before` says.
+    fn sign_item_entry(&mut self, item: &EncryptedItem) -> Result<()> {
+        let mut entry = self.item_entry_base(item)?;
+        entry.sign(self.profile.user_id, &self.keys);
+        let path = format!("/v1/items/{}/entries", item.id);
+        let request = ItemEntryRequest {
+            entry: entry.clone(),
+        };
+        let () = self.call(|client| client.put(&path, &request))??;
+        self.keep_item_entry(entry);
+        self.save()
     }
 
     /// Groups this account manages whose latest signed entry still lists someone whose
@@ -1921,7 +1992,7 @@ impl Vault {
             exposures,
             settings,
             avatars,
-            pages,
+            mut pages,
             failure,
         } = fetched;
         let Some(directory) = directory else {
@@ -1970,6 +2041,16 @@ impl Vault {
         {
             self.take_avatars(avatars);
             tags.avatars = tag;
+        }
+        // Whom logins are shared with comes with the roles, on the last page. It's taken in
+        // first, as the logins before it may be by people it makes editors.
+        if let Some(roles) = pages
+            .last_mut()
+            .filter(|page| !page.more)
+            .and_then(|page| page.roles.as_mut())
+        {
+            let entries = std::mem::take(&mut roles.item_entries);
+            self.take_item_entries(entries, summary);
         }
         let mut last = None;
         for page in pages {
@@ -2621,6 +2702,7 @@ impl Vault {
                     roles: Vec::new(),
                     group_roles: Vec::new(),
                     password_changed: false,
+                    entry: self.entry_sharing_with_nobody(current)?,
                 });
             }
             self.put_batches(own)?;
@@ -2634,6 +2716,7 @@ impl Vault {
                     roles: Vec::new(),
                     group_roles: Vec::new(),
                     password_changed: false,
+                    entry: None,
                 });
             }
             self.put_batches(tombstones)?;
@@ -2702,6 +2785,7 @@ impl Vault {
         let request = RoleRequest {
             role,
             entry: entry.clone(),
+            item_entry: None,
         };
         let () = self.call(|client| client.put(&path, &request))??;
         if let Some(entry) = entry {
@@ -2979,8 +3063,20 @@ impl Vault {
             .flat_map(|record| &record.entries)
             .filter(|entry| entry.signer == user && signed(&|keys| entry.verify(keys).is_ok()))
             .map(FolderEntry::signature_digest);
+        let shares = self
+            .profile
+            .item_entries
+            .values()
+            .flatten()
+            .filter(|entry| entry.signer == user && signed(&|keys| entry.verify(keys).is_ok()))
+            .map(ItemEntry::signature_digest);
         let revision = entry.map_or(0, |entry| entry.revision);
-        let digests = listed.into_iter().chain(items).chain(groups).chain(folders);
+        let digests = listed
+            .into_iter()
+            .chain(items)
+            .chain(groups)
+            .chain(folders)
+            .chain(shares);
         let mut list = SignedBefore::new(user, revision, digests).for_removal();
         list.approve(&self.keys);
         (sign_removal(&self.keys, user), list)
@@ -3320,6 +3416,7 @@ impl Vault {
         let request = RoleRequest {
             role,
             entry: entry.clone(),
+            item_entry: None,
         };
         let () = self.call(|client| client.put(&path, &request))??;
         if let Some(entry) = entry {
@@ -3428,8 +3525,9 @@ impl Vault {
     pub fn set_item_group_role(&mut self, item_id: ItemId, group: &str, role: Role) -> Result<()> {
         let group_id = self.profile.find_group(group)?;
         let path = format!("/v1/items/{item_id}/groups/{group_id}");
-        let () = self.call(|client| client.put(&path, &RoleRequest { role, entry: None }))??;
-        Ok(())
+        self.put_item_role(item_id, &path, role, |entry| {
+            entry.put_group(group_id, role)
+        })
     }
 
     fn group_share_rows(&self, shares: &[GroupShare]) -> Vec<GroupShareRow> {
@@ -4169,14 +4267,24 @@ impl Vault {
             .map(|group_id| (group_id, self.group_seen(group_id)))
             .filter(|&(_, revision)| revision > 0)
             .collect();
+        let mut item_entries = profile.seen.item_entries.clone();
+        for (&item_id, entries) in &profile.item_entries {
+            if let Some(latest) = entries.last() {
+                let seen = item_entries.entry(item_id).or_insert(0);
+                *seen = (*seen).max(latest.revision);
+            }
+        }
         let mut handover = Handover {
             items,
             folders,
             groups,
+            item_entries,
             key_revisions: profile.key_revisions.clone(),
             removals: profile.removals.clone(),
             folder_pins,
-            membership: if profile.signed_roles {
+            membership: if profile.item_roles {
+                3
+            } else if profile.signed_roles {
                 2
             } else {
                 u8::from(profile.membership)
@@ -4351,6 +4459,7 @@ impl Vault {
             roles: Vec::new(),
             group_roles: Vec::new(),
             password_changed: false,
+            entry: None,
         })
     }
 
@@ -4394,6 +4503,11 @@ impl Vault {
                 for item in saved {
                     self.profile.items.insert(item.id, item);
                 }
+                for request in batch.items {
+                    if let Some(entry) = request.entry {
+                        self.keep_item_entry(entry);
+                    }
+                }
                 self.server_takes_batches = Some(true);
                 return Ok(());
             }
@@ -4413,8 +4527,33 @@ impl Vault {
             self.profile
                 .items
                 .insert(request.item.id, kept(&request.item, saved)?);
+            if let Some(entry) = request.entry {
+                self.keep_item_entry(entry);
+            }
         }
         Ok(())
+    }
+
+    /// The next entry of a login that a version stops sharing directly with anyone, if
+    /// its sharing is signed.
+    fn entry_sharing_with_nobody(&mut self, current: &EncryptedItem) -> Result<Option<ItemEntry>> {
+        let signed = self
+            .profile
+            .item_entries
+            .get(&current.id)
+            .is_some_and(|entries| !entries.is_empty());
+        if !signed {
+            return Ok(None);
+        }
+        let mut entry = self.item_entry_base(current)?;
+        for user in entry.members.clone() {
+            entry.drop_member(user);
+        }
+        for group in entry.groups.clone() {
+            entry.drop_group(group);
+        }
+        entry.sign(self.profile.user_id, &self.keys);
+        Ok(Some(entry))
     }
 
     /// Every login this account can open, from the local copy, in a KeePass file (.kdbx)
@@ -4826,6 +4965,7 @@ impl Vault {
                         roles: Vec::new(),
                         group_roles: Vec::new(),
                         password_changed: false,
+                        entry: None,
                     })
                     .collect(),
             };
@@ -4961,6 +5101,11 @@ impl Vault {
         };
         let item = EncryptedItem::seal(at, &key, keys, &self.keys, &overview, &details)?;
         let outcome = self.put_version(&current, item, Vec::new(), Vec::new(), false)?;
+        // Whom it's shared with, signed for again where it is now if this account manages
+        // it there, so what its direct editors save counts at once.
+        if matches!(outcome, EditOutcome::Saved { .. }) {
+            self.sign_item_entry_if_due(item_id);
+        }
         self.save()?;
         Ok(outcome)
     }
@@ -5058,8 +5203,7 @@ impl Vault {
     /// Changes the role of someone a login is shared with directly (managers only).
     pub fn set_item_role(&mut self, item_id: ItemId, user: UserId, role: Role) -> Result<()> {
         let path = format!("/v1/items/{item_id}/people/{user}");
-        let () = self.call(|client| client.put(&path, &RoleRequest { role, entry: None }))??;
-        Ok(())
+        self.put_item_role(item_id, &path, role, |entry| entry.put_member(user, role))
     }
 
     /// Saves the next version of `current` with these contents, adding or dropping one
@@ -5089,9 +5233,97 @@ impl Vault {
         change: People<'_>,
         password_may_be_new: bool,
     ) -> Result<EditOutcome> {
+        let entry = self.next_item_entry(current, &change)?;
         let (item, roles, group_roles, password_changed) =
             self.seal_version(current, overview, details, change, password_may_be_new)?;
-        self.put_version(current, item, roles, group_roles, password_changed)
+        self.put_version_with(current, item, (roles, group_roles, entry), password_changed)
+    }
+
+    /// The login's next signed entry, for a change to whom it's shared with, if the server
+    /// keeps them: on top of the latest this device has; for a login without entries, the
+    /// first, naming whom the server lists now with the change made.
+    fn next_item_entry(
+        &mut self,
+        current: &EncryptedItem,
+        change: &People<'_>,
+    ) -> Result<Option<ItemEntry>> {
+        if matches!(change, People::Same) || !self.item_roles()? {
+            return Ok(None);
+        }
+        let mut entry = self.item_entry_base(current)?;
+        match *change {
+            People::Same => {}
+            People::Add(user, _, role) => entry.put_member(user, role),
+            People::Drop(user) => entry.drop_member(user),
+            People::AddGroup(group, role) => entry.put_group(group.group_id, role),
+            People::DropGroup(group_id) => entry.drop_group(group_id),
+        }
+        entry.sign(self.profile.user_id, &self.keys);
+        Ok(Some(entry))
+    }
+
+    /// The next entry of a login, unsigned, to change: after the latest this device has,
+    /// or the first, naming whom the server lists now (its owner aside) with their roles.
+    fn item_entry_base(&mut self, current: &EncryptedItem) -> Result<ItemEntry> {
+        if let Some(latest) = self
+            .profile
+            .item_entries
+            .get(&current.id)
+            .and_then(|entries| entries.last())
+        {
+            return Ok(latest.next());
+        }
+        let path = format!("/v1/items/{}/people", current.id);
+        let listed: Members = self.call(|client| client.get(&path, &[]))??;
+        let mut entry = ItemEntry::first(current.id);
+        for member in listed.members {
+            if Some(member.user_id) != current.owner {
+                entry.put_member(member.user_id, member.role);
+            }
+        }
+        for share in listed.groups {
+            entry.put_group(share.group_id, share.role);
+        }
+        Ok(entry)
+    }
+
+    /// Adds an entry the server took to the login's entries here.
+    fn keep_item_entry(&mut self, entry: ItemEntry) {
+        let entries = self.profile.item_entries.entry(entry.item_id).or_default();
+        if entries.last().map_or(0, |latest| latest.revision) + 1 == entry.revision {
+            entries.push(entry);
+        }
+    }
+
+    /// Changes a role on a login (`set_item_role`, `set_item_group_role`), with the next
+    /// signed entry if the server keeps them.
+    fn put_item_role(
+        &mut self,
+        item_id: ItemId,
+        path: &str,
+        role: Role,
+        change: impl FnOnce(&mut ItemEntry),
+    ) -> Result<()> {
+        let item_entry = if self.item_roles()? {
+            let current = self.live_item(item_id)?.clone();
+            let mut entry = self.item_entry_base(&current)?;
+            change(&mut entry);
+            entry.sign(self.profile.user_id, &self.keys);
+            Some(entry)
+        } else {
+            None
+        };
+        let request = RoleRequest {
+            role,
+            entry: None,
+            item_entry: item_entry.clone(),
+        };
+        let () = self.call(|client| client.put(path, &request))??;
+        if let Some(entry) = item_entry {
+            self.keep_item_entry(entry);
+            self.save()?;
+        }
+        Ok(())
     }
 
     /// The version after `current` with these contents, sealed, with the roles to send and
@@ -5244,12 +5476,25 @@ impl Vault {
         group_roles: Vec<GroupShare>,
         password_changed: bool,
     ) -> Result<EditOutcome> {
+        self.put_version_with(current, item, (roles, group_roles, None), password_changed)
+    }
+
+    /// [`put_version`](Self::put_version), with the login's next signed entry when the
+    /// version changes whom it's shared with.
+    fn put_version_with(
+        &mut self,
+        current: &EncryptedItem,
+        item: EncryptedItem,
+        (roles, group_roles, entry): (Vec<Member>, Vec<GroupShare>, Option<ItemEntry>),
+        password_changed: bool,
+    ) -> Result<EditOutcome> {
         let request = PutItemRequest {
             base_version: Some(current.version),
             item,
             roles,
             group_roles,
             password_changed,
+            entry: entry.clone(),
         };
         let path = format!("/v1/items/{}", current.id);
         let mut result = self.call(|client| client.put::<_, EncryptedItem>(&path, &request))?;
@@ -5295,6 +5540,9 @@ impl Vault {
             Ok(saved) => {
                 let saved = kept(&request.item, saved)?;
                 let version = saved.version;
+                if let Some(entry) = entry {
+                    self.keep_item_entry(entry);
+                }
                 // The server forgets who could have seen the old password too.
                 if password_changed || saved.deleted {
                     self.profile
@@ -5323,7 +5571,7 @@ impl Vault {
                 if !self.profile.author_could_save(&theirs) {
                     bail!(
                         "the newer version is by someone who can only view this \
-                             folder. Don't trust this server"
+                             login. Don't trust this server"
                     );
                 }
                 let outcome = EditOutcome::Conflict {
@@ -5855,21 +6103,15 @@ impl Vault {
             summary.older += 1;
             return;
         }
-        // By the folder's signed roles, not the server's word: worked out once for each
-        // author and folder while nothing but logins arrives.
-        if let Some(folder_id) = item.folder_id {
-            let could = match self.could_save.get(&(folder_id, item.author)) {
-                Some(&could) => could,
-                None => {
-                    let could = self.profile.author_could_save(&item);
-                    self.could_save.insert((folder_id, item.author), could);
-                    could
-                }
-            };
-            if !could {
-                summary.rejected += 1;
-                return;
-            }
+        // By the signed roles of its folder or its own, not the server's word. A change to
+        // whom it's shared with that came after this sync's roles is asked for once more
+        // first.
+        if !self.author_could_save_cached(&item)
+            && !(self.refetch_item_entries(item.id, summary)
+                && self.author_could_save_cached(&item))
+        {
+            summary.rejected += 1;
+            return;
         }
         if self
             .profile
@@ -5879,6 +6121,69 @@ impl Vault {
         {
             self.profile.seen.items.remove(&item.id);
             self.profile.items.insert(item.id, item);
+        }
+    }
+
+    /// [`Profile::author_could_save`], with what each folder says of each author worked
+    /// out once while nothing but logins arrives.
+    fn author_could_save_cached(&mut self, item: &EncryptedItem) -> bool {
+        let (profile, cache) = (&*self.profile, &mut self.could_save);
+        profile.author_could_save_with(item, |place| match place.folder_id {
+            Some(folder_id) => *cache
+                .entry((folder_id, item.author))
+                .or_insert_with(|| profile.folder_says(item.author, place)),
+            None => profile.folder_says(item.author, place),
+        })
+    }
+
+    /// Asks the server again for the signed entries of a login that has some here: true if
+    /// newer ones came.
+    fn refetch_item_entries(&mut self, item_id: ItemId, summary: &mut SyncSummary) -> bool {
+        let held = |vault: &Self| vault.profile.item_entries.get(&item_id).map_or(0, Vec::len);
+        let before = held(self);
+        if before == 0 {
+            return false;
+        }
+        let path = format!("/v1/items/{item_id}/people");
+        let listed: Members = match self.call(|client| client.get(&path, &[])) {
+            Ok(Ok(listed)) => listed,
+            _ => return false,
+        };
+        self.take_item_entries(listed.item_entries, summary);
+        held(self) > before
+    }
+
+    /// Takes in the signed entries of logins shared directly: each login's, if they go on
+    /// from what this device has. Fewer, or ones that don't follow on, are an older copy,
+    /// and the device keeps its own, as it does a login's.
+    fn take_item_entries(&mut self, entries: Vec<ItemEntry>, summary: &mut SyncSummary) {
+        let mut by_item: std::collections::BTreeMap<ItemId, Vec<ItemEntry>> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            by_item.entry(entry.item_id).or_default().push(entry);
+        }
+        for (item_id, entries) in by_item {
+            let held = self.profile.item_entries.get(&item_id);
+            let held_len = held.map_or(0, Vec::len);
+            let seen = self
+                .profile
+                .seen
+                .item_entries
+                .get(&item_id)
+                .copied()
+                .unwrap_or(0);
+            let newest = entries.last().map_or(0, |entry| entry.revision);
+            let follows = held.is_none_or(|held| entries.get(..held.len()) == Some(held));
+            if newest < seen || !follows {
+                summary.older += 1;
+                continue;
+            }
+            if entries.len() > held_len {
+                self.profile.item_entries.insert(item_id, entries);
+                if self.profile.seen.item_entries.contains_key(&item_id) {
+                    self.profile.seen.item_entries.remove(&item_id);
+                }
+            }
         }
     }
 

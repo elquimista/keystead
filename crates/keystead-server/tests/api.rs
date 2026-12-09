@@ -292,6 +292,7 @@ impl Person {
                     roles,
                     group_roles: Vec::new(),
                     password_changed: false,
+                    entry: None,
                 }),
             )
             .await
@@ -1379,7 +1380,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 23);
+    assert_eq!(version, 24);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -1499,7 +1500,13 @@ async fn roles_limit_what_people_can_do_in_a_folder() {
     assert_eq!(roles.folders[0].role, Role::View);
 
     // Alice makes Bob an editor; now he can add logins.
-    let role = |role| json(&RoleRequest { role, entry: None });
+    let role = |role| {
+        json(&RoleRequest {
+            role,
+            entry: None,
+            item_entry: None,
+        })
+    };
     let path = format!("/v1/folders/{folder_id}/members/{}", bob.user_id);
     let (status, _) = alice
         .call(&server, Method::PUT, &path, role(Role::Edit))
@@ -1926,6 +1933,7 @@ async fn groups_share_folders_and_logins_and_lose_access_when_someone_leaves() {
             role: Role::View,
         }],
         password_changed: false,
+        entry: None,
     };
     let (status, _) = server
         .call(
@@ -2669,7 +2677,7 @@ async fn a_folders_members_are_signed_once_it_has_a_first_entry() {
     let server = Server::new().await;
     let (alice, bob, carol) = team(&server).await;
     let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
-    assert_eq!(decode::<Health>(body).membership, 2);
+    assert_eq!(decode::<Health>(body).membership, 3);
 
     // A folder as apps before 0.15.0 make and share it: no entries.
     let (folder_id, key) = create_folder(&server, &alice, "Old").await;
@@ -3428,7 +3436,11 @@ async fn a_folders_roles_are_signed_once_an_entry_has_them() {
             &server,
             Method::PUT,
             &role_path,
-            json(&RoleRequest { role, entry }),
+            json(&RoleRequest {
+                role,
+                entry,
+                item_entry: None,
+            }),
         )
         .await
     };
@@ -4011,6 +4023,7 @@ async fn several_logins_save_in_one_go_or_not_at_all() {
                     roles: Vec::new(),
                     group_roles: Vec::new(),
                     password_changed: false,
+                    entry: None,
                 })
                 .collect(),
         })
