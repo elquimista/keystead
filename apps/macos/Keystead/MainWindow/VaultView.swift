@@ -260,9 +260,13 @@ extension VaultView {
     /// Notes the logins selected in a list being left, to bring back on returning to it.
     fileprivate func rememberSelection(in left: AppModel.Section?) {
         let left = left ?? .allLogins
+        // As it was when left: a login selected elsewhere in the same go, as following a link
+        // to one does, isn't this list's.
+        let logins = model.selectionLeft.flatMap { $0.section == left ? $0.logins : nil }
+            ?? model.selectedItemIDs
         // A new login being added keeps what was selected before it as this list's.
-        guard Self.listsLogins(left), model.selectedItemIDs != [AppModel.newLoginID] else { return }
-        model.selectedBySection[left] = model.selectedItemIDs
+        guard Self.listsLogins(left), logins != [AppModel.newLoginID] else { return }
+        model.selectedBySection[left] = logins
     }
 
     /// After switching sections: the login you had stays selected if the list now shown has

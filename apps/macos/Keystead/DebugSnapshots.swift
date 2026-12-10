@@ -350,8 +350,10 @@ enum DebugSnapshots {
                 // AWS root's card links to Bank, which has the same password: following it
                 // shows Bank, here in the same list.
                 ("6e9b2-followed-to-bank", { model.showLogin(model.items[2].id) }),
-                // Database isn't in Password Health: opening it leaves nothing selected.
+                // Database isn't in Password Health, and nothing was selected there: opening it
+                // leaves nothing selected.
                 ("6e9c-database-selected", {
+                    model.selectedItemID = nil
                     model.section = .allLogins
                     model.selectedItemID = model.items[1].id
                 }),
@@ -985,6 +987,15 @@ enum DebugSnapshots {
                 }),
                 ("lk6-locked", { model.showDemoLocked() }),
                 ("lk7-back-with-them", { model.showDemoUnlocked() }),
+                // Following a link to a login in another folder switches to that folder and
+                // selects the login at once: back in Production, the login it was on is still
+                // selected there.
+                ("fl1-production", { model.selectInSidebar([.folder("Production")]) }),
+                ("fl2-production-picked", {
+                    model.selectInList([login(310, in: .folder("Production"))])
+                }),
+                ("fl3-followed-to-staging", { model.showLogin(login(5, in: .folder("Staging"))) }),
+                ("fl4-back-in-production", { model.selectInSidebar([.folder("Production")]) }),
             ]
         }
         // With `-windowsOnly`, just Settings and the menu bar panel, for quick checks.
@@ -1026,7 +1037,7 @@ enum DebugSnapshots {
             if model.items.count > 1000 {
                 report += "  All Logins kept at row \(model.scrolledBySection[.allLogins].map { String($0.row) } ?? "none")\n"
             }
-            if name.hasPrefix("lk") {
+            if name.hasPrefix("lk") || name.hasPrefix("fl") {
                 let logins = model.selectedItemIDs.compactMap { id in model.items.first { $0.id == id }?.name }
                 let person = model.users.first { $0.id == model.selectedUserID }?.name
                 report += "  phase: \(model.phase), folders: \(model.selectedFolders), logins: \(logins.sorted())"

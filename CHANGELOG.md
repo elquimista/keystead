@@ -7,6 +7,7 @@ What each release changes, newest first. The release workflow puts a version's s
 **Mac app**
 
 - Unlocking brings you back where you were when Keystead locked: the same list in the sidebar, the same login selected, the list scrolled as you left it, and the same person or group under People and Groups. Each list keeps what it had selected and where it was scrolled to, as when switching between them. While locked, only IDs are kept, never names, and only in memory; what's typed in the search field, a login's unsaved changes and passwords shown still go.
+- After following a link to a login in another folder (a related login, or the login used to sign in), going back to the list you came from selects the login you were on there again, instead of nothing. The same goes for opening a login from the menu bar.
 
 ## 0.34.0
 

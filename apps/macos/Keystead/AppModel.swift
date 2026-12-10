@@ -505,7 +505,14 @@ final class AppModel {
     }
 
     /// The sidebar's selected rows: one, or several folders.
-    private(set) var sidebarSelection: Set<Section> = [.allLogins]
+    private(set) var sidebarSelection: Set<Section> = [.allLogins] {
+        willSet { selectionLeft = (section ?? .allLogins, selectedItemIDs) }
+    }
+
+    /// The list left when the sidebar's selection last changed, with the logins it had
+    /// selected just then: what it gets back on returning (see `VaultView`), even when a
+    /// login elsewhere is selected in the same go, as following a link to one does.
+    @ObservationIgnored private(set) var selectionLeft: (section: Section, logins: Set<ItemSummary.ID>)?
 
     /// What the main window shows: the row selected in the sidebar, or with several folders
     /// selected, `.folders` of them all.
