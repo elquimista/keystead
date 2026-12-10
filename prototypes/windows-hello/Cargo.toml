@@ -1,0 +1,32 @@
+[package]
+name = "keystead-proto-windows-hello"
+description = "Prototype: unlocking with a key derived from a Windows Hello signature"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hello-proto"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chacha20poly1305.workspace = true
+hkdf.workspace = true
+rand.workspace = true
+serde.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+serde_json.workspace = true
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Security_Credentials",
+    "Security_Cryptography",
+    "Storage_Streams",
+] }
+
+[lints]
+workspace = true

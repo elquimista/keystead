@@ -49,6 +49,9 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   logins shared directly, against a server on a local port; Password Health)
 - Secure Enclave prototype: `swift test` in `prototypes/secure-enclave`; `se-proto unlock`
   shows a Touch ID or password prompt, so a person must run it
+- Windows Hello prototype: `cargo test -p keystead-proto-windows-hello` here; the rest
+  runs only on a Windows PC with Windows Hello and shows its prompts, so a person must run
+  it there (`prototypes/windows-hello/README.md`)
 
 ## Rules
 

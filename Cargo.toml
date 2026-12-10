@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "prototypes/change-feed", "prototypes/unlock-search"]
+members = ["crates/*", "prototypes/change-feed", "prototypes/unlock-search", "prototypes/windows-hello"]
 
 [workspace.package]
 version = "0.34.0"
