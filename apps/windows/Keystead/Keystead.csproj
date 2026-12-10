@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows app: WPF on .NET 10, with the Rust core through UniFFI's C# bindings
+       (Generated/, made by scripts/build-core.ps1). See apps/windows/README.md. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Keystead</RootNamespace>
+    <AssemblyName>Keystead</AssemblyName>
+    <!-- The bindings pass buffers to the core through pointers, as UniFFI's Swift does; our
+         own code stays without `unsafe`, as the Rust workspace does outside keystead-ffi. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The Windows 11 look (Application.ThemeMode) is still marked experimental in .NET 10. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <!-- The core library for this configuration, from scripts/build-core.ps1, beside the app. -->
+  <PropertyGroup>
+    <CoreFolder Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)..\..\..\target\app\</CoreFolder>
+    <CoreFolder Condition="'$(Configuration)' != 'Release'">$(MSBuildThisFileDirectory)..\..\..\target\debug\</CoreFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(CoreFolder)keystead_ffi.dll" Link="keystead_ffi.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <Target Name="CheckCore" BeforeTargets="Build">
+    <Error Condition="!Exists('$(CoreFolder)keystead_ffi.dll')"
+           Text="The Rust core isn't built for $(Configuration): run apps\windows\scripts\build-core.ps1 -Configuration $(Configuration) first." />
+  </Target>
+
+</Project>

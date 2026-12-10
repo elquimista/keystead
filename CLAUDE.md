@@ -52,6 +52,11 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
 - Windows Hello prototype: `cargo test -p keystead-proto-windows-hello` here; the rest
   runs only on a Windows PC with Windows Hello and shows its prompts, so a person must run
   it there (`prototypes/windows-hello/README.md`)
+- Windows app (in `apps/windows`, WPF on .NET 10): builds only on Windows, with
+  `powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build-core.ps1`, then
+  `dotnet build apps\windows\Keystead\Keystead.csproj`; `Keystead.exe --check <server>
+  <setup code>` checks the chain against a throwaway server without the window (see
+  `apps/windows/README.md`)
 
 ## Rules
 

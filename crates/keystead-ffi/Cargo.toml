@@ -1,6 +1,6 @@
 [package]
 name = "keystead-ffi"
-description = "Swift bindings for the Keystead core, generated with UniFFI"
+description = "Swift and C# bindings for the Keystead core, generated with UniFFI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

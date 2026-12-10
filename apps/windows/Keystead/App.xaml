@@ -1,0 +1,6 @@
+<Application x:Class="Keystead.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="System">
+    <!-- ThemeMode: Windows 11's look (Fluent), light or dark as Windows is set. -->
+</Application>

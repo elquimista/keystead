@@ -1,0 +1,4 @@
+# Read by the C# bindings generator (uniffi-bindgen-cs) for the Windows app, which
+# `apps/windows/scripts/build-core.ps1` runs. The Swift generator ignores this section.
+[bindings.csharp]
+namespace = "Keystead.Core"

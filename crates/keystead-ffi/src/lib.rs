@@ -1,9 +1,10 @@
-//! The Keystead client, exposed to Swift. UniFFI generates the Swift side from the
-//! `#[uniffi::export]` items here; `apps/macos/scripts/build-core.sh` runs the generator.
+//! The Keystead client, exposed to Swift and C#. UniFFI generates the Swift side from the
+//! `#[uniffi::export]` items here (`apps/macos/scripts/build-core.sh` runs the generator),
+//! and uniffi-bindgen-cs the C# side (`apps/windows/scripts/build-core.ps1`).
 //!
 //! Keep this layer thin: it converts types and errors, and the logic stays in
 //! `keystead-client` and `keystead-core`. The account keys live inside [`Vault`] and never
-//! cross into Swift; only what the user asks to see does.
+//! cross into Swift or C#; only what the user asks to see does.
 
 use std::fmt;
 use std::path::Path;
@@ -63,7 +64,8 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for CoreError {
     }
 }
 
-/// The device's sign-in key. The Mac app implements it with a Secure Enclave key.
+/// The device's sign-in key. The Mac app implements it with a Secure Enclave key, the
+/// Windows app with a key in the TPM.
 #[uniffi::export(with_foreign)]
 pub trait DeviceSigner: Send + Sync {
     /// The public key, SEC1-encoded (65 bytes, uncompressed).
