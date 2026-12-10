@@ -969,6 +969,22 @@ enum DebugSnapshots {
                     typeInSearch("242")
                 }),
                 ("sb9-cancelled", { pressEscape() }),
+                // Locked and unlocked: back in Production, its login selected, its list where
+                // it was scrolled to; All Logins as it was left; then the same under People.
+                ("lk1-production-left", {
+                    model.selectInSidebar([.folder("Production")])
+                    scrollMiddleList(toRow: 300)
+                    model.selectInList([login(310, in: .folder("Production"))])
+                }),
+                ("lk2-locked", { model.showDemoLocked() }),
+                ("lk3-back-in-production", { model.showDemoUnlocked() }),
+                ("lk4-all-logins-as-left", { model.selectInSidebar([.allLogins]) }),
+                ("lk5-person-picked", {
+                    model.selectInSidebar([.people])
+                    model.selectedUserID = model.users.last?.id
+                }),
+                ("lk6-locked", { model.showDemoLocked() }),
+                ("lk7-back-with-them", { model.showDemoUnlocked() }),
             ]
         }
         // With `-windowsOnly`, just Settings and the menu bar panel, for quick checks.
@@ -1009,6 +1025,12 @@ enum DebugSnapshots {
                 + "\(model.editingItemID != nil ? ", editing a login" : "")\n"
             if model.items.count > 1000 {
                 report += "  All Logins kept at row \(model.scrolledBySection[.allLogins].map { String($0.row) } ?? "none")\n"
+            }
+            if name.hasPrefix("lk") {
+                let logins = model.selectedItemIDs.compactMap { id in model.items.first { $0.id == id }?.name }
+                let person = model.users.first { $0.id == model.selectedUserID }?.name
+                report += "  phase: \(model.phase), folders: \(model.selectedFolders), logins: \(logins.sorted())"
+                    + ", person: \(person ?? "none")\n"
             }
             report += listsKeepingSelection(in: window)
             report += middleListScroll(in: window)

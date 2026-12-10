@@ -2,6 +2,12 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## Unreleased
+
+**Mac app**
+
+- Unlocking brings you back where you were when Keystead locked: the same list in the sidebar, the same login selected, the list scrolled as you left it, and the same person or group under People and Groups. Each list keeps what it had selected and where it was scrolled to, as when switching between them. While locked, only IDs are kept, never names, and only in memory; what's typed in the search field, a login's unsaved changes and passwords shown still go.
+
 ## 0.34.0
 
 Update the server and everyone's apps in any order. The new protection for logins shared with someone outside their folder needs both on 0.34.0; older apps keep working with a 0.34.0 server, and 0.34.0 apps with an older one. The database is unchanged.

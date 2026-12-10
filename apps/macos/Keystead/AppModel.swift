@@ -637,6 +637,8 @@ final class AppModel {
     private(set) var isDemo = false
     /// The demo's Delete Folder sheet starts with the folders inside ticked, for snapshots.
     @ObservationIgnored var demoDeletesInside = false
+    /// Puts back the demo's data that `showDemoLocked` locked away.
+    @ObservationIgnored private var demoUnlock: (() -> Void)?
     /// A sheet for the demo's Settings window to open, for snapshots.
     var demoSettingsSheet: SettingsView.AccountSheet?
     /// A welcome choice shown as if the pointer were over it, for snapshots.
@@ -2113,9 +2115,14 @@ final class AppModel {
         return (vault, signer)
     }
 
-    /// Drops the unlocked vault; its keys are freed with it.
+    /// Drops the unlocked vault; its keys are freed with it. Where the window was is kept,
+    /// by ID, for unlocking to come back to (see `KeptPlace`).
     func lock() {
         stopEditing()
+        // After that: a new login not saved is gone, and what was selected before it is back.
+        if phase == .unlocked {
+            keptPlace = currentPlace()
+        }
         autoSyncTask?.cancel()
         autoSyncTask = nil
         // Icons being changed stop: those saved keep theirs, and nothing more is said.
@@ -2190,6 +2197,109 @@ final class AppModel {
                 ? "" : " Until your server is on 0.14.0 or later, this comes every 15 minutes.")
     }
 
+    // MARK: - Back where you were
+
+    /// Where the main window was when Keystead locked, for unlocking to come back to: the
+    /// rows selected in the sidebar, the logins selected, where each list was scrolled to and
+    /// what each last had selected, and who or what was selected under People, Groups and
+    /// Recently Deleted. Kept by ID, never by name: names are encrypted, and locking forgets
+    /// them. Only in memory, and gone on signing out. What's typed in the search field,
+    /// sheets, a login's editing and passwords shown aren't kept.
+    private struct KeptPlace {
+        var sidebar: Set<KeptSection>
+        var logins: Set<ItemSummary.ID>
+        var selectedBySection: [KeptSection: Set<ItemSummary.ID>]
+        var scrolledBySection: [KeptSection: (row: Int, down: CGFloat)]
+        var userID: User.ID?
+        var inviteID: PendingInvitation.ID?
+        var groupID: GroupSummary.ID?
+        var deletedIDs: Set<DeletedLogin.ID>
+    }
+
+    /// A sidebar row as it's kept while locked: one folder or several by `placeKey`; any
+    /// other row as it is, as none has a name.
+    private enum KeptSection: Hashable {
+        case row(Section)
+        case folders(Set<String>)
+    }
+
+    @ObservationIgnored private var keptPlace: KeptPlace?
+
+    /// Where the window is now, as `KeptPlace` keeps it.
+    private func currentPlace() -> KeptPlace {
+        func keyed<Value>(_ bySection: [Section: Value]) -> [KeptSection: Value] {
+            Dictionary(
+                bySection.compactMap { section, value in kept(section).map { ($0, value) } },
+                uniquingKeysWith: { a, _ in a })
+        }
+        return KeptPlace(
+            sidebar: Set(sidebarSelection.compactMap(kept)),
+            logins: selectedItemIDs,
+            selectedBySection: keyed(selectedBySection),
+            scrolledBySection: keyed(scrolledBySection),
+            userID: selectedUserID,
+            inviteID: selectedInviteID,
+            groupID: selectedGroupID,
+            deletedIDs: selectedDeletedIDs)
+    }
+
+    /// Puts the window back where it was when Keystead locked, once the logins and folders
+    /// are loaded again. What's gone meanwhile isn't brought back: a folder deleted, a login
+    /// deleted or moved out of the list shown, a person removed.
+    private func bringBackPlace() {
+        guard let place = keptPlace else { return }
+        keptPlace = nil
+        let names = Dictionary(folderIDs.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        func keyed<Value>(_ byKept: [KeptSection: Value]) -> [Section: Value] {
+            Dictionary(
+                byKept.compactMap { kept, value in section(kept, names: names).map { ($0, value) } },
+                uniquingKeysWith: { a, _ in a })
+        }
+        let rows = Set(place.sidebar.compactMap { section($0, names: names) })
+        sidebarSelection = rows.isEmpty ? [.allLogins] : rows
+        for name in sidebarSelection.compactMap(\.folderName) { reveal(folder: name) }
+        selectedBySection = keyed(place.selectedBySection)
+        scrolledBySection = keyed(place.scrolledBySection)
+        let shown = section ?? .allLogins
+        var listed: Set<ItemSummary.ID>
+        switch shown {
+        case .people, .groups, .recentlyDeleted:
+            // Not shown now; kept for going back to a list of logins.
+            listed = Set(items.map(\.id))
+        default:
+            listed = Set(items(matching: "", in: shown).map(\.id))
+            if showsArchivedInFolders { listed.formUnion(archivedLogins(in: shown).map(\.id)) }
+        }
+        selectedItemIDs = place.logins.intersection(listed)
+        selectedUserID = place.userID.flatMap { id in users.contains { $0.id == id } ? id : nil }
+        selectedGroupID = place.groupID.flatMap { id in groups.contains { $0.id == id } ? id : nil }
+        // Loaded once synced: one gone by then leaves its page empty, as when someone else
+        // deletes it while you look.
+        selectedInviteID = place.inviteID
+        selectedDeletedIDs = place.deletedIDs
+    }
+
+    /// A sidebar row as `KeptPlace` keeps it; nil for a folder it can't find an ID for.
+    private func kept(_ section: Section) -> KeptSection? {
+        let names = section.folderNames
+        guard !names.isEmpty else { return .row(section) }
+        let keys = names.compactMap(placeKey)
+        return keys.count == names.count ? .folders(Set(keys)) : nil
+    }
+
+    /// The sidebar row a kept one stands for now, with the folders' names by ID; nil if its
+    /// folders are gone.
+    private func section(_ kept: KeptSection, names: [String: String]) -> Section? {
+        switch kept {
+        case .row(let section):
+            return section
+        case .folders(let keys):
+            let found = Set(keys.compactMap { folderName(forKey: $0, names: names) })
+            guard found.count == keys.count, let first = found.first else { return nil }
+            return found.count == 1 ? .folder(first) : .folders(found)
+        }
+    }
+
     private func finishUnlocking(_ vault: Vault, signer: SecureEnclaveSigner) async throws {
         self.vault = vault
         self.signer = signer
@@ -2201,6 +2311,8 @@ final class AppModel {
         await reloadLocal()
         TileImages.shared.model = self
         Pictures.shared.model = self
+        // Before the window shows, so its lists start where they were.
+        bringBackPlace()
         phase = .unlocked
         startAutoSync()
         await refresh()
@@ -3718,6 +3830,24 @@ final class AppModel {
         return id.map { "\($0)#\(depth)" }
     }
 
+    /// How a folder or level selected in the sidebar is kept while locked (see `KeptPlace`):
+    /// a folder by its ID alone, so it's found even if renamed or moved meanwhile; a level
+    /// that's no folder as `expandedKey` keeps it.
+    private func placeKey(_ name: String) -> String? {
+        folderIDs[name] ?? expandedKey(name)
+    }
+
+    /// The folder or level a key from `expandedKey` or `placeKey` stands for, with the
+    /// folders' names by ID; nil if it's gone. A folder's ID alone is that folder.
+    private func folderName(forKey key: String, names: [String: String]) -> String? {
+        let parts = key.split(separator: "#", maxSplits: 1).map(String.init)
+        guard let name = names[parts[0]] else { return nil }
+        let path = name.components(separatedBy: FolderNode.separator)
+        let depth = parts.count == 2 ? Int(parts[1]) ?? path.count : path.count
+        guard depth >= 1 && depth <= path.count else { return nil }
+        return path.prefix(depth).joined(separator: FolderNode.separator)
+    }
+
     /// Opens the rows kept open, once the folders' names are known after unlocking.
     private func restoreExpandedFolders() {
         guard !restoredExpandedFolders, !folderIDs.isEmpty else { return }
@@ -3725,12 +3855,9 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
         let names = Dictionary(folderIDs.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         for kept in UserDefaults.standard.stringArray(forKey: Self.expandedFolderIDsKey) ?? [] {
-            let parts = kept.split(separator: "#", maxSplits: 1).map(String.init)
-            guard let name = names[parts[0]] else { continue }
-            let path = name.components(separatedBy: FolderNode.separator)
-            let depth = parts.count == 2 ? Int(parts[1]) ?? path.count : path.count
-            guard depth >= 1 && depth <= path.count else { continue }
-            expandedFolders.insert(path.prefix(depth).joined(separator: FolderNode.separator))
+            if let name = folderName(forKey: kept, names: names) {
+                expandedFolders.insert(name)
+            }
         }
         // Those opened before now, such as to show a folder, are kept too.
         saveExpandedFolders()
@@ -4131,6 +4258,7 @@ final class AppModel {
 
     private func forgetAccount(note: String?) {
         lock()
+        keptPlace = nil
         recentItemIDs = []
         UserDefaults.standard.removeObject(forKey: Self.expandedFolderIDsKey)
         UserDefaults.standard.removeObject(forKey: Self.oldCollapsedFolderIDsKey)
@@ -4603,6 +4731,38 @@ extension AppModel {
         recoveryClaim = nil
         lockNote = nil
         self.phase = phase
+    }
+
+    /// Locks as Keystead does, for snapshots of coming back after unlocking; the demo's
+    /// made-up logins, folders and people are put back by `showDemoUnlocked`.
+    func showDemoLocked() {
+        let (items, folders, folderRoles, folderIDs) = (items, folders, folderRoles, folderIDs)
+        let (expanded, users, groups, toChange, health) = (expandedFolders, users, groups, toChange, health)
+        let (deleted, invites, devices, identity) = (recentlyDeleted, invites, devices, identity)
+        demoUnlock = { [self] in
+            self.items = items
+            self.folders = folders
+            self.folderRoles = folderRoles
+            self.folderIDs = folderIDs
+            self.expandedFolders = expanded
+            self.users = users
+            self.groups = groups
+            self.toChange = toChange
+            self.health = health
+            self.recentlyDeleted = deleted
+            self.invites = invites
+            self.devices = devices
+            self.identity = identity
+        }
+        lock()
+    }
+
+    /// Unlocks after `showDemoLocked`, back where the window was, as unlocking does.
+    func showDemoUnlocked() {
+        demoUnlock?()
+        demoUnlock = nil
+        bringBackPlace()
+        phase = .unlocked
     }
 
     /// Locked to sign in again, with a server too old to renew sessions: the longest note.

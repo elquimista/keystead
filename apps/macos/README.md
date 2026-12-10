@@ -502,7 +502,8 @@ prints how long the list's search and quick search take per keystroke, how long 
 takes to show another login (picked in a long list and a short one, or followed as a
 related login, between All Logins and Archive), and how much memory the app uses, then
 quits. With `-snapshot` instead, it switches between long lists and
-records where each is scrolled to, what's selected and what has the focus (`b…`). Build
+records where each is scrolled to, what's selected and what has the focus (`b…`), then
+locks and unlocks to check the window comes back where it was (`lk…`). Build
 with optimization for numbers that mean something, in a
 folder of its own:
 
