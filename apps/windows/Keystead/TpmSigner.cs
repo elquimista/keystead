@@ -25,9 +25,6 @@ internal sealed class TpmSigner : DeviceSigner, IDisposable
         publicKey = [0x04, .. point.X!, .. point.Y!];
     }
 
-    /// The key's name in Windows' key storage, one per device.
-    public static string KeyName(string deviceId) => $"Keystead sign-in key {deviceId}";
-
     /// Whether this PC has a TPM that Windows can keep keys in.
     public static bool IsAvailable()
     {

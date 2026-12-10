@@ -8,7 +8,8 @@
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
 
-use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305};
+use chacha20poly1305::aead::{Aead, AeadCore, Payload};
+use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use hpke::aead::ChaCha20Poly1305;
@@ -44,6 +45,8 @@ const DEVICE_TRANSFER_INFO: &[u8] = b"keystead/device-transfer/v1";
 const PERSONAL_KEY_INFO: &[u8] = b"keystead/personal-key/v1";
 /// Names a signature `CheckedSignatures` remembers; never signed or sent.
 const CHECKED_SIGNATURE: &str = "keystead/checked-signature/v1";
+const WINDOWS_HELLO_INFO: &[u8] = b"keystead/windows-hello-unlock/v1";
+const ACCOUNT_SECRET_DOMAIN: &str = "keystead/account-secret/v1";
 
 /// The 32 random bytes every account key comes from. Devices store it wrapped by their
 /// hardware key; it never reaches the server unwrapped.
@@ -759,6 +762,10 @@ pub enum WrapScheme {
     /// by macOS to wrap the account secret to a Secure Enclave key; handled in Swift.
     #[serde(rename = "hpke-p256-sha256-aes256gcm")]
     HpkeP256Sha256Aes256Gcm,
+    /// A key from a Windows Hello signature with HKDF-SHA256, then XChaCha20-Poly1305. Used
+    /// by Windows to wrap the account secret (see [`WindowsHello`]).
+    #[serde(rename = "windows-hello-hkdf-sha256-xchacha20poly1305")]
+    WindowsHelloHkdfSha256XChaCha20Poly1305,
 }
 
 impl WrapScheme {
@@ -767,7 +774,104 @@ impl WrapScheme {
         match self {
             Self::HpkeX25519Sha256ChaCha20Poly1305 => "hpke-x25519-sha256-chacha20poly1305",
             Self::HpkeP256Sha256Aes256Gcm => "hpke-p256-sha256-aes256gcm",
+            Self::WindowsHelloHkdfSha256XChaCha20Poly1305 => {
+                "windows-hello-hkdf-sha256-xchacha20poly1305"
+            }
         }
+    }
+}
+
+/// What opens the account secret on Windows: the Windows Hello key's signature over a
+/// random challenge kept beside the wrapped secret. Windows Hello keys are RSA with
+/// PKCS#1 v1.5 signatures, the same for the same message every time, so the signature is
+/// a key only Windows Hello gives, after the person's PIN, face or fingerprint. The secret
+/// is wrapped with a key from it (HKDF-SHA256, salted with the challenge), in
+/// XChaCha20-Poly1305 with the Windows Hello key's public key as associated data, so it
+/// opens only with that key. See docs/format.md.
+pub struct WindowsHello<'a> {
+    /// The Windows Hello key's signature over `challenge`.
+    pub signature: &'a [u8],
+    /// 32 random bytes, made once and kept beside the wrapped secret.
+    pub challenge: &'a [u8],
+    /// The Windows Hello key's public key, as Windows gives it.
+    pub public_key: &'a [u8],
+}
+
+impl WindowsHello<'_> {
+    fn cipher(&self) -> Result<XChaCha20Poly1305, Error> {
+        if self.challenge.len() != 32 || self.signature.is_empty() || self.public_key.is_empty() {
+            return Err(Error::InvalidKey);
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        Hkdf::<Sha256>::new(Some(self.challenge), self.signature)
+            .expand(WINDOWS_HELLO_INFO, key.as_mut_slice())
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        Ok(XChaCha20Poly1305::new(Key::from_slice(key.as_slice())))
+    }
+
+    fn associated_data(&self) -> Vec<u8> {
+        transcript(ACCOUNT_SECRET_DOMAIN, &[self.public_key])
+    }
+}
+
+impl AccountSecret {
+    /// Wraps the secret for Windows Hello, with
+    /// `windows-hello-hkdf-sha256-xchacha20poly1305` and a random nonce.
+    pub fn wrap_for_windows_hello(&self, hello: &WindowsHello) -> Result<WrappedKey, Error> {
+        self.wrap_for_windows_hello_with(hello, &XChaCha20Poly1305::generate_nonce(&mut OsRng))
+    }
+
+    fn wrap_for_windows_hello_with(
+        &self,
+        hello: &WindowsHello,
+        nonce: &XNonce,
+    ) -> Result<WrappedKey, Error> {
+        let aad = hello.associated_data();
+        let ciphertext = hello
+            .cipher()?
+            .encrypt(
+                nonce,
+                Payload {
+                    msg: &self.0,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Decrypt)?;
+        Ok(WrappedKey {
+            scheme: WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305,
+            encapsulated_key: Bytes(nonce.to_vec()),
+            ciphertext: Bytes(ciphertext),
+        })
+    }
+
+    /// Opens a secret wrapped by [`Self::wrap_for_windows_hello`]: only with the same
+    /// Windows Hello key's signature over the same challenge.
+    pub fn unwrap_for_windows_hello(
+        wrapped: &WrappedKey,
+        hello: &WindowsHello,
+    ) -> Result<Self, Error> {
+        if wrapped.scheme != WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305 {
+            return Err(Error::UnsupportedScheme(wrapped.scheme));
+        }
+        let nonce = wrapped.encapsulated_key.as_slice();
+        if nonce.len() != 24 {
+            return Err(Error::Decrypt);
+        }
+        let aad = hello.associated_data();
+        let opened = Zeroizing::new(
+            hello
+                .cipher()?
+                .decrypt(
+                    XNonce::from_slice(nonce),
+                    Payload {
+                        msg: wrapped.ciphertext.as_slice(),
+                        aad: &aad,
+                    },
+                )
+                .map_err(|_| Error::Decrypt)?,
+        );
+        let bytes: [u8; 32] = opened.as_slice().try_into().map_err(|_| Error::Decrypt)?;
+        Ok(Self(bytes))
     }
 }
 
@@ -1155,6 +1259,7 @@ mod tests {
         for scheme in [
             WrapScheme::HpkeX25519Sha256ChaCha20Poly1305,
             WrapScheme::HpkeP256Sha256Aes256Gcm,
+            WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305,
         ] {
             assert_eq!(
                 serde_json::to_string(&scheme).unwrap(),
@@ -1166,6 +1271,100 @@ mod tests {
             "hpke-x25519-sha256-chacha20poly1305"
         );
         assert!(serde_json::from_str::<WrapScheme>("\"rot13\"").is_err());
+    }
+
+    fn hello<'a>(
+        signature: &'a [u8],
+        challenge: &'a [u8],
+        public_key: &'a [u8],
+    ) -> WindowsHello<'a> {
+        WindowsHello {
+            signature,
+            challenge,
+            public_key,
+        }
+    }
+
+    #[test]
+    fn the_account_secret_opens_for_windows_hello_only_with_the_same_signature_and_key() {
+        let secret = AccountSecret::generate();
+        let (signature, challenge, public_key) = ([1u8; 256], [2u8; 32], [3u8; 270]);
+        let wrapped = secret
+            .wrap_for_windows_hello(&hello(&signature, &challenge, &public_key))
+            .unwrap();
+        assert_eq!(
+            wrapped.scheme,
+            WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305
+        );
+        let opened = AccountSecret::unwrap_for_windows_hello(
+            &wrapped,
+            &hello(&signature, &challenge, &public_key),
+        )
+        .unwrap();
+        assert_eq!(opened.as_bytes(), secret.as_bytes());
+
+        // Another signature, as after Windows Hello was reset, another challenge, or another
+        // key's public key: none opens it.
+        let mut other_signature = signature;
+        other_signature[0] ^= 1;
+        for (signature, challenge, public_key) in [
+            (&other_signature[..], &challenge[..], &public_key[..]),
+            (&signature[..], &[9u8; 32][..], &public_key[..]),
+            (&signature[..], &challenge[..], &[4u8; 270][..]),
+        ] {
+            assert!(matches!(
+                AccountSecret::unwrap_for_windows_hello(
+                    &wrapped,
+                    &hello(signature, challenge, public_key)
+                ),
+                Err(Error::Decrypt)
+            ));
+        }
+        // Nor does a wrapped key of another scheme, or one changed.
+        let mut other = wrapped.clone();
+        other.scheme = WrapScheme::HpkeP256Sha256Aes256Gcm;
+        assert!(matches!(
+            AccountSecret::unwrap_for_windows_hello(
+                &other,
+                &hello(&signature, &challenge, &public_key)
+            ),
+            Err(Error::UnsupportedScheme(
+                WrapScheme::HpkeP256Sha256Aes256Gcm
+            ))
+        ));
+        let mut changed = wrapped;
+        changed.ciphertext.0[0] ^= 1;
+        assert!(
+            AccountSecret::unwrap_for_windows_hello(
+                &changed,
+                &hello(&signature, &challenge, &public_key)
+            )
+            .is_err()
+        );
+        // A challenge that isn't 32 bytes isn't taken.
+        assert!(matches!(
+            secret.wrap_for_windows_hello(&hello(&signature, &[2u8; 16], &public_key)),
+            Err(Error::InvalidKey)
+        ));
+    }
+
+    /// Pins the construction, so another implementation can check against it and a change
+    /// here can't go unnoticed: Windows devices keep what it wrapped.
+    #[test]
+    fn windows_hello_wrapping_matches_its_known_answer() {
+        let secret = AccountSecret::from_bytes([7u8; 32]);
+        let wrapped = secret
+            .wrap_for_windows_hello_with(
+                &hello(&[1u8; 256], &[2u8; 32], b"public key"),
+                XNonce::from_slice(&[3u8; 24]),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&wrapped).unwrap(),
+            "{\"scheme\":\"windows-hello-hkdf-sha256-xchacha20poly1305\",\
+             \"encapsulated_key\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\",\
+             \"ciphertext\":\"tUKzXLSc0vxK1el3QovPe5b8aDo_mQ7bUYk2wf6MoHB49oiMe2LMXBGztneaHRr1\"}"
+        );
     }
 
     #[test]

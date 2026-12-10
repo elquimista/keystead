@@ -84,6 +84,7 @@ Every wrapped key says how it was wrapped:
 | --- | --- | --- |
 | `hpke-x25519-sha256-chacha20poly1305` | HPKE (RFC 9180) base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 | Folder and item keys wrapped for account or group keys; group secrets wrapped for account keys |
 | `hpke-p256-sha256-aes256gcm` | HPKE base mode: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM | The account secret wrapped for a macOS Secure Enclave key (Swift side) |
+| `windows-hello-hkdf-sha256-xchacha20poly1305` | A key from a Windows Hello signature with HKDF-SHA256, then XChaCha20-Poly1305; `encapsulated_key` is the 24-byte nonce | The account secret wrapped on Windows (see below) |
 
 Unknown schemes are rejected, never guessed. New platforms add new schemes; existing
 data stays readable.
@@ -111,6 +112,20 @@ the Secure Enclave checks; the key the Mac password opened is forgotten. Next to
 key wraps the random secret that opens the Mac's sign-in key, with
 `info = "keystead/sign-in-key-secret/v1"` (see A new sign-in key).
 
+**The account secret on Windows** is wrapped with
+`windows-hello-hkdf-sha256-xchacha20poly1305`. The PC keeps a Windows Hello key
+(`KeyCredentialManager`), RSA with PKCS#1 v1.5 signatures, which are the same for the same
+message every time, and 32 random bytes, the challenge, made when it's set up. Windows
+Hello signs the challenge after the person's PIN, face or fingerprint; the wrapping key is
+HKDF-SHA256 with the signature as input, the challenge as salt and
+`info = "keystead/windows-hello-unlock/v1"`, 32 bytes. The secret is sealed with it in
+XChaCha20-Poly1305, with a random nonce and associated data =
+`transcript("keystead/account-secret/v1", public key)`, the Windows Hello key's public key
+as Windows gives it, so it opens only with that key. The wrapped secret, the challenge and
+the public key stay on that PC; the signature is never stored. Resetting Windows Hello
+("I forgot my PIN") deletes the key, and the PC goes through adding a new device again.
+`keystead-core` has a known answer for it (`windows_hello_wrapping_matches_its_known_answer`).
+
 ### Recovery kit
 
 The recovery kit is the account secret written as words, so a user can bring their account
@@ -133,7 +148,7 @@ A device registers a public key with one of these schemes:
 | Scheme | Key encoding | Signature encoding | Used by |
 | --- | --- | --- | --- |
 | `ed25519` | 32 bytes | 64 bytes | CLI |
-| `ecdsa-p256-sha256` | SEC1 (65-byte uncompressed) | raw r ‖ s, 64 bytes | macOS Secure Enclave |
+| `ecdsa-p256-sha256` | SEC1 (65-byte uncompressed) | raw r ‖ s, 64 bytes | macOS Secure Enclave; Windows TPM (Platform Crypto Provider) |
 
 To sign in, the device asks for a random challenge and signs
 `transcript("keystead/sign-in/v1", device id, challenge)`. The server answers with a

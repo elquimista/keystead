@@ -1,30 +1,127 @@
 <Window x:Class="Keystead.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Keystead" Width="560" Height="560" MinWidth="420" MinHeight="400"
-        WindowStartupLocation="CenterScreen">
-    <!-- The skeleton's one page: what the app runs on, and a check of the whole chain with a
-         server that's just been set up. The real windows replace it. -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="24">
-            <TextBlock Text="Keystead for Windows" FontSize="28" FontWeight="SemiBold" />
-            <TextBlock x:Name="About" Margin="0,4,0,24" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        Title="Keystead" Width="760" Height="560" MinWidth="520" MinHeight="420"
+        WindowStartupLocation="CenterScreen" PreviewKeyDown="KeyPressed">
+    <!-- One page per state of AppModel.Phase; the code behind shows the one that's current.
+         The real main window (sidebar, list, login) replaces the unlocked page next. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-            <TextBlock Text="Check signing in" FontSize="18" FontWeight="SemiBold" />
+        <!-- No account on this PC yet. -->
+        <StackPanel x:Name="WelcomePage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="380">
+            <TextBlock Text="Welcome to Keystead" FontSize="28" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock Margin="0,8,0,28" TextWrapping="Wrap" TextAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Your team's passwords, on your team's own server. Join your team with the invite you were sent, or set up a new server if you run one." />
+            <Button Content="Join a Team…" Style="{DynamicResource AccentButtonStyle}"
+                    HorizontalAlignment="Stretch" Padding="12,8" Click="JoinChoiceClicked" />
+            <Button Content="Set Up a New Server…" HorizontalAlignment="Stretch" Padding="12,8"
+                    Margin="0,8,0,0" Click="NewServerChoiceClicked" />
+        </StackPanel>
+
+        <!-- Joining a team with an invite. -->
+        <StackPanel x:Name="JoinPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="460">
+            <TextBlock Text="Join a Team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
-                       Text="Claims a server that's just been set up, with a sign-in key kept in this PC's TPM, adds a login, then opens the vault again with the same key and reads the login back. The key and everything else it makes on this PC are deleted afterwards." />
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Paste the invite your team's owner sent you. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+            <TextBox x:Name="InviteText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88"
+                     VerticalScrollBarVisibility="Auto" TextChanged="InviteChanged" />
+            <TextBlock x:Name="InviteDetails" Margin="0,8,0,0" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
+                <Button x:Name="JoinButton" Content="Join" Padding="16,6" Margin="8,0,0,0"
+                        Style="{DynamicResource AccentButtonStyle}" IsEnabled="False"
+                        Click="JoinClicked" />
+            </StackPanel>
+        </StackPanel>
 
-            <Label Content="Server" Target="{Binding ElementName=Server}" Padding="0,0,0,4" />
-            <TextBox x:Name="Server" Text="http://127.0.0.1:18090" />
+        <!-- Claiming a server that's just been set up. -->
+        <StackPanel x:Name="NewServerPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="460">
+            <TextBlock Text="Set Up a New Server" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="The server printed a setup code when it first started. Using it makes you the team's owner. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+            <Label Content="Server" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,4" />
+            <TextBox x:Name="ServerAddress" />
             <Label Content="Setup code" Target="{Binding ElementName=SetupCode}" Padding="0,12,0,4" />
             <TextBox x:Name="SetupCode" />
-            <Button x:Name="Check" Content="Check" Margin="0,16,0,0" Padding="16,6"
-                    HorizontalAlignment="Left" IsDefault="True" Click="CheckClicked" />
-
-            <TextBox x:Name="Output" Margin="0,16,0,0" MinHeight="140" IsReadOnly="True"
-                     TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas"
-                     Visibility="Collapsed" />
+            <Label Content="Your name" Target="{Binding ElementName=OwnerName}" Padding="0,12,0,4" />
+            <TextBox x:Name="OwnerName" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
+                <Button Content="Set Up" Padding="16,6" Margin="8,0,0,0"
+                        Style="{DynamicResource AccentButtonStyle}" Click="SetUpClicked" />
+            </StackPanel>
         </StackPanel>
-    </ScrollViewer>
+
+        <!-- Locked: Windows Hello unlocks. -->
+        <StackPanel x:Name="LockedPage" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="44"
+                       HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="LockedTitle" Text="Keystead is locked" FontSize="22"
+                       FontWeight="SemiBold" Margin="0,12,0,20" HorizontalAlignment="Center" />
+            <Button x:Name="UnlockButton" Content="Unlock" Padding="28,8"
+                    Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Center"
+                    Click="UnlockClicked" />
+        </StackPanel>
+
+        <!-- Setting up, joining or unlocking. -->
+        <StackPanel x:Name="WorkingPage" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <ProgressBar IsIndeterminate="True" Width="220" />
+            <TextBlock x:Name="WorkingStatus" Margin="0,12,0,0" HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Unlocked: who you are and your logins, for now. -->
+        <DockPanel x:Name="UnlockedPage">
+            <Grid DockPanel.Dock="Top" Margin="20,16,20,12">
+                <StackPanel>
+                    <TextBlock x:Name="MeName" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="MeServer"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                    <Button Content="Sync" Padding="14,6" Click="SyncClicked"
+                            ToolTip="Fetch what changed on the server" />
+                    <Button Content="Lock" Padding="14,6" Margin="8,0,0,0" Click="LockClicked"
+                            ToolTip="Lock Keystead (Ctrl+L)" />
+                    <Button Content="Remove from This PC…" Padding="14,6" Margin="8,0,0,0"
+                            Click="RemoveClicked" />
+                </StackPanel>
+            </Grid>
+            <Grid>
+                <ListView x:Name="LoginList" Margin="12,0,12,12">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="4,6">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Username}"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="NoLogins" Text="No logins yet" HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </Grid>
+        </DockPanel>
+
+        <!-- Why something failed, or what to know about it. -->
+        <Border x:Name="MessageBar" Grid.Row="1" Padding="20,10"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
+        </Border>
+    </Grid>
 </Window>

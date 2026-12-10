@@ -1763,6 +1763,7 @@ dependencies = [
  "keystead-core",
  "keystead-server",
  "p256",
+ "serde_json",
  "tokio",
  "uniffi",
  "zeroize",

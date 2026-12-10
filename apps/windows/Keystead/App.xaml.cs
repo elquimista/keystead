@@ -11,7 +11,9 @@ namespace Keystead;
 ///   Keystead.exe --check <server> <setup code>   claims a new server with a sign-in key in
 ///                                                the TPM and checks the core end to end,
 ///                                                printing each step (exit code 1 if one fails)
-///   Keystead.exe --snapshot <file.png>           draws the window to a picture
+///   Keystead.exe --snapshot <file.png> [page]    draws the window to a picture: the page
+///                                                it opens on, or another (welcome,
+///                                                jointeam, newserver, locked, working)
 ///
 /// Output goes to standard output, so run them with it redirected, as
 /// `Start-Process -Wait -RedirectStandardOutput` does: the app has no console of its own.
@@ -27,13 +29,18 @@ public partial class App : Application
                 var passed = SignInCheck.Run(server, setupCode, "Windows check", Console.WriteLine);
                 Shutdown(passed ? 0 : 1);
                 break;
-            case ["--snapshot", var file]:
+            case ["--snapshot", var file, .. var rest]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                Snapshot(new MainWindow(), file);
+                var model = new AppModel();
+                var page = rest is [var name] && Enum.TryParse<Phase>(name, ignoreCase: true, out var chosen)
+                    ? chosen
+                    : model.Phase;
+                model.ShowForSnapshot(page);
+                Snapshot(new MainWindow(model, autoUnlock: false), file);
                 Shutdown(0);
                 break;
             default:
-                new MainWindow().Show();
+                new MainWindow(new AppModel()).Show();
                 break;
         }
     }

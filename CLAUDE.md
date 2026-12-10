@@ -55,8 +55,9 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
 - Windows app (in `apps/windows`, WPF on .NET 10): builds only on Windows, with
   `powershell -ExecutionPolicy Bypass -File apps\windows\scripts\build-core.ps1`, then
   `dotnet build apps\windows\Keystead\Keystead.csproj`; `Keystead.exe --check <server>
-  <setup code>` checks the chain against a throwaway server without the window (see
-  `apps/windows/README.md`)
+  <setup code>` checks the chain against a throwaway server without the window or Windows
+  Hello (see `apps/windows/README.md`). Setting up and unlocking show Windows Hello's
+  prompts, so a person runs them, on the PC's desktop
 
 ## Rules
 

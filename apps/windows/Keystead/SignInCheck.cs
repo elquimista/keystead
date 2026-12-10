@@ -24,8 +24,37 @@ internal static class SignInCheck
             return false;
         }
 
+        // The account secret wrapped as Windows Hello's signature wraps it, with a stand-in
+        // for the signature (Windows Hello would ask): only the same one opens it again.
+        var standIn = RandomNumberGenerator.GetBytes(256);
+        var helloChallenge = RandomNumberGenerator.GetBytes(32);
+        var helloKey = RandomNumberGenerator.GetBytes(270);
+        var someSecret = RandomNumberGenerator.GetBytes(32);
+        var wrappedSecret = KeysteadFfiMethods.WrapForWindowsHello(someSecret, standIn, helloChallenge, helloKey);
+        var reopened = KeysteadFfiMethods.UnwrapForWindowsHello(wrappedSecret, standIn, helloChallenge, helloKey);
+        var otherFails = false;
+        try
+        {
+            KeysteadFfiMethods.UnwrapForWindowsHello(
+                wrappedSecret, RandomNumberGenerator.GetBytes(256), helloChallenge, helloKey);
+        }
+        catch (CoreException.Failed)
+        {
+            otherFails = true;
+        }
+        if (!reopened.AsSpan().SequenceEqual(someSecret) || !otherFails)
+        {
+            report($"FAILED wrapping for Windows Hello: reopened {reopened.AsSpan().SequenceEqual(someSecret)}, "
+                + $"another signature refused {otherFails}");
+            return false;
+        }
+        CryptographicOperations.ZeroMemory(someSecret);
+        CryptographicOperations.ZeroMemory(reopened);
+        report("Wrapped an account secret for Windows Hello; it opens with the same signature only");
+
         var deviceId = KeysteadFfiMethods.NewDeviceId();
-        var keyName = TpmSigner.KeyName(deviceId);
+        // Its own name, apart from any device's sign-in key (see AppIdentity).
+        var keyName = $"Keystead check key {deviceId}";
         var folder = Path.Combine(Path.GetTempPath(), "KeysteadCheck-" + Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(folder, "profile.json");
         var secret = RandomNumberGenerator.GetBytes(32);

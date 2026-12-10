@@ -20,7 +20,9 @@ use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{CustomField, Details, Overview, Related, SignIn};
-use keystead_core::keys::{AccountSecret, DeviceKeyScheme, DevicePublicKey};
+use keystead_core::keys::{
+    AccountSecret, DeviceKeyScheme, DevicePublicKey, WindowsHello, WrappedKey,
+};
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
 
 uniffi::setup_scaffolding!();
@@ -2560,6 +2562,61 @@ pub fn recovery_words(account_secret: Vec<u8>) -> Result<String, CoreError> {
         .to_string())
 }
 
+/// Wraps the account secret for Windows Hello, for the Windows app to keep beside it:
+/// `signature` is the Windows Hello key's over `challenge`, 32 random bytes made once, and
+/// `public_key` is that key's, as Windows gives it. Returns the wrapped key as JSON, in the
+/// shape docs/format.md gives every wrapped key
+/// (`windows-hello-hkdf-sha256-xchacha20poly1305`).
+#[uniffi::export]
+pub fn wrap_for_windows_hello(
+    account_secret: Vec<u8>,
+    signature: Vec<u8>,
+    challenge: Vec<u8>,
+    public_key: Vec<u8>,
+) -> Result<String, CoreError> {
+    let secret = account_secret_from(account_secret)?;
+    let hello = WindowsHello {
+        signature: &signature,
+        challenge: &challenge,
+        public_key: &public_key,
+    };
+    let wrapped = secret.wrap_for_windows_hello(&hello).map_err(|_| {
+        invalid("a Windows Hello signature, a 32-byte challenge and a public key are needed")
+    })?;
+    serde_json::to_string(&wrapped).map_err(|error| CoreError::Failed {
+        message: error.to_string(),
+    })
+}
+
+/// Opens the account secret wrapped by `wrap_for_windows_hello`, with the same Windows
+/// Hello key's signature over the same challenge.
+#[uniffi::export]
+pub fn unwrap_for_windows_hello(
+    wrapped: String,
+    signature: Vec<u8>,
+    challenge: Vec<u8>,
+    public_key: Vec<u8>,
+) -> Result<Vec<u8>, CoreError> {
+    let wrapped: WrappedKey =
+        serde_json::from_str(&wrapped).map_err(|_| invalid("that isn't a wrapped key"))?;
+    let hello = WindowsHello {
+        signature: &signature,
+        challenge: &challenge,
+        public_key: &public_key,
+    };
+    let secret = AccountSecret::unwrap_for_windows_hello(&wrapped, &hello).map_err(|error| {
+        CoreError::Failed {
+            message: match error {
+                keystead_core::Error::Decrypt => {
+                    "Windows Hello's key doesn't open this PC's account secret".to_owned()
+                }
+                other => other.to_string(),
+            },
+        }
+    })?;
+    Ok(secret.as_bytes().to_vec())
+}
+
 /// Reads the 24 words of a recovery kit back into the account secret. Spacing, case and
 /// numbering don't matter; a mistyped word is reported.
 #[uniffi::export]
@@ -2840,6 +2897,41 @@ fn invalid(message: &str) -> CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_secret_comes_back_from_windows_hello_only_with_the_same_signature() {
+        let secret = vec![5u8; 32];
+        let (signature, challenge, public_key) = (vec![1u8; 256], vec![2u8; 32], vec![3u8; 270]);
+        let wrapped = wrap_for_windows_hello(
+            secret.clone(),
+            signature.clone(),
+            challenge.clone(),
+            public_key.clone(),
+        )
+        .unwrap();
+        assert!(wrapped.contains("\"scheme\":\"windows-hello-hkdf-sha256-xchacha20poly1305\""));
+        assert_eq!(
+            unwrap_for_windows_hello(
+                wrapped.clone(),
+                signature,
+                challenge.clone(),
+                public_key.clone()
+            )
+            .unwrap(),
+            secret
+        );
+        match unwrap_for_windows_hello(wrapped, vec![9u8; 256], challenge, public_key) {
+            Err(CoreError::Failed { message }) => assert_eq!(
+                message,
+                "Windows Hello's key doesn't open this PC's account secret"
+            ),
+            other => panic!("expected a failure, got {:?}", other.map(|_| ())),
+        }
+        assert!(matches!(
+            unwrap_for_windows_hello("{}".into(), vec![1], vec![2; 32], vec![3]),
+            Err(CoreError::InvalidInput { .. })
+        ));
+    }
 
     #[test]
     fn malformed_input_is_rejected_before_anything_runs() {
