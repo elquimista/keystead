@@ -10,9 +10,10 @@ namespace Keystead;
 /// in the TPM, the Rust core through its C# bindings, claiming the server, adding a login,
 /// then opening the vault again with the same key, syncing and reading the login back; then
 /// joining with an invite as the join page does, read from the line the owner sends, and
-/// the owner's app approving the new person on its own. The account secrets stay in
-/// memory; the keys, the profiles and their folder are deleted at the end. It says what
-/// each step did, never a password.
+/// the owner's app approving the new person on its own; then recovering the owner's account
+/// on a new device from its Recovery Kit's 24 words, and the new person's with the owner's
+/// help. The account secrets stay in memory; the keys, the profiles and their folder are
+/// deleted at the end. It says what each step did, never a password or a word.
 internal static class SignInCheck
 {
     /// Runs every step, telling `report` about each; true if all of them worked.
@@ -56,14 +57,22 @@ internal static class SignInCheck
 
         var deviceId = KeysteadFfiMethods.NewDeviceId();
         var guestDeviceId = KeysteadFfiMethods.NewDeviceId();
+        var kitDeviceId = KeysteadFfiMethods.NewDeviceId();
+        var helpDeviceId = KeysteadFfiMethods.NewDeviceId();
         // Their own names, apart from any device's sign-in key (see AppIdentity).
         var keyName = $"Keystead check key {deviceId}";
         var guestKeyName = $"Keystead check key {guestDeviceId}";
+        var kitKeyName = $"Keystead check key {kitDeviceId}";
+        var helpKeyName = $"Keystead check key {helpDeviceId}";
         var folder = Path.Combine(Path.GetTempPath(), "KeysteadCheck-" + Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(folder, "profile.json");
         var guestProfile = Path.Combine(folder, "guest", "profile.json");
+        var kitProfile = Path.Combine(folder, "kit", "profile.json");
+        var helpProfile = Path.Combine(folder, "help", "profile.json");
         var secret = RandomNumberGenerator.GetBytes(32);
         var guestSecret = RandomNumberGenerator.GetBytes(32);
+        var helpSecret = RandomNumberGenerator.GetBytes(32);
+        byte[]? fromWords = null;
         var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
         var step = "making the sign-in key";
         try
@@ -136,6 +145,50 @@ internal static class SignInCheck
                 report(invite.Key is null
                     ? "The server's invites have no key: the owner approves by fingerprint"
                     : $"The owner's sync approved {joined.Name} on its own");
+
+                step = "recovering with the Recovery Kit";
+                watch.Restart();
+                var me = vault.Identity();
+                fromWords = KeysteadFfiMethods.AccountSecretFromRecoveryWords(KeysteadFfiMethods.RecoveryWords(secret));
+                using (var kitSigner = TpmSigner.Create(kitKeyName))
+                using (var recovered = Vault.Recover(
+                    kitProfile, me.Server, me.OwnerFingerprint, fromWords, kitDeviceId, Environment.MachineName, kitSigner))
+                {
+                    recovered.Sync();
+                    var back = recovered.Identity().UserId == me.UserId
+                        && recovered.Items().Any(login => login.Id == loginId)
+                        && recovered.Password(loginId) == password;
+                    var devices = vault.Devices().Length;
+                    if (!back || devices < 2)
+                    {
+                        report($"FAILED {step}: same account and login {back}, devices {devices}");
+                        return false;
+                    }
+                    report($"Recovered the owner's account from its 24 words on a new device in {Ms(watch)}; "
+                        + $"its login came back, and the account lists {devices} devices");
+                }
+
+                step = "recovering with the owner's help";
+                watch.Restart();
+                var line = vault.StartRecovery(joined.UserId, false);
+                using var helpSigner = TpmSigner.Create(helpKeyName);
+                var claim = KeysteadFfiMethods.ClaimRecovery(line, helpSecret, helpDeviceId, Environment.MachineName, helpSigner);
+                var before = KeysteadFfiMethods.RecoveryProgress(line);
+                var request = vault.RecoveryRequest(joined.UserId);
+                vault.ApproveRecovery(claim.UserId, claim.Fingerprint);
+                var after = KeysteadFfiMethods.RecoveryProgress(line);
+                using var helped = Vault.FinishRecovery(
+                    helpProfile, line, helpSecret, helpDeviceId, Environment.MachineName, helpSigner);
+                var helpedName = helped.Identity().Name;
+                if (before != RecoveryProgress.Waiting || request is not { Claimed: true }
+                    || after != RecoveryProgress.Approved || helpedName != joined.Name)
+                {
+                    report($"FAILED {step}: before approval {before}, claimed {request?.Claimed}, "
+                        + $"after {after}, signed in as {helpedName}");
+                    return false;
+                }
+                report($"Recovered {helpedName}'s account with the owner's help in {Ms(watch)}: "
+                    + "claimed with new keys, approved by fingerprint, signed in");
             }
 
             report("PASSED");
@@ -150,8 +203,15 @@ internal static class SignInCheck
         {
             CryptographicOperations.ZeroMemory(secret);
             CryptographicOperations.ZeroMemory(guestSecret);
+            CryptographicOperations.ZeroMemory(helpSecret);
+            if (fromWords is not null)
+            {
+                CryptographicOperations.ZeroMemory(fromWords);
+            }
             TpmSigner.Delete(keyName);
             TpmSigner.Delete(guestKeyName);
+            TpmSigner.Delete(kitKeyName);
+            TpmSigner.Delete(helpKeyName);
             if (Directory.Exists(folder))
             {
                 Directory.Delete(folder, recursive: true);

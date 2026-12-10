@@ -21,6 +21,7 @@ public partial class MainWindow : Window
         DataContext = model;
         Title = AppIdentity.Name;
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
+        RecoverWords.After = RecoverButton;
         model.PropertyChanged += ModelChanged;
         Update();
         // Syncs when you come back to the window, if it's been a minute.
@@ -66,6 +67,24 @@ public partial class MainWindow : Window
         WelcomePage.Visibility = Shown(Phase.Welcome);
         JoinPage.Visibility = Shown(Phase.JoinTeam);
         NewServerPage.Visibility = Shown(Phase.NewServer);
+        RecoverPage.Visibility = Shown(Phase.Recover);
+        // The words don't stay in the boxes once you leave the page, recovered or not.
+        if (model.Phase != Phase.Recover && !RecoverWords.IsClear)
+        {
+            RecoverWords.Clear();
+            ShowRecoverToggle();
+        }
+        RecoverWithHelpPage.Visibility = Shown(Phase.RecoverWithHelp);
+        WaitingForOwnerPage.Visibility = Shown(Phase.WaitingForOwner);
+        WaitingPanel.Visibility = Visible(!model.RecoveryNeedsFinishing);
+        FinishPanel.Visibility = Visible(model.RecoveryNeedsFinishing);
+        if (model.Claim is { } claim)
+        {
+            ClaimFingerprint.Text = claim.Fingerprint;
+            WaitingNote.Text = $"In person or on a call: it proves these new keys for {claim.Name} are really yours. "
+                + "Once the owner approves them, Keystead signs in on this PC, and your old devices stop working.";
+        }
+        WaitingStatus.Text = model.OwnerUnreachable ? "Can't reach the server; still trying…" : "Waiting for the owner…";
         LockedPage.Visibility = Shown(Phase.Locked);
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
@@ -90,6 +109,48 @@ public partial class MainWindow : Window
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);
+        RecoveringBar.Visibility = Visible(model.Me?.Recovering == true);
+        // The owner's own key has no one else to be kept by.
+        EscrowCard.Visibility = Visible(model.Me is { IsOwner: false });
+        EscrowBox.IsChecked = model.Me?.Escrow == true;
+        ShowKit();
+    }
+
+    /// Shows the Recovery Kit while the model has one, its words hidden until asked for.
+    private void ShowKit()
+    {
+        var showing = KitOverlay.Visibility == Visibility.Visible;
+        KitOverlay.Visibility = Visible(model.Kit is not null);
+        if (model.Kit is not { } kit)
+        {
+            KitWords.ItemsSource = null;
+            return;
+        }
+        KitTitle.Text = model.KitAfterSetup ? "Save your Recovery Kit" : "Your Recovery Kit";
+        KitLead.Text = model.KitAfterSetup
+            ? "Your owner account exists only on this PC. If it's lost, broken or wiped, the Recovery Kit "
+                + "is the only way back: without it, nobody could invite or approve people on your server "
+                + "again. Print it, or write the 24 words down by hand, and keep the page somewhere safe and offline."
+            : "Print it, or write the 24 words down by hand, and keep the page somewhere safe and offline. "
+                + "With it, you can bring your account back on a new PC.";
+        // Hidden, each is the same row of dots, so not even word lengths show.
+        KitWords.ItemsSource = kit.Words
+            .Select((word, index) => new { Number = index + 1, Text = model.KitWordsShown ? word : "••••••••" })
+            .ToList();
+        KitWords.SetResourceReference(
+            ForegroundProperty, model.KitWordsShown ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+        KitCopied.Visibility = Visible(model.KitCopied);
+        KitShowGlyph.Text = model.KitWordsShown ? "\uED1A" : "\uE890";
+        KitShowText.Text = model.KitWordsShown ? "Hide words" : "Show words";
+        KitServer.Text = kit.Server;
+        KitOwner.Text = kit.OwnerIsYou ? $"{kit.OwnerFingerprint} (you)" : kit.OwnerFingerprint;
+        var host = Uri.TryCreate(kit.Server, UriKind.Absolute, out var uri) ? uri.Host : kit.Server;
+        KitWarning.Text = $"Anyone with these words can be you on {host}. Don't photograph them. If you copy them, "
+            + "paste them only somewhere as safe as Keystead, like an encrypted vault, never into a note, chat or email.";
+        if (!showing)
+        {
+            KitDoneButton.Focus();
+        }
     }
 
     private static Visibility Visible(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
@@ -102,6 +163,21 @@ public partial class MainWindow : Window
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         var control = Keyboard.Modifiers == ModifierKeys.Control;
+        if (model.Kit is not null)
+        {
+            // The kit's dialog is in front: Escape closes it, and nothing behind it acts.
+            if (e.Key == Key.Escape)
+            {
+                model.CloseKit();
+                e.Handled = true;
+            }
+            else if (control && e.Key == Key.L)
+            {
+                model.Lock();
+                e.Handled = true;
+            }
+            return;
+        }
         if (control && e.Key == Key.L)
         {
             model.Lock();
@@ -227,6 +303,102 @@ public partial class MainWindow : Window
     private void LockClicked(object sender, RoutedEventArgs e) => model.Lock();
 
     private async void SyncClicked(object sender, RoutedEventArgs e) => await model.SyncAsync();
+
+    // MARK: Recovering
+
+    private void RecoverChoiceClicked(object sender, RoutedEventArgs e)
+    {
+        model.Message = null;
+        model.Phase = Phase.Recover;
+        RecoverServer.Focus();
+    }
+
+    private void RecoverWithHelpChoiceClicked(object sender, RoutedEventArgs e)
+    {
+        model.Message = null;
+        model.Phase = Phase.RecoverWithHelp;
+        RecoveryLine.Focus();
+    }
+
+    /// Recover needs the server and all 24 words.
+    private void RecoverFormChanged(object? sender, EventArgs e) =>
+        RecoverButton.IsEnabled = RecoverServer.Text.Trim().Length > 0 && RecoverWords.Filled;
+
+    private void RecoverShowWordsClicked(object sender, RoutedEventArgs e)
+    {
+        RecoverWords.Shown = !RecoverWords.Shown;
+        ShowRecoverToggle();
+    }
+
+    private void ShowRecoverToggle()
+    {
+        RecoverShowGlyph.Text = RecoverWords.Shown ? "\uED1A" : "\uE890";
+        RecoverShowText.Text = RecoverWords.Shown ? "Hide" : "Show";
+    }
+
+    private async void RecoverClicked(object sender, RoutedEventArgs e) =>
+        await model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words);
+
+    private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e) =>
+        await model.RecoverWithHelpAsync(RecoveryLine.Text);
+
+    private void CancelWaitingClicked(object sender, RoutedEventArgs e) => model.CancelRecoveringWithHelp();
+
+    private async void FinishRecoveringClicked(object sender, RoutedEventArgs e) =>
+        await model.FinishRecoveringWithHelpAsync();
+
+#if DEBUG
+    /// Pastes a made-up kit's words into the recover page, for snapshots.
+    internal void TypeDemoWords(bool shown)
+    {
+        RecoverServer.Text = "https://keys.example.com";
+        RecoverWords.Enter(string.Join(' ', Enumerable.Repeat("abandon", 23).Append("art")));
+        RecoverWords.Shown = shown;
+        ShowRecoverToggle();
+    }
+#endif
+
+    // MARK: The account page
+
+    private async void ShowKitClicked(object sender, RoutedEventArgs e) => await model.ShowRecoveryKitAsync();
+
+    private void KitShowWordsClicked(object sender, RoutedEventArgs e) => model.KitWordsShown = !model.KitWordsShown;
+
+    private void KitCopyClicked(object sender, RoutedEventArgs e) => model.CopyKitWords();
+
+    private void KitPrintClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Kit is { } kit)
+        {
+            RecoveryKitPrinter.Print(kit, this);
+        }
+    }
+
+    private void KitDoneClicked(object sender, RoutedEventArgs e) => model.CloseKit();
+
+    private async void EscrowClicked(object sender, RoutedEventArgs e) =>
+        await model.SetEscrowAsync(EscrowBox.IsChecked == true);
+
+    private async void CancelOwnRecoveryClicked(object sender, RoutedEventArgs e) =>
+        await model.CancelOwnRecoveryAsync();
+
+    private async void RemoveDeviceClicked(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not DeviceRow device)
+        {
+            return;
+        }
+        var answer = MessageBox.Show(
+            this,
+            $"“{device.Name}” is signed out for good: it can't sign in or sync any more. To use it again, "
+                + "add it to your account again.",
+            $"Remove {device.Name}?",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (answer == MessageBoxResult.OK)
+        {
+            await model.RemoveDeviceAsync(device);
+        }
+    }
 
     // MARK: The navigation pane
 

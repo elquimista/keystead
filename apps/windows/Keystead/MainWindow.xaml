@@ -1,6 +1,7 @@
 <Window x:Class="Keystead.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Keystead"
         Title="Keystead" Width="1080" Height="680" MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen" PreviewKeyDown="KeyPressed">
     <Window.Resources>
@@ -169,17 +170,19 @@
                        HorizontalAlignment="Center" />
             <TextBlock Margin="0,8,0,28" TextWrapping="Wrap" TextAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Your team's passwords, on your team's own server. Join your team with the invite you were sent, or set up a new server if you run one." />
-            <Button Content="Join a Team…" Style="{DynamicResource AccentButtonStyle}"
+                       Text="Your team's passwords, on your team's own server. Join your team with the invite you were sent, set up a new server if you run one, or bring your account back with your Recovery Kit." />
+            <Button Content="Join a team…" Style="{DynamicResource AccentButtonStyle}"
                     HorizontalAlignment="Stretch" Padding="12,8" Click="JoinChoiceClicked" />
-            <Button Content="Set Up a New Server…" HorizontalAlignment="Stretch" Padding="12,8"
+            <Button Content="Set up a new team…" HorizontalAlignment="Stretch" Padding="12,8"
                     Margin="0,8,0,0" Click="NewServerChoiceClicked" />
+            <Button Content="Recover your account…" HorizontalAlignment="Stretch" Padding="12,8"
+                    Margin="0,8,0,0" Click="RecoverChoiceClicked" />
         </StackPanel>
 
         <!-- Joining a team with an invite. -->
         <StackPanel x:Name="JoinPage" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
-            <TextBlock Text="Join a Team" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Text="Join a team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Paste the invite your team's owner sent you. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
@@ -197,11 +200,11 @@
         <!-- Claiming a server that's just been set up. -->
         <StackPanel x:Name="NewServerPage" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
-            <TextBlock Text="Set Up a New Server" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Text="Set up a new team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="The server printed a setup code when it first started. Using it makes you the team's owner. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
-            <Label Content="Server" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,4" />
+            <Label Content="Server address" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,4" />
             <TextBox x:Name="ServerAddress" />
             <Label Content="Setup code" Target="{Binding ElementName=SetupCode}" Padding="0,12,0,4" />
             <TextBox x:Name="SetupCode" />
@@ -209,10 +212,100 @@
             <TextBox x:Name="OwnerName" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
-                <Button Content="Set Up" Padding="16,6" Margin="8,0,0,0"
+                <Button Content="Set up" Padding="16,6" Margin="8,0,0,0"
                         Style="{DynamicResource AccentButtonStyle}" Click="SetUpClicked" />
             </StackPanel>
         </StackPanel>
+
+        <!-- Recovering with the Recovery Kit: 24 boxes laid out like the kit, as on the Mac. -->
+        <ScrollViewer x:Name="RecoverPage" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="560" Margin="0,12">
+                <TextBlock Text="Recover your account" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+                <Label Content="Server address" Target="{Binding ElementName=RecoverServer}" Padding="0,0,0,4" />
+                <TextBox x:Name="RecoverServer" TextChanged="RecoverFormChanged" />
+                <Label Content="Owner's fingerprint" Target="{Binding ElementName=RecoverOwner}" Padding="0,12,0,4" />
+                <TextBox x:Name="RecoverOwner" FontFamily="Consolas" />
+                <TextBlock Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="The owner's fingerprint is on your Recovery Kit. Leave it empty if you're your team's owner." />
+                <DockPanel Margin="0,10,0,4">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource CommandButton}" Margin="0,0,-8,0"
+                            Click="RecoverShowWordsClicked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="RecoverShowGlyph" Text="&#xE890;" Style="{StaticResource CommandGlyph}" />
+                            <TextBlock x:Name="RecoverShowText" Text="Show" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="The 24 words" VerticalAlignment="Center" />
+                </DockPanel>
+                <!-- As secret as a password, so hidden as one until asked for. -->
+                <local:RecoveryWordsInput x:Name="RecoverWords" Margin="-6,0" Changed="RecoverFormChanged" />
+                <TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="In order, as numbered on your Recovery Kit. Paste all 24 into the first box, or type them: a space moves on to the next box." />
+                <TextBlock Margin="0,14,0,0">
+                    <Hyperlink Click="RecoverWithHelpChoiceClicked">No Recovery Kit? Recover with your team owner's help.</Hyperlink>
+                </TextBlock>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
+                    <Button x:Name="RecoverButton" Content="Recover" Padding="16,6" Margin="8,0,0,0"
+                            Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="RecoverClicked" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Recovering with the owner's help: their line. -->
+        <StackPanel x:Name="RecoverWithHelpPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="480">
+            <TextBlock Text="Recover with your owner's help" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Lost every device and your Recovery Kit? Ask your team's owner to help you recover, then paste the line they send you. You'll get new keys: what's shared with you comes back, and your own logins and folders too if you let the owner keep them in escrow." />
+            <TextBox x:Name="RecoveryLine" AcceptsReturn="False" TextWrapping="Wrap" MinHeight="64"
+                     FontFamily="Consolas" AutomationProperties.Name="The owner's recovery line" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Content="Back" Padding="16,6" IsCancel="True" Click="RecoverChoiceClicked" />
+                <Button Content="Continue" Padding="16,6" Margin="8,0,0,0"
+                        Style="{DynamicResource AccentButtonStyle}" Click="RecoverWithHelpClicked" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Waiting for the owner to approve this PC's new keys, then finishing. -->
+        <Grid x:Name="WaitingForOwnerPage" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
+            <StackPanel x:Name="WaitingPanel">
+                <TextBlock Text="Read this fingerprint to your team's owner" FontSize="24" FontWeight="SemiBold"
+                           TextWrapping="Wrap" />
+                <TextBlock x:Name="WaitingNote" Margin="0,4,0,16" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Border Style="{StaticResource Card}" Padding="16,14">
+                    <TextBlock x:Name="ClaimFingerprint" FontFamily="Consolas" FontSize="20"
+                               HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                </Border>
+                <DockPanel Margin="0,20,0,0">
+                    <Button DockPanel.Dock="Right" Content="Cancel" Padding="16,6" IsCancel="True"
+                            Click="CancelWaitingClicked" />
+                    <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                    <TextBlock x:Name="WaitingStatus" Margin="12,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </DockPanel>
+            </StackPanel>
+            <StackPanel x:Name="FinishPanel">
+                <TextBlock Text="Your team's owner approved your new keys" FontSize="24" FontWeight="SemiBold"
+                           TextWrapping="Wrap" />
+                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="Finish recovering to keep them on this PC. Windows Hello asks twice: to make Keystead's key, then to use it." />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <Button Content="Start over" Padding="16,6" Click="CancelWaitingClicked"
+                            ToolTip="Forget the approved keys; your team's owner has to start the recovery again" />
+                    <Button Content="Finish recovering" Padding="16,6" Margin="8,0,0,0"
+                            Style="{DynamicResource AccentButtonStyle}" Click="FinishRecoveringClicked" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
 
         <!-- Locked: Windows Hello unlocks. -->
         <StackPanel x:Name="LockedPage" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -454,6 +547,20 @@
                     <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="28,20,28,28" MaxWidth="760" HorizontalAlignment="Stretch">
                             <TextBlock Text="Account" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16" />
+                            <Border x:Name="RecoveringBar" Margin="0,0,0,8" Padding="14,10" CornerRadius="4"
+                                    BorderThickness="1"
+                                    Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Cancel recovery" Padding="12,5"
+                                            VerticalAlignment="Center" Click="CancelOwnRecoveryClicked" />
+                                    <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                               FontSize="16" Margin="0,1,10,0" VerticalAlignment="Top"
+                                               Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                    <TextBlock TextWrapping="Wrap" Margin="0,0,12,0" VerticalAlignment="Center"
+                                               Text="Your team's owner has started a recovery for your account, for new keys on another device. If you didn't ask for it, cancel it." />
+                                </DockPanel>
+                            </Border>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <Grid Style="{StaticResource SettingRow}">
@@ -489,6 +596,60 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
+
+                            <TextBlock Text="Recovery" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}">
+                                <DockPanel Margin="16,10,12,10">
+                                    <Button DockPanel.Dock="Right" Content="Show…" Padding="14,5"
+                                            VerticalAlignment="Center" Click="ShowKitClicked"
+                                            ToolTip="Windows Hello asks first" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Recovery Kit" />
+                                        <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="If this PC is lost, broken or wiped, your Recovery Kit's 24 words bring your account back on a new one." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border x:Name="EscrowCard" Style="{StaticResource Card}" Margin="0,8,0,0">
+                                <DockPanel Margin="16,10,12,10">
+                                    <CheckBox x:Name="EscrowBox" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                              Click="EscrowClicked" Content="On" Margin="12,0,0,0"
+                                              AutomationProperties.Name="Let your team's owner recover your own logins" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Let your team's owner recover your own logins" />
+                                        <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="If you lose every device and your Recovery Kit, the owner can bring back your own logins and the folders only you are in, not just what's shared with you. Turning it on takes Windows Hello." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <TextBlock Text="Devices" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}">
+                                <!-- The last row's line sits under the card's own edge. -->
+                                <ItemsControl ItemsSource="{Binding Devices}" Focusable="False" Margin="0,0,0,-1">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderThickness="0,0,0,1"
+                                                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                                                <DockPanel Margin="16,8,12,8" MinHeight="32">
+                                                    <Button DockPanel.Dock="Right" Content="Remove…" Padding="12,5"
+                                                            VerticalAlignment="Center" Click="RemoveDeviceClicked"
+                                                            Visibility="{Binding RemoveVisibility}" />
+                                                    <TextBlock Text="&#xE7F8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                               FontSize="16" Margin="0,0,14,0" VerticalAlignment="Center" />
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Detail}" FontSize="12"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
                             <Border Style="{StaticResource Card}" Margin="0,8,0,0">
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Remove…" Padding="14,5"
@@ -521,5 +682,91 @@
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
         </Border>
+
+        <!-- The Recovery Kit, as a dialog over the window, as Windows' own dialogs are: the
+             smoke takes the pointer, and Tab goes round inside it. -->
+        <Grid x:Name="KitOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}">
+            <Border Width="580" MaxHeight="660" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <UniformGrid Columns="2" HorizontalAlignment="Right" Width="260">
+                            <Button Content="Print…" Margin="0,0,4,0" HorizontalAlignment="Stretch"
+                                    Click="KitPrintClicked" ToolTip="Print it, or save it as a PDF with Microsoft Print to PDF" />
+                            <Button x:Name="KitDoneButton" Content="Done" Margin="4,0,0,0" HorizontalAlignment="Stretch"
+                                    Style="{DynamicResource AccentButtonStyle}" Click="KitDoneClicked" />
+                        </UniformGrid>
+                    </Border>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <StackPanel Margin="24,22,24,20">
+                            <TextBlock x:Name="KitTitle" FontSize="20" FontWeight="SemiBold" />
+                            <TextBlock x:Name="KitLead" Margin="0,8,0,14" TextWrapping="Wrap" />
+                            <Border Style="{StaticResource Card}" Padding="14,10"
+                                    Background="{DynamicResource LayerFillColorDefaultBrush}">
+                                <ItemsControl x:Name="KitWords" Focusable="False"
+                                              AutomationProperties.Name="Your 24 words">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="4" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                                <TextBlock Text="{Binding Number}" Width="22" TextAlignment="Right"
+                                                           Margin="0,0,8,0" FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="{Binding Text}" FontFamily="Consolas" FontSize="14" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <DockPanel Margin="0,12,0,0">
+                                <Button Padding="11,5" Click="KitShowWordsClicked">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="KitShowGlyph" Text="&#xE890;" Style="{StaticResource CommandGlyph}" />
+                                        <TextBlock x:Name="KitShowText" Text="Show words" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Padding="11,5" Margin="8,0,0,0" Click="KitCopyClicked"
+                                        ToolTip="Copy only the 24 words, to this PC's clipboard">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
+                                        <TextBlock Text="Copy words" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock x:Name="KitCopied" Margin="12,0,0,0" FontSize="12" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="Copied to this PC only. The clipboard clears in 30 seconds." />
+                            </DockPanel>
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Server" Margin="0,4"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="KitServer" Grid.Column="1" Margin="0,4" TextWrapping="Wrap" />
+                                <TextBlock Grid.Row="1" Text="Owner's fingerprint" Margin="0,4"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="KitOwner" Grid.Row="1" Grid.Column="1" Margin="0,4"
+                                           FontFamily="Consolas" TextWrapping="Wrap" />
+                            </Grid>
+                            <TextBlock x:Name="KitWarning" Margin="0,12,0,0" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

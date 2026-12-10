@@ -185,11 +185,11 @@ internal sealed partial class AppModel
 
     private void BuildSections()
     {
-        var entries = new List<NavEntry> { new(NavKind.AllLogins, "All logins", "") };
+        var entries = new List<NavEntry> { new(NavKind.AllLogins, "All logins", "\uE8FD") };
         var live = items.Where(item => item.ArchivedAt is null).ToList();
         if (live.Any(item => item.Folder is null && item.SharedWithMe))
         {
-            entries.Add(new(NavKind.SharedWithMe, "Shared with me", ""));
+            entries.Add(new(NavKind.SharedWithMe, "Shared with me", "\uE716"));
         }
         if (folderList.Length > 0)
         {
@@ -197,15 +197,15 @@ internal sealed partial class AppModel
             entries.AddRange(folderList
                 .Select(folder => folder.Name)
                 .Order(StringComparer.CurrentCultureIgnoreCase)
-                .Select(name => new NavEntry(NavKind.Folder, name, "", name)));
+                .Select(name => new NavEntry(NavKind.Folder, name, "\uE8B7", name)));
             if (live.Any(item => item.Folder is null && !item.SharedWithMe))
             {
-                entries.Add(new(NavKind.NoFolder, "No folder", ""));
+                entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
             }
         }
         if (items.Any(item => item.ArchivedAt is not null))
         {
-            entries.Add(new(NavKind.Archive, "Archive", ""));
+            entries.Add(new(NavKind.Archive, "Archive", "\uE7B8"));
         }
 
         var place = section;
@@ -631,6 +631,7 @@ internal sealed partial class AppModel
     {
         noticeTimer.Stop();
         Notice = "";
+        KitCopied = false;
     }
 
     /// Forgets every login, decrypted value and picture, and clears our copy from the
@@ -653,6 +654,10 @@ internal sealed partial class AppModel
         Notice = "";
         SyncStatus = "";
         lastSynced = DateTime.MinValue;
+        // The words don't stay on screen once Keystead locks.
+        Kit = null;
+        KitCopied = false;
+        Devices = [];
     }
 
     /// Quitting ends the timer that clears a copied password, so it's cleared now.
@@ -667,12 +672,21 @@ internal sealed partial class AppModel
         }
     }
 
-    public void ShowAccount() => Section = new NavEntry(NavKind.Account, "Account", "");
+    /// Shows your account, fetching your devices.
+    public void ShowAccount()
+    {
+        Section = new NavEntry(NavKind.Account, "Account", "\uE77B");
+        _ = LoadDevicesAsync();
+    }
 
 #if DEBUG
+    /// Showing made-up logins, without a server or Windows Hello.
+    private bool isDemo;
+
     /// Opens the window on made-up logins, without a server or Windows Hello.
     public async Task ShowDemoAsync()
     {
+        isDemo = true;
         StartLogins(new DemoLogins());
         Me = DemoLogins.Me;
         await ReloadAsync();

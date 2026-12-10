@@ -14,6 +14,12 @@ internal enum Phase
     Welcome,
     JoinTeam,
     NewServer,
+    /// Recovering an account with its Recovery Kit's 24 words.
+    Recover,
+    /// Recovering with the owner's help: pasting the line they sent.
+    RecoverWithHelp,
+    /// Waiting for the owner to approve this PC's new keys, or to finish once they have.
+    WaitingForOwner,
     Locked,
     /// Something's under way: setting up, joining or unlocking.
     Working,
@@ -70,9 +76,11 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     /// Claims a server that's just been set up, with the code it printed: you become its
     /// owner.
+    /// The owner's account then exists only on this PC, so the Recovery Kit shows next.
     public Task SetUpAsync(string server, string setupCode, string name) =>
         EnrollAsync("Setting up…", (secret, deviceId, signer) => Vault.Setup(
-            store.ProfilePath, server, setupCode, name, secret, deviceId, Environment.MachineName, signer));
+            store.ProfilePath, server, setupCode, name, secret, deviceId, Environment.MachineName, signer),
+            showKit: true);
 
     /// Joins a team with an invite, after checking the owner's fingerprint it carries.
     public Task JoinAsync(Invitation invite) =>
@@ -80,46 +88,99 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             store.ProfilePath, invite.Server, invite.Token, invite.OwnerFingerprint, invite.Key,
             secret, deviceId, Environment.MachineName, signer));
 
-    /// Sets this PC up with a new account secret: Windows Hello first, which asks twice (to
-    /// make its key, then to sign), so cancelling there leaves nothing behind, here or on
-    /// the server; then a sign-in key in the TPM, and `enroll`, which saves the profile.
-    private async Task EnrollAsync(string doing, Func<byte[], string, TpmSigner, Vault> enroll)
+    /// Brings an account back on this PC with the 24 words of its Recovery Kit. The owner's
+    /// fingerprint from the kit is checked before anything is registered; the owner can
+    /// leave it empty, and their own keys are checked instead. Then your account page shows,
+    /// with your devices, to remove the lost one.
+    public async Task RecoverAsync(string server, string ownerFingerprint, string words)
     {
-        Message = null;
+        byte[] secret;
+        try
+        {
+            secret = KeysteadFfiMethods.AccountSecretFromRecoveryWords(words);
+        }
+        catch (Exception error)
+        {
+            // Such as "word 7 isn't on the recovery kit word list".
+            Message = $"Check the words: {Describe(error)}.";
+            return;
+        }
+        var owner = ownerFingerprint.Trim();
+        var recovered = await EnrollAsync("Recovering your account…", (key, deviceId, signer) => Vault.Recover(
+            store.ProfilePath, server.Trim(), owner.Length == 0 ? null : owner, key, deviceId,
+            Environment.MachineName, signer), secret);
+        if (recovered)
+        {
+            ShowAccount();
+            Message = "Your account is back. Remove the device you lost under Devices, so it can't sign in any more.";
+        }
+    }
+
+    /// Why this PC can't hold an account, or null if it can: Keystead needs a TPM and
+    /// Windows Hello.
+    private static async Task<string?> MissingAsync()
+    {
         if (!TpmSigner.IsAvailable())
         {
-            Message = "This PC has no TPM that Windows can keep keys in, which Keystead needs.";
-            return;
+            return "This PC has no TPM that Windows can keep keys in, which Keystead needs.";
         }
         if (!await WindowsHello.IsAvailableAsync())
         {
-            Message = "Set up Windows Hello first, with a PIN at least: Settings › Accounts › Sign-in options.";
-            return;
+            return "Set up Windows Hello first, with a PIN at least: Settings › Accounts › Sign-in options.";
+        }
+        return null;
+    }
+
+    /// Wraps the account secret with a new Windows Hello key, which asks twice: to make the
+    /// key, then to sign. Returns what `DeviceStore` keeps.
+    private static async Task<(byte[] Challenge, byte[] PublicKey, JsonObject Wrapped)> WrapWithHelloAsync(byte[] secret)
+    {
+        var hello = await WindowsHello.CreateAsync(AppIdentity.HelloKeyName);
+        var publicKey = WindowsHello.PublicKey(hello);
+        var challenge = RandomNumberGenerator.GetBytes(32);
+        var signature = await WindowsHello.SignAsync(hello, challenge);
+        var wrapped = KeysteadFfiMethods.WrapForWindowsHello(secret, signature, challenge, publicKey);
+        CryptographicOperations.ZeroMemory(signature);
+        return (challenge, publicKey, JsonNode.Parse(wrapped)!.AsObject());
+    }
+
+    /// Sets this PC up with an account secret, a new one unless given (recovering): Windows
+    /// Hello first, which asks twice, so cancelling there leaves nothing behind, here or on
+    /// the server; then a sign-in key in the TPM, and `enroll`, which saves the profile.
+    /// True once the account is on this PC.
+    private async Task<bool> EnrollAsync(
+        string doing, Func<byte[], string, TpmSigner, Vault> enroll, byte[]? givenSecret = null, bool showKit = false)
+    {
+        Message = null;
+        if (await MissingAsync() is { } missing)
+        {
+            Message = missing;
+            return false;
         }
         var before = Phase;
         var deviceId = KeysteadFfiMethods.NewDeviceId();
         var signInKey = AppIdentity.SignInKeyName(deviceId);
-        var secret = RandomNumberGenerator.GetBytes(32);
+        var secret = givenSecret ?? RandomNumberGenerator.GetBytes(32);
         TpmSigner? newSigner = null;
         var saved = false;
         try
         {
-            var hello = await WindowsHello.CreateAsync(AppIdentity.HelloKeyName);
-            var publicKey = WindowsHello.PublicKey(hello);
-            var challenge = RandomNumberGenerator.GetBytes(32);
-            var signature = await WindowsHello.SignAsync(hello, challenge);
-            var wrapped = KeysteadFfiMethods.WrapForWindowsHello(secret, signature, challenge, publicKey);
-            CryptographicOperations.ZeroMemory(signature);
+            var (challenge, publicKey, wrapped) = await WrapWithHelloAsync(secret);
 
             Show(doing);
             newSigner = TpmSigner.Create(signInKey);
             var keySigner = newSigner;
             var opened = await Task.Run(() => enroll(secret, deviceId, keySigner));
             store.Save(new DeviceStore.Device(
-                deviceId, signInKey, AppIdentity.HelloKeyName, challenge, publicKey,
-                JsonNode.Parse(wrapped)!.AsObject()));
+                deviceId, signInKey, AppIdentity.HelloKeyName, challenge, publicKey, wrapped));
             saved = true;
+            var words = showKit ? KeysteadFfiMethods.RecoveryWords(secret) : null;
             await OpenedAsync(opened, keySigner);
+            if (words is not null)
+            {
+                ShowKit(words, afterSetup: true);
+            }
+            return true;
         }
         catch (Exception error) when (saved)
         {
@@ -127,6 +188,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             Message = Describe(error);
             CloseVault();
             Phase = Phase.Locked;
+            return true;
         }
         catch (Exception error)
         {
@@ -136,6 +198,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             TpmSigner.Delete(signInKey);
             store.ForgetAccount();
             await WindowsHello.DeleteAsync(AppIdentity.HelloKeyName);
+            return false;
         }
         finally
         {
@@ -158,19 +221,12 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         try
         {
             var device = store.Load();
-            var hello = await WindowsHello.OpenAsync(device.HelloKey);
-            var publicKey = hello is null ? null : WindowsHello.PublicKey(hello);
-            if (hello is null || publicKey is null || !publicKey.AsSpan().SequenceEqual(device.HelloPublicKey))
+            secret = await OpenSecretAsync(device);
+            if (secret is null)
             {
-                Message = "Windows Hello no longer has Keystead's key, as after its PIN was reset. "
-                    + "Remove Keystead from this PC, then add this PC to your account again.";
                 return;
             }
-            var signature = await WindowsHello.SignAsync(hello, device.Challenge);
             Show("Unlocking…");
-            secret = KeysteadFfiMethods.UnwrapForWindowsHello(
-                device.AccountSecret.ToJsonString(), signature, device.Challenge, publicKey);
-            CryptographicOperations.ZeroMemory(signature);
             var keySigner = TpmSigner.Open(device.SignInKey);
             var key = secret;
             var opened = await Task.Run(() => Vault.Open(store.ProfilePath, key, keySigner));
@@ -188,6 +244,31 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             {
                 CryptographicOperations.ZeroMemory(secret);
             }
+        }
+    }
+
+    /// The account secret, from Windows Hello, which asks: for unlocking, and to check it's
+    /// you before showing the Recovery Kit or letting the owner keep your key. Null, with a
+    /// message, if Windows Hello no longer has Keystead's key; throws if it's refused.
+    private async Task<byte[]?> OpenSecretAsync(DeviceStore.Device device)
+    {
+        var hello = await WindowsHello.OpenAsync(device.HelloKey);
+        var publicKey = hello is null ? null : WindowsHello.PublicKey(hello);
+        if (hello is null || publicKey is null || !publicKey.AsSpan().SequenceEqual(device.HelloPublicKey))
+        {
+            Message = "Windows Hello no longer has Keystead's key, as after its PIN was reset. "
+                + "Remove Keystead from this PC, then add this PC with your Recovery Kit.";
+            return null;
+        }
+        var signature = await WindowsHello.SignAsync(hello, device.Challenge);
+        try
+        {
+            return KeysteadFfiMethods.UnwrapForWindowsHello(
+                device.AccountSecret.ToJsonString(), signature, device.Challenge, publicKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(signature);
         }
     }
 

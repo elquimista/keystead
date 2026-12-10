@@ -9,8 +9,8 @@ namespace Keystead;
 internal sealed class DemoLogins : ILoginSource
 {
     public static readonly Identity Me = new(
-        Name: "Sam Rivera", UserId: 1, Fingerprint: "TOAST-MANGO-RIVER-48", Server: "https://keys.example.com",
-        IsOwner: true, OwnerFingerprint: "TOAST-MANGO-RIVER-48", Escrow: false, Recovering: false,
+        Name: "Sam Rivera", UserId: 1, Fingerprint: "1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d", Server: "https://keys.example.com",
+        IsOwner: true, OwnerFingerprint: "1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d", Escrow: false, Recovering: false,
         PrivateConnection: true);
 
     private static readonly FolderSummary[] Folders =

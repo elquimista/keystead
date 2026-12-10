@@ -2,7 +2,8 @@
 
 The Windows app: WPF on .NET 10, with the same Rust core as the Mac app and the CLI,
 through UniFFI's C# bindings. It sets a PC up with an account (joining a team with an
-invite, or claiming a new server), unlocks with Windows Hello and locks when you step away.
+invite, claiming a new server, or recovering an account), unlocks with Windows Hello and
+locks when you step away.
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
@@ -23,6 +24,26 @@ opening, with adding and editing to come.
   Ctrl+L locks.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
+
+Recovering works as on the Mac:
+
+- **The Recovery Kit** is the account secret as 24 words, with the server and the owner's
+  fingerprint. It shows after setting up a new server, since the owner's account then
+  exists only on that PC, and after recovering with help, since the old kit stops
+  working; and on the account page, after Windows Hello. Its words stay hidden until
+  shown, copy the way passwords do, and print through Windows' print dialog, where
+  Microsoft Print to PDF saves it, on the same page the Mac app prints. Nothing keeps
+  them, and they close when Keystead locks.
+- **Recover your account** on the welcome page takes the kit's words in 24 numbered
+  boxes laid out like the kit, as on the Mac, hidden as passwords are until shown; the
+  account page then lists your devices, to remove the one you lost.
+- **Recovering with the owner's help**, for someone who lost every device and the kit:
+  the owner's line, new keys whose fingerprint is read to the owner, a wait for their
+  approval, then Windows Hello. An approval that couldn't be finished stays to try again.
+- The account page lets someone who isn't the owner have the owner keep their key
+  (escrow), after Windows Hello, and cancel a recovery started for them that they didn't
+  ask for. Starting and approving someone else's recovery needs the owner's People page,
+  which the Windows app doesn't have yet: the Mac app or the CLI does it.
 
 As on the Mac, the app holds no client logic of its own. It supplies the account secret and
 the device's sign-in key:
@@ -86,16 +107,23 @@ It wraps an account secret as Windows Hello's signature does (with a stand-in, a
 Hello itself would ask), makes a sign-in key in the TPM, claims the server, adds a login,
 opens the vault again with the same key, syncs and reads the login back; then makes an
 invite, reads it back from the line the owner sends, as the join page does, joins with it
-with a second TPM key, and checks the owner's sync approves the new person on its own. It
-prints each step and `PASSED`, or `FAILED` and why (exit code 1). It keeps nothing: its
+with a second TPM key, and checks the owner's sync approves the new person on its own;
+then recovers the owner's account on a third key from its Recovery Kit's words, and the
+new person's with the owner's help (claim, approval by fingerprint, finishing). It prints
+each step and `PASSED`, or `FAILED` and why (exit code 1). It keeps nothing: its
 keys have their own names, and it deletes them, the profiles and their folder afterwards.
 The server stays claimed, so use a throwaway one.
 
 `--snapshot <file.png> [page] [options]` draws the window to a picture and quits: the page
-it would open on, or `welcome`, `jointeam`, `newserver`, `locked`, `working` or, in Debug
-builds, `unlocked`, which shows made-up logins. The options set it up: `dark` or `light`,
-`narrow`, `collapsed`, `account`, `section=<name>`, `search=<text>`, `select=<login>` and
-`reveal` (shows the selected login's secrets, made up too). It draws what's inside the
+it would open on, or `welcome`, `jointeam`, `newserver`, `recover`, `recoverwithhelp`,
+`waitingforowner`, `locked`, `working` or, in Debug builds, `unlocked`, which shows
+made-up logins. The options set it up: `dark` or `light`, `narrow`, `collapsed`,
+`account`, `member` (the account page as someone who isn't the owner), `recovering`,
+`section=<name>`, `search=<text>`, `select=<login>`, `reveal` (shows the selected login's
+secrets, made up too), `kit` and `aftersetup` (the Recovery Kit, of an all-zero secret),
+`words` (the kit's words shown), `typed` (a made-up kit's words pasted on the recover
+page), `approved` (waiting for the owner, approved) and `printpage` (the printed kit, on
+US Letter). It draws what's inside the
 window, on the colour Windows puts behind it; the title bar and Mica need a screen capture.
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a

@@ -26,6 +26,12 @@
   <ItemGroup>
     <None Include="$(CoreFolder)keystead_ffi.dll" Link="keystead_ffi.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <!-- Keystead's icon, the Mac app's (with its Dev badge in Debug), for the printed
+       Recovery Kit, which is the same page whichever app prints it. -->
+  <ItemGroup>
+    <Resource Condition="'$(Configuration)' == 'Release'" Include="..\..\macos\Keystead\Assets.xcassets\AppIcon.appiconset\icon_256x256%402x.png" Link="Assets\AppIcon.png" />
+    <Resource Condition="'$(Configuration)' != 'Release'" Include="..\..\macos\Keystead\Assets.xcassets\AppIcon-Dev.appiconset\icon_256x256%402x.png" Link="Assets\AppIcon.png" />
+  </ItemGroup>
   <Target Name="CheckCore" BeforeTargets="Build">
     <Error Condition="!Exists('$(CoreFolder)keystead_ffi.dll')"
            Text="The Rust core isn't built for $(Configuration): run apps\windows\scripts\build-core.ps1 -Configuration $(Configuration) first." />

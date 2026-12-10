@@ -163,7 +163,7 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public Visibility CopyVisibility => CanCopy ? Visibility.Visible : Visibility.Collapsed;
     public Visibility OpenVisibility => CanOpen ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoteVisibility => Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public string RevealGlyph => Shown ? "" : "";
+    public string RevealGlyph => Shown ? "\uED1A" : "\uE890";
     public string RevealTip => Shown ? $"Hide {Label.ToLowerInvariant()}" : $"Show {Label.ToLowerInvariant()}";
     public string CopyTip => Kind switch
     {

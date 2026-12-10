@@ -16,8 +16,11 @@ namespace Keystead;
 ///                                                it opens on, or another (welcome,
 ///                                                jointeam, newserver, locked, working;
 ///                                                unlocked shows the demo's logins, in
-///                                                Debug builds). Options: dark, light,
-///                                                narrow, collapsed, account, reveal,
+///                                                Debug builds; recover, recoverwithhelp,
+///                                                waitingforowner). Options: dark, light,
+///                                                narrow, collapsed, account, member,
+///                                                recovering, reveal, kit, aftersetup,
+///                                                words, typed, approved, printpage,
 ///                                                section=<name>, select=<login>,
 ///                                                search=<text>
 ///   Keystead.exe --demo                          opens the window on made-up logins,
@@ -88,6 +91,34 @@ public partial class App : Application
         }
 #endif
         model.ShowForSnapshot(page);
+#if DEBUG
+        if (page == Phase.WaitingForOwner)
+        {
+            model.ShowDemoClaim(approved: options.Contains("approved"));
+        }
+        if (options.Contains("member") || options.Contains("recovering"))
+        {
+            model.ShowDemoAccount(member: options.Contains("member"), recovering: options.Contains("recovering"));
+        }
+        if (options.Contains("printpage"))
+        {
+            await model.ShowRecoveryKitAsync();
+            var printed = RecoveryKitPrinter.Page(model.Kit!, DateTime.Now);
+            // US Letter at 96 dots per inch.
+            printed.Width = 816;
+            printed.Height = 1056;
+            printed.Measure(new Size(816, 1056));
+            printed.Arrange(new Rect(0, 0, 816, 1056));
+            printed.UpdateLayout();
+            var paper = new RenderTargetBitmap(816, 1056, 96, 96, PixelFormats.Pbgra32);
+            paper.Render(printed);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(paper));
+            using var stream = File.Create(file);
+            png.Save(stream);
+            return;
+        }
+#endif
         var window = new MainWindow(model, autoUnlock: false);
         if (options.Contains("narrow"))
         {
@@ -95,6 +126,12 @@ public partial class App : Application
         }
         window.ShowActivated = false;
         window.Show();
+#if DEBUG
+        if (options.Contains("typed"))
+        {
+            window.TypeDemoWords(shown: options.Contains("words"));
+        }
+#endif
         if (options.Contains("collapsed"))
         {
             model.NavExpanded = false;
@@ -121,6 +158,17 @@ public partial class App : Application
         if (options.Contains("account"))
         {
             model.ShowAccount();
+        }
+        if (options.Contains("kit") || options.Contains("aftersetup"))
+        {
+            await model.ShowRecoveryKitAsync();
+#if DEBUG
+            if (options.Contains("aftersetup"))
+            {
+                model.ShowDemoKitAfterSetup();
+            }
+#endif
+            model.KitWordsShown = options.Contains("words");
         }
         // Website icons and one-time codes load behind.
         await Task.Delay(300);
