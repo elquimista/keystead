@@ -23,7 +23,7 @@ internal enum Phase
 /// The app's state and what it does, as the Mac's AppModel: setting up this PC with an
 /// account, unlocking with Windows Hello, locking. The logic itself is the core's; this
 /// supplies the account secret and the sign-in key, and keeps the window up to date.
-internal sealed class AppModel : INotifyPropertyChanged
+internal sealed partial class AppModel : INotifyPropertyChanged
 {
     private readonly DeviceStore store = new();
     private Vault? vault;
@@ -64,13 +64,6 @@ internal sealed class AppModel : INotifyPropertyChanged
     {
         get => me;
         private set => Set(ref me, value);
-    }
-
-    private IReadOnlyList<ItemSummary> logins = [];
-    public IReadOnlyList<ItemSummary> Logins
-    {
-        get => logins;
-        private set => Set(ref logins, value);
     }
 
     // MARK: Setting up
@@ -212,20 +205,21 @@ internal sealed class AppModel : INotifyPropertyChanged
 
     private void CloseVault()
     {
+        ForgetLogins();
         vault?.Dispose();
         vault = null;
         signer?.Dispose();
         signer = null;
         Me = null;
-        Logins = [];
     }
 
     private async Task OpenedAsync(Vault opened, TpmSigner keySigner)
     {
         vault = opened;
         signer = keySigner;
+        StartLogins(new VaultSource(opened));
         Me = await Task.Run(opened.Identity);
-        Logins = await Task.Run(opened.Items);
+        await ReloadAsync();
         Phase = Phase.Unlocked;
         await SyncAsync();
     }
@@ -239,19 +233,25 @@ internal sealed class AppModel : INotifyPropertyChanged
         {
             return;
         }
+        SyncStatus = "Syncing…";
         try
         {
             await Task.Run(open.Sync);
             if (vault == open)
             {
                 Me = await Task.Run(open.Identity);
-                Logins = await Task.Run(open.Items);
+                await ReloadAsync();
+                lastSynced = DateTime.Now;
+                SyncStatus = $"Synced at {lastSynced:t}";
             }
         }
         catch (Exception error)
         {
             if (vault == open)
             {
+                // Tried, so not again as soon as the window comes back to the front.
+                lastSynced = DateTime.Now;
+                SyncStatus = "Not synced";
                 Message = $"Couldn't sync ({Describe(error)}). Showing the copy on this PC.";
             }
         }
@@ -277,6 +277,7 @@ internal sealed class AppModel : INotifyPropertyChanged
             notTold = Describe(error);
         }
         var device = store.Load();
+        ForgetLogins();
         vault = null;
         open.Dispose();
         signer?.Dispose();
@@ -285,7 +286,6 @@ internal sealed class AppModel : INotifyPropertyChanged
         await WindowsHello.DeleteAsync(device.HelloKey);
         store.ForgetAccount();
         Me = null;
-        Logins = [];
         Message = notTold is null
             ? null
             : $"Removed, but the server couldn't be told ({notTold}). This PC stays in your device list until you remove it from another device.";
@@ -322,6 +322,8 @@ internal sealed class AppModel : INotifyPropertyChanged
             return;
         }
         field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        Notify(name);
     }
+
+    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

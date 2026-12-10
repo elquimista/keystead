@@ -11,9 +11,18 @@ namespace Keystead;
 ///   Keystead.exe --check <server> <setup code>   claims a new server with a sign-in key in
 ///                                                the TPM and checks the core end to end,
 ///                                                printing each step (exit code 1 if one fails)
-///   Keystead.exe --snapshot <file.png> [page]    draws the window to a picture: the page
+///   Keystead.exe --snapshot <file.png> [page] [options]
+///                                                draws the window to a picture: the page
 ///                                                it opens on, or another (welcome,
-///                                                jointeam, newserver, locked, working)
+///                                                jointeam, newserver, locked, working;
+///                                                unlocked shows the demo's logins, in
+///                                                Debug builds). Options: dark, light,
+///                                                narrow, collapsed, account, reveal,
+///                                                section=<name>, select=<login>,
+///                                                search=<text>
+///   Keystead.exe --demo                          opens the window on made-up logins,
+///                                                without a server or Windows Hello (Debug
+///                                                builds only)
 ///
 /// Output goes to standard output, so run them with it redirected, as
 /// `Start-Process -Wait -RedirectStandardOutput` does: the app has no console of its own.
@@ -29,27 +38,99 @@ public partial class App : Application
                 var passed = SignInCheck.Run(server, setupCode, "Windows check", Console.WriteLine);
                 Shutdown(passed ? 0 : 1);
                 break;
-            case ["--snapshot", var file, .. var rest]:
+            case ["--snapshot", var file, .. var options]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                var model = new AppModel();
-                var page = rest is [var name] && Enum.TryParse<Phase>(name, ignoreCase: true, out var chosen)
-                    ? chosen
-                    : model.Phase;
-                model.ShowForSnapshot(page);
-                Snapshot(new MainWindow(model, autoUnlock: false), file);
-                Shutdown(0);
+                Dispatcher.InvokeAsync(async () =>
+                {
+                    await SnapshotAsync(file, options);
+                    Shutdown(0);
+                });
                 break;
+#if DEBUG
+            case ["--demo"]:
+                var demo = new AppModel();
+                new MainWindow(demo, autoUnlock: false).Show();
+                _ = demo.ShowDemoAsync();
+                break;
+#endif
             default:
                 new MainWindow(new AppModel()).Show();
                 break;
         }
     }
 
-    /// Shows the window without taking the focus, draws it once it's laid out, and closes it.
-    private static void Snapshot(Window window, string file)
+    /// Draws a page of the window, set up as the options say, to a picture.
+    private async Task SnapshotAsync(string file, string[] options)
     {
+        var model = new AppModel();
+        var page = model.Phase;
+        string? Option(string name) =>
+            options.FirstOrDefault(option => option.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
+        foreach (var option in options)
+        {
+            if (Enum.TryParse<Phase>(option, ignoreCase: true, out var chosen))
+            {
+                page = chosen;
+            }
+        }
+        if (options.Contains("dark"))
+        {
+            ThemeMode = ThemeMode.Dark;
+        }
+        else if (options.Contains("light"))
+        {
+            ThemeMode = ThemeMode.Light;
+        }
+#if DEBUG
+        if (page == Phase.Unlocked)
+        {
+            await model.ShowDemoAsync();
+        }
+#endif
+        model.ShowForSnapshot(page);
+        var window = new MainWindow(model, autoUnlock: false);
+        if (options.Contains("narrow"))
+        {
+            window.Width = 860;
+        }
         window.ShowActivated = false;
         window.Show();
+        if (options.Contains("collapsed"))
+        {
+            model.NavExpanded = false;
+        }
+        if (Option("section") is { } section)
+        {
+            model.Section = model.Sections.First(entry => entry.Title == section);
+        }
+        if (Option("search") is { } search)
+        {
+            model.Search = search;
+        }
+        if (Option("select") is { } login)
+        {
+            model.Selected = model.Rows.First(row => row.Name == login);
+        }
+        if (options.Contains("reveal"))
+        {
+            foreach (var row in model.Details.Where(row => row.IsSecret).ToList())
+            {
+                await model.RevealAsync(row);
+            }
+        }
+        if (options.Contains("account"))
+        {
+            model.ShowAccount();
+        }
+        // Website icons and one-time codes load behind.
+        await Task.Delay(300);
+        Snapshot(window, file);
+    }
+
+    /// Draws the window once it's laid out, on the colour Windows puts behind it, and
+    /// closes it.
+    private static void Snapshot(Window window, string file)
+    {
         window.UpdateLayout();
         window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
         var dpi = VisualTreeHelper.GetDpi(window);
@@ -57,6 +138,13 @@ public partial class App : Application
             (int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX),
             (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY),
             dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var backdrop = new DrawingVisual();
+        using (var context = backdrop.RenderOpen())
+        {
+            var fill = window.TryFindResource("SolidBackgroundFillColorBaseBrush") as Brush ?? Brushes.White;
+            context.DrawRectangle(fill, null, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
+        }
+        bitmap.Render(backdrop);
         bitmap.Render(window);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));

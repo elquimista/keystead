@@ -8,9 +8,11 @@ namespace Keystead;
 
 /// Checks the Windows app's whole chain with a server that's just been set up: a sign-in key
 /// in the TPM, the Rust core through its C# bindings, claiming the server, adding a login,
-/// then opening the vault again with the same key, syncing and reading the login back. The
-/// account secret stays in memory; the key, the profile and its folder are deleted at the
-/// end. It says what each step did, never a password.
+/// then opening the vault again with the same key, syncing and reading the login back; then
+/// joining with an invite as the join page does, read from the line the owner sends, and
+/// the owner's app approving the new person on its own. The account secrets stay in
+/// memory; the keys, the profiles and their folder are deleted at the end. It says what
+/// each step did, never a password.
 internal static class SignInCheck
 {
     /// Runs every step, telling `report` about each; true if all of them worked.
@@ -53,11 +55,15 @@ internal static class SignInCheck
         report("Wrapped an account secret for Windows Hello; it opens with the same signature only");
 
         var deviceId = KeysteadFfiMethods.NewDeviceId();
-        // Its own name, apart from any device's sign-in key (see AppIdentity).
+        var guestDeviceId = KeysteadFfiMethods.NewDeviceId();
+        // Their own names, apart from any device's sign-in key (see AppIdentity).
         var keyName = $"Keystead check key {deviceId}";
+        var guestKeyName = $"Keystead check key {guestDeviceId}";
         var folder = Path.Combine(Path.GetTempPath(), "KeysteadCheck-" + Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(folder, "profile.json");
+        var guestProfile = Path.Combine(folder, "guest", "profile.json");
         var secret = RandomNumberGenerator.GetBytes(32);
+        var guestSecret = RandomNumberGenerator.GetBytes(32);
         var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
         var step = "making the sign-in key";
         try
@@ -104,6 +110,32 @@ internal static class SignInCheck
                     return false;
                 }
                 report("The login is listed, and its password reads back as it was saved");
+
+                step = "inviting someone";
+                var made = vault.Invite("Windows guest");
+                var invite = KeysteadFfiMethods.ParseInvite(made.Command);
+                report($"Made an invite {(invite.Key is null ? "without" : "with")} a key, and read it back from its line");
+
+                step = "joining with the invite";
+                watch.Restart();
+                using var guestSigner = TpmSigner.Create(guestKeyName);
+                using var guest = Vault.Join(
+                    guestProfile, invite.Server, invite.Token, invite.OwnerFingerprint, invite.Key,
+                    guestSecret, guestDeviceId, Environment.MachineName, guestSigner);
+                var joined = guest.Identity();
+                report($"Joined {joined.Server} as {joined.Name} in {Ms(watch)}");
+
+                step = "the owner's app approving them";
+                var approved = vault.Sync().Approved;
+                var listed2 = vault.Users().Any(user => user.Name == joined.Name && user.Approved);
+                if (invite.Key is not null && (!approved.Contains(joined.Name) || !listed2))
+                {
+                    report($"FAILED {step}: approved [{string.Join(", ", approved)}], listed as approved {listed2}");
+                    return false;
+                }
+                report(invite.Key is null
+                    ? "The server's invites have no key: the owner approves by fingerprint"
+                    : $"The owner's sync approved {joined.Name} on its own");
             }
 
             report("PASSED");
@@ -117,7 +149,9 @@ internal static class SignInCheck
         finally
         {
             CryptographicOperations.ZeroMemory(secret);
+            CryptographicOperations.ZeroMemory(guestSecret);
             TpmSigner.Delete(keyName);
+            TpmSigner.Delete(guestKeyName);
             if (Directory.Exists(folder))
             {
                 Directory.Delete(folder, recursive: true);

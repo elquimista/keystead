@@ -1,0 +1,684 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Keystead.Core;
+
+namespace Keystead;
+
+/// The unlocked window: where you are in the navigation pane, the list it shows, the
+/// selected login's details, and copying. Secrets are decrypted only when shown or copied,
+/// and dropped when the login is left or Keystead locks.
+internal sealed partial class AppModel
+{
+    private ILoginSource? source;
+    private ItemSummary[] items = [];
+    private FolderSummary[] folderList = [];
+    private readonly SecureClipboard clipboard = new();
+    /// Website icons by their id, while unlocked.
+    private readonly Dictionary<string, Task<ImageSource?>> images = [];
+    private readonly DispatcherTimer codeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer noticeTimer = new();
+    private DetailRow? codeRow;
+    private ulong codeLeft;
+    private DateTime lastSynced = DateTime.MinValue;
+
+    public ObservableCollection<NavEntry> Sections { get; } = [];
+    public ObservableCollection<DetailRow> Details { get; } = [];
+    public ObservableCollection<DetailRow> Sharing { get; } = [];
+
+    private NavEntry? section;
+    /// Where the navigation pane is.
+    public NavEntry? Section
+    {
+        get => section;
+        set
+        {
+            // Null when the list can't show the place, as for the account page.
+            if (value is null or { IsHeader: true } || Equals(section, value))
+            {
+                return;
+            }
+            Set(ref section, value);
+            Notify(nameof(IsAccountPage));
+            Refilter();
+        }
+    }
+
+    public bool IsAccountPage => section?.Kind == NavKind.Account;
+
+    private bool navExpanded = true;
+    /// The navigation pane shows its labels; collapsed, only its icons.
+    public bool NavExpanded
+    {
+        get => navExpanded;
+        set
+        {
+            Set(ref navExpanded, value);
+            Notify(nameof(NavLabelVisibility));
+            Notify(nameof(NavDividerVisibility));
+        }
+    }
+
+    public Visibility NavLabelVisibility => navExpanded ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NavDividerVisibility => navExpanded ? Visibility.Collapsed : Visibility.Visible;
+
+    private string search = "";
+    public string Search
+    {
+        get => search;
+        set
+        {
+            Set(ref search, value);
+            if (IsAccountPage && value.Length > 0)
+            {
+                Section = Sections.FirstOrDefault();
+            }
+            else
+            {
+                Refilter();
+            }
+        }
+    }
+
+    private IReadOnlyList<LoginRow> rows = [];
+    public IReadOnlyList<LoginRow> Rows
+    {
+        get => rows;
+        private set => Set(ref rows, value);
+    }
+
+    private LoginRow? selected;
+    public LoginRow? Selected
+    {
+        get => selected;
+        set
+        {
+            if (selected == value)
+            {
+                return;
+            }
+            // The details first, so the window shows the new login with them.
+            selected = value;
+            ShowDetails();
+            Notify(nameof(Selected));
+        }
+    }
+
+    private string listTitle = "";
+    public string ListTitle
+    {
+        get => listTitle;
+        private set => Set(ref listTitle, value);
+    }
+
+    private string countText = "";
+    public string CountText
+    {
+        get => countText;
+        private set => Set(ref countText, value);
+    }
+
+    private string emptyText = "";
+    /// What the list says when it's empty.
+    public string EmptyText
+    {
+        get => emptyText;
+        private set => Set(ref emptyText, value);
+    }
+
+    /// The selected login's folder, or whose it is, under its name.
+    private string selectedPlace = "";
+    public string SelectedPlace
+    {
+        get => selectedPlace;
+        private set => Set(ref selectedPlace, value);
+    }
+
+    /// Why the selected login is archived, if it is.
+    private string archivedNote = "";
+    public string ArchivedNote
+    {
+        get => archivedNote;
+        private set => Set(ref archivedNote, value);
+    }
+
+    /// What was just copied, in the status bar.
+    private string notice = "";
+    public string Notice
+    {
+        get => notice;
+        private set => Set(ref notice, value);
+    }
+
+    private string syncStatus = "";
+    public string SyncStatus
+    {
+        get => syncStatus;
+        private set => Set(ref syncStatus, value);
+    }
+
+    // MARK: Loading
+
+    /// Reads the logins and folders again, keeping your place and selection.
+    private async Task ReloadAsync()
+    {
+        if (source is not { } from)
+        {
+            return;
+        }
+        var (newItems, newFolders) = await Task.Run(() => (from.Items(), from.FolderSummaries()));
+        if (source != from)
+        {
+            return;
+        }
+        items = newItems;
+        folderList = newFolders;
+        var ids = newItems.Select(item => item.Id).ToHashSet();
+        rowCache = rowCache.Where(pair => ids.Contains(pair.Key)).ToDictionary();
+        BuildSections();
+        Refilter();
+    }
+
+    private void BuildSections()
+    {
+        var entries = new List<NavEntry> { new(NavKind.AllLogins, "All logins", "") };
+        var live = items.Where(item => item.ArchivedAt is null).ToList();
+        if (live.Any(item => item.Folder is null && item.SharedWithMe))
+        {
+            entries.Add(new(NavKind.SharedWithMe, "Shared with me", ""));
+        }
+        if (folderList.Length > 0)
+        {
+            entries.Add(new(NavKind.Header, "Folders", ""));
+            entries.AddRange(folderList
+                .Select(folder => folder.Name)
+                .Order(StringComparer.CurrentCultureIgnoreCase)
+                .Select(name => new NavEntry(NavKind.Folder, name, "", name)));
+            if (live.Any(item => item.Folder is null && !item.SharedWithMe))
+            {
+                entries.Add(new(NavKind.NoFolder, "No folder", ""));
+            }
+        }
+        if (items.Any(item => item.ArchivedAt is not null))
+        {
+            entries.Add(new(NavKind.Archive, "Archive", ""));
+        }
+
+        var place = section;
+        if (!entries.SequenceEqual(Sections))
+        {
+            Sections.Clear();
+            foreach (var entry in entries)
+            {
+                Sections.Add(entry);
+            }
+        }
+        // The same place if it's still there; the account page isn't in this list.
+        section = place is { Kind: NavKind.Account } || (place is not null && entries.Contains(place))
+            ? place
+            : entries[0];
+        Notify(nameof(Section));
+        Notify(nameof(IsAccountPage));
+    }
+
+    /// Shows the logins in the current place that match the search, keeping the selected
+    /// one if it's still there, else selecting the first.
+    private void Refilter()
+    {
+        var kind = section?.Kind ?? NavKind.AllLogins;
+        IEnumerable<ItemSummary> shown = kind switch
+        {
+            NavKind.Archive => items.Where(item => item.ArchivedAt is not null),
+            NavKind.SharedWithMe => items.Where(item => item.ArchivedAt is null && item.Folder is null && item.SharedWithMe),
+            NavKind.NoFolder => items.Where(item => item.ArchivedAt is null && item.Folder is null && !item.SharedWithMe),
+            NavKind.Folder => items.Where(item => item.ArchivedAt is null && item.Folder == section!.Folder),
+            _ => items.Where(item => item.ArchivedAt is null),
+        };
+        var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var keep = selected?.Id;
+        var newRows = shown
+            .Where(item => words.All(word => Matches(item, word)))
+            .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(item => item.Username, StringComparer.CurrentCultureIgnoreCase)
+            .Select(Row)
+            .ToList();
+        Rows = newRows;
+        ListTitle = section?.Title ?? "All logins";
+        CountText = newRows.Count == 1 ? "1 login" : $"{newRows.Count:N0} logins";
+        EmptyText = words.Length > 0 ? $"No logins match “{search.Trim()}”"
+            : kind == NavKind.Archive ? "No archived logins"
+            : "No logins here yet";
+        Selected = newRows.FirstOrDefault(row => row.Id == keep) ?? newRows.FirstOrDefault();
+    }
+
+    /// Rows by login, kept while the login stays the same: a sync or a search then keeps the
+    /// selected login's shown password and notes.
+    private Dictionary<string, LoginRow> rowCache = [];
+
+    private LoginRow Row(ItemSummary item)
+    {
+        if (!rowCache.TryGetValue(item.Id, out var row) || !Same(row.Item, item))
+        {
+            row = new LoginRow(item, LoadImageAsync);
+            rowCache[item.Id] = row;
+        }
+        return row;
+    }
+
+    private static bool Same(ItemSummary a, ItemSummary b) =>
+        ReferenceEquals(a, b)
+        || (Bare(a) == Bare(b)
+            && a.SharedWith.SequenceEqual(b.SharedWith)
+            && a.SharedWithGroups.SequenceEqual(b.SharedWithGroups)
+            && a.Fields.SequenceEqual(b.Fields)
+            && a.Related.SequenceEqual(b.Related));
+
+    /// Without its lists, which records compare by reference.
+    private static ItemSummary Bare(ItemSummary item) => item with
+    {
+        SharedWith = Array.Empty<string>(),
+        SharedWithGroups = Array.Empty<string>(),
+        Fields = Array.Empty<string>(),
+        Related = Array.Empty<RelatedLogin>(),
+    };
+
+    private static bool Matches(ItemSummary item, string word) =>
+        item.Name.Contains(word, StringComparison.CurrentCultureIgnoreCase)
+        || item.Username.Contains(word, StringComparison.CurrentCultureIgnoreCase)
+        || item.Url.Contains(word, StringComparison.CurrentCultureIgnoreCase)
+        || item.Description.Contains(word, StringComparison.CurrentCultureIgnoreCase);
+
+    private Task<ImageSource?> LoadImageAsync(LoginRow row)
+    {
+        var id = row.Item.TileImageId;
+        if (!images.TryGetValue(id, out var loading))
+        {
+            loading = LoadImageAsync(row.Id);
+            images[id] = loading;
+        }
+        return loading;
+    }
+
+    private async Task<ImageSource?> LoadImageAsync(string itemId)
+    {
+        if (source is not { } from)
+        {
+            return null;
+        }
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var png = from.TileImage(itemId);
+                if (png.Length == 0)
+                {
+                    return null;
+                }
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = new MemoryStream(png);
+                image.EndInit();
+                image.Freeze();
+                return (ImageSource?)image;
+            });
+        }
+        catch (Exception)
+        {
+            // Drawn as its letter instead.
+            return null;
+        }
+    }
+
+    // MARK: The selected login
+
+    private void ShowDetails()
+    {
+        codeTimer.Stop();
+        codeRow = null;
+        Details.Clear();
+        Sharing.Clear();
+        SelectedPlace = "";
+        ArchivedNote = "";
+        if (selected?.Item is not { } item)
+        {
+            return;
+        }
+
+        void Add(ObservableCollection<DetailRow> list, DetailRow row)
+        {
+            row.ShowsDivider = list.Count > 0;
+            list.Add(row);
+        }
+
+        if (item.SignIn.Length > 0)
+        {
+            Add(Details, new(DetailKind.SignIn, "Signs in with", item.SignInName));
+            if (item.Username.Length > 0)
+            {
+                Add(Details, new(DetailKind.Username, item.SignIn == "email" ? "Email" : "Account", item.Username) { CanCopy = true });
+            }
+        }
+        else
+        {
+            if (item.Username.Length > 0)
+            {
+                Add(Details, new(DetailKind.Username, "Username", item.Username) { CanCopy = true });
+            }
+            Add(Details, new(DetailKind.Password, PasswordWord(item, capital: true), "", secret: true) { CanCopy = true, IsMono = true });
+        }
+        if (item.HasOneTimeCode)
+        {
+            codeRow = new(DetailKind.OneTimeCode, "One-time code", "") { CanCopy = true, IsMono = true };
+            Add(Details, codeRow);
+            _ = RefreshCodeAsync();
+        }
+        if (item.Url.Length > 0)
+        {
+            Add(Details, new(DetailKind.Website, "Website", item.Url) { CanCopy = true, CanOpen = WebsiteUri(item.Url) is not null });
+        }
+        foreach (var field in item.Fields)
+        {
+            Add(Details, new(DetailKind.Field, field, "", secret: true) { FieldName = field, CanCopy = true });
+        }
+        if (item.Description.Length > 0)
+        {
+            Add(Details, new(DetailKind.Description, "Description", item.Description) { IsMultiline = true });
+        }
+        Add(Details, new(DetailKind.Notes, "Notes", "", secret: true) { IsMultiline = true });
+
+        if (item.Folder is { } folder)
+        {
+            Add(Sharing, new(DetailKind.Folder, "Folder", folder));
+        }
+        if (item.Owner is { } owner)
+        {
+            Add(Sharing, new(DetailKind.Owner, "Owner", owner));
+        }
+        var with = item.SharedWith.Concat(item.SharedWithGroups).ToList();
+        if (with.Count > 0)
+        {
+            Add(Sharing, new(DetailKind.SharedWith, "Shared with", string.Join(", ", with)) { IsMultiline = true });
+        }
+
+        SelectedPlace = item.Folder ?? (item.Owner is { } whose ? $"Shared with you by {whose}" : "Yours alone, in no folder");
+        if (item.ArchivedAt is { } at)
+        {
+            var when = DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime.ToString("d");
+            ArchivedNote = item.ArchiveReason.Length > 0
+                ? $"Archived on {when}: {item.ArchiveReason}"
+                : $"Archived on {when}: its account is no longer in use.";
+        }
+    }
+
+    /// Shows a secret row's value, decrypting it, or hides it again, forgetting it.
+    public async Task RevealAsync(DetailRow row)
+    {
+        if (row.Shown)
+        {
+            row.Shown = false;
+            row.Value = "";
+            return;
+        }
+        if (selected is not { } login || source is not { } from)
+        {
+            return;
+        }
+        try
+        {
+            var value = row.Kind switch
+            {
+                DetailKind.Password => await Task.Run(() => from.Password(login.Id)),
+                DetailKind.Field => await Task.Run(() => from.FieldValue(login.Id, row.FieldName!)),
+                DetailKind.Notes => await Task.Run(() => from.Details(login.Id).Notes),
+                _ => row.Value,
+            };
+            if (selected != login || !Details.Contains(row))
+            {
+                return;
+            }
+            row.Value = row.Kind == DetailKind.Notes && value.Length == 0 ? "No notes" : value;
+            row.Shown = true;
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+        }
+    }
+
+    private async Task RefreshCodeAsync()
+    {
+        if (selected is not { } login || source is not { } from || codeRow is not { } row)
+        {
+            return;
+        }
+        try
+        {
+            var code = await Task.Run(() => from.OneTimeCode(login.Id));
+            if (codeRow != row)
+            {
+                return;
+            }
+            row.Value = code is null ? "" : Grouped(code.Code);
+            codeLeft = code?.Remaining ?? 0;
+            row.Note = code is null ? "" : $"{codeLeft} s";
+            codeTimer.Start();
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+        }
+    }
+
+    private void CodeTick()
+    {
+        if (codeRow is not { } row)
+        {
+            codeTimer.Stop();
+            return;
+        }
+        if (codeLeft <= 1)
+        {
+            codeTimer.Stop();
+            _ = RefreshCodeAsync();
+            return;
+        }
+        codeLeft--;
+        row.Note = $"{codeLeft} s";
+    }
+
+    /// "492 039", as authenticator apps show codes.
+    private static string Grouped(string code) => code.Length switch
+    {
+        6 => $"{code[..3]} {code[3..]}",
+        8 => $"{code[..4]} {code[4..]}",
+        _ => code,
+    };
+
+    // MARK: Copying and opening
+
+    /// Copies the selected login's password, cleared after 30 seconds. A login that signs in
+    /// another way has none: its username, the address or account, is copied instead.
+    public Task CopyPasswordAsync() => CopyAsync(DetailKind.Password);
+
+    public Task CopyAsync(DetailRow row) => CopyAsync(row.Kind, row.FieldName);
+
+    public async Task CopyAsync(DetailKind kind, string? field = null)
+    {
+        if (selected is not { } login || source is not { } from)
+        {
+            return;
+        }
+        var item = login.Item;
+        try
+        {
+            switch (kind)
+            {
+                case DetailKind.Password when item.SignIn.Length > 0:
+                case DetailKind.Username:
+                    if (item.Username.Length == 0)
+                    {
+                        Message = $"{item.Name} has no username.";
+                        return;
+                    }
+                    clipboard.CopyPlain(item.Username);
+                    Noted($"Copied the username for {item.Name}.", secret: false);
+                    break;
+                case DetailKind.Password:
+                    clipboard.Copy(await Task.Run(() => from.Password(login.Id)));
+                    Noted($"Copied the {PasswordWord(item)} for {item.Name}.", secret: true);
+                    break;
+                case DetailKind.OneTimeCode:
+                    var code = await Task.Run(() => from.OneTimeCode(login.Id));
+                    if (code is null)
+                    {
+                        Message = $"{item.Name} has no one-time codes.";
+                        return;
+                    }
+                    clipboard.Copy(code.Code);
+                    Noted($"Copied the one-time code for {item.Name}.", secret: true);
+                    break;
+                case DetailKind.Website:
+                    if (item.Url.Length == 0)
+                    {
+                        return;
+                    }
+                    clipboard.CopyPlain(item.Url);
+                    Noted($"Copied the website for {item.Name}.", secret: false);
+                    break;
+                case DetailKind.Field when field is not null:
+                    clipboard.Copy(await Task.Run(() => from.FieldValue(login.Id, field)));
+                    Noted($"Copied {field} for {item.Name}.", secret: true);
+                    break;
+            }
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+        }
+    }
+
+    /// Opens the selected login's website in the default browser.
+    public void OpenWebsite()
+    {
+        if (selected?.Item is not { } item)
+        {
+            return;
+        }
+        if (WebsiteUri(item.Url) is not { } uri)
+        {
+            Message = item.Url.Length == 0 ? $"{item.Name} has no website." : $"“{item.Url}” isn't a web address.";
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            Message = $"Couldn't open the website ({error.Message}).";
+        }
+    }
+
+    /// The login's website as an http or https address, adding https:// when it has none.
+    private static Uri? WebsiteUri(string url)
+    {
+        var trimmed = url.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+        var full = trimmed.Contains("://") ? trimmed : "https://" + trimmed;
+        return Uri.TryCreate(full, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            ? uri
+            : null;
+    }
+
+    /// What the login calls its password, such as "passcode".
+    private static string PasswordWord(ItemSummary item, bool capital = false)
+    {
+        var word = item.PasswordLabel.Length > 0 ? item.PasswordLabel : "Password";
+        return capital ? word : word.ToLower(System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    private void Noted(string text, bool secret)
+    {
+        Notice = secret ? $"{text} It clears in 30 seconds." : text;
+        noticeTimer.Stop();
+        noticeTimer.Interval = secret ? SecureClipboard.ClearAfter : TimeSpan.FromSeconds(5);
+        noticeTimer.Start();
+    }
+
+    // MARK: Opening and closing
+
+    private void StartLogins(ILoginSource from)
+    {
+        source = from;
+        codeTimer.Tick -= CodeTicked;
+        codeTimer.Tick += CodeTicked;
+        noticeTimer.Tick -= NoticeEnded;
+        noticeTimer.Tick += NoticeEnded;
+    }
+
+    private void CodeTicked(object? sender, EventArgs e) => CodeTick();
+
+    private void NoticeEnded(object? sender, EventArgs e)
+    {
+        noticeTimer.Stop();
+        Notice = "";
+    }
+
+    /// Forgets every login, decrypted value and picture, and clears our copy from the
+    /// clipboard: on locking.
+    private void ForgetLogins()
+    {
+        clipboard.ClearNow();
+        source = null;
+        items = [];
+        folderList = [];
+        images.Clear();
+        rowCache = [];
+        Selected = null;
+        Rows = [];
+        Sections.Clear();
+        section = null;
+        search = "";
+        Notify(nameof(Search));
+        Notify(nameof(Section));
+        Notice = "";
+        SyncStatus = "";
+        lastSynced = DateTime.MinValue;
+    }
+
+    /// Quitting ends the timer that clears a copied password, so it's cleared now.
+    public void ClearClipboardBeforeQuitting() => clipboard.ClearNow();
+
+    /// Syncs when the window comes back to the front, if it's been a minute.
+    public async Task SyncIfStaleAsync()
+    {
+        if (Phase == Phase.Unlocked && DateTime.Now - lastSynced > TimeSpan.FromMinutes(1))
+        {
+            await SyncAsync();
+        }
+    }
+
+    public void ShowAccount() => Section = new NavEntry(NavKind.Account, "Account", "");
+
+#if DEBUG
+    /// Opens the window on made-up logins, without a server or Windows Hello.
+    public async Task ShowDemoAsync()
+    {
+        StartLogins(new DemoLogins());
+        Me = DemoLogins.Me;
+        await ReloadAsync();
+        lastSynced = DateTime.Now;
+        SyncStatus = $"Synced at {lastSynced:t}";
+        Phase = Phase.Unlocked;
+    }
+#endif
+}
