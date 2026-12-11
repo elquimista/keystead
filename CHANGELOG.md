@@ -2,6 +2,15 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.39.1
+
+Update the apps; the server is the same as 0.39.0's, and its image is published again as 0.39.1.
+
+**Mac app and Windows app**
+
+- Notifications about devices added with your Recovery Kit come within a minute while Keystead is locked, not up to 15 minutes later: the apps ask every minute. The Mac asks only while locked, as its unlocked window already hears from the server at once; Windows asks locked or not, as its window syncs only when it comes to the front.
+- A device unlocked while its server was updated to 0.39.0 couldn't ask while locked until it was locked and unlocked again: the server hadn't taken its check token. While no server has taken it, the device now gives it again at a sync, at most hourly.
+
 ## 0.39.0
 
 Update the server and everyone's apps in any order. Notifications about devices added with your Recovery Kit come once the server and the apps are on 0.39.0; with an older server, 0.39.0 apps say so only inside the app, as 0.38.0 does. The server adds what it needs to its database when it starts.
