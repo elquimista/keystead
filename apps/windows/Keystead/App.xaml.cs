@@ -17,10 +17,12 @@ namespace Keystead;
 ///                                                jointeam, newserver, locked, working;
 ///                                                unlocked shows the demo's logins, in
 ///                                                Debug builds; recover, recoverwithhelp,
-///                                                waitingforowner). Options: dark, light,
+///                                                waitingforowner, addthispc,
+///                                                addingthispc). Options: dark, light,
 ///                                                narrow, collapsed, account, member,
 ///                                                recovering, reveal, kit, aftersetup,
 ///                                                words, typed, approved, printpage,
+///                                                adddevice, joined,
 ///                                                section=<name>, select=<login>,
 ///                                                search=<text>
 ///   Keystead.exe --demo                          opens the window on made-up logins,
@@ -96,6 +98,10 @@ public partial class App : Application
         {
             model.ShowDemoClaim(approved: options.Contains("approved"));
         }
+        if (page == Phase.AddingThisPc)
+        {
+            model.ShowDemoJoining();
+        }
         if (options.Contains("member") || options.Contains("recovering"))
         {
             model.ShowDemoAccount(member: options.Contains("member"), recovering: options.Contains("recovering"));
@@ -159,6 +165,12 @@ public partial class App : Application
         {
             model.ShowAccount();
         }
+#if DEBUG
+        if (options.Contains("adddevice"))
+        {
+            model.ShowDemoAddDevice(joined: options.Contains("joined"));
+        }
+#endif
         if (options.Contains("kit") || options.Contains("aftersetup"))
         {
             await model.ShowRecoveryKitAsync();

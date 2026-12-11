@@ -424,16 +424,19 @@ private struct Outcome: View {
 /// code monospaced.
 private struct CodeField: View {
     let title: String
+    let example: String
     @Binding var text: String
 
-    init(_ title: String, text: Binding<String>) {
+    /// A fingerprint's eight groups by default; a new device's code has five.
+    init(_ title: String, text: Binding<String>, example: String = "1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d") {
         self.title = title
+        self.example = example
         _text = text
     }
 
     var body: some View {
         LabeledContent(title) {
-            TextField(title, text: $text, prompt: Text("1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d"))
+            TextField(title, text: $text, prompt: Text(example))
                 .labelsHidden()
                 .font(.system(.body, design: .monospaced))
                 .multilineTextAlignment(.trailing)
@@ -1457,8 +1460,8 @@ private struct AddDeviceSheet: View {
             width: 520, title: "Add a Device", actionTitle: "Send",
             canAct: newDevice != nil && !code.trimmed.isEmpty
         ) {
-            let name = try await model.sendAccount(toNewDevice: code)
-            model.noteAddedDevice(name)
+            _ = try await model.sendAccount(toNewDevice: code)
+            model.noteAddedDevice()
             sent = true
             return true
         } content: {
@@ -1478,7 +1481,7 @@ private struct AddDeviceSheet: View {
                     }
                     Section {
                         if newDevice != nil {
-                            CodeField("Code", text: $code)
+                            CodeField("Code", text: $code, example: "1a2b-3c4d-5e6f-7a8b-9c0d")
                         } else {
                             WaitingRow(text: "Waiting for the new device, for up to ten minutes…")
                         }

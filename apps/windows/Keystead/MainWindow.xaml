@@ -170,11 +170,14 @@
                        HorizontalAlignment="Center" />
             <TextBlock Margin="0,8,0,28" TextWrapping="Wrap" TextAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Your team's passwords, on your team's own server. Join your team with the invite you were sent, set up a new server if you run one, or bring your account back with your Recovery Kit." />
+                       Text="Your team's passwords, shared safely." />
             <Button Content="Join a team…" Style="{DynamicResource AccentButtonStyle}"
                     HorizontalAlignment="Stretch" Padding="12,8" Click="JoinChoiceClicked" />
             <Button Content="Set up a new team…" HorizontalAlignment="Stretch" Padding="12,8"
                     Margin="0,8,0,0" Click="NewServerChoiceClicked" />
+            <Button Content="Add this PC…" HorizontalAlignment="Stretch" Padding="12,8"
+                    Margin="0,8,0,0" Click="AddThisPcChoiceClicked"
+                    ToolTip="Already use Keystead on another device? Bring your account here." />
             <Button Content="Recover your account…" HorizontalAlignment="Stretch" Padding="12,8"
                     Margin="0,8,0,0" Click="RecoverChoiceClicked" />
         </StackPanel>
@@ -214,6 +217,26 @@
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
                 <Button Content="Set up" Padding="16,6" Margin="8,0,0,0"
                         Style="{DynamicResource AccentButtonStyle}" Click="SetUpClicked" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Adding this PC to an account another device has: the line it shows. -->
+        <StackPanel x:Name="AddThisPcPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="480">
+            <TextBlock Text="Add this PC" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="On your other device, choose Add a device on your own page, then paste the line it shows here. Once your account arrives, Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+            <TextBox x:Name="SetupLine" AcceptsReturn="False" TextWrapping="Wrap" MinHeight="64"
+                     FontFamily="Consolas" TextChanged="SetupLineChanged"
+                     AutomationProperties.Name="The line your other device shows" />
+            <TextBlock Margin="0,14,0,0">
+                <Hyperlink Click="RecoverChoiceClicked">No other device? Recover with your Recovery Kit.</Hyperlink>
+            </TextBlock>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
+                <Button x:Name="AddThisPcButton" Content="Continue" Padding="16,6" Margin="8,0,0,0"
+                        Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="AddThisPcClicked" />
             </StackPanel>
         </StackPanel>
 
@@ -274,16 +297,30 @@
         </StackPanel>
 
         <!-- Waiting for the owner to approve this PC's new keys, then finishing. -->
-        <Grid x:Name="WaitingForOwnerPage" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
+        <Grid x:Name="WaitingPage" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
             <StackPanel x:Name="WaitingPanel">
-                <TextBlock Text="Read this fingerprint to your team's owner" FontSize="24" FontWeight="SemiBold"
-                           TextWrapping="Wrap" />
+                <TextBlock x:Name="WaitingTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="WaitingNote" Margin="0,4,0,16" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                <Border Style="{StaticResource Card}" Padding="16,14">
-                    <TextBlock x:Name="ClaimFingerprint" FontFamily="Consolas" FontSize="20"
-                               HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                </Border>
+                <DockPanel>
+                    <!-- For the code to type on the other device, not the fingerprint read to the owner. -->
+                    <Button x:Name="CopyCodeButton" DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0"
+                            VerticalAlignment="Center" Click="CopyJoiningCodeClicked"
+                            ToolTip="Copy the code, to paste on your other device">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="CopyCodeGlyph" Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
+                            <!-- As wide as "Copied", so the code doesn't move when it says so. -->
+                            <Grid>
+                                <TextBlock Text="Copied" Visibility="Hidden" />
+                                <TextBlock x:Name="CopyCodeText" Text="Copy" HorizontalAlignment="Center" />
+                            </Grid>
+                        </StackPanel>
+                    </Button>
+                    <Border Style="{StaticResource Card}" Padding="16,14">
+                        <TextBlock x:Name="WaitingCode" FontFamily="Consolas" FontSize="20"
+                                   HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Border>
+                </DockPanel>
                 <DockPanel Margin="0,20,0,0">
                     <Button DockPanel.Dock="Right" Content="Cancel" Padding="16,6" IsCancel="True"
                             Click="CancelWaitingClicked" />
@@ -626,6 +663,18 @@
                             </Border>
 
                             <TextBlock Text="Devices" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                                <DockPanel Margin="16,10,12,10">
+                                    <Button DockPanel.Dock="Right" Content="Add a device…" Padding="14,5"
+                                            VerticalAlignment="Center" Click="AddDeviceClicked" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Use Keystead on another device" />
+                                        <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="Bring your account to another PC or Mac, without your Recovery Kit: paste a line from here there, then type the code it shows here." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
                             <Border Style="{StaticResource Card}">
                                 <!-- The last row's line sits under the card's own edge. -->
                                 <ItemsControl ItemsSource="{Binding Devices}" Focusable="False" Margin="0,0,0,-1">
@@ -763,6 +812,70 @@
                             </Grid>
                             <TextBlock x:Name="KitWarning" Margin="0,12,0,0" FontSize="12" TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Adding another device to this account, as a dialog like the kit's: the line to
+             paste there, then the code it shows. -->
+        <Grid x:Name="AddDeviceOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}">
+            <Border Width="540" MaxHeight="660" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <UniformGrid Columns="2" HorizontalAlignment="Right" Width="260">
+                            <Button x:Name="AddDeviceCancelButton" Content="Cancel" Margin="0,0,4,0"
+                                    HorizontalAlignment="Stretch" Click="AddDeviceCancelClicked" />
+                            <Button x:Name="SendButton" Content="Send" Margin="4,0,0,0" HorizontalAlignment="Stretch"
+                                    Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="SendClicked"
+                                    ToolTip="Windows Hello asks first" />
+                        </UniformGrid>
+                    </Border>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <StackPanel Margin="24,22,24,20">
+                            <TextBlock Text="Add a device" FontSize="20" FontWeight="SemiBold" />
+                            <TextBlock x:Name="AddDeviceError" Margin="0,12,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                            <StackPanel x:Name="AddDeviceMaking" Orientation="Horizontal" Margin="0,16,0,0">
+                                <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                                <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="Making a line for the new device…"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel x:Name="AddDeviceSteps">
+                                <TextBlock Text="1. Paste this line on the new device" FontWeight="SemiBold" Margin="0,16,0,6" />
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0" VerticalAlignment="Top"
+                                            Click="CopyLineClicked" ToolTip="Copy the line, to this PC's clipboard">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
+                                            <TextBlock Text="Copy" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBox x:Name="AddDeviceLine" IsReadOnly="True" TextWrapping="Wrap"
+                                             FontFamily="Consolas" AutomationProperties.Name="The line for the new device" />
+                                </DockPanel>
+                                <TextBlock Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="In Keystead on the new device, choose Add this PC or Add this Mac, and paste it. On the command line, run it." />
+                                <TextBlock x:Name="CodeHeading" FontWeight="SemiBold" Margin="0,18,0,6" />
+                                <StackPanel x:Name="NewDeviceWaiting" Orientation="Horizontal" MinHeight="32">
+                                    <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                                    <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
+                                               Text="Waiting for the new device, for up to ten minutes…"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <TextBox x:Name="NewDeviceCode" FontFamily="Consolas" TextChanged="NewDeviceCodeChanged"
+                                         KeyDown="NewDeviceCodeKeyDown" AutomationProperties.Name="The code the new device shows" />
+                                <TextBlock Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="Typing it checks that your account goes to that device and nowhere else. Then Windows Hello confirms sending it." />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

@@ -10,10 +10,14 @@ namespace Keystead;
 /// What the window shows.
 internal enum Phase
 {
-    /// No account on this PC: join a team, or set up a new server.
+    /// No account on this PC: join a team, set up a new one, add this PC or recover.
     Welcome,
     JoinTeam,
     NewServer,
+    /// Adding this PC to an account another device has: pasting the line it shows.
+    AddThisPc,
+    /// Waiting for the other device to send the account, showing the code to type there.
+    AddingThisPc,
     /// Recovering an account with its Recovery Kit's 24 words.
     Recover,
     /// Recovering with the owner's help: pasting the line they sent.
@@ -257,7 +261,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         if (hello is null || publicKey is null || !publicKey.AsSpan().SequenceEqual(device.HelloPublicKey))
         {
             Message = "Windows Hello no longer has Keystead's key, as after its PIN was reset. "
-                + "Remove Keystead from this PC, then add this PC with your Recovery Kit.";
+                + "Remove Keystead from this PC, then add this PC again from another device, or with your Recovery Kit.";
             return null;
         }
         var signature = await WindowsHello.SignAsync(hello, device.Challenge);

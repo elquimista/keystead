@@ -2,8 +2,8 @@
 
 The Windows app: WPF on .NET 10, with the same Rust core as the Mac app and the CLI,
 through UniFFI's C# bindings. It sets a PC up with an account (joining a team with an
-invite, claiming a new server, or recovering an account), unlocks with Windows Hello and
-locks when you step away.
+invite, claiming a new server, adding this PC from another device, or recovering an
+account), unlocks with Windows Hello and locks when you step away.
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
@@ -44,6 +44,19 @@ Recovering works as on the Mac:
   (escrow), after Windows Hello, and cancel a recovery started for them that they didn't
   ask for. Starting and approving someone else's recovery needs the owner's People page,
   which the Windows app doesn't have yet: the Mac app or the CLI does it.
+
+Moving your account to another device works as on the Mac, without the Recovery Kit:
+
+- **Add this PC** on the welcome page takes the line another device shows (a PC's Add a
+  device, a Mac's People › You › Add a Device, or `keystead add-device` on the command
+  line), shows a code to type there (Copy puts it on the clipboard as it is: it isn't
+  secret), and waits up to ten minutes for the account, sealed for this PC. Then Windows
+  Hello asks twice, as for joining.
+- **Add a device** on the account page shows a line to paste on the new device and, once
+  it has joined, asks for the code it shows. A wrong code changes nothing; the right one,
+  after Windows Hello, sends the account to that device only. The line copies to this PC
+  only, as secrets do, and stops working if you cancel. The list of devices follows once
+  the new one has added itself, after its own prompts.
 
 As on the Mac, the app holds no client logic of its own. It supplies the account secret and
 the device's sign-in key:
@@ -108,23 +121,25 @@ Hello itself would ask), makes a sign-in key in the TPM, claims the server, adds
 opens the vault again with the same key, syncs and reads the login back; then makes an
 invite, reads it back from the line the owner sends, as the join page does, joins with it
 with a second TPM key, and checks the owner's sync approves the new person on its own;
-then recovers the owner's account on a third key from its Recovery Kit's words, and the
-new person's with the owner's help (claim, approval by fingerprint, finishing). It prints
-each step and `PASSED`, or `FAILED` and why (exit code 1). It keeps nothing: its
-keys have their own names, and it deletes them, the profiles and their folder afterwards.
-The server stays claimed, so use a throwaway one.
+then recovers the owner's account on a third key from its Recovery Kit's words; adds a
+fourth device to it with a line and the code that device shows, after checking a wrong
+code is refused; and recovers the new person's account with the owner's help (claim,
+approval by fingerprint, finishing). It prints each step and `PASSED`, or `FAILED` and
+why (exit code 1). It keeps nothing: its keys have their own names, and it deletes them,
+the profiles and their folder afterwards. The server stays claimed, so use a throwaway one.
 
 `--snapshot <file.png> [page] [options]` draws the window to a picture and quits: the page
 it would open on, or `welcome`, `jointeam`, `newserver`, `recover`, `recoverwithhelp`,
-`waitingforowner`, `locked`, `working` or, in Debug builds, `unlocked`, which shows
-made-up logins. The options set it up: `dark` or `light`, `narrow`, `collapsed`,
-`account`, `member` (the account page as someone who isn't the owner), `recovering`,
-`section=<name>`, `search=<text>`, `select=<login>`, `reveal` (shows the selected login's
-secrets, made up too), `kit` and `aftersetup` (the Recovery Kit, of an all-zero secret),
-`words` (the kit's words shown), `typed` (a made-up kit's words pasted on the recover
-page), `approved` (waiting for the owner, approved) and `printpage` (the printed kit, on
-US Letter). It draws what's inside the
-window, on the colour Windows puts behind it; the title bar and Mica need a screen capture.
+`waitingforowner`, `addthispc`, `addingthispc`, `locked`, `working` or, in Debug builds,
+`unlocked`, which shows made-up logins. The options set it up: `dark` or `light`,
+`narrow`, `collapsed`, `account`, `member` (the account page as someone who isn't the
+owner), `recovering`, `section=<name>`, `search=<text>`, `select=<login>`, `reveal` (shows
+the selected login's secrets, made up too), `kit` and `aftersetup` (the Recovery Kit, of an
+all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's words pasted on
+the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
+kit, on US Letter), and `adddevice` with `joined` (the Add a device dialog, waiting or
+with the new device joined). It draws what's inside the window, on the colour Windows puts
+behind it; the title bar and Mica need a screen capture.
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, to try it by hand. Copying from it puts its made-up passwords on

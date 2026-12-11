@@ -75,16 +75,33 @@ public partial class MainWindow : Window
             ShowRecoverToggle();
         }
         RecoverWithHelpPage.Visibility = Shown(Phase.RecoverWithHelp);
-        WaitingForOwnerPage.Visibility = Shown(Phase.WaitingForOwner);
-        WaitingPanel.Visibility = Visible(!model.RecoveryNeedsFinishing);
-        FinishPanel.Visibility = Visible(model.RecoveryNeedsFinishing);
-        if (model.Claim is { } claim)
+        AddThisPcPage.Visibility = Shown(Phase.AddThisPc);
+        // One waiting page: for the owner's approval, or for the account from another device.
+        var addingThisPc = model.Phase == Phase.AddingThisPc;
+        WaitingPage.Visibility = Visible(addingThisPc || model.Phase == Phase.WaitingForOwner);
+        WaitingPanel.Visibility = Visible(addingThisPc || !model.RecoveryNeedsFinishing);
+        FinishPanel.Visibility = Visible(!addingThisPc && model.RecoveryNeedsFinishing);
+        if (addingThisPc)
         {
-            ClaimFingerprint.Text = claim.Fingerprint;
-            WaitingNote.Text = $"In person or on a call: it proves these new keys for {claim.Name} are really yours. "
-                + "Once the owner approves them, Keystead signs in on this PC, and your old devices stop working.";
+            WaitingTitle.Text = "Type this code on your other device";
+            WaitingNote.Text = "It checks that your account goes to this PC and nowhere else. Once you've typed it "
+                + "there, this PC adds itself, and Windows Hello asks twice.";
+            WaitingCode.Text = model.JoiningCode ?? "";
+            WaitingStatus.Text = "Waiting for your other device…";
+            CopyCodeButton.Visibility = Visibility.Visible;
         }
-        WaitingStatus.Text = model.OwnerUnreachable ? "Can't reach the server; still trying…" : "Waiting for the owner…";
+        else
+        {
+            WaitingTitle.Text = "Read this fingerprint to your team's owner";
+            CopyCodeButton.Visibility = Visibility.Collapsed;
+            if (model.Claim is { } claim)
+            {
+                WaitingCode.Text = claim.Fingerprint;
+                WaitingNote.Text = $"In person or on a call: it proves these new keys for {claim.Name} are really yours. "
+                    + "Once the owner approves them, Keystead signs in on this PC, and your old devices stop working.";
+            }
+            WaitingStatus.Text = model.OwnerUnreachable ? "Can't reach the server; still trying…" : "Waiting for the owner…";
+        }
         LockedPage.Visibility = Shown(Phase.Locked);
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
@@ -114,6 +131,43 @@ public partial class MainWindow : Window
         EscrowCard.Visibility = Visible(model.Me is { IsOwner: false });
         EscrowBox.IsChecked = model.Me?.Escrow == true;
         ShowKit();
+        ShowAddDevice();
+    }
+
+    /// Shows the Add a device dialog while it's open: making the line, waiting for the new
+    /// device, then the code it shows.
+    private void ShowAddDevice()
+    {
+        var showing = AddDeviceOverlay.Visibility == Visibility.Visible;
+        AddDeviceOverlay.Visibility = Visible(model.AddingDevice);
+        if (!model.AddingDevice)
+        {
+            if (NewDeviceCode.Text.Length > 0)
+            {
+                NewDeviceCode.Clear();
+            }
+            return;
+        }
+        AddDeviceError.Text = model.AddDeviceError ?? "";
+        AddDeviceError.Visibility = Visible(model.AddDeviceError is not null);
+        AddDeviceMaking.Visibility = Visible(model.AddDeviceLine is null && model.AddDeviceError is null);
+        AddDeviceSteps.Visibility = Visible(model.AddDeviceLine is not null);
+        AddDeviceLine.Text = model.AddDeviceLine ?? "";
+        var joined = model.NewDeviceName is not null;
+        CodeHeading.Text = joined ? $"2. Type the code “{model.NewDeviceName}” shows" : "2. Type the code it shows";
+        NewDeviceWaiting.Visibility = Visible(!joined);
+        var codeAppears = joined && NewDeviceCode.Visibility != Visibility.Visible;
+        NewDeviceCode.Visibility = Visible(joined);
+        SendButton.IsEnabled = joined && NewDeviceCode.Text.Trim().Length > 0 && !model.SendingAccount;
+        if (!showing)
+        {
+            AddDeviceCancelButton.Focus();
+        }
+        if (codeAppears)
+        {
+            // Once laid out: it was collapsed until now.
+            Dispatcher.BeginInvoke(() => NewDeviceCode.Focus(), System.Windows.Threading.DispatcherPriority.Input);
+        }
     }
 
     /// Shows the Recovery Kit while the model has one, its words hidden until asked for.
@@ -163,6 +217,21 @@ public partial class MainWindow : Window
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         var control = Keyboard.Modifiers == ModifierKeys.Control;
+        if (model.AddingDevice)
+        {
+            // The Add a device dialog is in front: Escape cancels it, and nothing behind it acts.
+            if (e.Key == Key.Escape)
+            {
+                model.CancelAddingDevice();
+                e.Handled = true;
+            }
+            else if (control && e.Key == Key.L)
+            {
+                model.Lock();
+                e.Handled = true;
+            }
+            return;
+        }
         if (model.Kit is not null)
         {
             // The kit's dialog is in front: Escape closes it, and nothing behind it acts.
@@ -254,6 +323,70 @@ public partial class MainWindow : Window
         model.Phase = Phase.Welcome;
     }
 
+    // MARK: Adding this PC, or another device
+
+    private void AddThisPcChoiceClicked(object sender, RoutedEventArgs e)
+    {
+        model.Message = null;
+        model.Phase = Phase.AddThisPc;
+        SetupLine.Focus();
+    }
+
+    private void SetupLineChanged(object sender, TextChangedEventArgs e) =>
+        AddThisPcButton.IsEnabled = SetupLine.Text.Trim().Length > 0;
+
+    private async void AddThisPcClicked(object sender, RoutedEventArgs e) => await model.AddThisPcAsync(SetupLine.Text);
+
+    private async void AddDeviceClicked(object sender, RoutedEventArgs e) => await model.StartAddingDeviceAsync();
+
+    private void AddDeviceCancelClicked(object sender, RoutedEventArgs e) => model.CancelAddingDevice();
+
+    private void CopyLineClicked(object sender, RoutedEventArgs e) => model.CopyAddDeviceLine();
+
+    private int codeCopies;
+
+    /// Copies the code this PC shows, and says so on the button for two seconds, as the
+    /// Mac's does.
+    private async void CopyJoiningCodeClicked(object sender, RoutedEventArgs e)
+    {
+        model.CopyJoiningCode();
+        var copy = ++codeCopies;
+        CopyCodeGlyph.Text = "\uE73E";
+        CopyCodeText.Text = "Copied";
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        if (copy == codeCopies)
+        {
+            CopyCodeGlyph.Text = "\uE8C8";
+            CopyCodeText.Text = "Copy";
+        }
+    }
+
+    private void NewDeviceCodeChanged(object sender, TextChangedEventArgs e) =>
+        SendButton.IsEnabled = model.NewDeviceName is not null && NewDeviceCode.Text.Trim().Length > 0
+            && !model.SendingAccount;
+
+    private async void NewDeviceCodeKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && SendButton.IsEnabled)
+        {
+            e.Handled = true;
+            await SendAsync();
+        }
+    }
+
+    private async void SendClicked(object sender, RoutedEventArgs e) => await SendAsync();
+
+    /// Sends the account; a wrong code stays in its box, selected, to type again.
+    private async Task SendAsync()
+    {
+        await model.SendAccountAsync(NewDeviceCode.Text);
+        if (model.AddingDevice && model.AddDeviceError is not null)
+        {
+            NewDeviceCode.Focus();
+            NewDeviceCode.SelectAll();
+        }
+    }
+
     /// Reads the invite as it's pasted, showing whom it's from before joining.
     private void InviteChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
@@ -342,7 +475,17 @@ public partial class MainWindow : Window
     private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e) =>
         await model.RecoverWithHelpAsync(RecoveryLine.Text);
 
-    private void CancelWaitingClicked(object sender, RoutedEventArgs e) => model.CancelRecoveringWithHelp();
+    private void CancelWaitingClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Phase == Phase.AddingThisPc)
+        {
+            model.CancelAddingThisPc();
+        }
+        else
+        {
+            model.CancelRecoveringWithHelp();
+        }
+    }
 
     private async void FinishRecoveringClicked(object sender, RoutedEventArgs e) =>
         await model.FinishRecoveringWithHelpAsync();

@@ -657,6 +657,7 @@ internal sealed partial class AppModel
         // The words don't stay on screen once Keystead locks.
         Kit = null;
         KitCopied = false;
+        ForgetAddingDevice();
         Devices = [];
     }
 

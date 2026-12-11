@@ -447,7 +447,8 @@ struct WelcomeView: View {
             lead: "On your other device, type this code:", code: code,
             note: "It checks that your account goes to this Mac and nowhere else. Once you've "
                 + "typed it there, this Mac adds itself.",
-            status: "Waiting for your other device…"
+            status: "Waiting for your other device…",
+            copy: model.copyJoiningCode
         ) {
             model.cancelAddingThisMac()
         }
@@ -664,19 +665,38 @@ private struct WaitingCard: View {
     let code: String
     let note: String
     let status: String
+    /// Copies the code, for one to type on another device; none for a fingerprint to read out.
+    var copy: (() -> Void)? = nil
     let cancel: () -> Void
+    @State private var copied = false
 
     var body: some View {
         Card {
             VStack(spacing: 16) {
                 Text(lead)
                     .multilineTextAlignment(.center)
-                Text(code)
-                    .font(.system(.title, design: .monospaced).weight(.semibold))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                HStack(spacing: 10) {
+                    Text(code)
+                        .font(.system(.title, design: .monospaced).weight(.semibold))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    if let copy {
+                        // A standard text button, as for a line to paste; "Copied" for two
+                        // seconds, as wide as "Copy", so the code doesn't move.
+                        Button {
+                            copy()
+                            copied = true
+                        } label: {
+                            ZStack {
+                                Text("Copied").hidden()
+                                Text(copied ? "Copied" : "Copy")
+                            }
+                        }
+                        .help("Copy the code, to paste on your other device")
+                    }
+                }
                 Text(note)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -693,6 +713,11 @@ private struct WaitingCard: View {
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
         }
     }
 }

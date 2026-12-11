@@ -1449,6 +1449,15 @@ final class AppModel {
         joiningCode = nil
     }
 
+    /// Copies the code this Mac shows while it waits, to paste on the other device. It isn't
+    /// secret, only checks which device the account goes to, so it's copied as it is, and
+    /// Universal Clipboard may carry it to another Mac.
+    func copyJoiningCode() {
+        guard let joiningCode else { return }
+        Self.pasteboard.clearContents()
+        Self.pasteboard.setString(joiningCode, forType: .string)
+    }
+
     private func addThisMac(line: String, password: String?) async {
         message = nil
         let deviceName = Self.thisMacName
@@ -4206,12 +4215,20 @@ final class AppModel {
         _ = try? await perform { try $0.cancelAddingDevice() }
     }
 
-    /// After sending the account to a new device: it registers itself within seconds, so
-    /// the device list is fetched again shortly.
-    func noteAddedDevice(_ name: String) {
+    /// After sending the account to a new device: it registers itself once its own Touch ID
+    /// or Windows Hello prompts are answered, which can take a while, so the device list is
+    /// fetched again every few seconds until it shows a device it didn't, for up to two
+    /// minutes, or until Keystead locks.
+    func noteAddedDevice() {
+        let opened = vault
+        let known = Set(devices.map(\.deviceId))
         Task {
-            try? await Task.sleep(for: .seconds(5))
-            await reloadDevices()
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .seconds(3))
+                guard let opened, vault === opened else { return }
+                await reloadDevices()
+                if devices.contains(where: { !known.contains($0.deviceId) }) { return }
+            }
         }
     }
 

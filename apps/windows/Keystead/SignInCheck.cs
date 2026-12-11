@@ -11,9 +11,11 @@ namespace Keystead;
 /// then opening the vault again with the same key, syncing and reading the login back; then
 /// joining with an invite as the join page does, read from the line the owner sends, and
 /// the owner's app approving the new person on its own; then recovering the owner's account
-/// on a new device from its Recovery Kit's 24 words, and the new person's with the owner's
-/// help. The account secrets stay in memory; the keys, the profiles and their folder are
-/// deleted at the end. It says what each step did, never a password or a word.
+/// on a new device from its Recovery Kit's 24 words; adding another device to it with a
+/// line and the code that device shows, after a wrong code is refused; and recovering the
+/// new person's account with the owner's help. The account secrets stay in memory; the
+/// keys, the profiles and their folder are deleted at the end. It says what each step did,
+/// never a password or a word.
 internal static class SignInCheck
 {
     /// Runs every step, telling `report` about each; true if all of them worked.
@@ -59,20 +61,24 @@ internal static class SignInCheck
         var guestDeviceId = KeysteadFfiMethods.NewDeviceId();
         var kitDeviceId = KeysteadFfiMethods.NewDeviceId();
         var helpDeviceId = KeysteadFfiMethods.NewDeviceId();
+        var addedDeviceId = KeysteadFfiMethods.NewDeviceId();
         // Their own names, apart from any device's sign-in key (see AppIdentity).
         var keyName = $"Keystead check key {deviceId}";
         var guestKeyName = $"Keystead check key {guestDeviceId}";
         var kitKeyName = $"Keystead check key {kitDeviceId}";
         var helpKeyName = $"Keystead check key {helpDeviceId}";
+        var addedKeyName = $"Keystead check key {addedDeviceId}";
         var folder = Path.Combine(Path.GetTempPath(), "KeysteadCheck-" + Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(folder, "profile.json");
         var guestProfile = Path.Combine(folder, "guest", "profile.json");
         var kitProfile = Path.Combine(folder, "kit", "profile.json");
         var helpProfile = Path.Combine(folder, "help", "profile.json");
+        var addedProfile = Path.Combine(folder, "added", "profile.json");
         var secret = RandomNumberGenerator.GetBytes(32);
         var guestSecret = RandomNumberGenerator.GetBytes(32);
         var helpSecret = RandomNumberGenerator.GetBytes(32);
         byte[]? fromWords = null;
+        byte[]? received = null;
         var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
         var step = "making the sign-in key";
         try
@@ -168,6 +174,48 @@ internal static class SignInCheck
                         + $"its login came back, and the account lists {devices} devices");
                 }
 
+                step = "adding a device";
+                watch.Restart();
+                var setupLine = vault.StartAddingDevice();
+                using (var join = DeviceJoin.Start(setupLine, "Keystead check device"))
+                {
+                    var newName = vault.NewDevice();
+                    var wrongRefused = false;
+                    try
+                    {
+                        vault.SendAccountToNewDevice("0000-0000-0000-0000-0000", secret);
+                    }
+                    catch (CoreException)
+                    {
+                        wrongRefused = true;
+                    }
+                    var sentTo = vault.SendAccountToNewDevice(join.Code(), secret);
+                    for (var tries = 0; tries < 20 && (received = join.Poll()) is null; tries++)
+                    {
+                        Thread.Sleep(250);
+                    }
+                    if (received is null || !wrongRefused || newName != "Keystead check device")
+                    {
+                        report($"FAILED {step}: joined as {newName ?? "nothing"}, wrong code refused {wrongRefused}, "
+                            + $"account arrived {received is not null}");
+                        return false;
+                    }
+                    using var addedSigner = TpmSigner.Create(addedKeyName);
+                    using var added = join.Finish(addedProfile, received, addedDeviceId, Environment.MachineName, addedSigner);
+                    added.Sync();
+                    var back = added.Identity().UserId == me.UserId
+                        && added.Items().Any(login => login.Id == loginId)
+                        && added.Password(loginId) == password;
+                    var devices = vault.Devices().Length;
+                    if (!back || devices < 3)
+                    {
+                        report($"FAILED {step}: same account and login {back}, devices {devices}");
+                        return false;
+                    }
+                    report($"Added a device with a line and its code in {Ms(watch)}: a wrong code was refused, "
+                        + $"the account went to {sentTo}, its login came back, and the account lists {devices} devices");
+                }
+
                 step = "recovering with the owner's help";
                 watch.Restart();
                 var line = vault.StartRecovery(joined.UserId, false);
@@ -208,10 +256,15 @@ internal static class SignInCheck
             {
                 CryptographicOperations.ZeroMemory(fromWords);
             }
+            if (received is not null)
+            {
+                CryptographicOperations.ZeroMemory(received);
+            }
             TpmSigner.Delete(keyName);
             TpmSigner.Delete(guestKeyName);
             TpmSigner.Delete(kitKeyName);
             TpmSigner.Delete(helpKeyName);
+            TpmSigner.Delete(addedKeyName);
             if (Directory.Exists(folder))
             {
                 Directory.Delete(folder, recursive: true);
