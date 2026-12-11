@@ -23,9 +23,13 @@ public partial class MainWindow : Window
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
         RecoverWords.After = RecoverButton;
         model.PropertyChanged += ModelChanged;
+        // Only the update notice and section: "checked 5 minutes ago" changes every 30 seconds.
+        model.Updates.PropertyChanged += (_, _) => Dispatcher.Invoke(ShowUpdates);
         Update();
         // Syncs when you come back to the window, if it's been a minute.
         Activated += async (_, _) => await model.SyncIfStaleAsync();
+        // Checks for a newer Keystead too, if a day has passed.
+        Activated += async (_, _) => await model.Updates.CheckIfDueAsync();
         SizeChanged += WindowResized;
         Closing += (_, _) => model.ClearClipboardBeforeQuitting();
         if (autoUnlock)
@@ -130,8 +134,51 @@ public partial class MainWindow : Window
         // The owner's own key has no one else to be kept by.
         EscrowCard.Visibility = Visible(model.Me is { IsOwner: false });
         EscrowBox.IsChecked = model.Me?.Escrow == true;
+        ShowUpdates();
         ShowKit();
         ShowAddDevice();
+    }
+
+    /// A newer Keystead: the notice in the navigation pane (its icon when the pane is
+    /// collapsed), and the account page's Updates section.
+    private void ShowUpdates()
+    {
+        var updates = model.Updates;
+        UpdateNotice.Visibility = Visible(updates.ShowsNotice && model.NavExpanded);
+        UpdateIcon.Visibility = Visible(updates.ShowsNotice && !model.NavExpanded);
+        UpdateIcon.ToolTip = $"{updates.NoticeText} Download…";
+        UpdateButton.Content = updates.IsChecking ? "Checking…"
+            : updates.Available is not null ? "Download…"
+            : "Check now";
+        UpdateButton.IsEnabled = !updates.IsChecking;
+        UpdateButton.ToolTip = updates.Available is not null ? "Open its page, with the app and what changed" : null;
+        // A check that failed says so with Windows' caution sign, as the recovery bar does.
+        UpdateGlyph.Text = updates.StatusIsFailure ? "\uE7BA" : "\uE895";
+        UpdateGlyph.SetResourceReference(TextBlock.ForegroundProperty,
+            updates.StatusIsFailure ? "SystemFillColorCautionBrush" : "TextFillColorPrimaryBrush");
+    }
+
+    private async void UpdateButtonClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Updates.Available is not null)
+        {
+            model.Updates.OpenPage();
+        }
+        else
+        {
+            await model.Updates.CheckNowAsync();
+        }
+    }
+
+    private void DownloadUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.OpenPage();
+
+    private void DismissUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.Dismiss();
+
+    /// For snapshots: the account page scrolled to its foot, where Updates is.
+    internal void ScrollAccountPageToEnd()
+    {
+        UpdateLayout();
+        AccountPage.ScrollToEnd();
     }
 
     /// Shows the Add a device dialog while it's open: making the line, waiting for the new

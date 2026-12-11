@@ -1,6 +1,7 @@
 //! Whether a newer Keystead is out: this repository's latest GitHub release, if it's newer
-//! than the running app and has the Mac app attached. Nothing is downloaded or installed
-//! here; the app points the person at the release's page.
+//! than the running app and has that app attached (the Mac app, or the Windows app for the
+//! PC's processor). Nothing is downloaded or installed here; the app points the person at
+//! the release's page.
 
 use std::time::Duration;
 
@@ -13,14 +14,37 @@ pub const LATEST_RELEASE: &str = "https://api.github.com/repos/elquimista/keyste
 /// Where release pages and their files are; links elsewhere are refused.
 const RELEASES: &str = "https://github.com/elquimista/keystead/releases/";
 
-/// A release newer than the running app, with the Mac app attached.
+/// Which app is asking. A release counts as an update for it once its own zip is attached,
+/// as the release workflow names them, since each app's job attaches its zip separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum App {
+    /// `Keystead-<version>.zip`.
+    Mac,
+    /// `Keystead-<version>-windows-x64.zip`.
+    WindowsX64,
+    /// `Keystead-<version>-windows-arm64.zip`, for PCs with an ARM processor.
+    WindowsArm64,
+}
+
+impl App {
+    /// The name of its zip on a release of `version`.
+    fn zip(self, version: &str) -> String {
+        match self {
+            App::Mac => format!("Keystead-{version}.zip"),
+            App::WindowsX64 => format!("Keystead-{version}-windows-x64.zip"),
+            App::WindowsArm64 => format!("Keystead-{version}-windows-arm64.zip"),
+        }
+    }
+}
+
+/// A release newer than the running app, with that app attached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     /// "0.14.0".
     pub version: String,
     /// The release's page: what changed, and how to install it.
     pub page: String,
-    /// The Mac app's zip.
+    /// The app's zip.
     pub download: String,
 }
 
@@ -43,8 +67,8 @@ struct Asset {
 }
 
 /// Asks GitHub for the latest release, sending only `user_agent` (which GitHub requires),
-/// and returns it if it's newer than `current` and has the Mac app. Blocks on the network.
-pub fn check(current: &str, user_agent: &str) -> anyhow::Result<Option<Update>> {
+/// and returns it if it's newer than `current` and has `app`'s zip. Blocks on the network.
+pub fn check(app: App, current: &str, user_agent: &str) -> anyhow::Result<Option<Update>> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
         .build();
@@ -65,12 +89,12 @@ pub fn check(current: &str, user_agent: &str) -> anyhow::Result<Option<Update>> 
         Err(ureq::Error::Status(code, _)) => bail!("GitHub answered {code}"),
         Err(ureq::Error::Transport(error)) => bail!("couldn't reach GitHub: {error}"),
     };
-    newer(current, &release)
+    newer(app, current, &release)
 }
 
-/// The release, if it's a final release newer than `current` with the Mac app attached as
-/// `Keystead-<version>.zip`, and its links are this repository's.
-fn newer(current: &str, release: &Release) -> anyhow::Result<Option<Update>> {
+/// The release, if it's a final release newer than `current` with `app`'s zip attached,
+/// and its links are this repository's.
+fn newer(app: App, current: &str, release: &Release) -> anyhow::Result<Option<Update>> {
     if release.draft || release.prerelease {
         return Ok(None);
     }
@@ -81,9 +105,9 @@ fn newer(current: &str, release: &Release) -> anyhow::Result<Option<Update>> {
     if latest <= running {
         return Ok(None);
     }
-    let zip = format!("Keystead-{version}.zip");
+    let zip = app.zip(version);
     let Some(asset) = release.assets.iter().find(|asset| asset.name == zip) else {
-        // Its Mac app isn't attached (yet): nothing to point anyone at.
+        // This app isn't attached (yet): nothing to point anyone at.
         return Ok(None);
     };
     let download = format!("{RELEASES}download/");
@@ -129,6 +153,7 @@ mod tests {
     #[test]
     fn a_newer_release_with_the_mac_app_is_an_update() {
         let update = newer(
+            App::Mac,
             "0.13.1",
             &release(
                 "v0.14.0",
@@ -152,17 +177,17 @@ mod tests {
     fn versions_compare_as_numbers() {
         let zip = |v: &str| format!("Keystead-{v}.zip");
         assert!(
-            newer("0.9.0", &release("v0.10.0", &[&zip("0.10.0")]))
+            newer(App::Mac, "0.9.0", &release("v0.10.0", &[&zip("0.10.0")]))
                 .unwrap()
                 .is_some()
         );
         assert!(
-            newer("0.13.1", &release("v0.13.10", &[&zip("0.13.10")]))
+            newer(App::Mac, "0.13.1", &release("v0.13.10", &[&zip("0.13.10")]))
                 .unwrap()
                 .is_some()
         );
         assert!(
-            newer("0.13.1", &release("v1.0.0", &[&zip("1.0.0")]))
+            newer(App::Mac, "0.13.1", &release("v1.0.0", &[&zip("1.0.0")]))
                 .unwrap()
                 .is_some()
         );
@@ -171,34 +196,84 @@ mod tests {
     #[test]
     fn the_same_or_an_older_release_is_not() {
         assert_eq!(
-            newer("0.13.1", &release("v0.13.1", &["Keystead-0.13.1.zip"])).unwrap(),
+            newer(
+                App::Mac,
+                "0.13.1",
+                &release("v0.13.1", &["Keystead-0.13.1.zip"])
+            )
+            .unwrap(),
             None
         );
         assert_eq!(
-            newer("0.14.0", &release("v0.13.1", &["Keystead-0.13.1.zip"])).unwrap(),
+            newer(
+                App::Mac,
+                "0.14.0",
+                &release("v0.13.1", &["Keystead-0.13.1.zip"])
+            )
+            .unwrap(),
             None
         );
     }
 
     #[test]
     fn a_release_without_the_mac_app_is_not() {
-        assert_eq!(newer("0.13.1", &release("v0.14.0", &[])).unwrap(), None);
         assert_eq!(
-            newer("0.13.1", &release("v0.14.0", &["Keystead-0.13.1.zip"])).unwrap(),
+            newer(App::Mac, "0.13.1", &release("v0.14.0", &[])).unwrap(),
             None
         );
+        assert_eq!(
+            newer(
+                App::Mac,
+                "0.13.1",
+                &release("v0.14.0", &["Keystead-0.13.1.zip"])
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn each_app_needs_its_own_zip() {
+        let both = release(
+            "v0.37.0",
+            &[
+                "Keystead-0.37.0.zip",
+                "Keystead-0.37.0-windows-x64.zip",
+                "Keystead-0.37.0-windows-x64.zip.sha256",
+                "Keystead-0.37.0-windows-arm64.zip",
+            ],
+        );
+        for (app, zip) in [
+            (App::Mac, "Keystead-0.37.0.zip"),
+            (App::WindowsX64, "Keystead-0.37.0-windows-x64.zip"),
+            (App::WindowsArm64, "Keystead-0.37.0-windows-arm64.zip"),
+        ] {
+            let update = newer(app, "0.36.0", &both).unwrap().unwrap();
+            assert_eq!(
+                update.download,
+                format!("https://github.com/elquimista/keystead/releases/download/v0.37.0/{zip}")
+            );
+        }
+        // Each app's job attaches its zip on its own: a release with only the Mac app
+        // isn't one for Windows yet, nor one with only the x64 zip for an ARM PC.
+        let mac_only = release("v0.37.0", &["Keystead-0.37.0.zip"]);
+        assert_eq!(newer(App::WindowsX64, "0.36.0", &mac_only).unwrap(), None);
+        let x64_only = release("v0.37.0", &["Keystead-0.37.0-windows-x64.zip"]);
+        assert_eq!(newer(App::WindowsArm64, "0.36.0", &x64_only).unwrap(), None);
+        assert_eq!(newer(App::Mac, "0.36.0", &x64_only).unwrap(), None);
     }
 
     #[test]
     fn drafts_and_pre_releases_are_not() {
         let mut draft = release("v0.14.0", &["Keystead-0.14.0.zip"]);
         draft.draft = true;
-        assert_eq!(newer("0.13.1", &draft).unwrap(), None);
+        assert_eq!(newer(App::Mac, "0.13.1", &draft).unwrap(), None);
         let mut pre = release("v0.14.0", &["Keystead-0.14.0.zip"]);
         pre.prerelease = true;
-        assert_eq!(newer("0.13.1", &pre).unwrap(), None);
+        assert_eq!(newer(App::Mac, "0.13.1", &pre).unwrap(), None);
         assert_eq!(
             newer(
+                App::Mac,
                 "0.13.1",
                 &release("v0.14.0-rc.1", &["Keystead-0.14.0-rc.1.zip"])
             )
@@ -211,10 +286,10 @@ mod tests {
     fn links_elsewhere_are_refused() {
         let mut elsewhere = release("v0.14.0", &["Keystead-0.14.0.zip"]);
         elsewhere.html_url = "https://example.com/keystead".into();
-        assert!(newer("0.13.1", &elsewhere).is_err());
+        assert!(newer(App::Mac, "0.13.1", &elsewhere).is_err());
         let mut download = release("v0.14.0", &["Keystead-0.14.0.zip"]);
         download.assets[0].browser_download_url = "https://example.com/Keystead-0.14.0.zip".into();
-        assert!(newer("0.13.1", &download).is_err());
+        assert!(newer(App::Mac, "0.13.1", &download).is_err());
     }
 
     #[test]
@@ -225,22 +300,24 @@ mod tests {
             "browser_download_url":"https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0.zip"}]}"#;
         let release: Release = serde_json::from_str(answer).unwrap();
         assert_eq!(
-            newer("0.13.1", &release).unwrap().unwrap().version,
+            newer(App::Mac, "0.13.1", &release)
+                .unwrap()
+                .unwrap()
+                .version,
             "0.14.0"
         );
     }
 
     /// Asks GitHub itself: `cargo test -p keystead-client updates -- --ignored`. Needs the
-    /// network, and a release with the Mac app newer than 0.13.0 (0.13.1 was the first).
+    /// network, and a release newer than 0.35.0 with the Mac and Windows apps (0.13.1 was
+    /// the first with the Mac app, 0.36.0 the first with Windows').
     #[test]
     #[ignore = "asks GitHub"]
     fn asks_github() {
-        let update = check("0.13.0", "Keystead-test").unwrap().unwrap();
-        assert!(
-            update
-                .download
-                .ends_with(&format!("/Keystead-{}.zip", update.version))
-        );
-        assert_eq!(check(&update.version, "Keystead-test").unwrap(), None);
+        for app in [App::Mac, App::WindowsX64, App::WindowsArm64] {
+            let update = check(app, "0.35.0", "Keystead-test").unwrap().unwrap();
+            assert!(update.download.ends_with(&app.zip(&update.version)));
+            assert_eq!(check(app, &update.version, "Keystead-test").unwrap(), None);
+        }
     }
 }

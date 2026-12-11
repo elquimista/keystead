@@ -39,6 +39,9 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     private Vault? vault;
     private TpmSigner? signer;
 
+    /// Whether a newer Keystead is out, apart from any account: it checks while locked too.
+    public Updates Updates { get; } = new();
+
     public AppModel()
     {
         phase = store.IsEnrolled ? Phase.Locked : Phase.Welcome;

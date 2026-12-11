@@ -27,7 +27,10 @@ namespace Keystead;
 ///                                                words, typed, approved, printpage,
 ///                                                adddevice, joined,
 ///                                                section=<name>, select=<login>,
-///                                                search=<text>
+///                                                search=<text>, end (the account page
+///                                                scrolled to its foot), update=<available,
+///                                                uptodate, failed, checking or
+///                                                unchecked>, in Debug builds
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
@@ -70,10 +73,13 @@ public partial class App : Application
                 var demo = new AppModel();
                 new MainWindow(demo, autoUnlock: false).Show();
                 _ = demo.ShowDemoAsync();
+                demo.Updates.ShowDemo();
                 break;
 #endif
             default:
-                new MainWindow(new AppModel()).Show();
+                var model = new AppModel();
+                new MainWindow(model).Show();
+                model.Updates.StartAutomaticChecks();
                 break;
         }
     }
@@ -179,10 +185,25 @@ public partial class App : Application
         {
             model.ShowAccount();
         }
+        if (options.Contains("end"))
+        {
+            window.ScrollAccountPageToEnd();
+        }
 #if DEBUG
         if (options.Contains("adddevice"))
         {
             model.ShowDemoAddDevice(joined: options.Contains("joined"));
+        }
+        if (Option("update") is { } update)
+        {
+            model.Updates.ShowDemo(update switch
+            {
+                "uptodate" => Updates.DemoState.UpToDate,
+                "failed" => Updates.DemoState.Failed,
+                "checking" => Updates.DemoState.Checking,
+                "unchecked" => Updates.DemoState.Unchecked,
+                _ => Updates.DemoState.Available,
+            });
         }
 #endif
         if (options.Contains("kit") || options.Contains("aftersetup"))

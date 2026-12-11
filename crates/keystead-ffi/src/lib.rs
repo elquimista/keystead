@@ -2395,15 +2395,25 @@ pub fn core_version() -> String {
     keystead_core::VERSION.to_owned()
 }
 
-/// A newer Keystead, with the Mac app attached to its GitHub release.
+/// A newer Keystead, with the asking app attached to its GitHub release.
 #[derive(uniffi::Record)]
 pub struct AppUpdate {
     /// "0.14.0".
     pub version: String,
     /// The release's page: what changed, and how to install it.
     pub page: String,
-    /// The Mac app's zip.
+    /// The app's zip.
     pub download: String,
+}
+
+impl From<keystead_client::updates::Update> for AppUpdate {
+    fn from(update: keystead_client::updates::Update) -> Self {
+        AppUpdate {
+            version: update.version,
+            page: update.page,
+            download: update.download,
+        }
+    }
 }
 
 /// Asks GitHub whether a newer Keystead than `current` (the app's version) is out with the
@@ -2411,12 +2421,28 @@ pub struct AppUpdate {
 #[uniffi::export]
 pub fn check_for_app_update(current: String) -> Result<Option<AppUpdate>, CoreError> {
     let user_agent = format!("Keystead-macOS/{current}");
-    let update = keystead_client::updates::check(&current, &user_agent)?;
-    Ok(update.map(|update| AppUpdate {
-        version: update.version,
-        page: update.page,
-        download: update.download,
-    }))
+    let update =
+        keystead_client::updates::check(keystead_client::updates::App::Mac, &current, &user_agent)?;
+    Ok(update.map(AppUpdate::from))
+}
+
+/// Asks GitHub whether a newer Keystead than `current` is out with the Windows app for this
+/// PC's processor (`arm64` for an ARM PC, otherwise x64), sending only the app's name and
+/// version. Blocks on the network.
+#[uniffi::export]
+pub fn check_for_windows_app_update(
+    current: String,
+    arm64: bool,
+) -> Result<Option<AppUpdate>, CoreError> {
+    use keystead_client::updates::App;
+    let user_agent = format!("Keystead-Windows/{current}");
+    let app = if arm64 {
+        App::WindowsArm64
+    } else {
+        App::WindowsX64
+    };
+    let update = keystead_client::updates::check(app, &current, &user_agent)?;
+    Ok(update.map(AppUpdate::from))
 }
 
 /// A fresh random device id.

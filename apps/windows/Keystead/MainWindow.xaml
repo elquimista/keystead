@@ -398,6 +398,32 @@
                         </StackPanel>
                     </ListViewItem>
                 </ListView>
+                <!-- A newer Keystead is out: an InfoBar above your account, as Windows 11's own
+                     apps show one, with the Mac app's words. -->
+                <Border x:Name="UpdateNotice" DockPanel.Dock="Bottom" Margin="4,8,4,0" Padding="12,10,4,12"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="28" Height="28"
+                                VerticalAlignment="Top" Margin="4,-6,0,0" FontSize="10" Content="&#xE711;"
+                                Click="DismissUpdateClicked" ToolTip="Hide until a newer version is out"
+                                AutomationProperties.Name="Close" />
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE896;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   Foreground="{DynamicResource SystemFillColorAttentionBrush}" />
+                        <StackPanel>
+                            <TextBlock Text="{Binding Updates.NoticeText}" TextWrapping="Wrap" />
+                            <Button Content="Download…" Padding="12,4" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                    Click="DownloadUpdateClicked" ToolTip="Open its page, with the app and what changed" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <!-- With the pane collapsed to icons, the notice is its icon. -->
+                <Button x:Name="UpdateIcon" DockPanel.Dock="Bottom" Style="{StaticResource IconButton}" Width="40"
+                        HorizontalAlignment="Left" Margin="0,8,0,0" Content="&#xE896;" Click="DownloadUpdateClicked"
+                        Foreground="{DynamicResource SystemFillColorAttentionBrush}"
+                        AutomationProperties.Name="Download the new version" />
                 <ListView x:Name="SectionList" ItemsSource="{Binding Sections}"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          Background="Transparent" BorderThickness="0"
@@ -708,6 +734,36 @@
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    Text="The server forgets this PC, and its copy of your logins and its keys are deleted." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Which version this is and whether a newer one is out, as the Mac's
+                                 Settings › Updates. -->
+                            <TextBlock Text="Updates" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}">
+                                <DockPanel Margin="16,10,12,10">
+                                    <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Check now" Padding="14,5"
+                                            VerticalAlignment="Center" Click="UpdateButtonClicked" />
+                                    <TextBlock x:Name="UpdateGlyph" Text="&#xE895;" FontSize="16" Margin="0,0,14,0"
+                                               VerticalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="{Binding Updates.StatusTitle}" />
+                                        <TextBlock Text="{Binding Updates.StatusDetail}" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,8,0,0">
+                                <DockPanel Margin="16,10,12,10">
+                                    <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Content="On" Margin="12,0,0,0"
+                                              IsChecked="{Binding Updates.Automatic}"
+                                              AutomationProperties.Name="Check for updates automatically" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Check for updates automatically" />
+                                        <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="Once a day, Keystead asks GitHub whether a newer release is out, sending only its version. Nothing is downloaded until you choose Download." />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>

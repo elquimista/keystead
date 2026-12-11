@@ -24,6 +24,16 @@ opening, with adding and editing to come.
   Ctrl+L locks.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
+- **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
+  passed (asked hourly, and when you come back to the window), the app asks GitHub for this
+  repository's latest release, sending only its name and version as the user agent
+  (`Keystead-Windows/0.36.0`). A release counts once the zip for this PC's processor is on
+  it. Then a notice above your account in the navigation pane (its icon when the pane is
+  collapsed) says so, with Download… opening the release's page; a closed notice stays
+  closed until a newer version. The account page's Updates section shows the version and
+  the last check, checks now, and turns checking on its own off. What it found and when
+  stay in `updates.json` beside the account's files, nothing secret, and stay when
+  Keystead is removed from the PC. Nothing is downloaded or installed by the app itself.
 
 Recovering works as on the Mac:
 
@@ -81,8 +91,9 @@ Each release on GitHub has the app for x64 PCs, `Keystead-<version>-windows-x64.
 for PCs with an ARM processor, such as a Snapdragon, `Keystead-<version>-windows-arm64.zip`
 (Settings › System › About says which a PC has). Each holds one file, `Keystead.exe`, with
 .NET inside it, so nothing else needs installing. Drag it out of the zip to a folder of its
-own, open it there, and pin it to Start or the taskbar if you like; to update, replace it
-with the new version's. It needs Windows 10 version 2004 or later, or Windows 11, with
+own, open it there, and pin it to Start or the taskbar if you like. When a newer version
+is out, Keystead says so (in versions after 0.36.0); to update, replace the exe with the new version's.
+It needs Windows 10 version 2004 or later, or Windows 11, with
 Windows Hello (a PIN is enough) and a TPM, which every Windows 11 PC has.
 
 It isn't signed yet, so the first time each version opens, Windows says it protected your
@@ -174,12 +185,14 @@ owner), `recovering`, `section=<name>`, `search=<text>`, `select=<login>`, `reve
 the selected login's secrets, made up too), `kit` and `aftersetup` (the Recovery Kit, of an
 all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's words pasted on
 the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
-kit, on US Letter), and `adddevice` with `joined` (the Add a device dialog, waiting or
-with the new device joined). It draws what's inside the window, on the colour Windows puts
-behind it; the title bar and Mica need a screen capture.
+kit, on US Letter), `adddevice` with `joined` (the Add a device dialog, waiting or with
+the new device joined), `end` (the account page scrolled to its foot), and
+`update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
+`checking` or `unchecked`, without asking GitHub). It draws what's inside the window, on
+the colour Windows puts behind it; the title bar and Mica need a screen capture.
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
-server or Windows Hello, to try it by hand. Copying from it puts its made-up passwords on
+server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
 the clipboard.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R
