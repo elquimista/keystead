@@ -2,6 +2,22 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.36.0
+
+The first release of the Windows app. The server and the CLI are the same as 0.35.0, apart from a dependency update that changes nothing they do, so updating them is optional.
+
+**Windows app**
+
+- Keystead for Windows 10 and 11, on x64 and ARM PCs: download the zip for your PC, as the install notes below say. It sets a PC up by joining a team with an invite, setting up a new server, adding the PC from another device (a Mac or another PC), or recovering an account with its Recovery Kit or the owner's help, and unlocks with Windows Hello. Its sign-in key stays in the PC's TPM, as the Mac's stays in the Secure Enclave.
+- Your logins show in Windows 11's own layout, with search. Passwords, one-time codes and custom fields copy to this PC only, kept out of Windows' clipboard history and cloud sync, and are cleared after 30 seconds. Shortcuts follow KeePass's: Ctrl+C copies the password, Ctrl+B the username, Ctrl+T the one-time code and Ctrl+U the website. Keystead locks with Ctrl+L, when Windows locks and before the PC sleeps.
+- The account page shows your Recovery Kit after Windows Hello, to save or print as the Mac app's; lists your devices, to remove one you lost or add another; lets members choose whether the owner keeps their keys in escrow; and removes Keystead from the PC.
+- Not there yet: adding and editing logins, and the owner's People page (inviting people, approving recoveries, groups). The Mac app and the CLI do those. The app isn't signed yet, so Windows asks once per version before opening it.
+
+**Mac app**
+
+- Adding a Mac from another device, the new Mac shows Copy beside the code to type there, and the code field's example has the code's five groups rather than a fingerprint's eight.
+- After you send your account to a new device, Your devices lists it as soon as it has added itself, rather than only once you came back to the page.
+
 ## 0.35.0
 
 Only the Mac app changes. The server and the CLI are the same as 0.34.0, so updating them is optional.
