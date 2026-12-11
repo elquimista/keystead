@@ -2,6 +2,22 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.38.0
+
+Update the server and everyone's apps in any order. Your devices tell you a device was added with your Recovery Kit once the server and their apps are on 0.38.0. Older apps keep working with a 0.38.0 server, and 0.38.0 apps with an older one, which just says nothing; the server adds to its database what it needs when it starts.
+
+**Server**
+
+- Each device's entry says how it was added: setting up the server, an invite, the Recovery Kit, another of the account's devices, or the owner's help. A device added from another one counts as that only if it names the transfer it came through, of the same account, claimed in the last ten minutes; anything else counts as the Recovery Kit. Devices added before 0.38.0 say nothing.
+- A sync lists the account's devices added with the Recovery Kit since the device syncing was added, and a device waiting for changes hears of one at once.
+- Devices added in the same second are listed in the order they were added.
+
+**All apps**
+
+- The Recovery Kit's words alone add a device, with no other device asked, so whoever has them may have. Your other devices now say so: "'MacBook Pro' was added to your account with your Recovery Kit today at 2:02 PM. If it wasn't you, remove it: whoever added it has your kit's words." The Mac app and the Windows app show it on every page, with Remove… and It Was Me, until you do one; the CLI warns after a sync, and `keystead devices was-me <id>` stops it. A device only hears of ones added after it, and It Was Me holds for the device you say it on.
+- The devices lists say which devices were added with the Recovery Kit; the CLI's `keystead devices` lists how each was added.
+- A Mac or PC added from another device now says so as it registers, so it isn't taken for one added with the kit. One added by an app before 0.38.0 is, on the newer apps' devices.
+
 ## 0.37.0
 
 The Windows app adds and edits logins, and says when a newer Keystead is out. The server and the CLI are the same as 0.36.0, so updating them is optional.
