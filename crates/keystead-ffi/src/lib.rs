@@ -2565,7 +2565,7 @@ pub fn locked_account(profile_path: String) -> Option<LockedAccount> {
 /// Kit since this one was, that the person hasn't said were theirs, asked with the check
 /// token an unlocked sync keeps in the profile at `profile_path`. None until it has one, or
 /// if the server doesn't know it (the device was removed, or the server is older than
-/// 0.39.0). Ask every few minutes, off the main thread: it's a request to the server.
+/// 0.39.0). Ask every minute or so, off the main thread: it's a request to the server.
 #[uniffi::export]
 pub fn locked_kit_devices(profile_path: String) -> Result<Option<Vec<AccountDevice>>, CoreError> {
     Ok(

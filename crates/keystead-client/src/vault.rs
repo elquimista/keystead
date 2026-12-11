@@ -585,6 +585,20 @@ pub fn kit_devices_while_locked(profile: &Path) -> Result<Option<Vec<DeviceRow>>
     }
 }
 
+/// How long a device waits to give its check token again while no server has taken it.
+const WATCH_RETRY: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a sync gives the server this device's check token: the first after the vault was
+/// opened, the same token again so a server restored from a backup gets it back; then, while
+/// no server has taken one (`taken`), hourly, so a server updated to 0.39.0 while this device
+/// was unlocked gets it without another unlock.
+fn watch_due(tried: Option<Instant>, taken: bool, now: Instant) -> bool {
+    match tried {
+        None => true,
+        Some(at) => !taken && now.saturating_duration_since(at) >= WATCH_RETRY,
+    }
+}
+
 /// What a device added from another brings to registering: what that one had seen, and
 /// the transfer's token, so the server counts it as added from a device, not the kit.
 struct FromDevice<'a> {
@@ -1545,9 +1559,9 @@ pub struct Vault {
     server_keeps_seen: Option<bool>,
     /// When this run last kept a copy of what this device has seen on the server.
     seen_copy_at: Option<Instant>,
-    /// This device gave the server its check token since the vault was opened (see
-    /// `give_watch_token`), or tried to.
-    watch_given: bool,
+    /// When this run last gave the server this device's check token, or tried to (see
+    /// `give_watch_token`).
+    watch_tried: Option<Instant>,
     /// How many requests this vault has made through `call`.
     requests: u64,
     /// When a sync last finished, with the profile's changes and `requests` then: while
@@ -1652,7 +1666,7 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
-            watch_given: false,
+            watch_tried: None,
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1695,7 +1709,7 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
-            watch_given: false,
+            watch_tried: None,
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1848,8 +1862,9 @@ impl Vault {
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
         self.keep_seen_copy();
-        if !self.watch_given {
-            self.watch_given = true;
+        let now = Instant::now();
+        if watch_due(self.watch_tried, self.profile.watch_token.is_some(), now) {
+            self.watch_tried = Some(now);
             self.give_watch_token();
             self.save()?;
         }
@@ -2499,11 +2514,12 @@ impl Vault {
     }
 
     /// Gives this device a check token, at its first sync after each unlock (0.39.0 and
-    /// later servers): the one it has, so a server restored from a backup gets it back, or a
-    /// new one. With it, the device asks while locked which of the account's devices were
-    /// added with the Recovery Kit ([`kit_devices_while_locked`]), and nothing else. A
-    /// server too old to take one, or one that can't be reached, is skipped quietly: the
-    /// device then asks only while unlocked, as before.
+    /// later servers), and hourly while no server has taken one (see `watch_due`): the one
+    /// it has, so a server restored from a backup gets it back, or a new one. With it, the
+    /// device asks while locked which of the account's devices were added with the Recovery
+    /// Kit ([`kit_devices_while_locked`]), and nothing else. A server too old to take one,
+    /// or one that can't be reached, is skipped quietly: the device then asks only while
+    /// unlocked, as before.
     fn give_watch_token(&mut self) {
         let token = self.profile.watch_token.clone().unwrap_or_else(|| {
             Bytes::from(
@@ -6858,6 +6874,22 @@ mod tests {
     use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 
     use super::*;
+
+    #[test]
+    fn the_check_token_is_given_after_each_unlock_and_hourly_until_taken() {
+        let start = Instant::now();
+        let later = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        // The first sync after unlocking, taken before or not.
+        assert!(watch_due(None, false, start));
+        assert!(watch_due(None, true, start));
+        // Taken: not again until the next unlock.
+        assert!(!watch_due(Some(start), true, later(1)));
+        assert!(!watch_due(Some(start), true, later(600)));
+        // Not taken, as by a server before 0.39.0: again after an hour, not before.
+        assert!(!watch_due(Some(start), false, later(1)));
+        assert!(!watch_due(Some(start), false, later(59)));
+        assert!(watch_due(Some(start), false, later(60)));
+    }
 
     #[test]
     fn generated_passwords_follow_their_recipe() {

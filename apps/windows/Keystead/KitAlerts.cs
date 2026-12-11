@@ -11,13 +11,15 @@ using Windows.UI.Notifications;
 namespace Keystead;
 
 /// Tells the person when a device was added to their account with its Recovery Kit, with a
-/// Windows notification, also while Keystead is locked: every 15 minutes it asks the server
-/// with this PC's check token, which opens nothing else (`LockedKitDevices`), and after each
-/// sync while unlocked. Each device is told about once on this PC; while the person is
-/// looking at the unlocked window, the notice there says it instead. As the Mac's KitAlerts.
+/// Windows notification, also while Keystead is locked: every minute it asks the server with
+/// this PC's check token, which opens nothing else (`LockedKitDevices`), locked or not, as
+/// the unlocked window syncs only when it comes to the front, and it tells after each sync.
+/// Each device is told about once on this PC; while the person is looking at the unlocked
+/// window, the notice there says it instead. As the Mac's KitAlerts, which asks only while
+/// locked: the Mac's unlocked window waits on the server.
 internal sealed class KitAlerts
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
     private static string ToldPath => Path.Combine(AppIdentity.Folder, "kit-devices-told.json");
 
     /// Who the notifications are from, as Windows shows them: this build's own app id, so a
@@ -45,7 +47,7 @@ internal sealed class KitAlerts
         };
     }
 
-    /// Asks soon after the window opens, then every 15 minutes, locked or not.
+    /// Asks soon after the window opens, then every minute, locked or not.
     public void Start() => timer.Start();
 
     /// Asks the server, without unlocking, which devices the kit added.
@@ -66,7 +68,7 @@ internal sealed class KitAlerts
         }
         catch (Exception)
         {
-            // Offline, or the server's away: asked again in 15 minutes.
+            // Offline, or the server's away: asked again in a minute.
         }
         finally
         {

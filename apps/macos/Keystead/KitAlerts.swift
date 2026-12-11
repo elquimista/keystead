@@ -2,15 +2,15 @@ import AppKit
 @preconcurrency import UserNotifications
 
 /// Tells the person when a device was added to their account with its Recovery Kit, with a
-/// notification of macOS, also while Keystead is locked: every 15 minutes it asks the
-/// server with this Mac's check token, which opens nothing else (see `lockedKitDevices`),
-/// and after each sync while unlocked. Each device is told about once on this Mac; while
+/// notification of macOS, also while Keystead is locked: every minute it asks the server
+/// with this Mac's check token, which opens nothing else (see `lockedKitDevices`), and while
+/// unlocked it hears at each sync. Each device is told about once on this Mac; while
 /// the person is looking at the unlocked window, the notice there says it instead.
 @MainActor
 final class KitAlerts {
     /// The devices this Mac has told about, by id, so each is told once. Not secret.
     private static let toldKey = "KitDevicesTold"
-    private static let interval: Duration = .seconds(15 * 60)
+    private static let interval: Duration = .seconds(60)
 
     private let model: AppModel
     private var task: Task<Void, Never>?
@@ -20,7 +20,7 @@ final class KitAlerts {
         model.onKitDevices = { [weak self] devices in self?.tell(devices) }
     }
 
-    /// Asks soon after launch, then every 15 minutes, locked or not.
+    /// Asks soon after launch, then every minute while locked.
     func start() {
         task?.cancel()
         task = Task { [weak self] in
@@ -32,9 +32,10 @@ final class KitAlerts {
         }
     }
 
-    /// Asks the server, without unlocking, which devices the kit added.
+    /// Asks the server, without unlocking, which devices the kit added. Not while unlocked:
+    /// the syncs say it then, as soon as the server has it.
     private func check() async {
-        guard let path = model.profilePath else { return }
+        guard model.phase != .unlocked, let path = model.profilePath else { return }
         let devices = await Task.detached { try? lockedKitDevices(profilePath: path) }.value
         guard let devices = devices ?? nil else { return }
         tell(devices)

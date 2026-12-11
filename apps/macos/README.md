@@ -378,6 +378,16 @@ account back on a new Mac with a Recovery Kit.
   list under People › You. Needs a 0.2.0 server. With a 0.33.0 server the new Mac starts
   from what your devices had seen, from the copies each keeps on the server, sealed, after
   a sync (at most hourly), so it turns away older versions a server hands it.
+- **Devices added with the Recovery Kit** (0.38.0 servers and later): the words alone add
+  a device, with no other device asked, so whoever has them may have. A bar over the
+  window says so on the account's other devices, with the device's name and when, until
+  it's removed or you say you added it (It was me). With a 0.39.0 server, a notification
+  of macOS says so too, also while Keystead is locked or its window is closed (`KitAlerts`):
+  every minute while locked it asks with this Mac's check token, which an unlocked sync
+  keeps in the profile (at the first after each unlock, and hourly until the server takes
+  it) and which opens nothing else; while unlocked, syncs say it. Each device is told
+  about once; macOS asks whether Keystead may send notifications the first time there's
+  something to tell. `-kitAlertTest` (Debug) shows one.
 - **Adding a device:** Add a Device… (People › You, under Your devices) shows a line to
   paste into the new Mac's welcome screen (Add this Mac). The new Mac shows a code, with
   Copy (as it is, not secret, so Universal Clipboard can carry it); typing or pasting it

@@ -42,8 +42,9 @@ details in a card. Spacing is compact.
   when, until it's removed (Remove…) or the person says they added it (It was me), as the
   Mac says it. The account page's devices list says "with the Recovery Kit" beside it.
   With a 0.39.0 server, a Windows notification says so too, also while Keystead is locked
-  (`KitAlerts`): every 15 minutes the app asks with this PC's check token, which an unlocked
-  sync keeps in the profile and which opens nothing else. To show its notifications, the
+  (`KitAlerts`): every minute the app asks with this PC's check token, which an unlocked
+  sync keeps in the profile (at the first after each unlock, and hourly until the server
+  takes it) and which opens nothing else. To show its notifications, the
   app names itself to Windows under the current user's classes (`AppUserModelId`), as apps
   not installed from a package do. `Keystead.exe --kitalerttest` (Debug) shows one.
 - More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,

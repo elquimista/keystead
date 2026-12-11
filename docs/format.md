@@ -264,17 +264,18 @@ nothing; apps before 0.38.0 add devices from another without a token, so those c
 **While a device is locked** (0.39.0 and later) it can't sign in: a Mac's sign-in key needs
 Touch ID or the Mac's password for every use. So each device gives itself a **check
 token**, 32 random bytes, at its first sync after each unlock (`PUT /v1/devices/watch`,
-`{"token"}`), the same one each time, so a server restored from a backup gets it back; the
-server keeps its SHA-256 with the device, and forgets it when the device is removed. With
-it alone, in the `Keystead-Watch` header (never the address), `GET /v1/devices/kit`
-answers `{"devices"}`: the same list as a sync's `kit_devices` for that device, and 401 for
-a token no device has. It opens nothing else and can't sign in, so it isn't a secret: the
-device keeps it in its profile (`watch_token`), beside the list of devices added with the
-kit it already keeps, and apps read it from there while locked and ask every 15 minutes.
-On a device they haven't said so for, they post a notification of the operating system, as
-well as the notice inside the app. Whoever copies a profile learns only what it says
-already, and the names of devices added with the kit afterwards, and when. Servers before
-0.39.0 answer 404, and apps then ask only while unlocked.
+`{"token"}`), and hourly while no server has taken it, as when the server was updated while
+the device was unlocked; the same one each time, so a server restored from a backup gets it
+back. The server keeps its SHA-256 with the device, and forgets it when the device is
+removed. With it alone, in the `Keystead-Watch` header (never the address),
+`GET /v1/devices/kit` answers `{"devices"}`: the same list as a sync's `kit_devices` for
+that device, and 401 for a token no device has. It opens nothing else and can't sign in, so
+it isn't a secret: the device keeps it in its profile (`watch_token`), beside the list of
+devices added with the kit it already keeps, and apps read it from there while locked and
+ask every minute. On a device they haven't said so for, they post a notification of the
+operating system, as well as the notice inside the app. Whoever copies a profile learns
+only what it says already, and the names of devices added with the kit afterwards, and
+when. Servers before 0.39.0 answer 404, and apps then ask only while unlocked.
 
 **What the device has seen** (0.32.0 and later) goes with the secret, so the new device
 starts where the one adding it is, instead of taking whatever the server shows on its
