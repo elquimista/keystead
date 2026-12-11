@@ -63,7 +63,7 @@ extension KeysteadApp {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "-demo") {
             let variant = arguments.dropFirst(index + 1).first
-            return AppModel.demo(alone: variant == "alone", big: variant == "big")
+            return AppModel.demo(alone: variant == "alone", big: variant == "big", manyFolders: variant == "folders")
         }
         #endif
         return AppModel()

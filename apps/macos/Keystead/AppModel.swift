@@ -1831,6 +1831,12 @@ final class AppModel {
     /// `askForPassword` is off: then without Touch ID it stays locked for the password to be
     /// typed on the lock screen.
     func unlock(password: String? = nil, askForPassword: Bool = true) async {
+        #if DEBUG
+        if isDemo, demoUnlock != nil {
+            await unlockDemo()
+            return
+        }
+        #endif
         message = nil
         let note = lockNote
         unlocking = true
@@ -2134,6 +2140,10 @@ final class AppModel {
     /// Drops the unlocked vault; its keys are freed with it. Where the window was is kept,
     /// by ID, for unlocking to come back to (see `KeptPlace`).
     func lock() {
+        #if DEBUG
+        // The demo's made-up data, kept for unlocking the demo by hand or in snapshots.
+        if isDemo, phase == .unlocked, demoUnlock == nil { keepDemoData() }
+        #endif
         stopEditing()
         // After that: a new login not saved is gone, and what was selected before it is back.
         if phase == .unlocked {
@@ -4426,7 +4436,7 @@ extension AppModel {
         }
     }
 
-    static func demo(alone: Bool, big: Bool = false) -> AppModel {
+    static func demo(alone: Bool, big: Bool = false, manyFolders: Bool = false) -> AppModel {
         let model = AppModel()
         model.isDemo = true
         model.phase = .unlocked
@@ -4556,6 +4566,47 @@ extension AppModel {
                     itemId: "00000000-0000-4000-8000-000000000003", name: "Bank",
                     folder: nil, userId: 4, userName: "Pat", since: 1_795_500_000),
             ]
+        }
+        if manyFolders {
+            // More folders than the sidebar shows at once, so it scrolls, as a big team's does.
+            // Three levels deep, as a big team's are: each level opens after the one above
+            // it when the sidebar appears.
+            let clients = (1...30).map { String(format: "Agents / East / AGENT-%03d", $0) }
+                + (31...60).map { String(format: "Agents / West / AGENT-%03d", $0) }
+                + (1...10).map { String(format: "Clients / Europe / Client %02d", $0) }
+                + (11...20).map { String(format: "Clients / Asia / Client %02d", $0) }
+            model.folders += clients
+            model.expandedFolders.formUnion([
+                "Agents", "Agents / East", "Agents / West", "Clients", "Clients / Europe", "Clients / Asia",
+            ])
+            model.folders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+            model.folderIDs = Dictionary(
+                uniqueKeysWithValues: model.folders.enumerated().map { ($1, "demo-folder-\($0)") })
+            for client in clients { model.folderRoles[client] = .manage }
+            // A folder archived as a whole, so Archive opens to show it, as it does for a team
+            // that's archived some: the sidebar then appears with its groups closed and opens
+            // them a level at a time.
+            model.showDemoAgency(true)
+            let now = Int64(Date().timeIntervalSince1970)
+            model.items = model.items.map { item in
+                guard item.folder?.hasPrefix("Old Agency") == true else { return item }
+                var item = item
+                item.archivedAt = now
+                item.archiveReason = "Contract ended"
+                item.archivedWith = "Old Agency"
+                return item
+            }
+            // A folder with more logins than its list shows at once.
+            model.items += (0..<40).map { index in
+                ItemSummary(
+                    id: String(format: "00000000-0000-4000-8000-%012d", 9000 + index),
+                    folder: "Agents / West / AGENT-053", name: "Agent login \(index)",
+                    username: "agent\(index)@example.com", url: "https://agent\(index).example.com",
+                    owner: nil, sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
+                    hasOneTimeCode: false, fields: [], description: "", passwordLabel: "", tileColor: "",
+                    tileIcon: "", tileImageId: "", signIn: "", signInName: "", signInLogin: "",
+                    archivedAt: nil, archiveReason: "", related: [])
+            }
         }
         if big {
             // 5,000 logins, for `-measure`: a tenth on To Change, a tenth on Password Health.
@@ -4760,6 +4811,11 @@ extension AppModel {
     /// Locks as Keystead does, for snapshots of coming back after unlocking; the demo's
     /// made-up logins, folders and people are put back by `showDemoUnlocked`.
     func showDemoLocked() {
+        lock()
+    }
+
+    /// What `showDemoUnlocked` puts back.
+    private func keepDemoData() {
         let (items, folders, folderRoles, folderIDs) = (items, folders, folderRoles, folderIDs)
         let (expanded, users, groups, toChange, health) = (expandedFolders, users, groups, toChange, health)
         let (deleted, invites, devices, identity) = (recentlyDeleted, invites, devices, identity)
@@ -4778,7 +4834,24 @@ extension AppModel {
             self.devices = devices
             self.identity = identity
         }
-        lock()
+    }
+
+    /// Unlocking the demo by hand, as a Mac unlocks: the working screen while Touch ID would
+    /// ask, back where the window was, then a sync that finds nothing new.
+    private func unlockDemo() async {
+        phase = .working(Self.unlockingStatus)
+        try? await Task.sleep(for: .seconds(0.8))
+        showDemoUnlocked()
+        try? await Task.sleep(for: .seconds(0.5))
+        showDemoSynced()
+    }
+
+    /// What a sync just after unlocking does to the lists when nothing changed: the logins
+    /// and folders read again, each list given what it already had.
+    func showDemoSynced() {
+        items = items.map { $0 }
+        folders = folders.map { $0 }
+        toChange = toChange.map { $0 }
     }
 
     /// Unlocks after `showDemoLocked`, back where the window was, as unlocking does.

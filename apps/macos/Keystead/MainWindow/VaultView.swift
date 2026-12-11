@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 /// The unlocked vault: folders, people and groups on the left, then a list, then the details.
@@ -290,6 +291,77 @@ extension VaultView {
     }
 }
 
+/// Removes rows the sidebar's table leaves drawn where they no longer belong. With an
+/// archived folder, Archive opens to show it, and the sidebar then appears with its groups
+/// closed and opens them a level at a time, each sliding its rows in. When those slides
+/// overlap, as on unlocking, the table can lose track of a row's view, which stays drawn
+/// over the rows that came after it (Groups over a folder), and scrolls with them. Once the
+/// rows have stopped changing for half a second, any row view the table has for no row is
+/// one of those, and goes.
+private struct TidiesSidebarRows: NSViewRepresentable {
+    func makeNSView(context: Context) -> Tidier { Tidier() }
+    func updateNSView(_ view: Tidier, context: Context) {}
+
+    final class Tidier: NSView {
+        private static let log = Logger(subsystem: "io.github.elquimista.Keystead", category: "sidebar")
+        private weak var outline: NSOutlineView?
+        private var observer: NSObjectProtocol?
+        private var rows = -1
+        private var tidying: DispatchWorkItem?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else {
+                observer.map(NotificationCenter.default.removeObserver)
+                observer = nil
+                tidying?.cancel()
+                return
+            }
+            // The table usually comes a moment after this.
+            for delay in [0.0, 0.3, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.find() }
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            find()
+        }
+
+        /// The sidebar's table: the window's source list. No other list in it is one.
+        private func find() {
+            guard outline == nil, let root = window?.contentView?.superview else { return }
+            func outlines(in view: NSView) -> [NSOutlineView] {
+                ((view as? NSOutlineView).map { [$0] } ?? []) + view.subviews.flatMap(outlines)
+            }
+            guard let found = outlines(in: root).first(where: { $0.style == .sourceList }) else { return }
+            outline = found
+            found.postsFrameChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: found, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.rowsMayHaveChanged() } }
+            rowsMayHaveChanged()
+        }
+
+        private func rowsMayHaveChanged() {
+            guard let outline, outline.numberOfRows != rows else { return }
+            rows = outline.numberOfRows
+            tidying?.cancel()
+            let tidy = DispatchWorkItem { [weak self] in self?.tidy() }
+            tidying = tidy
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: tidy)
+        }
+
+        private func tidy() {
+            guard let outline else { return }
+            let strays = outline.subviews.compactMap { $0 as? NSTableRowView }.filter { outline.row(for: $0) < 0 }
+            guard !strays.isEmpty else { return }
+            strays.forEach { $0.removeFromSuperview() }
+            Self.log.notice("Removed \(strays.count, privacy: .public) sidebar row(s) left drawn out of place")
+        }
+    }
+}
+
 /// A view put behind a SwiftUI list, to reach the AppKit table under it, for what SwiftUI
 /// has no setting for.
 private class BehindList: NSView {
@@ -462,6 +534,7 @@ private struct Sidebar: View {
         // opens, or back, and a folder moving between it and Folders, otherwise leave rows
         // behind where they were.
         .id(model.archivedFolderRoots)
+        .background(TidiesSidebarRows())
     }
 
     private var archiveRow: some View {

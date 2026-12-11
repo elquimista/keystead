@@ -517,6 +517,17 @@ build/MeasureData/Build/Products/Debug/Keystead.app/Contents/MacOS/Keystead -dem
 The Rust core's side, opening and listing a vault with that many logins, is
 `cargo run --release -p keystead-client --example vault_bench -- 5000`.
 
+`-demo folders` gives the sidebar more folders than fit, three levels deep, and a folder
+archived as a whole, as a big team's sidebar has. With an archived folder, Archive opens to
+show it, and the sidebar then appears with its groups closed and opens them a level at a
+time, each sliding its rows in; overlapping slides, as on unlocking, can leave a row's view
+drawn over the rows after it, which the sidebar removes once its rows settle
+(`TidiesSidebarRows`). With `-snapshot` it picks a login in a folder far down, locks and
+unlocks, scrolls the sidebar with the mouse wheel, and reports any row drawn where its row
+isn't (`g…`). In any demo, Lock and Unlock also work by hand, without Touch ID: unlocking
+shows the working screen, comes back where the window was, then syncs, finding nothing
+new.
+
 `-checkConnection` connects to a few servers on the internet from inside the app's
 sandbox, as the core does, prints whether macOS accepted each certificate (example.com
 should be accepted, badssl.com's self-signed, expired and wrong-host ones refused), and

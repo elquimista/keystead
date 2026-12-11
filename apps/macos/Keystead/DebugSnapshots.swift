@@ -998,6 +998,32 @@ enum DebugSnapshots {
                 ("fl4-back-in-production", { model.selectInSidebar([.folder("Production")]) }),
             ]
         }
+        // With `-demo folders`, a sidebar long enough to scroll: a folder far down picked,
+        // Keystead locked and unlocked, then the sidebar scrolled through, checking no row is
+        // left drawn over another (unlocking once left Groups over a folder further down).
+        if model.folders.count > 40 {
+            steps = [
+                ("g1-top", { model.selectInSidebar([.allLogins]) }),
+                ("g2-agent-53", {
+                    scrollSidebar(to: 0.6)
+                    model.selectInSidebar([.folder("Agents / West / AGENT-053")])
+                }),
+                ("g2b-agent-login-picked", {
+                    scrollMiddleList(toRow: 15)
+                    let logins = model.items(matching: "", in: .folder("Agents / West / AGENT-053"))
+                    model.selectInList([logins[20].id])
+                }),
+                ("g3-locked", { model.showDemoLocked() }),
+                // As unlocking by hand: the working screen, back where it was, then a sync.
+                ("g4-unlocked", { Task { await model.unlock() } }),
+                ("g5-settled", {}),
+                ("g6-wheeled-down", { wheelSidebar(lines: -12, times: 6) }),
+                ("g7-wheeled-further", { wheelSidebar(lines: -12, times: 6) }),
+                ("g8-wheeled-bottom", { wheelSidebar(lines: -12, times: 12) }),
+                ("g9-wheeled-up", { wheelSidebar(lines: 12, times: 8) }),
+                ("ga-wheeled-top", { wheelSidebar(lines: 12, times: 20) }),
+            ]
+        }
         // With `-windowsOnly`, just Settings and the menu bar panel, for quick checks.
         if CommandLine.arguments.contains("-windowsOnly") {
             steps = []
@@ -1042,6 +1068,9 @@ enum DebugSnapshots {
                 let person = model.users.first { $0.id == model.selectedUserID }?.name
                 report += "  phase: \(model.phase), folders: \(model.selectedFolders), logins: \(logins.sorted())"
                     + ", person: \(person ?? "none")\n"
+            }
+            if name.hasPrefix("g") {
+                report += sidebarRows(in: window)
             }
             report += listsKeepingSelection(in: window)
             report += middleListScroll(in: window)
@@ -1756,6 +1785,66 @@ enum DebugSnapshots {
                 isARepeat: false, keyCode: 125)
         else { return }
         table.keyDown(with: event)
+    }
+
+    /// The sidebar's outline: the leftmost list in the window.
+    private static func sidebarOutline(in window: NSWindow?) -> NSOutlineView? {
+        func outlines(in view: NSView) -> [NSOutlineView] {
+            ((view as? NSOutlineView).map { [$0] } ?? []) + view.subviews.flatMap(outlines)
+        }
+        return (window?.contentView.map(outlines) ?? [])
+            .min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+    }
+
+    /// Scrolls the sidebar a fraction of the way down: 0 the top, 1 the bottom.
+    private static func scrollSidebar(to fraction: CGFloat) {
+        guard let outline = sidebarOutline(in: mainWindow()), let scroll = outline.enclosingScrollView
+        else { return }
+        let insets = scroll.contentInsets
+        let top = -insets.top
+        let bottom = max(top, outline.frame.height - scroll.contentView.bounds.height + insets.bottom)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: top + (bottom - top) * fraction))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Scrolls the sidebar with the mouse wheel, as a person would, `times` notches of
+    /// `lines` each: negative goes down.
+    private static func wheelSidebar(lines: Int32, times: Int) {
+        guard let outline = sidebarOutline(in: mainWindow()) else { return }
+        for _ in 0..<times {
+            guard let cgEvent = CGEvent(
+                scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0),
+                let event = NSEvent(cgEvent: cgEvent)
+            else { return }
+            outline.scrollWheel(with: event)
+        }
+    }
+
+    /// The sidebar's rows and the views drawing them: any row view not where its row is, or
+    /// overlapping another, is a row left drawn where it no longer belongs.
+    private static func sidebarRows(in window: NSWindow) -> String {
+        guard let outline = sidebarOutline(in: window) else { return "  sidebar: no outline\n" }
+        let rowViews = outline.subviews.compactMap { $0 as? NSTableRowView }.filter { !$0.isHidden && $0.alphaValue > 0 }
+        var problems: [String] = []
+        for view in rowViews {
+            let row = outline.row(for: view)
+            let expected = row >= 0 ? outline.rect(ofRow: row) : .null
+            if row < 0 || abs(expected.minY - view.frame.minY) > 0.5 {
+                problems.append("row view for row \(row) at y \(Int(view.frame.minY)), its row at \(row >= 0 ? String(Int(expected.minY)) : "none")")
+            }
+        }
+        for (index, a) in rowViews.enumerated() {
+            for b in rowViews[(index + 1)...] where a.frame.intersection(b.frame).height > 1 {
+                problems.append("rows \(outline.row(for: a)) and \(outline.row(for: b)) overlap at y \(Int(a.frame.minY)) and \(Int(b.frame.minY))")
+            }
+        }
+        let others = outline.subviews.filter { !($0 is NSTableRowView) && !$0.isHidden }
+        for view in others {
+            problems.append("other view \(type(of: view)) at y \(Int(view.frame.minY)), height \(Int(view.frame.height))")
+        }
+        let clip = outline.enclosingScrollView?.contentView.bounds ?? .zero
+        return "  sidebar: \(outline.numberOfRows) rows, \(rowViews.count) row views, top at \(Int(clip.minY))"
+            + (problems.isEmpty ? ", all in place\n" : "\n" + problems.map { "    \($0)\n" }.joined())
     }
 
     /// Scrolls the middle list so `row` is its first below the toolbar, as a person might.
