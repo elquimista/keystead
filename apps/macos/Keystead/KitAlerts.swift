@@ -1,4 +1,5 @@
 import AppKit
+import os
 @preconcurrency import UserNotifications
 
 /// Tells the person when a device was added to their account with its Recovery Kit, with a
@@ -7,17 +8,31 @@ import AppKit
 /// unlocked it hears at each sync. Each device is told about once on this Mac; while
 /// the person is looking at the unlocked window, the notice there says it instead.
 @MainActor
-final class KitAlerts {
+final class KitAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// The devices this Mac has told about, by id, so each is told once. Not secret.
     private static let toldKey = "KitDevicesTold"
     private static let interval: Duration = .seconds(60)
+    /// What each check found, for Console: counts and failures, nothing secret.
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Keystead", category: "KitAlerts")
 
     private let model: AppModel
     private var task: Task<Void, Never>?
 
     init(model: AppModel) {
         self.model = model
+        super.init()
         model.onKitDevices = { [weak self] devices in self?.tell(devices) }
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Shown while Keystead is the app in front too, as when its locked window is: macOS asks
+    /// the app in front whether to show its own notifications, and shows nothing unless it
+    /// says so. Keystead posts only when the person isn't looking at the unlocked window,
+    /// whose notice says it.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 
     /// Asks soon after launch, then every minute while locked.
@@ -36,9 +51,18 @@ final class KitAlerts {
     /// the syncs say it then, as soon as the server has it.
     private func check() async {
         guard model.phase != .unlocked, let path = model.profilePath else { return }
-        let devices = await Task.detached { try? lockedKitDevices(profilePath: path) }.value
-        guard let devices = devices ?? nil else { return }
-        tell(devices)
+        let answer = await Task.detached { () -> Result<[AccountDevice]?, Error> in
+            Result { try lockedKitDevices(profilePath: path) }
+        }.value
+        switch answer {
+        case .success(let devices?):
+            Self.log.info("Locked check: \(devices.count, privacy: .public) device(s) added with the kit")
+            tell(devices)
+        case .success(nil):
+            Self.log.info("Locked check: no check token yet, or the server doesn't know it")
+        case .failure(let error):
+            Self.log.error("Locked check failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Tells about each device not told about yet: in a notification, unless the person is
@@ -51,7 +75,12 @@ final class KitAlerts {
         let new = devices.filter { !told.contains($0.deviceId) }
         told.formUnion(new.map(\.deviceId))
         defaults.set(Array(told).sorted(), forKey: Self.toldKey)
-        guard !new.isEmpty, !(NSApp.isActive && model.phase == .unlocked) else { return }
+        guard !new.isEmpty else { return }
+        if NSApp.isActive && model.phase == .unlocked {
+            Self.log.info("\(new.count, privacy: .public) new: the window's notice says it")
+            return
+        }
+        Self.log.info("\(new.count, privacy: .public) new: posting")
         for device in new {
             post(device)
         }
@@ -69,8 +98,15 @@ final class KitAlerts {
         // Asked the first time there's something to tell, not before.
         Task {
             let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-            try? await center.add(request)
+            do {
+                guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+                    Self.log.error("Notifications aren't allowed")
+                    return
+                }
+                try await center.add(request)
+            } catch {
+                Self.log.error("Couldn't post: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
