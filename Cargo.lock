@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-cli"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-client"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1734,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-core"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-ffi"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-proto-change-feed"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "rand 0.8.8",
  "sqlx",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-proto-unlock-search"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "chacha20poly1305 0.10.1",
  "ed25519-dalek",
@@ -1793,7 +1793,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-proto-windows-hello"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "chacha20poly1305 0.10.1",
@@ -1808,7 +1808,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-server"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1825,7 +1825,7 @@ dependencies = [
 
 [[package]]
 name = "keystead-uniffi-bindgen"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "uniffi",
 ]

@@ -2,6 +2,22 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.37.0
+
+The Windows app adds and edits logins, and says when a newer Keystead is out. The server and the CLI are the same as 0.36.0, so updating them is optional.
+
+**Windows app**
+
+- Add and edit logins as on the Mac: Edit (Ctrl+E) beside a login's name turns its rows into fields where they stand, with Save (Ctrl+S) and Cancel (Escape), and + beside the search (Ctrl+N) adds one the same way, in the folder you're looking at. Every field the Mac edits is there: the tile's colour, symbol, emoji or picture, the website, how it signs in (a password, a code or link by email, or an account such as Google, with that account's login), the password with what it's called and Generate, the one-time code's secret, custom fields, the description, related logins and the notes. Leaving a login with unsaved changes, or closing the window, asks whether to save them.
+- More (⋯) beside Edit, and the list's right-click menu, move a login to another folder, asking first when that changes who has it besides you; archive it, with why, or bring it back; and delete it (Delete), saying who loses it.
+- A login shows the logins it goes with and the one it signs in through, a click away, and where it lives and who has it, as on the Mac.
+- Keystead tells you when a newer version is out: a notice above your account in the navigation pane, with Download… opening its page. The account page's Updates section shows the version, checks now, and turns checking on its own off. 0.36.0 doesn't check, so update from it by hand.
+- Not there yet: sharing a login, its history, Recently Deleted and the owner's People page. The Mac app and the CLI do those.
+
+**Mac app**
+
+- With archived folders, unlocking a second time could leave a stray row, such as Groups, drawn over a folder further down the sidebar. It's gone.
+
 ## 0.36.0
 
 The first release of the Windows app. The server and the CLI are the same as 0.35.0, apart from a dependency update that changes nothing they do, so updating them is optional.
