@@ -478,6 +478,27 @@ internal sealed partial class AppModel
         {
             Set(ref kitDevices, value);
             Notify(nameof(KitNoticeText));
+            KitDevicesChanged?.Invoke(value);
+        }
+    }
+
+    /// Hears each new list of them, for a notification while the window isn't in front
+    /// (see `KitAlerts`).
+    public event Action<IReadOnlyList<AccountDevice>>? KitDevicesChanged;
+
+    /// This PC's profile, for asking while locked which devices the kit added; null before
+    /// it's set up.
+    public string? ProfilePath
+    {
+        get
+        {
+#if DEBUG
+            if (isDemo)
+            {
+                return null;
+            }
+#endif
+            return store.IsEnrolled ? store.ProfilePath : null;
         }
     }
 

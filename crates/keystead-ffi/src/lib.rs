@@ -2561,6 +2561,19 @@ pub fn locked_account(profile_path: String) -> Option<LockedAccount> {
     })
 }
 
+/// While locked, when the app can't sign in: the account's devices added with the Recovery
+/// Kit since this one was, that the person hasn't said were theirs, asked with the check
+/// token an unlocked sync keeps in the profile at `profile_path`. None until it has one, or
+/// if the server doesn't know it (the device was removed, or the server is older than
+/// 0.39.0). Ask every few minutes, off the main thread: it's a request to the server.
+#[uniffi::export]
+pub fn locked_kit_devices(profile_path: String) -> Result<Option<Vec<AccountDevice>>, CoreError> {
+    Ok(
+        keystead_client::kit_devices_while_locked(std::path::Path::new(&profile_path))?
+            .map(|devices| devices.into_iter().map(AccountDevice::from).collect()),
+    )
+}
+
 /// Draws a picture someone chose for themselves (pasted, dropped, picked from a file or
 /// their Mac's own) as everyone sees it: its middle cropped square, 128 pixels, a PNG,
 /// nothing of the original kept. Fails for something that isn't a picture this can read.

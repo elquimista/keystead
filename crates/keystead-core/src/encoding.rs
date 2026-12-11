@@ -19,6 +19,11 @@ impl Bytes {
     pub fn as_slice(&self) -> &[u8] {
         &self.0
     }
+
+    /// As it's written in JSON: unpadded base64url, for a header too.
+    pub fn to_base64(&self) -> String {
+        URL_SAFE_NO_PAD.encode(&self.0)
+    }
 }
 
 impl From<Vec<u8>> for Bytes {

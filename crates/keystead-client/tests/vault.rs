@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use keystead_client::http::Client;
 use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
-    RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join, recover, setup,
+    RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join,
+    kit_devices_while_locked, recover, setup,
 };
 use keystead_core::api::{
     AddedWith, ApprovalRequest, EscrowRequest, PutItemRequest, Role, RoleRequest,
@@ -2000,6 +2001,12 @@ fn devices_added_with_the_recovery_kit_are_told_to_the_accounts_other_devices() 
     assert_eq!(told[0].added_with, Some(AddedWith::Kit));
     assert_eq!(laptop.sync().unwrap().kit_devices.len(), 1);
     assert!(stranger.sync().unwrap().kit_devices.is_empty());
+    // Locked, with the check token its sync kept, a device asks the same, and nothing else.
+    let locked = kit_devices_while_locked(&fixture.profile("alice"))
+        .unwrap()
+        .expect("the sync gave the server its token");
+    assert_eq!(locked.len(), 1);
+    assert_eq!(locked[0].id, stranger_id);
     // Until something's done about it, it's still there after opening the vault again.
     drop(alice);
     let mut alice = Vault::open(&fixture.profile("alice"), &alice_secret, alice_signer).unwrap();
@@ -2012,6 +2019,12 @@ fn devices_added_with_the_recovery_kit_are_told_to_the_accounts_other_devices() 
     // Alice says it was her on one device; the laptop still says so until it's removed.
     alice.dismiss_kit_device(stranger_id).unwrap();
     assert!(alice.kit_devices().is_empty());
+    let locked = kit_devices_while_locked(&fixture.profile("alice")).unwrap();
+    assert_eq!(
+        locked.map(|devices| devices.len()),
+        Some(0),
+        "it was her: not said again"
+    );
     assert!(alice.sync().unwrap().kit_devices.is_empty());
     assert_eq!(laptop.sync().unwrap().kit_devices.len(), 1);
     laptop.remove_device(stranger_id).unwrap();
@@ -2021,6 +2034,26 @@ fn devices_added_with_the_recovery_kit_are_told_to_the_accounts_other_devices() 
     );
     assert!(laptop.sync().unwrap().kit_devices.is_empty());
     assert!(alice.sync().unwrap().kit_devices.is_empty());
+
+    // A removed device's token stops working with it.
+    assert!(
+        kit_devices_while_locked(&fixture.profile("Laptop"))
+            .unwrap()
+            .is_some()
+    );
+    let laptop_id = laptop
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|device| device.current)
+        .unwrap()
+        .id;
+    alice.remove_device(laptop_id).unwrap();
+    assert!(
+        kit_devices_while_locked(&fixture.profile("Laptop"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

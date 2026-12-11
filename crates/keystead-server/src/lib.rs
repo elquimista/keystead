@@ -352,6 +352,10 @@ const MIGRATIONS: &[&str] = &[
          user_id INTEGER NOT NULL,
          claimed_at INTEGER NOT NULL
      ) WITHOUT ROWID;",
+    // 27 (0.39.0): each device's check token, as its SHA-256, which asks only which of the
+    // account's devices were added with the Recovery Kit, while the device is locked.
+    "ALTER TABLE devices ADD COLUMN watch_hash BLOB;
+     CREATE UNIQUE INDEX devices_watch ON devices (watch_hash) WHERE watch_hash IS NOT NULL;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -545,6 +549,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/recover", post(accounts::recover))
         .route("/v1/devices", get(accounts::devices))
         .route("/v1/devices/key", put(accounts::replace_device_key))
+        .route("/v1/devices/watch", put(accounts::put_watch_token))
+        .route("/v1/devices/kit", get(accounts::kit_devices_watched))
         .route(
             "/v1/devices/seen",
             get(accounts::seen_copies).put(accounts::put_seen_copy),

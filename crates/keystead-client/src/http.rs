@@ -172,6 +172,17 @@ impl Client {
         read(request.call())
     }
 
+    /// A GET with a header of its own, such as a check token, which never goes in the
+    /// address.
+    pub fn get_with_header<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        header: &str,
+        value: &str,
+    ) -> Result<T, Failure> {
+        read(self.request("GET", path).set(header, value).call())
+    }
+
     /// A GET the server may take up to `timeout` to answer, as waiting for changes does,
     /// instead of the 30 seconds other requests get.
     pub fn get_slowly<T: DeserializeOwned>(

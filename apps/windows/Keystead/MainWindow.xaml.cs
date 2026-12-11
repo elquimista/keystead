@@ -10,6 +10,7 @@ namespace Keystead;
 public partial class MainWindow : Window
 {
     private readonly AppModel model;
+    private readonly KitAlerts? kitAlerts;
     /// The invite pasted on the join page, once it reads as one.
     private Invitation? invite;
 
@@ -37,6 +38,9 @@ public partial class MainWindow : Window
         SecretBox.KeepSecret(NotesBox);
         if (autoUnlock)
         {
+            // Says when a device is added with the Recovery Kit, also while locked.
+            kitAlerts = new KitAlerts(model, this);
+            kitAlerts.Start();
             // Asks as soon as the window shows, as the Mac app does on opening.
             Loaded += async (_, _) => await model.UnlockAsync();
             // Locks when you step away: the screen locks or the PC sleeps.
@@ -795,4 +799,9 @@ public partial class MainWindow : Window
             await model.RemoveFromThisPCAsync();
         }
     }
+
+#if DEBUG
+    /// `--kitalerttest`: a made-up notification, as one about a device added with the kit.
+    internal void ShowKitAlertTest() => new KitAlerts(model, this).ShowTest();
+#endif
 }

@@ -2201,20 +2201,7 @@ async fn page_without_entries(
     let kit_devices = if more {
         Vec::new()
     } else {
-        let rows: Vec<crate::accounts::DeviceRow> = sqlx::query_as(
-            "SELECT id, name, added_at, added_with FROM devices
-             WHERE user_id = ?1 AND added_with = 'kit'
-               AND (COALESCE(added_at, 0), rowid) >
-                   (SELECT COALESCE(added_at, 0), rowid FROM devices WHERE id = ?2)
-             ORDER BY COALESCE(added_at, 0), rowid",
-        )
-        .bind(user.0)
-        .bind(device.to_string())
-        .fetch_all(&mut *conn)
-        .await?;
-        rows.into_iter()
-            .map(|row| crate::accounts::device_info(row, device))
-            .collect::<Result<_, _>>()?
+        crate::accounts::kit_devices(&mut *conn, user, device).await?
     };
     // On the last page, the caller's roles and their tag; the roles only if the client
     // doesn't have them already, and never for a tag of the page.

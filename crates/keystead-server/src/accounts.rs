@@ -14,11 +14,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     AcceptInviteRequest, AddedWith, ApprovalRequest, ApproveRecoveryRequest, Challenge,
     ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceSeenCopy, Directory,
-    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, ManagerlessFolder, PendingInvite,
-    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
+    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices, ManagerlessFolder,
+    PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
     RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
     RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
-    SignInRequest, SignedRemoval,
+    SignInRequest, SignedRemoval, WATCH_HEADER, WatchTokenRequest,
 };
 use keystead_core::directory::{
     DirectoryEntry, SignedBefore, verify_escrow_consent, verify_removal,
@@ -1901,6 +1901,77 @@ fn added_with_from(name: &str) -> AddedWith {
         "help" => AddedWith::Help,
         _ => AddedWith::Other,
     }
+}
+
+/// The account's devices added with the Recovery Kit after `device` was added (in the
+/// order they were stored, for two in the same second): ones before it were there when it
+/// came, and aren't news to it.
+pub(crate) async fn kit_devices(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    device: DeviceId,
+) -> Result<Vec<DeviceInfo>, ApiError> {
+    let rows: Vec<DeviceRow> = sqlx::query_as(
+        "SELECT id, name, added_at, added_with FROM devices
+         WHERE user_id = ?1 AND added_with = 'kit'
+           AND (COALESCE(added_at, 0), rowid) >
+               (SELECT COALESCE(added_at, 0), rowid FROM devices WHERE id = ?2)
+         ORDER BY COALESCE(added_at, 0), rowid",
+    )
+    .bind(user.0)
+    .bind(device.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|row| device_info(row, device))
+        .collect()
+}
+
+/// `PUT /v1/devices/watch`: the signed-in device's check token (see `WatchTokenRequest`),
+/// in place of any it had.
+pub(crate) async fn put_watch_token(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(request): Json<WatchTokenRequest>,
+) -> Result<StatusCode, ApiError> {
+    if request.token.as_slice().len() != 32 {
+        return Err(ApiError::BadRequest("a check token is 32 bytes".into()));
+    }
+    let hash: [u8; 32] = Sha256::digest(request.token.as_slice()).into();
+    sqlx::query("UPDATE devices SET watch_hash = ? WHERE id = ?")
+        .bind(&hash[..])
+        .bind(auth.device_id.to_string())
+        .execute(&state.writer)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /v1/devices/kit`, with a device's check token in the `Keystead-Watch` header: the
+/// account's devices added with the Recovery Kit since that device was added. Nothing
+/// else: no session, and 401 for a token no device has, as after it's removed.
+pub(crate) async fn kit_devices_watched(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<KitDevices>, ApiError> {
+    let token = headers
+        .get(WATCH_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| URL_SAFE_NO_PAD.decode(value.trim()).ok())
+        .filter(|token| token.len() == 32)
+        .ok_or(ApiError::Unauthorized)?;
+    let hash: [u8; 32] = Sha256::digest(&token).into();
+    let mut conn = state.readers.acquire().await?;
+    let found: Option<(String, i64)> =
+        sqlx::query_as("SELECT id, user_id FROM devices WHERE watch_hash = ?")
+            .bind(&hash[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    let (device, user) = found.ok_or(ApiError::Unauthorized)?;
+    let device: DeviceId = device
+        .parse()
+        .map_err(|_| ApiError::Internal("stored device id isn't a UUID".into()))?;
+    let devices = kit_devices(&mut conn, UserId(user), device).await?;
+    Ok(Json(KitDevices { devices }))
 }
 
 /// How long after a transfer's secret is claimed the device it went to can name it as it

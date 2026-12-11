@@ -322,7 +322,21 @@ final class AppModel {
     /// The account's other devices added with its Recovery Kit since this Mac was added,
     /// that the person hasn't said were theirs, from the last sync: the kit's words alone
     /// add a device, so whoever has them may have.
-    private(set) var kitDevices: [AccountDevice] = []
+    private(set) var kitDevices: [AccountDevice] = [] {
+        didSet { onKitDevices?(kitDevices) }
+    }
+    /// Hears each new list of them, for a notification while the window isn't in front
+    /// (see `KitAlerts`).
+    @ObservationIgnored var onKitDevices: (([AccountDevice]) -> Void)?
+
+    /// This Mac's profile, for asking while locked which devices the kit added; nil before
+    /// it's set up.
+    var profilePath: String? {
+        #if DEBUG
+        if isDemo { return nil }
+        #endif
+        return store.isEnrolled ? store.profileURL.path : nil
+    }
     /// The warning about a server at an http:// address was dismissed, until the next unlock.
     private(set) var hidesPlainHTTPNotice = false
     /// The login something was last copied from, while the notice about it shows.

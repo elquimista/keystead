@@ -10,11 +10,11 @@ use keystead_core::api::{
     AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest, AddedWith,
     ApprovalRequest, Challenge, ChallengeRequest, Conflict, CreateFolderRequest,
     CreateGroupRequest, DeviceList, Directory, Enrolled, FolderRole, GroupFolderKey,
-    GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole, Member,
-    MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
+    GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole,
+    KitDevices, Member, MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
     RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
     SetupRequest, SignInRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
-    WaitAnswer,
+    WaitAnswer, WatchTokenRequest,
 };
 use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::api::{
@@ -1165,6 +1165,77 @@ async fn recover_naming(
         .await
 }
 
+/// `GET /v1/devices/kit` with a check token, or none.
+async fn kit_watched(server: &Server, token: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/v1/devices/kit");
+    if let Some(token) = token {
+        request = request.header("Keystead-Watch", token);
+    }
+    let response = server
+        .router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_check_token_asks_which_devices_the_kit_added_and_nothing_else() {
+    let server = Server::new().await;
+    let secret = AccountSecret::generate();
+    let old_mac = set_up(&server, Person::with_secret("Alice", &secret)).await;
+
+    // 32 bytes, set by a signed-in device for itself.
+    let put = |token: Vec<u8>| {
+        json(&WatchTokenRequest {
+            token: Bytes::from(token),
+        })
+    };
+    let (status, _) = old_mac
+        .call(&server, Method::PUT, "/v1/devices/watch", put(vec![1; 31]))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = server
+        .call(Method::PUT, "/v1/devices/watch", None, put(vec![1; 32]))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = old_mac
+        .call(&server, Method::PUT, "/v1/devices/watch", put(vec![1; 32]))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let token = Bytes::from(vec![1; 32]).to_base64();
+
+    // No token, or one no device has: nothing.
+    assert_eq!(kit_watched(&server, None).await.0, StatusCode::UNAUTHORIZED);
+    let other = Bytes::from(vec![2; 32]).to_base64();
+    assert_eq!(
+        kit_watched(&server, Some(&other)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, body) = kit_watched(&server, Some(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(decode::<KitDevices>(body).devices.is_empty());
+
+    // The kit adds a device: the old Mac's token hears of it.
+    let new_mac = Person::with_secret("Alice", &secret);
+    let (status, body) = recover(&server, &new_mac, &new_mac.keys).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = kit_watched(&server, Some(&token)).await;
+    let kit: KitDevices = decode(body);
+    assert_eq!(kit.devices.len(), 1);
+    assert_eq!(kit.devices[0].device_id, new_mac.device_id);
+}
+
 async fn devices(server: &Server, person: &Person) -> (StatusCode, Value) {
     server
         .call(Method::GET, "/v1/devices", person.token(), None)
@@ -1416,7 +1487,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 27);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }

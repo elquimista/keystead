@@ -261,6 +261,21 @@ with an honest server, not that it wasn't. Servers before 0.38.0 list none, and 
 nothing; apps before 0.38.0 add devices from another without a token, so those count as
 `kit`.
 
+**While a device is locked** (0.39.0 and later) it can't sign in: a Mac's sign-in key needs
+Touch ID or the Mac's password for every use. So each device gives itself a **check
+token**, 32 random bytes, at its first sync after each unlock (`PUT /v1/devices/watch`,
+`{"token"}`), the same one each time, so a server restored from a backup gets it back; the
+server keeps its SHA-256 with the device, and forgets it when the device is removed. With
+it alone, in the `Keystead-Watch` header (never the address), `GET /v1/devices/kit`
+answers `{"devices"}`: the same list as a sync's `kit_devices` for that device, and 401 for
+a token no device has. It opens nothing else and can't sign in, so it isn't a secret: the
+device keeps it in its profile (`watch_token`), beside the list of devices added with the
+kit it already keeps, and apps read it from there while locked and ask every 15 minutes.
+On a device they haven't said so for, they post a notification of the operating system, as
+well as the notice inside the app. Whoever copies a profile learns only what it says
+already, and the names of devices added with the kit afterwards, and when. Servers before
+0.39.0 answer 404, and apps then ask only while unlocked.
+
 **What the device has seen** (0.32.0 and later) goes with the secret, so the new device
 starts where the one adding it is, instead of taking whatever the server shows on its
 first sync (see Older copies, Signed removals, and escrow above). The device adding it
@@ -975,6 +990,8 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `POST /v1/recover/challenge` | `RecoveryChallengeRequest` | `RecoveryChallenge` | A device with the account secret |
 | `POST /v1/recover` | `RecoverRequest` | `Enrolled` | A device with the account secret |
 | `GET /v1/devices` | | `DeviceList` | Members |
+| `PUT /v1/devices/watch` | `WatchTokenRequest` | 204 | The device signed in, for itself (0.39.0 and later) |
+| `GET /v1/devices/kit` | | `KitDevices` | A device's check token, in `Keystead-Watch` (0.39.0 and later) |
 | `DELETE /v1/devices/{id}` | | 204 | The device's own account, from another device |
 | `PUT /v1/devices/key` | `ReplaceDeviceKeyRequest` | 204 | The device signed in, with its account's signature (0.22.0 and later) |
 | `POST /v1/sign-out` | | 204 | The device itself, which is then forgotten |

@@ -33,6 +33,9 @@ namespace Keystead;
 ///                                                unchecked>, and editing's options (see
 ///                                                MainWindow.ShowDemoEditingAsync), in Debug
 ///                                                builds
+///   Keystead.exe --kitalerttest                  shows a made-up notification about a
+///                                                device added with the Recovery Kit (Debug
+///                                                builds only)
 ///   Keystead.exe --editcheck                     adds, edits, moves, archives and deletes
 ///                                                the demo's logins as the window would,
 ///                                                printing each step (Debug builds only)
@@ -74,6 +77,12 @@ public partial class App : Application
                 });
                 break;
 #if DEBUG
+            case ["--kitalerttest"]:
+                var tested = new AppModel();
+                var testWindow = new MainWindow(tested, autoUnlock: false);
+                testWindow.Show();
+                testWindow.ShowKitAlertTest();
+                break;
             case ["--editcheck"]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 Dispatcher.InvokeAsync(async () => Shutdown(await EditCheck.RunAsync(Console.WriteLine) ? 0 : 1));

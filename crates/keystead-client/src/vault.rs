@@ -15,12 +15,12 @@ use keystead_core::api::{
     CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceInfo, DeviceList, DeviceTransfer,
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
-    ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members,
-    PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
-    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal,
-    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
+    ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, KitDevices, Member,
+    MemberKey, Members, PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest,
+    PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest,
+    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
     SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
-    WaitAnswer,
+    WATCH_HEADER, WaitAnswer, WatchTokenRequest,
 };
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::{DirectoryEntry, SignedBefore, sign_removal};
@@ -554,6 +554,34 @@ impl JoiningDevice {
             Some(&self.line.owner_fingerprint),
             Some(from),
         )
+    }
+}
+
+/// While this device is locked, and can't sign in: which of its account's devices were
+/// added with the Recovery Kit since it was, that the person hasn't said were theirs, asked
+/// with the check token in the profile at `profile` (see `Vault::give_watch_token`). `None`
+/// if it has none yet or the server doesn't know it (the device was removed, or the server
+/// is older than 0.39.0): an unlocked sync gives it one again.
+pub fn kit_devices_while_locked(profile: &Path) -> Result<Option<Vec<DeviceRow>>> {
+    let label = Profile::watch_label(profile)?;
+    let Some(token) = label.token else {
+        return Ok(None);
+    };
+    let client = Client::new(&label.server);
+    match client.get_with_header::<KitDevices>("/v1/devices/kit", WATCH_HEADER, &token.to_base64())
+    {
+        Ok(kit) => Ok(Some(
+            kit.devices
+                .into_iter()
+                .filter(|device| !label.known.contains(&device.device_id))
+                .map(DeviceRow::from)
+                .collect(),
+        )),
+        Err(Failure::Status {
+            code: 401 | 404 | 405,
+            ..
+        }) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -1517,6 +1545,9 @@ pub struct Vault {
     server_keeps_seen: Option<bool>,
     /// When this run last kept a copy of what this device has seen on the server.
     seen_copy_at: Option<Instant>,
+    /// This device gave the server its check token since the vault was opened (see
+    /// `give_watch_token`), or tried to.
+    watch_given: bool,
     /// How many requests this vault has made through `call`.
     requests: u64,
     /// When a sync last finished, with the profile's changes and `requests` then: while
@@ -1621,6 +1652,7 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
+            watch_given: false,
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1663,6 +1695,7 @@ impl Vault {
             server_keeps_removals: None,
             server_keeps_seen: None,
             seen_copy_at: None,
+            watch_given: false,
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1815,6 +1848,11 @@ impl Vault {
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
         }
         self.keep_seen_copy();
+        if !self.watch_given {
+            self.watch_given = true;
+            self.give_watch_token();
+            self.save()?;
+        }
         self.synced = Some((self.profile.changes, self.requests, Instant::now()));
         summary.kit_devices = self.kit_devices();
         Ok(summary)
@@ -2458,6 +2496,29 @@ impl Vault {
             .cloned()
             .map(DeviceRow::from)
             .collect()
+    }
+
+    /// Gives this device a check token, at its first sync after each unlock (0.39.0 and
+    /// later servers): the one it has, so a server restored from a backup gets it back, or a
+    /// new one. With it, the device asks while locked which of the account's devices were
+    /// added with the Recovery Kit ([`kit_devices_while_locked`]), and nothing else. A
+    /// server too old to take one, or one that can't be reached, is skipped quietly: the
+    /// device then asks only while unlocked, as before.
+    fn give_watch_token(&mut self) {
+        let token = self.profile.watch_token.clone().unwrap_or_else(|| {
+            Bytes::from(
+                keystead_core::keys::AccountSecret::generate()
+                    .as_bytes()
+                    .to_vec(),
+            )
+        });
+        let request = WatchTokenRequest {
+            token: token.clone(),
+        };
+        if let Ok(Ok(())) = self.call(|client| client.put::<_, ()>("/v1/devices/watch", &request)) {
+            self.profile
+                .replace(|profile| &mut profile.watch_token, Some(token));
+        }
     }
 
     /// The person says they added this device with the kit themselves: it's no longer

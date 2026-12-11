@@ -7,12 +7,18 @@ struct KeysteadApp: App {
     @State private var model: AppModel
     private let autoLock: AutoLock
     private let quickSearch: QuickSearch
+    private let kitAlerts: KitAlerts
 
     init() {
         let model = KeysteadApp.launchModel()
         _model = State(initialValue: model)
         autoLock = AutoLock(model: model)
         quickSearch = QuickSearch(model: model)
+        kitAlerts = KitAlerts(model: model)
+        kitAlerts.start()
+        #if DEBUG
+        if KitAlerts.testRequested { kitAlerts.postTest() }
+        #endif
         #if DEBUG
         // Demo mode never asks GitHub.
         if !model.isDemo { model.updates.startAutomaticChecks() }

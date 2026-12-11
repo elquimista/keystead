@@ -23,6 +23,14 @@ use keystead_core::keys::{
 use keystead_core::shares::{ItemEntry, verify_item_entries};
 use serde::{Deserialize, Serialize};
 
+/// See [`Profile::watch_label`].
+pub struct WatchLabel {
+    pub server: String,
+    pub known: BTreeSet<DeviceId>,
+    /// None until an unlocked sync gave the device one.
+    pub token: Option<Bytes>,
+}
+
 /// [`Profile::item_role`] for many items, with the role lists as maps
 /// ([`Profile::role_lookup`]).
 pub struct RoleLookup<'a> {
@@ -173,6 +181,11 @@ pub struct Profile {
     /// Those of them the person said they added themselves, so this device stops saying so.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub kit_devices_known: BTreeSet<DeviceId>,
+    /// This device's check token (0.39.0 and later servers): with it alone, while locked,
+    /// it asks which of the account's devices were added with the Recovery Kit, and nothing
+    /// else, so it isn't a secret: it shows only what `kit_devices` above already keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_token: Option<Bytes>,
     /// The highest key revision seen for each person, approved by the owner. Keys from an
     /// earlier revision are never trusted again, so a server can't swap them back in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -355,6 +368,7 @@ impl Profile {
             exposures: Vec::new(),
             kit_devices: Vec::new(),
             kit_devices_known: BTreeSet::new(),
+            watch_token: None,
             key_revisions: BTreeMap::new(),
             removals: BTreeSet::new(),
             recovered_personal_keys: Vec::new(),
@@ -408,6 +422,28 @@ impl Profile {
             name: label.name,
             server: label.server,
             avatar,
+        })
+    }
+
+    /// What a locked device needs to ask which of its account's devices were added with the
+    /// Recovery Kit (see `vault::kit_devices_while_locked`): its server, its check token, and
+    /// the devices the person said were theirs. None is secret; only those are read.
+    pub fn watch_label(path: &Path) -> Result<WatchLabel> {
+        #[derive(Deserialize)]
+        struct Label {
+            server: String,
+            #[serde(default)]
+            kit_devices_known: BTreeSet<DeviceId>,
+            #[serde(default)]
+            watch_token: Option<Bytes>,
+        }
+        let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let label: Label =
+            serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
+        Ok(WatchLabel {
+            server: label.server,
+            known: label.kit_devices_known,
+            token: label.watch_token,
         })
     }
 

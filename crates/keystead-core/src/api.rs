@@ -266,6 +266,26 @@ pub struct DeviceInfo {
     pub added_with: Option<AddedWith>,
 }
 
+/// `PUT /v1/devices/watch` (0.39.0 and later): the signed-in device's check token, 32
+/// random bytes. With it alone, the device can ask which of its account's devices were
+/// added with the Recovery Kit (`GET /v1/devices/kit`) while it's locked, when it can't
+/// sign in; it opens nothing else. The server keeps only its SHA-256.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WatchTokenRequest {
+    pub token: Bytes,
+}
+
+/// `GET /v1/devices/kit`, with a device's check token in the `Keystead-Watch` header
+/// (0.39.0 and later): the account's devices added with the Recovery Kit since that device
+/// was added, as a sync's `kit_devices` lists them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct KitDevices {
+    pub devices: Vec<DeviceInfo>,
+}
+
+/// The header a device's check token goes in, never the address: `GET /v1/devices/kit`.
+pub const WATCH_HEADER: &str = "Keystead-Watch";
+
 /// `GET /v1/devices`: the signed-in user's devices.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DeviceList {

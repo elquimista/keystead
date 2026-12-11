@@ -262,8 +262,17 @@ internal static class SignInCheck
                         report($"FAILED {step}: told of {told.Length} device(s), listed as added with “{kitListed}”");
                         return false;
                     }
+                    // Locked, with only its check token, it asks the same.
+                    var locked = KeysteadFfiMethods.LockedKitDevices(profile);
+                    if (locked is null || locked.Length != 1 || locked[0].DeviceId != kitDeviceId)
+                    {
+                        report($"FAILED {step}: while locked, told of {locked?.Length.ToString() ?? "nothing"}");
+                        return false;
+                    }
                     vault.DismissKitDevice(kitDeviceId);
-                    report($"The first device heard that the kit added one, and stops saying so once told it was the owner ({vault.KitDevices().Length} left)");
+                    var lockedAfter = KeysteadFfiMethods.LockedKitDevices(profile)?.Length;
+                    report($"The first device heard that the kit added one, unlocked and while locked with its check token, "
+                        + $"and stops saying so once told it was the owner ({vault.KitDevices().Length} and {lockedAfter} left)");
                 }
 
                 step = "adding a device";
