@@ -5,7 +5,8 @@ namespace Keystead;
 
 /// Made-up logins for looking at the window without a server or Windows Hello
 /// (`Keystead.exe --demo`, and `--snapshot` of the unlocked page). Debug builds only; its
-/// passwords are examples, not anyone's.
+/// passwords are examples, not anyone's. Changes are kept in memory, as a vault would keep
+/// them, until the window closes.
 internal sealed class DemoLogins : ILoginSource
 {
     public static readonly Identity Me = new(
@@ -17,10 +18,10 @@ internal sealed class DemoLogins : ILoginSource
     [
         new("f1", "Production", Role.Manage),
         new("f2", "Databases", Role.Edit),
-        new("f3", "Finance", Role.View),
+        new("f3", "Finance", Role.Edit),
     ];
 
-    private static readonly ItemSummary[] Logins =
+    private readonly List<ItemSummary> logins =
     [
         Login("1", "GitHub", "ops@example.com", "github.com", folder: "Production", code: true),
         Login("2", "Cloudflare", "admin@example.com", "dash.cloudflare.com", folder: "Production",
@@ -33,41 +34,59 @@ internal sealed class DemoLogins : ILoginSource
             tileIcon: "symbol:key", tileColor: "indigo"),
         Login("6", "Redis", "default", "", folder: "Databases"),
         Login("7", "Bank of Example", "sam.rivera", "bank.example.com", folder: "Finance",
-            tileIcon: "symbol:card", tileColor: "green"),
+            tileIcon: "symbol:card", tileColor: "green", fields: ["PIN"]) with { Role = Role.Edit },
         Login("8", "Payroll", "sam@example.com", "payroll.example.com", folder: "Finance"),
-        Login("9", "Figma", "sam@example.com", "figma.com", signIn: "google", signInName: "Google"),
+        Login("9", "Figma", "sam@example.com", "figma.com", signIn: "google", signInName: "Google",
+            signInLogin: "15"),
         Login("10", "Office Wi-Fi", "", "", tileIcon: "symbol:wifi", tileColor: "teal",
             fields: ["Network name"]),
-        Login("11", "Domain registrar", "sam@example.com", "registrar.example.com"),
+        Login("11", "Domain registrar", "sam@example.com", "registrar.example.com",
+            related: [new RelatedLogin("15", "Recovery email")]),
         Login("12", "Conference room iPad", "", "", tileIcon: "emoji:📅"),
         Login("13", "Analytics", "sam@example.com", "analytics.example.com", owner: "Mo Chen",
             sharedWithMe: true),
         Login("14", "Old CI server", "ci", "ci.old.example.com", folder: "Production",
             archivedAt: 1_760_000_000, archiveReason: "Replaced by GitHub Actions"),
+        Login("15", "Google", "sam@example.com", "accounts.google.com"),
     ];
 
-    public ItemSummary[] Items() => Logins;
+    /// What was saved here, by login: its password, notes and the rest.
+    private readonly Dictionary<string, LoginDetails> saved = [];
+    private int nextId = 100;
+
+    public ItemSummary[] Items() => [.. logins];
 
     public FolderSummary[] FolderSummaries() => Folders;
 
-    public string Password(string itemId) => "correct-horse-battery";
+    public string Password(string itemId) => Details(itemId).Password;
 
-    public LoginDetails Details(string itemId) => new(
-        Password: Password(itemId),
-        Notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
-        OneTimeCode: "",
-        Fields: Logins.First(login => login.Id == itemId).Fields
-            .Select(name => new LoginField(name, FieldValue(itemId, name))).ToArray());
+    public LoginDetails Details(string itemId)
+    {
+        if (saved.TryGetValue(itemId, out var details))
+        {
+            return details;
+        }
+        var login = Find(itemId);
+        return new(
+            Password: "correct-horse-battery",
+            Notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
+            OneTimeCode: login.HasOneTimeCode ? "otpauth://totp/Example:sam?secret=JBSWY3DPEHPK3PXP&issuer=Example" : "",
+            Fields: login.Fields.Select(name => new LoginField(name, DemoValue(name))).ToArray());
+    }
 
-    public string FieldValue(string itemId, string name) => name switch
+    public string FieldValue(string itemId, string name) =>
+        Details(itemId).Fields.First(field => field.Name == name).Value;
+
+    private static string DemoValue(string field) => field switch
     {
         "Network name" => "Example-Office",
+        "PIN" => "4096",
         _ => "cf-demo-7d1f0c2a9b",
     };
 
     public OneTimeCode? OneTimeCode(string itemId)
     {
-        if (!Logins.First(login => login.Id == itemId).HasOneTimeCode)
+        if (!Find(itemId).HasOneTimeCode)
         {
             return null;
         }
@@ -77,17 +96,99 @@ internal sealed class DemoLogins : ILoginSource
 
     public byte[] TileImage(string itemId) => [];
 
+    public ServerAbilities Abilities() => ServerAbilities.All;
+
+    public bool KeepsDeleted() => true;
+
+    public string AddLogin(string? folder, LoginFields fields)
+    {
+        var id = (nextId++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        logins.Add(Saved(Login(id, "", "", "", folder: folder), fields));
+        saved[id] = DetailsOf(fields);
+        return id;
+    }
+
+    public SaveOutcome UpdateLogin(string itemId, LoginFields fields)
+    {
+        var index = logins.FindIndex(login => login.Id == itemId);
+        logins[index] = Saved(logins[index], fields);
+        saved[itemId] = DetailsOf(fields);
+        return new SaveOutcome.Saved(2);
+    }
+
+    public SaveOutcome DeleteLogin(string itemId)
+    {
+        logins.RemoveAll(login => login.Id == itemId);
+        return new SaveOutcome.Saved(3);
+    }
+
+    public SaveOutcome MoveLogin(string itemId, string? folder)
+    {
+        var index = logins.FindIndex(login => login.Id == itemId);
+        logins[index] = logins[index] with { Folder = folder };
+        return new SaveOutcome.Saved(3);
+    }
+
+    public uint ArchiveLogins(string[] itemIds, string reason)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return Change(itemIds, login => login with { ArchivedAt = now, ArchiveReason = reason.Trim() });
+    }
+
+    public uint UnarchiveLogins(string[] itemIds) =>
+        Change(itemIds, login => login with { ArchivedAt = null, ArchiveReason = "", ArchivedWith = null });
+
+    public string[] SignInCandidates(string with, string username, string itemId) => logins
+        .Where(login => login.Id != itemId && login.SignIn.Length == 0 && login.Url.Contains("google.com")
+            && (username.Length == 0 || login.Username == username))
+        .Select(login => login.Id)
+        .ToArray();
+
+    public byte[] WebsiteIcon(string url) => throw new InvalidOperationException("The demo fetches no website icons.");
+
+    /// Production is shared with Mo, the rest are yours alone.
+    public HashSet<string> FolderOthers(string folder) => folder == "Production" ? ["person 2"] : [];
+
+    private uint Change(string[] itemIds, Func<ItemSummary, ItemSummary> change)
+    {
+        uint changed = 0;
+        for (var index = 0; index < logins.Count; index++)
+        {
+            if (itemIds.Contains(logins[index].Id))
+            {
+                logins[index] = change(logins[index]);
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    private ItemSummary Find(string itemId) => logins.First(login => login.Id == itemId);
+
+    private static ItemSummary Saved(ItemSummary login, LoginFields fields) => login with
+    {
+        Name = fields.Name, Username = fields.Username, Url = fields.Url, Description = fields.Description,
+        PasswordLabel = fields.PasswordLabel, TileColor = fields.TileColor, TileIcon = fields.TileIcon,
+        SignIn = fields.SignIn, SignInName = fields.SignIn.Length > 0 ? KeysteadFfiMethods.SignInName(fields.SignIn) : "",
+        SignInLogin = fields.SignInLogin, HasOneTimeCode = fields.OneTimeCode.Length > 0,
+        Fields = fields.Fields.Select(field => field.Name).ToArray(), Related = fields.Related,
+    };
+
+    private static LoginDetails DetailsOf(LoginFields fields) =>
+        new(fields.Password, fields.Notes, fields.OneTimeCode, fields.Fields);
+
     private static ItemSummary Login(
         string id, string name, string username, string url, string? folder = null, bool code = false,
         string[]? fields = null, string description = "", string tileColor = "", string tileIcon = "",
-        string signIn = "", string signInName = "", string? owner = null, bool sharedWithMe = false,
-        long? archivedAt = null, string archiveReason = "") => new(
+        string signIn = "", string signInName = "", string signInLogin = "", string? owner = null,
+        bool sharedWithMe = false, long? archivedAt = null, string archiveReason = "",
+        RelatedLogin[]? related = null) => new(
             Id: id, Folder: folder, Name: name, Username: username, Url: url, Owner: owner,
             SharedWith: [], SharedWithGroups: [],
             SharedWithMe: sharedWithMe, Role: sharedWithMe ? Role.View : Role.Manage,
             HasOneTimeCode: code, Fields: fields ?? [], Description: description, PasswordLabel: "",
             TileColor: tileColor, TileIcon: tileIcon, TileImageId: "", SignIn: signIn,
-            SignInName: signInName, SignInLogin: "", ArchivedAt: archivedAt,
-            ArchiveReason: archiveReason, ArchivedWith: null, Related: []);
+            SignInName: signInName, SignInLogin: signInLogin, ArchivedAt: archivedAt,
+            ArchiveReason: archiveReason, ArchivedWith: null, Related: related ?? []);
 }
 #endif

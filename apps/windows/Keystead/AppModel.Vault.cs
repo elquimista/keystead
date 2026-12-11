@@ -29,6 +29,15 @@ internal sealed partial class AppModel
     public ObservableCollection<NavEntry> Sections { get; } = [];
     public ObservableCollection<DetailRow> Details { get; } = [];
     public ObservableCollection<DetailRow> Sharing { get; } = [];
+    /// The logins the selected one goes with, then those of yours that link to it.
+    public ObservableCollection<RelatedRow> RelatedRows { get; } = [];
+
+    private string relatedNote = "";
+    public string RelatedNote
+    {
+        get => relatedNote;
+        private set => Set(ref relatedNote, value);
+    }
 
     private NavEntry? section;
     /// Where the navigation pane is.
@@ -40,6 +49,13 @@ internal sealed partial class AppModel
             // Null when the list can't show the place, as for the account page.
             if (value is null or { IsHeader: true } || Equals(section, value))
             {
+                return;
+            }
+            // Leaving a login being edited: asked first if it has changes.
+            if (editor is not null)
+            {
+                var place = value;
+                AfterEditing(() => Section = place, () => Notify(nameof(Section)));
                 return;
             }
             Set(ref section, value);
@@ -100,6 +116,33 @@ internal sealed partial class AppModel
             if (selected == value)
             {
                 return;
+            }
+            // Another login clicked while one is edited: editing ends, or with changes, the
+            // question comes up and the edited one stays selected until it's answered.
+            if (editor is { } editing && value?.Id != editing.Item.Id)
+            {
+                if (editing.Changed || editing.Saving)
+                {
+                    // By id: saving reloads the list, with rows of its own.
+                    var target = value?.Id;
+                    AfterEditing(() => Selected = rows.FirstOrDefault(row => row.Id == target), () => Notify(nameof(Selected)));
+                    // The list put its selection back once this click is done with.
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Notify(nameof(Selected)));
+                    return;
+                }
+                var wasNew = editing.IsNew;
+                EndEditing();
+                if (wasNew)
+                {
+                    // Once the list is done with this click: its row goes.
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (newRow is null)
+                        {
+                            Rows = rows.Where(row => row.Id != LoginEditor.NewLoginId).ToList();
+                        }
+                    });
+                }
             }
             // The details first, so the window shows the new login with them.
             selected = value;
@@ -179,6 +222,7 @@ internal sealed partial class AppModel
         folderList = newFolders;
         var ids = newItems.Select(item => item.Id).ToHashSet();
         rowCache = rowCache.Where(pair => ids.Contains(pair.Key)).ToDictionary();
+        EditedLoginGone();
         BuildSections();
         Refilter();
     }
@@ -239,16 +283,24 @@ internal sealed partial class AppModel
             _ => items.Where(item => item.ArchivedAt is null),
         };
         var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var keep = selected?.Id;
+        // The login being edited stays, whatever's searched; a new one, at the top.
+        var editing = editor?.Item.Id;
+        var keep = editing ?? selectAfterReload ?? selected?.Id;
+        selectAfterReload = null;
         var newRows = shown
-            .Where(item => words.All(word => Matches(item, word)))
+            .Where(item => item.Id == editing || words.All(word => Matches(item, word)))
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.Username, StringComparer.CurrentCultureIgnoreCase)
             .Select(Row)
             .ToList();
+        if (newRow is not null)
+        {
+            newRows.Insert(0, newRow);
+        }
         Rows = newRows;
         ListTitle = section?.Title ?? "All logins";
-        CountText = newRows.Count == 1 ? "1 login" : $"{newRows.Count:N0} logins";
+        var count = newRows.Count - (newRow is null ? 0 : 1);
+        CountText = count == 1 ? "1 login" : $"{count:N0} logins";
         EmptyText = words.Length > 0 ? $"No logins match “{search.Trim()}”"
             : kind == NavKind.Archive ? "No archived logins"
             : "No logins here yet";
@@ -342,6 +394,8 @@ internal sealed partial class AppModel
         codeRow = null;
         Details.Clear();
         Sharing.Clear();
+        RelatedRows.Clear();
+        RelatedNote = "";
         SelectedPlace = "";
         ArchivedNote = "";
         if (selected?.Item is not { } item)
@@ -358,6 +412,12 @@ internal sealed partial class AppModel
         if (item.SignIn.Length > 0)
         {
             Add(Details, new(DetailKind.SignIn, "Signs in with", item.SignInName));
+            if (item.SignInLogin.Length > 0)
+            {
+                var linked = Find(item.SignInLogin);
+                Add(Details, new(DetailKind.Linked, item.SignIn == "email" ? "Mailbox login" : $"{item.SignInName} login",
+                    linked?.Name ?? "A login you can't open") { LinkedLogin = linked?.Id });
+            }
             if (item.Username.Length > 0)
             {
                 Add(Details, new(DetailKind.Username, item.SignIn == "email" ? "Email" : "Account", item.Username) { CanCopy = true });
@@ -391,18 +451,49 @@ internal sealed partial class AppModel
         }
         Add(Details, new(DetailKind.Notes, "Notes", "", secret: true) { IsMultiline = true });
 
-        if (item.Folder is { } folder)
+        // What it goes with, then what of yours links to it: what depends on it, such as
+        // the logins whose phone number is on this account, to think of before closing it.
+        foreach (var link in item.Related)
         {
-            Add(Sharing, new(DetailKind.Folder, "Folder", folder));
+            RelatedRows.Add(new RelatedRow(link.Login, link.Label, Find(link.Login)));
+        }
+        var linking = items
+            .Where(other => other.Id != item.Id && other.Related.Any(link => link.Login == item.Id)
+                && !item.Related.Any(link => link.Login == other.Id))
+            .OrderBy(other => other.ArchivedAt is null ? 0 : 1)
+            .ThenBy(other => other.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        foreach (var other in linking)
+        {
+            RelatedRows.Add(new RelatedRow(other.Id, other.Related.First(link => link.Login == item.Id).Label, other));
+        }
+        RelatedNote = item.Related.Length == 0
+            ? "Logins of yours that link to this one: think of them before closing it. Others may link to it too."
+            : linking.Count == 0 ? "Logins this one goes with. Click one to show it."
+            : "Logins this one goes with, then logins of yours that link to it.";
+
+        // Where it lives and who has it, as the Mac says. One shared with you may sit in a
+        // folder of theirs you can't see.
+        if (item.Folder is not null || !item.SharedWithMe)
+        {
+            Add(Sharing, new(DetailKind.Folder, "Folder", item.Folder ?? "None"));
         }
         if (item.Owner is { } owner)
         {
             Add(Sharing, new(DetailKind.Owner, "Owner", owner));
         }
-        var with = item.SharedWith.Concat(item.SharedWithGroups).ToList();
-        if (with.Count > 0)
+        var with = item.SharedWith.Concat(item.SharedWithGroups.Select(group => $"{group} (group)")).ToList();
+        if (item.Folder is null && item.Owner is null && !item.SharedWithMe)
         {
-            Add(Sharing, new(DetailKind.SharedWith, "Shared with", string.Join(", ", with)) { IsMultiline = true });
+            Add(Sharing, new(DetailKind.SharedWith, "Shared with", with.Count == 0 ? "No one yet" : string.Join(", ", with)) { IsMultiline = true });
+        }
+        else if (with.Count > 0)
+        {
+            Add(Sharing, new(DetailKind.SharedWith, "Also shared with", string.Join(", ", with)) { IsMultiline = true });
+        }
+        if (item.Role != Role.Manage)
+        {
+            Add(Sharing, new(DetailKind.SharedWith, "Your access", item.Role == Role.View ? "Can view" : "Can edit"));
         }
 
         SelectedPlace = item.Folder ?? (item.Owner is { } whose ? $"Shared with you by {whose}" : "Yours alone, in no folder");
@@ -638,6 +729,11 @@ internal sealed partial class AppModel
     /// clipboard: on locking.
     private void ForgetLogins()
     {
+        // A login's unsaved changes go too, as on the Mac.
+        EndEditing();
+        abilities = null;
+        keepsDeleted = null;
+        selectAfterReload = null;
         clipboard.ClearNow();
         source = null;
         items = [];

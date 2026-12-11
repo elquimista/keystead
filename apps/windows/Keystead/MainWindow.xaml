@@ -49,6 +49,15 @@
                       Visibility="{Binding WebsiteVisibility}" />
             <MenuItem Header="Copy website address" Click="CopyWebsiteClicked"
                       Visibility="{Binding WebsiteVisibility}" />
+            <Separator Visibility="{Binding ChangeVisibility}" />
+            <MenuItem Header="Edit" InputGestureText="Ctrl+E" Click="EditClicked"
+                      Visibility="{Binding ChangeVisibility}" />
+            <MenuItem Header="Move to folder…" Click="MoveClicked" Visibility="{Binding MoveVisibility}" />
+            <MenuItem Header="Archive…" Click="ArchiveClicked" Visibility="{Binding ArchiveVisibility}" />
+            <MenuItem Header="Unarchive" Click="UnarchiveClicked" Visibility="{Binding UnarchiveVisibility}" />
+            <Separator Visibility="{Binding ChangeVisibility}" />
+            <MenuItem Header="Delete…" InputGestureText="Del" Click="DeleteClicked"
+                      Visibility="{Binding ChangeVisibility}" />
         </ContextMenu>
         <Style x:Key="LoginItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
             <Setter Property="Padding" Value="10,0" />
@@ -121,6 +130,185 @@
             </Grid>
         </DataTemplate>
 
+        <!-- The login being edited: its rows become fields where they stand. -->
+        <Style x:Key="EditRow" TargetType="Grid">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Margin" Value="14,0,4,0" />
+        </Style>
+        <Style x:Key="EditLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="EditDivider" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+        </Style>
+        <!-- Fields start where the values were while viewing: their text, not their border. -->
+        <Style x:Key="EditField" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Margin" Value="-11,0,4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="2,18,0,6" />
+        </Style>
+        <Style x:Key="SectionFoot" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Margin" Value="2,6,0,0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <!-- A button that reads as text with a menu, as a label you can change. -->
+        <Style x:Key="MenuLabel" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="4,4" />
+            <Setter Property="Margin" Value="-4,0,8,0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+
+        <!-- The tile picker's colours, round as Windows' colour choices are, ringed when chosen. -->
+        <ControlTemplate x:Key="SwatchTemplate" TargetType="Button">
+            <Grid Width="24" Height="24" Background="Transparent">
+                <Ellipse x:Name="Fill" Fill="{TemplateBinding Background}" />
+                <Ellipse x:Name="Ring" Margin="3" Stroke="White" StrokeThickness="2" Visibility="Collapsed" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="Tag" Value="True">
+                    <Setter TargetName="Ring" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Fill" Property="Opacity" Value="0.85" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+        <!-- Its symbols, filled with the accent colour's tint when chosen. -->
+        <ControlTemplate x:Key="SymbolTemplate" TargetType="Button">
+            <Border x:Name="Chip" Width="34" Height="34" Margin="2" CornerRadius="6" BorderThickness="1.5"
+                    Background="Transparent" BorderBrush="Transparent">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Chip" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="True">
+                    <Setter TargetName="Chip" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+
+        <!-- A custom field while editing: its name where the label was, its value hidden. -->
+        <DataTemplate x:Key="EditedFieldTemplate">
+            <StackPanel>
+                <Border Style="{StaticResource EditDivider}" />
+                <Grid Style="{StaticResource EditRow}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,10,0"
+                             VerticalAlignment="Center" local:Hint.Text="Name" ToolTip="The field's name, such as PIN"
+                             AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown" />
+                    <local:SecretBox Grid.Column="1" Margin="-11,0,0,0" Value="{Binding Value}" What="the value"
+                                     Placeholder="Value" KeyDown="EditFieldKeyDown" />
+                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE711;"
+                            Click="RemoveFieldClicked" ToolTip="Remove this field"
+                            AutomationProperties.Name="Remove this field" />
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- A related login while editing: what it is to this one, the login, and remove. -->
+        <DataTemplate x:Key="EditedRelatedTemplate">
+            <StackPanel>
+                <Border Style="{StaticResource EditDivider}" />
+                <Grid Style="{StaticResource EditRow}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Text="{Binding Label, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,10,0"
+                             VerticalAlignment="Center" local:Hint.Text="Label"
+                             ToolTip="What it is to this login, such as Phone number or Recovery email"
+                             AutomationProperties.Name="Label" KeyDown="EditFieldKeyDown" />
+                    <Button Grid.Column="1" Margin="-11,0,0,0" HorizontalAlignment="Left" Padding="8,4,10,4"
+                            HorizontalContentAlignment="Left" Click="RelinkClicked"
+                            ToolTip="Choose another login">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="3" Background="{Binding TileFill}">
+                                <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="10"
+                                           FontWeight="SemiBold" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="{Binding Title}" Margin="8,0,8,0" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE711;"
+                            Click="RemoveRelatedClicked" ToolTip="Remove this related login"
+                            AutomationProperties.Name="Remove this related login" />
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- A related login while viewing: a click shows it. -->
+        <DataTemplate x:Key="RelatedRowTemplate">
+            <Button Click="RelatedClicked" ToolTip="{Binding Tip}" IsEnabled="{Binding CanShow}"
+                    HorizontalContentAlignment="Stretch" Padding="14,6,10,6" MinHeight="44"
+                    Background="Transparent" BorderThickness="0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="12" VerticalAlignment="Center" Visibility="{Binding ChevronVisibility}"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Border Width="24" Height="24" CornerRadius="4" Background="{Binding TileFill}" Opacity="{Binding Opacity}">
+                        <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="12"
+                                   FontWeight="SemiBold" Foreground="White"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Margin="10,0,8,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Detail}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding DetailVisibility}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- A choice in the dialog that picks a folder or a login. -->
+        <DataTemplate x:Key="PickTemplate">
+            <Grid Margin="0,4" MinHeight="32">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                           VerticalAlignment="Center" Visibility="{Binding GlyphVisibility}" />
+                <Border Width="24" Height="24" CornerRadius="4" Background="{Binding TileFill}"
+                        Visibility="{Binding TileVisibility}" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="12"
+                               FontWeight="SemiBold" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Detail}" FontSize="12" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding DetailVisibility}"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
         <!-- A row of the login's details: what it is, its value, and its buttons. -->
         <DataTemplate x:Key="DetailRowTemplate">
             <Border BorderThickness="{Binding DividerThickness}"
@@ -148,6 +336,9 @@
                         <Button Style="{StaticResource IconButton}" Content="&#xE8A7;"
                                 ToolTip="Open website (Ctrl+U)" Visibility="{Binding OpenVisibility}"
                                 Click="OpenWebsiteClicked" AutomationProperties.Name="Open website" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE76C;" FontSize="12"
+                                ToolTip="{Binding ShowLoginTip}" Visibility="{Binding ShowLoginVisibility}"
+                                Click="ShowLinkedClicked" AutomationProperties.Name="{Binding ShowLoginTip}" />
                         <Button Style="{StaticResource IconButton}" Content="&#xE8C8;"
                                 ToolTip="{Binding CopyTip}" Visibility="{Binding CopyVisibility}"
                                 Click="CopyRowClicked" AutomationProperties.Name="{Binding CopyTip}" />
@@ -467,6 +658,12 @@
                         <!-- The list, with its search. -->
                         <DockPanel>
                             <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
+                                <Button x:Name="NewLoginButton" HorizontalAlignment="Right" Width="32" Height="32"
+                                        MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
+                                        ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
+                                    <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                                </Button>
+                                <Grid Margin="0,0,40,0">
                                 <TextBox x:Name="SearchBox" Padding="10,5,30,6"
                                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
                                          TextChanged="SearchChanged" PreviewKeyDown="SearchKeyDown"
@@ -478,6 +675,7 @@
                                            FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
                                            VerticalAlignment="Center" Margin="0,0,10,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
                             </Grid>
                             <Grid DockPanel.Dock="Top" Margin="14,2,14,4">
                                 <TextBlock Text="{Binding ListTitle}" FontWeight="SemiBold"
@@ -538,6 +736,7 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Viewbox Width="40" Height="40" VerticalAlignment="Center">
                                         <ContentControl Content="{Binding Selected}" Focusable="False"
@@ -549,6 +748,21 @@
                                         <TextBlock Text="{Binding SelectedPlace}" FontSize="12"
                                                    TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <!-- Edit, and what's needed less often in More, beside the name. -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                                                Margin="8,0,-6,0">
+                                        <Button x:Name="EditButton" Style="{StaticResource CommandButton}"
+                                                Click="EditClicked" ToolTip="Edit this login (Ctrl+E)">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE70F;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Edit" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="MoreButton" Style="{StaticResource CommandButton}"
+                                                Click="MoreClicked" ToolTip="More" AutomationProperties.Name="More">
+                                            <TextBlock Text="&#xE712;" Style="{StaticResource CommandGlyph}" Margin="0" />
+                                        </Button>
                                     </StackPanel>
                                 </Grid>
                                 <WrapPanel DockPanel.Dock="Top" Margin="14,10,14,0">
@@ -594,11 +808,286 @@
                                             <ItemsControl ItemsSource="{Binding Details}" Focusable="False"
                                                           ItemTemplate="{StaticResource DetailRowTemplate}" />
                                         </Border>
+                                        <StackPanel x:Name="RelatedPanel">
+                                            <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
+                                            <Border Style="{StaticResource Card}" Padding="0,2">
+                                                <ItemsControl ItemsSource="{Binding RelatedRows}" Focusable="False"
+                                                              ItemTemplate="{StaticResource RelatedRowTemplate}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding RelatedNote}" Style="{StaticResource SectionFoot}" />
+                                        </StackPanel>
                                         <TextBlock x:Name="SharingTitle" Text="Sharing" FontWeight="SemiBold"
                                                    Margin="2,18,0,6" />
                                         <Border x:Name="SharingCard" Style="{StaticResource Card}">
                                             <ItemsControl ItemsSource="{Binding Sharing}" Focusable="False"
                                                           ItemTemplate="{StaticResource DetailRowTemplate}" />
+                                        </Border>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </DockPanel>
+
+                            <!-- The login edited in place, or a new one: the rows above become
+                                 fields where they stand, with Save and Cancel where the copy
+                                 buttons were. Its folder and who has it stay as they are. -->
+                            <DockPanel x:Name="EditorPanel" DataContext="{Binding Editor}">
+                                <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- A click chooses its colour and icon, as the Mac's tile does. -->
+                                    <Button x:Name="TileButton" Padding="0" MinWidth="0" MinHeight="0" Width="40" Height="40"
+                                            VerticalAlignment="Center" Background="Transparent" BorderThickness="0"
+                                            Click="TileClicked" AutomationProperties.Name="Colour and icon">
+                                        <Grid Width="40" Height="40">
+                                            <Border CornerRadius="6" Background="{Binding TileFill}">
+                                                <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="20"
+                                                           FontWeight="SemiBold" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border CornerRadius="6" Background="White" BorderBrush="#1F000000" BorderThickness="1"
+                                                    Visibility="{Binding TileImageVisibility}">
+                                                <Image Source="{Binding TileImageSource}" Margin="4" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                            <Border x:Name="TileBadge" Width="16" Height="16" CornerRadius="8" Margin="0,0,-5,-5"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Bottom" BorderThickness="1.5"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                    BorderBrush="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+                                                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="8"
+                                                           Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBox x:Name="EditName" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                                 FontSize="20" FontWeight="SemiBold" Margin="-11,0,0,0" local:Hint.Text="Name"
+                                                 AutomationProperties.Name="Name" KeyDown="EditFieldKeyDown" />
+                                        <TextBlock Text="{Binding DataContext.SelectedPlace, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <!-- The tile's colour and icon, under the tile. -->
+                                    <Popup x:Name="TilePopup" PlacementTarget="{Binding ElementName=TileButton}" Placement="Bottom"
+                                           VerticalOffset="6" StaysOpen="False" AllowsTransparency="True"
+                                           PopupAnimation="Fade" KeyDown="TilePopupKeyDown">
+                                        <Border x:Name="TilePicker" Margin="8" Padding="14" CornerRadius="8" BorderThickness="1"
+                                                Focusable="True" FocusVisualStyle="{x:Null}"
+                                                Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}"
+                                                BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}">
+                                            <Border.Effect>
+                                                <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.18" />
+                                            </Border.Effect>
+                                            <!-- A layer of its own for the emoji box's hint: a pop-up has none. -->
+                                            <AdornerDecorator>
+                                                <StackPanel Width="400">
+                                                    <DockPanel>
+                                                        <Border x:Name="PictureWell" Width="44" Height="44" CornerRadius="6" BorderThickness="1"
+                                                                Background="White" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                                            <Image Source="{Binding TileImageSource}" Margin="5" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        </Border>
+                                                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Button x:Name="SiteIconButton" Click="SiteIconClicked" Padding="10,4" />
+                                                                <Button x:Name="ChooseImageButton" Content="Choose image…" Margin="8,0,0,0" Padding="10,4"
+                                                                        Click="ChooseImageClicked" />
+                                                                <ProgressBar x:Name="IconBar" IsIndeterminate="True" Width="40" Margin="10,0,0,0"
+                                                                             VerticalAlignment="Center" Visibility="Collapsed" />
+                                                            </StackPanel>
+                                                            <TextBlock x:Name="PictureNote" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                    <Border Style="{StaticResource EditDivider}" Margin="0,12" />
+                                                    <WrapPanel x:Name="ColorSwatches" />
+                                                    <Border Style="{StaticResource EditDivider}" Margin="0,12" />
+                                                    <UniformGrid x:Name="SymbolGrid" Columns="10" />
+                                                    <Border Style="{StaticResource EditDivider}" Margin="0,12" />
+                                                    <DockPanel>
+                                                        <Button x:Name="ResetTileButton" DockPanel.Dock="Right" Content="Reset" Padding="12,4"
+                                                                Click="ResetTileClicked" ToolTip="The letter on a colour picked from its website" />
+                                                        <TextBox x:Name="EmojiBox" Width="90" HorizontalAlignment="Left" local:Hint.Text="Emoji"
+                                                                 TextChanged="EmojiTyped" AutomationProperties.Name="Emoji"
+                                                                 ToolTip="Type or paste an emoji, or press Windows+. to pick one" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </AdornerDecorator>
+                                        </Border>
+                                    </Popup>
+                                </Grid>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="20,12,20,0">
+                                    <Button x:Name="SaveButton" Content="Save" Width="96" Style="{DynamicResource AccentButtonStyle}"
+                                            IsEnabled="{Binding CanSave}" Click="SaveClicked" ToolTip="Save (Ctrl+S)" />
+                                    <Button x:Name="CancelEditButton" Content="Cancel" Width="96" Margin="8,0,0,0"
+                                            Click="CancelEditClicked" />
+                                    <ProgressBar x:Name="SavingBar" IsIndeterminate="True" Width="60" Margin="12,0,0,0"
+                                                 VerticalAlignment="Center" />
+                                </StackPanel>
+                                <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <StackPanel Margin="20,12,20,20">
+                                        <Border Style="{StaticResource Card}">
+                                            <StackPanel>
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Website" Style="{StaticResource EditLabel}" />
+                                                    <TextBox Grid.Column="1" Style="{StaticResource EditField}"
+                                                             Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}"
+                                                             local:Hint.Text="Optional" AutomationProperties.Name="Website"
+                                                             KeyDown="EditFieldKeyDown" />
+                                                </Grid>
+                                                <Border Style="{StaticResource EditDivider}" />
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Sign in with" Style="{StaticResource EditLabel}" />
+                                                    <ComboBox x:Name="SignInBox" Grid.Column="1" Margin="-11,0,0,0" MinWidth="220"
+                                                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                              SelectionChanged="SignInChosen" DropDownClosed="SignInBoxClosed"
+                                                              AutomationProperties.Name="Sign in with" />
+                                                </Grid>
+                                                <Border Style="{StaticResource EditDivider}" />
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding UsernameLabel}" Style="{StaticResource EditLabel}" />
+                                                    <TextBox Grid.Column="1" Style="{StaticResource EditField}"
+                                                             Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                                             local:Hint.Text="Optional" AutomationProperties.Name="Username"
+                                                             KeyDown="EditFieldKeyDown" />
+                                                </Grid>
+                                                <Border Style="{StaticResource EditDivider}" />
+                                                <!-- The password, with what it's called and Generate; or, signing
+                                                     in another way, the login of that mailbox or account. -->
+                                                <Grid x:Name="PasswordRow" Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button x:Name="PasswordNameButton" Style="{StaticResource MenuLabel}"
+                                                            Click="PasswordNameClicked">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding PasswordName}" TextTrimming="CharacterEllipsis" MaxWidth="96" />
+                                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                       FontSize="10" Margin="6,2,0,0" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <local:SecretBox x:Name="PasswordSecret" Grid.Column="1" Margin="-11,0,0,0"
+                                                                     Value="{Binding Password}" What="password" Placeholder="Optional"
+                                                                     KeyDown="EditFieldKeyDown" />
+                                                    <!-- Generate, with a menu of how, as a split button. -->
+                                                    <Border Grid.Column="2" Margin="4,0,4,0" CornerRadius="4" BorderThickness="1"
+                                                            VerticalAlignment="Center"
+                                                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Button x:Name="GenerateButton" Content="Generate" Padding="11,4,10,5" MinHeight="30"
+                                                                    Background="Transparent" BorderThickness="0" Click="GenerateClicked" />
+                                                            <Border Width="1" Margin="0,6" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                                            <Button x:Name="GenerateMenuButton" Padding="8,4" MinWidth="0" MinHeight="30"
+                                                                    Background="Transparent" BorderThickness="0" Click="GenerateMenuClicked"
+                                                                    ToolTip="The password's length and characters"
+                                                                    AutomationProperties.Name="Generate options">
+                                                                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
+                                                            </Button>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                                <Grid x:Name="SignInLoginRow" Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding SignInLoginLabel}" Style="{StaticResource EditLabel}" />
+                                                    <ComboBox x:Name="SignInLoginBox" Grid.Column="1" Margin="-11,0,0,0" MinWidth="220"
+                                                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                              SelectionChanged="SignInLoginChosen" DropDownClosed="SignInLoginBoxClosed"
+                                                              AutomationProperties.Name="{Binding SignInLoginLabel}" />
+                                                </Grid>
+                                                <Border Style="{StaticResource EditDivider}" />
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="One-time code" Style="{StaticResource EditLabel}"
+                                                               ToolTip="The secret key a site shows when you set up its one-time codes" />
+                                                    <local:SecretBox x:Name="OneTimeSecretBox" Grid.Column="1" Margin="-11,0,0,0" Value="{Binding OneTimeSecret}"
+                                                                     What="the secret" Placeholder="Secret key (optional)"
+                                                                     ToolTip="The secret key a site shows when you set up its one-time codes"
+                                                                     KeyDown="EditFieldKeyDown" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding OneTimeProblem}" Visibility="{Binding OneTimeProblemVisibility}"
+                                                           FontSize="12" Margin="144,-4,12,8" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                                <ItemsControl x:Name="FieldsList" ItemsSource="{Binding Fields}" Focusable="False"
+                                                              ItemTemplate="{StaticResource EditedFieldTemplate}" />
+                                                <Border Style="{StaticResource EditDivider}" />
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                            Click="AddFieldClicked"
+                                                            ToolTip="A field of its own, such as a PIN or a recovery code, hidden like the password">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                       FontSize="12" Margin="0,1,8,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="Add field" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock x:Name="EditFootnote" Text="{Binding Footnote}" Visibility="{Binding FootnoteVisibility}"
+                                                   Style="{StaticResource SectionFoot}" />
+
+                                        <TextBlock Text="Description" Style="{StaticResource SectionTitle}" />
+                                        <TextBox Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
+                                                 TextWrapping="Wrap" MinHeight="56" AutomationProperties.Name="Description"
+                                                 KeyDown="EditLinesKeyDown" />
+                                        <TextBlock Style="{StaticResource SectionFoot}"
+                                                   Text="Shown and searched like the name. Keep secrets in the notes or custom fields." />
+
+                                        <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
+                                        <Border Style="{StaticResource Card}">
+                                            <StackPanel>
+                                                <ItemsControl x:Name="RelatedList" ItemsSource="{Binding Related}" Focusable="False"
+                                                              ItemTemplate="{StaticResource EditedRelatedTemplate}" />
+                                                <Grid Style="{StaticResource EditRow}">
+                                                    <Button x:Name="AddRelatedButton" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                            Margin="0,0,4,0" Content="Add related login…" Click="AddRelatedClicked"
+                                                            IsEnabled="{Binding CanAddRelated}" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock x:Name="RelatedFoot" Style="{StaticResource SectionFoot}" />
+
+                                        <TextBlock Text="Notes" Style="{StaticResource SectionTitle}" />
+                                        <Border Style="{StaticResource Card}">
+                                            <Grid Style="{StaticResource EditRow}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="NotesHidden" Text="Hidden" Style="{StaticResource EditLabel}" />
+                                                <TextBox x:Name="NotesBox" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" Margin="-11,8,4,8"
+                                                         AutomationProperties.Name="Notes" KeyDown="EditLinesKeyDown" />
+                                                <Button x:Name="NotesEye" Grid.Column="1" Style="{StaticResource IconButton}"
+                                                        VerticalAlignment="Top" Margin="0,6,0,0" Click="NotesEyeClicked" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Style="{StaticResource SectionFoot}"
+                                                   Text="Hidden until shown, like the password, and not searched." />
+
+                                        <TextBlock Text="Sharing" Style="{StaticResource SectionTitle}" />
+                                        <Border Style="{StaticResource Card}">
+                                            <ItemsControl ItemsSource="{Binding DataContext.Sharing, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          Focusable="False" ItemTemplate="{StaticResource DetailRowTemplate}" />
                                         </Border>
                                     </StackPanel>
                                 </ScrollViewer>
@@ -934,6 +1423,69 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- A question about a login, as Windows' own dialogs ask: whether to save changes,
+             delete, archive or move it, or a name for its password or account. The first
+             button does it; Escape is the last, Cancel. -->
+        <Grid x:Name="AskOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="480" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <UniformGrid x:Name="AskButtons" Rows="1" HorizontalAlignment="Right" />
+                    </Border>
+                    <StackPanel Margin="24,22,24,20">
+                        <TextBlock x:Name="AskTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="AskText" Margin="0,12,0,0" TextWrapping="Wrap" />
+                        <TextBox x:Name="AskInput" Margin="0,16,0,0" KeyDown="AskInputKeyDown" TextChanged="AskInputChanged" />
+                        <TextBlock x:Name="AskProblem" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Picking a folder to move a login to, or a login to link: a few letters find it,
+             the arrows choose, Enter takes it. -->
+        <Grid x:Name="PickOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="500" MaxHeight="600" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <UniformGrid Columns="2" HorizontalAlignment="Right" Width="260">
+                            <Button x:Name="PickButton" Margin="0,0,4,0" HorizontalAlignment="Stretch"
+                                    Style="{DynamicResource AccentButtonStyle}" Click="PickClicked" />
+                            <Button Content="Cancel" Margin="4,0,0,0" HorizontalAlignment="Stretch" Click="PickCancelClicked" />
+                        </UniformGrid>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Top" Margin="24,22,24,10">
+                        <TextBlock x:Name="PickTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="PickText" Margin="0,8,0,0" TextWrapping="Wrap" />
+                        <TextBox x:Name="PickSearch" Margin="0,14,0,0" local:Hint.Text="Search"
+                                 TextChanged="PickSearchChanged" PreviewKeyDown="PickSearchKeyDown"
+                                 AutomationProperties.Name="Search" />
+                    </StackPanel>
+                    <Grid Margin="20,0,20,12">
+                        <ListView x:Name="PickList" Background="Transparent" BorderThickness="0" MinHeight="120"
+                                  ItemTemplate="{StaticResource PickTemplate}"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  MouseDoubleClick="PickDoubleClicked" KeyDown="PickListKeyDown" />
+                        <TextBlock x:Name="PickEmpty" Margin="0,24" HorizontalAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
                 </DockPanel>
             </Border>
         </Grid>

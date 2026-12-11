@@ -13,7 +13,8 @@ namespace Keystead;
 /// the owner's app approving the new person on its own; then recovering the owner's account
 /// on a new device from its Recovery Kit's 24 words; adding another device to it with a
 /// line and the code that device shows, after a wrong code is refused; and recovering the
-/// new person's account with the owner's help. The account secrets stay in memory; the
+/// new person's account with the owner's help; and in between, adding, editing, moving,
+/// archiving and deleting logins as the window does. The account secrets stay in memory; the
 /// keys, the profiles and their folder are deleted at the end. It says what each step did,
 /// never a password or a word.
 internal static class SignInCheck
@@ -125,6 +126,84 @@ internal static class SignInCheck
                     return false;
                 }
                 report("The login is listed, and its password reads back as it was saved");
+
+                // The editor's changes, through the same calls the window makes.
+                step = "editing a login as the editor does";
+                var source = new VaultSource(vault);
+                var abilities = source.Abilities();
+                var mailbox = source.AddLogin(null, TestLogin(password) with
+                {
+                    Name = "Windows check mailbox", Username = "mail@example.com", Url = "https://mail.example.com",
+                });
+                var editedId = source.AddLogin(null, TestLogin(password) with { Name = "Windows check edit" });
+                var edited = TestLogin(password + "!") with
+                {
+                    Name = "Windows check, edited", Username = "edited@example.com", Description = "Edited on Windows",
+                    PasswordLabel = "Passcode", TileColor = "teal", TileIcon = "symbol:key", Notes = "A note",
+                    Fields = [new LoginField("PIN", "4096")], Related = [new RelatedLogin(mailbox, "Recovery email")],
+                };
+                var outcome = source.UpdateLogin(editedId, edited);
+                var item = source.Items().First(login => login.Id == editedId);
+                var details = source.Details(editedId);
+                if (outcome is not SaveOutcome.Saved || item.Name != edited.Name || item.PasswordLabel != "Passcode"
+                    || item.TileIcon != "symbol:key" || item.Related.Length != 1 || details.Password != password + "!"
+                    || details.Notes != "A note" || details.Fields.Length != 1 || details.Fields[0].Value != "4096")
+                {
+                    report($"FAILED {step}: saved {outcome is SaveOutcome.Saved}, name {item.Name == edited.Name}, "
+                        + $"password's name {item.PasswordLabel == "Passcode"}, tile {item.TileIcon == "symbol:key"}, "
+                        + $"related {item.Related.Length}, password {details.Password == password + "!"}, "
+                        + $"notes {details.Notes == "A note"}, fields {details.Fields.Length}");
+                    return false;
+                }
+                report($"Saved a login's changes: name, password and what it's called, tile, notes, a custom field and a "
+                    + $"related login (the server takes all of them: {abilities == ServerAbilities.All})");
+
+                step = "signing in with an emailed code";
+                source.UpdateLogin(editedId, edited with { SignIn = "email", SignInLogin = mailbox });
+                item = source.Items().First(login => login.Id == editedId);
+                if (item.SignIn != "email" || item.SignInLogin != mailbox)
+                {
+                    report($"FAILED {step}: signs in with “{item.SignIn}”, linked {item.SignInLogin == mailbox}");
+                    return false;
+                }
+                report($"Made it sign in with a code by email, linked to its mailbox's login ({item.SignInName})");
+
+                step = "moving a login into a folder";
+                vault.CreateFolder("Windows check folder");
+                source.MoveLogin(editedId, "Windows check folder");
+                var moved = source.Items().First(login => login.Id == editedId).Folder;
+                var others = source.FolderOthers("Windows check folder").Count;
+                source.MoveLogin(editedId, null);
+                var movedBack = source.Items().First(login => login.Id == editedId).Folder;
+                if (moved != "Windows check folder" || movedBack is not null || others != 0)
+                {
+                    report($"FAILED {step}: moved to “{moved}”, back to “{movedBack}”, others in the folder {others}");
+                    return false;
+                }
+                report("Moved it into a folder only its owner has, and back out to no folder");
+
+                step = "archiving a login";
+                var archived = source.ArchiveLogins([editedId], "Checked");
+                var archivedAt = source.Items().First(login => login.Id == editedId).ArchivedAt;
+                var unarchived = source.UnarchiveLogins([editedId]);
+                var inUse = source.Items().First(login => login.Id == editedId).ArchivedAt is null;
+                if (archived != 1 || archivedAt is null || unarchived != 1 || !inUse)
+                {
+                    report($"FAILED {step}: archived {archived}, then {unarchived} back in use ({inUse})");
+                    return false;
+                }
+                report("Archived it, then brought it back into use");
+
+                step = "deleting a login";
+                var deleted = source.DeleteLogin(mailbox);
+                var gone = source.Items().All(login => login.Id != mailbox);
+                var keeps = source.KeepsDeleted();
+                if (deleted is not SaveOutcome.Saved || !gone)
+                {
+                    report($"FAILED {step}: deleted {deleted is SaveOutcome.Saved}, gone {gone}");
+                    return false;
+                }
+                report($"Deleted the mailbox's login; the server {(keeps ? "keeps it 30 days" : "keeps no deleted logins")}");
 
                 step = "inviting someone";
                 var made = vault.Invite("Windows guest");

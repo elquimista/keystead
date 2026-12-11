@@ -68,6 +68,18 @@ internal static class Tiles
         ["heart"] = "\uEB51",
     };
 
+    /// The colours a tile can be, in the core's order, as the picker offers them.
+    public static IReadOnlyList<string> ColorNames { get; } =
+        KeysteadFfiMethods.TileColors().Where(Named.ContainsKey).ToArray();
+
+    /// The symbols a tile can show that this PC can draw, in the core's order.
+    public static IReadOnlyList<string> SymbolNames { get; } =
+        KeysteadFfiMethods.TileSymbols().Where(Symbols.ContainsKey).ToArray();
+
+    public static Brush ColorBrush(string name) => Brush(Named[name]);
+
+    public static string SymbolGlyph(string name) => Symbols[name];
+
     public static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     public static readonly FontFamily EmojiFont = new("Segoe UI Emoji");
     public static readonly FontFamily LetterFont = new("Segoe UI");
@@ -80,6 +92,11 @@ internal static class Tiles
         var color = item.ArchivedAt is not null ? Named["gray"]
             : Named.TryGetValue(item.TileColor, out var chosen) ? chosen
             : Named[Automatic[Index(ColorKey(item.Name, item.Url))]];
+        return Brush(color);
+    }
+
+    private static Brush Brush(Color color)
+    {
         if (!Brushes.TryGetValue(color, out var brush))
         {
             brush = new SolidColorBrush(color);

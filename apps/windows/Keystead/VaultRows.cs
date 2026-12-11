@@ -47,7 +47,22 @@ internal sealed class LoginRow : INotifyPropertyChanged
 
     public ItemSummary Item { get; }
     public string Id => Item.Id;
-    public string Name => Item.Name;
+
+    private string? shownName;
+    public string Name => shownName ?? Item.Name;
+
+    /// A new login's row, before it's saved, follows its name and tile as they're typed.
+    public void ShowAs(string name, Brush fill, string text, FontFamily font)
+    {
+        shownName = name;
+        TileFill = fill;
+        TileText = text;
+        TileFont = font;
+        foreach (var property in new[] { nameof(Name), nameof(TileFill), nameof(TileText), nameof(TileFont) })
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+        }
+    }
 
     /// The username, or for a login that signs in another way, how: "Google · sam@…".
     public string Detail => Item.SignIn.Length > 0
@@ -60,13 +75,19 @@ internal sealed class LoginRow : INotifyPropertyChanged
     public Visibility CodeVisibility => Shown(Item.HasOneTimeCode);
     public Visibility WebsiteVisibility => Shown(Item.Url.Length > 0);
 
+    /// Which of its menu's changes apply: none for one you can only view.
+    public Visibility ChangeVisibility => Shown(AppModel.CanChange(Item));
+    public Visibility MoveVisibility => Shown(AppModel.CanMove(Item));
+    public Visibility ArchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is null);
+    public Visibility UnarchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is not null);
+
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility DetailVisibility => Shown(Detail.Length > 0);
 
-    public Brush TileFill { get; }
-    public string TileText { get; }
-    public FontFamily TileFont { get; }
+    public Brush TileFill { get; private set; }
+    public string TileText { get; private set; }
+    public FontFamily TileFont { get; private set; }
 
     public ImageSource? Image
     {
@@ -105,6 +126,8 @@ internal enum DetailKind
     Folder,
     Owner,
     SharedWith,
+    /// The login holding the mailbox or account it signs in with.
+    Linked,
 }
 
 /// One row of the selected login's details. Secret ones show dots until shown, and are
@@ -122,6 +145,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public bool CanCopy { get; init; }
     public bool CanOpen { get; init; }
     public bool IsMultiline { get; init; }
+    /// The login a row links to, which its button shows.
+    public string? LinkedLogin { get; init; }
     /// For values in a typewriter font, to tell l from 1: passwords and codes.
     public bool IsMono { get; init; }
 
@@ -162,6 +187,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public Visibility RevealVisibility => IsSecret ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CopyVisibility => CanCopy ? Visibility.Visible : Visibility.Collapsed;
     public Visibility OpenVisibility => CanOpen ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ShowLoginVisibility => LinkedLogin is null ? Visibility.Collapsed : Visibility.Visible;
+    public string ShowLoginTip => $"Show “{Value}”";
     public Visibility NoteVisibility => Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string RevealGlyph => Shown ? "\uED1A" : "\uE890";
     public string RevealTip => Shown ? $"Hide {Label.ToLowerInvariant()}" : $"Show {Label.ToLowerInvariant()}";
@@ -195,4 +222,28 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// A login the selected one goes with, or one of yours that links to it: a click shows it.
+internal sealed class RelatedRow(string id, string label, ItemSummary? target)
+{
+    public string Id { get; } = id;
+    public bool CanShow => target is not null;
+    /// Shared with you without the login it goes with: named by its label.
+    public string Title => target?.Name ?? (label.Length > 0 ? label : "Related login");
+    public string Detail => target is null ? "Not shared with you"
+        : string.Join(" · ", new[] { label, target.ArchivedAt is null ? "" : "Archived" }.Where(part => part.Length > 0));
+    public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ChevronVisibility => CanShow ? Visibility.Visible : Visibility.Collapsed;
+    public string Tip => target is null ? "Shared with you without the login it goes with" : $"Show “{target.Name}”";
+    public Brush TileFill => target is not null ? Tiles.Fill(target) : Tiles.Fill(Unknown);
+    public string TileText => target is not null ? Tiles.Face(target).Text : "?";
+    public FontFamily TileFont => target is not null ? Tiles.Face(target).Font : Tiles.LetterFont;
+    public double Opacity => target is null || target.ArchivedAt is not null ? 0.6 : 1;
+
+    private static readonly ItemSummary Unknown = new(
+        Id: "", Folder: null, Name: "?", Username: "", Url: "", Owner: null, SharedWith: [], SharedWithGroups: [],
+        SharedWithMe: true, Role: Role.View, HasOneTimeCode: false, Fields: [], Description: "", PasswordLabel: "",
+        TileColor: "gray", TileIcon: "", TileImageId: "", SignIn: "", SignInName: "", SignInLogin: "",
+        ArchivedAt: null, ArchiveReason: "", ArchivedWith: null, Related: []);
 }

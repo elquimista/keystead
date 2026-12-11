@@ -9,8 +9,7 @@ Unlocked, it shows your logins the way Windows 11's own apps lay things out, not
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
 archive; locking and your account at its foot), which collapses to icons in a narrow
 window; the list with its search; and the selected login, with a command bar and its
-details in a card. Spacing is compact. For now it only reads: copying, showing and
-opening, with adding and editing to come.
+details in a card. Spacing is compact.
 
 - Passwords, one-time codes and custom fields copy to this PC's clipboard only: marked so
   Windows leaves them out of its clipboard history (Win+V) and doesn't sync them to your
@@ -24,6 +23,25 @@ opening, with adding and editing to come.
   Ctrl+L locks.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
+- **Adding and editing** work as on the Mac (`LoginEditor`, `AppModel.Editing`): Edit
+  (Ctrl+E) beside the login's name turns its rows into fields where they stand, with Save
+  (Ctrl+S, or Enter in a field) and Cancel (Escape) where the copy buttons were; + beside
+  the search (Ctrl+N) adds a login the same way, at the top of the list, in the folder
+  shown. Every field the Mac edits is there: the tile's colour, symbol, emoji or picture
+  (the site's icon, a file, or one pasted), the website, how it signs in (the password,
+  a code or link by email, or an account such as Google, with that mailbox's or
+  account's login), the password with what it's called and Generate (its length and
+  characters kept per PC in `generator.json`), the one-time code's secret, custom fields,
+  the description, related logins and the notes, hidden until shown. Copying from a
+  shown secret goes through the same clipboard as the copy buttons. Leaving a login with
+  changes, or closing the window, asks whether to save them; locking drops them, as on
+  the Mac. A server too old for a field says so on it instead of failing on Save.
+- More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,
+  asking first when that changes who has it besides you; archive it, with why, or bring
+  it back; and delete it (Delete), saying who loses it. Viewing shows the logins one goes
+  with and the one it signs in through, a click away. Not there yet: sharing a login,
+  its history, and reading a one-time code's secret from a QR code; the Mac app does
+  those.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
@@ -172,9 +190,11 @@ with a second TPM key, and checks the owner's sync approves the new person on it
 then recovers the owner's account on a third key from its Recovery Kit's words; adds a
 fourth device to it with a line and the code that device shows, after checking a wrong
 code is refused; and recovers the new person's account with the owner's help (claim,
-approval by fingerprint, finishing). It prints each step and `PASSED`, or `FAILED` and
-why (exit code 1). It keeps nothing: its keys have their own names, and it deletes them,
-the profiles and their folder afterwards. The server stays claimed, so use a throwaway one.
+approval by fingerprint, finishing). In between, it adds, edits, moves, archives and
+deletes logins through the calls the window makes. It prints each step and `PASSED`, or
+`FAILED` and why (exit code 1). It keeps nothing: its keys have their own names, and it
+deletes them, the profiles and their folder afterwards. The server stays claimed, so use a
+throwaway one.
 
 `--snapshot <file.png> [page] [options]` draws the window to a picture and quits: the page
 it would open on, or `welcome`, `jointeam`, `newserver`, `recover`, `recoverwithhelp`,
@@ -188,12 +208,21 @@ the recover page), `approved` (waiting for the owner, approved), `printpage` (th
 kit, on US Letter), `adddevice` with `joined` (the Add a device dialog, waiting or with
 the new device joined), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
-`checking` or `unchecked`, without asking GitHub). It draws what's inside the window, on
-the colour Windows puts behind it; the title bar and Mica need a screen capture.
+`checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
+selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
+(such as `google`), `showpassword`, `shownotes`, `related`, `editend` (scrolled to the
+foot), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
+`ask=<delete, archive, move or leave>` (the dialog that asks first). It draws what's inside
+the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
+where it shows; the title bar and Mica need a screen capture.
+
+`Keystead.exe --editcheck` (Debug builds) adds, edits, moves, archives and deletes the
+made-up logins as clicks in the window would, through its model, including the question
+about unsaved changes, and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
-the clipboard.
+the clipboard. What's added or changed there stays until the window closes.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R
 18090:127.0.0.1:18090 <user>@<pc>` makes it `127.0.0.1:18090` on the PC for that

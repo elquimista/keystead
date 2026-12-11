@@ -31,7 +31,10 @@ public partial class MainWindow : Window
         // Checks for a newer Keystead too, if a day has passed.
         Activated += async (_, _) => await model.Updates.CheckIfDueAsync();
         SizeChanged += WindowResized;
-        Closing += (_, _) => model.ClearClipboardBeforeQuitting();
+        Closing += WindowClosing;
+        // What's copied from a secret being edited goes as the login's page copies one.
+        SecretBox.CopySecret = model.CopyTypedSecret;
+        SecretBox.KeepSecret(NotesBox);
         if (autoUnlock)
         {
             // Asks as soon as the window shows, as the Mac app does on opening.
@@ -137,6 +140,7 @@ public partial class MainWindow : Window
         ShowUpdates();
         ShowKit();
         ShowAddDevice();
+        ShowEditing();
     }
 
     /// A newer Keystead: the notice in the navigation pane (its icon when the pane is
@@ -296,12 +300,59 @@ public partial class MainWindow : Window
         }
         if (control && e.Key == Key.L)
         {
+            CloseDialogs();
             model.Lock();
             e.Handled = true;
             return;
         }
         if (model.Phase != Phase.Unlocked)
         {
+            return;
+        }
+        // A question or a list to pick from is in front: it takes the keys.
+        if (DialogKeyPressed(e))
+        {
+            return;
+        }
+        if (control && e.Key == Key.N)
+        {
+            model.NewLogin();
+            e.Handled = true;
+            return;
+        }
+        if (model.Editor is not null)
+        {
+            // Editing: Ctrl+S saves, Escape cancels, as the editor's buttons say; the rest
+            // is typing, so the login's copy shortcuts don't act.
+            if (control && e.Key == Key.S)
+            {
+                _ = model.SaveAsync();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && TilePopup.IsOpen)
+            {
+                TilePopup.IsOpen = false;
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && !SignInBox.IsDropDownOpen && !SignInLoginBox.IsDropDownOpen
+                && !SearchBox.IsKeyboardFocused)
+            {
+                model.StopEditing();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (control && e.Key == Key.E && !model.IsAccountPage)
+        {
+            _ = model.EditAsync();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None && !model.IsAccountPage
+            && Keyboard.FocusedElement is not TextBox)
+        {
+            _ = AskToDeleteAsync();
+            e.Handled = true;
             return;
         }
         if (control && e.Key == Key.F)

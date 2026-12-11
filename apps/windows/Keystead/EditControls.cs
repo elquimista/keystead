@@ -1,0 +1,270 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Keystead;
+
+/// Grey text in an empty box saying what goes there, as Windows' PlaceholderText does:
+/// `local:Hint.Text="Optional"` on a TextBox.
+internal static class Hint
+{
+    public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
+        "Text", typeof(string), typeof(Hint), new PropertyMetadata("", TextChanged));
+
+    public static string GetText(DependencyObject box) => (string)box.GetValue(TextProperty);
+
+    public static void SetText(DependencyObject box, string value) => box.SetValue(TextProperty, value);
+
+    private static void TextChanged(DependencyObject target, DependencyPropertyChangedEventArgs e)
+    {
+        if (target is not TextBox box)
+        {
+            return;
+        }
+        box.Loaded -= Attach;
+        box.Loaded += Attach;
+        if (box.IsLoaded)
+        {
+            Attach(box, new RoutedEventArgs());
+        }
+        HintAdorner.Of(box)?.InvalidateVisual();
+    }
+
+    private static void Attach(object sender, RoutedEventArgs e)
+    {
+        var box = (TextBox)sender;
+        if (HintAdorner.Of(box) is not null || AdornerLayer.GetAdornerLayer(box) is not { } layer)
+        {
+            return;
+        }
+        var adorner = new HintAdorner(box);
+        layer.Add(adorner);
+        box.TextChanged += (_, _) => adorner.InvalidateVisual();
+        box.IsVisibleChanged += (_, _) => adorner.InvalidateVisual();
+    }
+
+    /// Draws the hint inside the box while it's empty.
+    private sealed class HintAdorner(TextBox box) : Adorner(box)
+    {
+        public static HintAdorner? Of(TextBox box) =>
+            AdornerLayer.GetAdornerLayer(box)?.GetAdorners(box)?.OfType<HintAdorner>().FirstOrDefault();
+
+        protected override void OnRender(DrawingContext drawing)
+        {
+            var text = GetText(box);
+            if (box.Text.Length > 0 || text.Length == 0 || !box.IsVisible)
+            {
+                return;
+            }
+            var brush = box.TryFindResource("TextFillColorTertiaryBrush") as Brush ?? Brushes.Gray;
+            var formatted = new FormattedText(
+                text, CultureInfo.CurrentCulture, box.FlowDirection,
+                new Typeface(box.FontFamily, box.FontStyle, FontWeights.Normal, box.FontStretch),
+                box.FontSize, brush, VisualTreeHelper.GetDpi(box).PixelsPerDip)
+            {
+                MaxTextWidth = Math.Max(1, box.ActualWidth - box.Padding.Left - box.Padding.Right - 8),
+                MaxLineCount = 1,
+                Trimming = TextTrimming.CharacterEllipsis,
+            };
+            // Where the box's own text starts: its border, padding and the text's margin.
+            var left = box.BorderThickness.Left + box.Padding.Left + 2;
+            var top = box.AcceptsReturn
+                ? box.BorderThickness.Top + box.Padding.Top + 1
+                : (box.ActualHeight - formatted.Height) / 2;
+            drawing.DrawText(formatted, new Point(left, top));
+        }
+    }
+}
+
+/// A secret's box, hidden as dots until its eye shows it, then in a typewriter font to tell
+/// l from 1, as the login's page shows secrets: the password, a one-time code's secret, a
+/// custom field's value. Several lines, shown, are edited on their lines; hidden, they're
+/// twelve dots that can't be typed into, as on the Mac.
+internal sealed class SecretBox : DockPanel
+{
+    public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
+        nameof(Value), typeof(string), typeof(SecretBox),
+        new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, ValueChanged));
+
+    public static readonly DependencyProperty ShownProperty = DependencyProperty.Register(
+        nameof(Shown), typeof(bool), typeof(SecretBox), new PropertyMetadata(false, ShownChanged));
+
+    public static readonly DependencyProperty PlaceholderProperty = DependencyProperty.Register(
+        nameof(Placeholder), typeof(string), typeof(SecretBox), new PropertyMetadata("", PlaceholderChanged));
+
+    /// What it is, for the eye's tooltip: "password" gives "Show password".
+    public static readonly DependencyProperty WhatProperty = DependencyProperty.Register(
+        nameof(What), typeof(string), typeof(SecretBox), new PropertyMetadata("value", ShownChanged));
+
+    private static readonly FontFamily Mono = new("Consolas");
+    private readonly PasswordBox hidden = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox shown = new()
+    {
+        VerticalAlignment = VerticalAlignment.Center,
+        FontFamily = Mono,
+        TextWrapping = TextWrapping.Wrap,
+    };
+    private readonly Button eye;
+    private readonly TextBlock hint = new()
+    {
+        IsHitTestVisible = false,
+        Margin = new Thickness(12, 0, 0, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+    private bool syncing;
+
+    public SecretBox()
+    {
+        LastChildFill = true;
+        eye = new Button
+        {
+            Width = 32,
+            Height = 32,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Margin = new Thickness(4, 0, 0, 0),
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            FontFamily = Tiles.IconFont,
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center,
+            Focusable = true,
+        };
+        eye.Click += (_, _) => Shown = !Shown;
+        SetDock(eye, Dock.Right);
+        Children.Add(eye);
+        var boxes = new Grid();
+        boxes.Children.Add(hidden);
+        boxes.Children.Add(shown);
+        boxes.Children.Add(hint);
+        Children.Add(boxes);
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
+        hidden.PasswordChanged += (_, _) =>
+        {
+            if (!syncing && !LinesHidden)
+            {
+                syncing = true;
+                Value = hidden.Password;
+                syncing = false;
+            }
+        };
+        shown.SetBinding(TextBox.TextProperty, new Binding(nameof(Value))
+        {
+            Source = this,
+            Mode = BindingMode.TwoWay,
+            UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged,
+        });
+        // A box's own Enter, in a single line, is the editor's Save; in several, a new line.
+        shown.AcceptsReturn = false;
+        KeepCopiesSecret();
+        Show();
+    }
+
+    public string Value
+    {
+        get => (string)GetValue(ValueProperty);
+        set => SetValue(ValueProperty, value);
+    }
+
+    public bool Shown
+    {
+        get => (bool)GetValue(ShownProperty);
+        set => SetValue(ShownProperty, value);
+    }
+
+    public string Placeholder
+    {
+        get => (string)GetValue(PlaceholderProperty);
+        set => SetValue(PlaceholderProperty, value);
+    }
+
+    public string What
+    {
+        get => (string)GetValue(WhatProperty);
+        set => SetValue(WhatProperty, value);
+    }
+
+    /// The box that takes typing now, to focus it.
+    public Control Box => Shown ? shown : hidden;
+
+    /// Hidden with several lines: dots stand in, and it's changed once shown.
+    private bool LinesHidden => !Shown && (Value.Contains('\n') || Value.Contains('\r'));
+
+    public new bool Focus() => Box.Focus();
+
+    private static void ValueChanged(DependencyObject target, DependencyPropertyChangedEventArgs e) =>
+        ((SecretBox)target).Show();
+
+    private static void ShownChanged(DependencyObject target, DependencyPropertyChangedEventArgs e) =>
+        ((SecretBox)target).Show();
+
+    private static void PlaceholderChanged(DependencyObject target, DependencyPropertyChangedEventArgs e) =>
+        ((SecretBox)target).Show();
+
+    private void Show()
+    {
+        var multiline = Value.Contains('\n') || Value.Contains('\r');
+        if (!syncing)
+        {
+            syncing = true;
+            var dots = LinesHidden ? new string('x', 12) : Value;
+            if (hidden.Password != dots)
+            {
+                hidden.Password = dots;
+            }
+            syncing = false;
+        }
+        hidden.Visibility = Shown ? Visibility.Collapsed : Visibility.Visible;
+        hidden.IsEnabled = !LinesHidden;
+        hidden.ToolTip = LinesHidden ? "It has several lines: show it to change it" : null;
+        shown.Visibility = Shown ? Visibility.Visible : Visibility.Collapsed;
+        shown.AcceptsReturn = multiline;
+        // One line runs on past the box, as a password does; several wrap.
+        shown.TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        hint.Text = Placeholder;
+        hint.Visibility = Value.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        eye.Content = Shown ? "\uED1A" : "\uE890";
+        var tip = Shown ? $"Hide {What}" : $"Show {What}";
+        eye.ToolTip = tip;
+        AutomationPropertiesName(eye, tip);
+    }
+
+    private static void AutomationPropertiesName(DependencyObject target, string name) =>
+        System.Windows.Automation.AutomationProperties.SetName(target, name);
+
+    /// Copies a secret as the login's page does, kept out of Windows' clipboard history and
+    /// cleared after 30 seconds; set by the window.
+    public static Action<string>? CopySecret { get; set; }
+
+    /// Copying or cutting from a shown secret goes the same way: a hidden box doesn't copy
+    /// at all, as PasswordBox never does.
+    private void KeepCopiesSecret() => KeepSecret(shown);
+
+    /// Makes a box holding a secret, such as the notes, copy and cut that way.
+    public static void KeepSecret(TextBox box)
+    {
+        box.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
+        {
+            if (box.SelectionLength > 0)
+            {
+                CopySecret?.Invoke(box.SelectedText);
+            }
+            e.Handled = true;
+        }));
+        box.CommandBindings.Add(new CommandBinding(ApplicationCommands.Cut, (_, e) =>
+        {
+            if (box.SelectionLength > 0)
+            {
+                CopySecret?.Invoke(box.SelectedText);
+                box.SelectedText = "";
+            }
+            e.Handled = true;
+        }));
+    }
+}

@@ -1,0 +1,185 @@
+#if DEBUG
+using Keystead.Core;
+
+namespace Keystead;
+
+/// `Keystead.exe --editcheck` (Debug builds): drives the window's model through adding,
+/// editing, moving, archiving and deleting logins on the demo's made-up ones, as clicks
+/// would, and says what each step did. No window, server or Windows Hello.
+internal static class EditCheck
+{
+    public static async Task<bool> RunAsync(Action<string> report)
+    {
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        var failed = false;
+        void Check(bool passed, string what)
+        {
+            report((passed ? "ok      " : "FAILED  ") + what);
+            failed |= !passed;
+        }
+        LoginRow Row(string name) => model.Rows.First(row => row.Name == name);
+
+        // A new login: at the top, selected, edited in place; Save adds it, selected.
+        var count = model.Rows.Count;
+        model.NewLogin();
+        await Settle();
+        Check(model.Editor is { IsNew: true } && model.Rows[0].Id == LoginEditor.NewLoginId && model.Selected == model.Rows[0],
+            "New login: a row at the top, selected and edited");
+        Check(model.Editor?.CanSave == false && model.Editor.Footnote is null, "an empty new login can't be saved, and says nothing yet");
+        var editor = model.Editor!;
+        editor.Name = "Office router";
+        editor.Url = "192.168.1.1";
+        editor.Password = PasswordGenerator.Generate();
+        editor.AddField(new EditedField("Wi-Fi password", "orange-kettle-42"));
+        Check(model.Rows[0].Name == "Office router", "its row follows the name typed");
+        Check(editor.CanSave, "with a name, it can be saved");
+        Check(await model.SaveAsync() && model.Editor is null, "Save adds it");
+        Check(model.Rows.Count == count + 1 && model.Selected?.Name == "Office router", "it's listed and selected");
+
+        // Editing: nothing changed can't be saved; a field with a value needs a name.
+        model.Selected = Row("Bank of Example");
+        await model.EditAsync();
+        editor = model.Editor!;
+        Check(editor is { IsNew: false, CanSave: false } && editor.Fields.Count == 1, "Edit opens Bank of Example, unchanged");
+        editor.AddField(new EditedField("", "1234"));
+        Check(!editor.CanSave && editor.Footnote == "Each custom field needs a name.", "an unnamed field with a value stops Save, saying so");
+        editor.Fields[^1].Name = "Card PIN";
+        editor.Password = "a-better-password-1";
+        Check(editor.CanSave && editor.Footnote == "Change it on the website or service too, if you haven't already.",
+            "a new password says to change it on the website too");
+        editor.SignIn = "email";
+        Check(editor.UsernameLabel == "Code or link sent to" && editor.SignInLoginLabel == "Mailbox login",
+            "signing in by email asks where the code goes, and for the mailbox's login");
+        editor.SignIn = "";
+        Check(await model.SaveAsync(), "Save");
+        var bank = model.Selected!.Item;
+        Check(bank.Fields.SequenceEqual(["PIN", "Card PIN"]), "the new field is saved after the old");
+
+        // Leaving with changes asks; Cancel stays, Don't save goes.
+        await model.EditAsync();
+        model.Editor!.Description = "Changed";
+        var other = Row("GitHub");
+        model.Selected = other;
+        Check(model.LeavingAsked is not null && model.Selected?.Name == "Bank of Example",
+            "clicking another login with changes asks first, and stays");
+        await model.AnswerLeavingAsync(model.LeavingAsked!, LeavingAnswer.Cancel);
+        Check(model.Editor is { Changed: true } && model.Selected?.Name == "Bank of Example", "Cancel keeps editing");
+        model.Selected = Row("GitHub");
+        await model.AnswerLeavingAsync(model.LeavingAsked!, LeavingAnswer.DontSave);
+        Check(model.Editor is null && model.Selected?.Name == "GitHub", "Don't save goes to the login clicked");
+        Check(Row("Bank of Example").Item.Description == "", "and nothing was saved");
+
+        // Leaving with changes and Save: saved, then the click goes through.
+        model.Selected = Row("Bank of Example");
+        await model.EditAsync();
+        model.Editor!.Description = "Joint account";
+        model.Selected = Row("Cloudflare");
+        await model.AnswerLeavingAsync(model.LeavingAsked!, LeavingAnswer.Save);
+        Check(model.Selected?.Name == "Cloudflare" && Row("Bank of Example").Item.Description == "Joint account",
+            "Save saves, then goes to the login clicked");
+
+        // While a save is under way, Cancel and clicks elsewhere wait for it.
+        model.Selected = Row("Bank of Example");
+        await model.EditAsync();
+        model.Editor!.Description = "Saved while clicked away";
+        var saving = model.SaveAsync();
+        model.StopEditing();
+        model.Selected = Row("GitHub");
+        Check(model.Editor is { Saving: true } && model.LeavingAsked is null && model.Selected?.Name == "Bank of Example",
+            "while saving, Cancel and another login wait, without asking");
+        await saving;
+        Check(model.Editor is null && Row("Bank of Example").Item.Description == "Saved while clicked away",
+            "then it's saved and shown");
+
+        // A second reason to leave doesn't replace the question already asked.
+        await model.EditAsync();
+        model.Editor!.Description = "Asked once";
+        model.Selected = Row("GitHub");
+        var first = model.LeavingAsked;
+        model.AfterEditing(() => { });
+        Check(first is not null && model.LeavingAsked == first, "a second reason to leave doesn't replace the question");
+        await model.AnswerLeavingAsync(first!, LeavingAnswer.DontSave);
+
+        // While a login is archived, a new login waits, so the list's "next" can't end it.
+        model.Selected = Row("Payroll");
+        var archiving = model.ArchiveSelectedAsync("");
+        model.NewLogin();
+        Check(model.Editor is null, "New login waits while a login is archived");
+        await archiving;
+        Check(model.Rows.All(row => row.Name != "Payroll"), "and the archive finishes");
+
+        // A new login dropped unchanged: what was selected comes back.
+        var before = model.Selected?.Name;
+        model.NewLogin();
+        await Settle();
+        model.StopEditing();
+        Check(before is not null && model.Selected?.Name == before && model.Rows.All(row => row.Id != LoginEditor.NewLoginId),
+            "Cancel on a new login drops it and selects what was selected");
+
+        // In a folder: a new login goes in it.
+        model.Section = model.Sections.First(entry => entry.Folder == "Databases");
+        model.NewLogin();
+        await Settle();
+        model.Editor!.Name = "Replica";
+        await model.SaveAsync();
+        Check(model.Selected?.Item.Folder == "Databases", "a login added in a folder goes in it");
+
+        // Moving, archiving, deleting: the next login is selected once one leaves the list.
+        model.Section = model.Sections.First();
+        model.Selected = Row("Office router");
+        Check(model.MoveTargets().Select(target => target.Name).SequenceEqual(["Databases", "Finance", "Production"]),
+            "it can move to each folder you can change");
+        Check(await model.MoveQuestionAsync("Finance") is null, "moving it into Finance changes no one else's access: no question");
+        var asked = await model.MoveQuestionAsync("Production");
+        Check(asked?.StartsWith("Everyone in “Production” gets it.") == true, "into Production, shared with Mo: asked first");
+        await model.MoveSelectedAsync("Finance");
+        Check(Row("Office router").Item.Folder == "Finance", "moved to Finance");
+        model.Section = model.Sections.First(entry => entry.Folder == "Finance");
+        model.Selected = Row("Office router");
+        // The one after it, or the one before when it's last.
+        var at = model.Rows.ToList().FindIndex(row => row.Name == "Office router");
+        var after = at + 1 < model.Rows.Count ? model.Rows[at + 1].Name : at > 0 ? model.Rows[at - 1].Name : null;
+        await model.ArchiveSelectedAsync("Replaced");
+        Check(model.Rows.All(row => row.Name != "Office router") && model.Selected?.Name == after,
+            "archived: it leaves the folder's list, and the next is selected");
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.Archive);
+        model.Selected = Row("Office router");
+        Check(model.Selected.Item.ArchiveReason == "Replaced", "it's in the Archive, with why");
+        await model.UnarchiveSelectedAsync();
+        Check(model.Rows.All(row => row.Name != "Office router"), "unarchived: it leaves the Archive");
+        model.Section = model.Sections.First();
+        model.Selected = Row("Office router");
+        Check(AppModel.DeleteConsequence(model.Selected.Item, keeps: true)
+            == "It's deleted for everyone in “Finance”. For 30 days, Recently Deleted in the Mac app can bring it back.",
+            "deleting asks, saying who loses it");
+        await model.DeleteSelectedAsync();
+        Check(model.Rows.All(row => row.Name != "Office router") && model.Selected is not null, "deleted, and another selected");
+
+        // One you can only view can't be changed.
+        model.Selected = Row("Analytics");
+        Check(!model.CanEditSelected && !AppModel.CanMove(model.Selected.Item), "a login you can only view can't be edited or moved");
+
+        // Related logins and the one it signs in with show, and open.
+        model.Selected = Row("Domain registrar");
+        Check(model.RelatedRows.Count == 1 && model.RelatedRows[0].Title == "Google", "Related shows the login it goes with");
+        model.Selected = Row("Google");
+        Check(model.RelatedRows.Any(row => row.Title == "Domain registrar"), "and the other way round, as linking to it");
+        model.ShowLogin(model.RelatedRows.First(row => row.Title == "Domain registrar").Id);
+        Check(model.Selected?.Name == "Domain registrar", "a click shows it");
+
+        // Locking drops the editor.
+        model.Selected = Row("Bank of Example");
+        await model.EditAsync();
+        model.Editor!.Password = "unsaved";
+        model.Lock();
+        Check(model.Editor is null, "locking ends editing, unsaved");
+
+        report(failed ? "Some steps FAILED" : "All steps passed");
+        return !failed;
+    }
+
+    /// Lets what the model started on the dispatcher run.
+    private static Task Settle() => Task.Delay(100);
+}
+#endif

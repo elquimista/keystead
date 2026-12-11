@@ -30,7 +30,12 @@ namespace Keystead;
 ///                                                search=<text>, end (the account page
 ///                                                scrolled to its foot), update=<available,
 ///                                                uptodate, failed, checking or
-///                                                unchecked>, in Debug builds
+///                                                unchecked>, and editing's options (see
+///                                                MainWindow.ShowDemoEditingAsync), in Debug
+///                                                builds
+///   Keystead.exe --editcheck                     adds, edits, moves, archives and deletes
+///                                                the demo's logins as the window would,
+///                                                printing each step (Debug builds only)
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
@@ -69,6 +74,10 @@ public partial class App : Application
                 });
                 break;
 #if DEBUG
+            case ["--editcheck"]:
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Dispatcher.InvokeAsync(async () => Shutdown(await EditCheck.RunAsync(Console.WriteLine) ? 0 : 1));
+                break;
             case ["--demo"]:
                 var demo = new AppModel();
                 new MainWindow(demo, autoUnlock: false).Show();
@@ -174,6 +183,9 @@ public partial class App : Application
         {
             model.Selected = model.Rows.First(row => row.Name == login);
         }
+#if DEBUG
+        await window.ShowDemoEditingAsync(options);
+#endif
         if (options.Contains("reveal"))
         {
             foreach (var row in model.Details.Where(row => row.IsSecret).ToList())
@@ -241,6 +253,19 @@ public partial class App : Application
         }
         bitmap.Render(backdrop);
         bitmap.Render(window);
+#if DEBUG
+        // A pop-up or menu draws in a window of its own, so it's drawn on top, where it shows.
+        if (window is MainWindow main && main.DemoPopup() is { } popup)
+        {
+            var over = new DrawingVisual();
+            using (var context = over.RenderOpen())
+            {
+                var size = new Size(popup.Visual.ActualWidth, popup.Visual.ActualHeight);
+                context.DrawRectangle(new VisualBrush(popup.Visual), null, new Rect(popup.At, size));
+            }
+            bitmap.Render(over);
+        }
+#endif
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using (var stream = File.Create(file))
