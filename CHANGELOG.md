@@ -2,6 +2,18 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.39.0
+
+Update the server and everyone's apps in any order. Notifications about devices added with your Recovery Kit come once the server and the apps are on 0.39.0; with an older server, 0.39.0 apps say so only inside the app, as 0.38.0 does. The server adds what it needs to its database when it starts.
+
+**Server**
+
+- Each device can give itself a check token (`PUT /v1/devices/watch`). With it alone, in the `Keystead-Watch` header, `GET /v1/devices/kit` lists the account's devices added with the Recovery Kit since that device, and nothing else: it can't sign in or open anything. The server keeps only the token's hash, and forgets it with the device.
+
+**Mac app and Windows app**
+
+- A notification says when a device was added to your account with your Recovery Kit, also while Keystead is locked or its window is closed: "A device was added with your Recovery Kit. 'MacBook Pro' was added to your account today at 2:02 PM. If it wasn't you, open Keystead to remove it." Every 15 minutes, and after each sync, the app asks with this device's check token, which it keeps in its profile beside the list of such devices it keeps already. Each device is told about once on each computer; while you're looking at the unlocked window, the notice there says it instead. The Mac app asks whether it may send notifications the first time there's something to tell. Keystead still has to be running: on the Mac it keeps running in the menu bar with its window closed.
+
 ## 0.38.0
 
 Update the server and everyone's apps in any order. Your devices tell you a device was added with your Recovery Kit once the server and their apps are on 0.38.0. Older apps keep working with a 0.38.0 server, and 0.38.0 apps with an older one, which just says nothing; the server adds to its database what it needs when it starts.
