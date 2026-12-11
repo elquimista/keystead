@@ -1,0 +1,74 @@
+name: Windows app
+
+# Packages the Windows app for x64 and ARM64 PCs, each on a runner of its kind, with
+# apps/windows/scripts/package.ps1: Keystead.exe on its own, with .NET inside it, zipped
+# with its checksum, once it has started and reported the workspace's version and the
+# core's. Runs on pull requests, beside every release (on the tagged commit), and by hand
+# from the Actions tab, where the zips are kept for a week to try on a PC.
+#
+# On a release it keeps the zips for the release workflow, which attaches them to the tag's
+# GitHub release once CI has passed. They aren't signed yet: there's no Windows
+# code-signing certificate, so SmartScreen asks the first time each version opens.
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      publish:
+        description: Keep the zips for the release workflow.
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+# Read-only: the zips for a release go to the release workflow as artifacts, which needs no
+# permission; that workflow attaches them.
+permissions:
+  contents: read
+
+jobs:
+  windows-app:
+    strategy:
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2025
+          - architecture: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Not for a release: the app that's published is built from the tagged commit alone,
+      # not from anything an earlier run left in the cache. Also keeps the installed
+      # bindings generator, so it's built once.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.publish }}
+      # The runners have .NET 11 too; global.json picks the newest .NET 10 SDK.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the C# bindings generator
+        run: >
+          cargo install uniffi-bindgen-cs --locked
+          --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "v0.12.1+v0.32.2"
+      - name: Package the app
+        run: apps\windows\scripts\package.ps1 -Architecture ${{ matrix.architecture }}
+      - name: Check it's the tag's version
+        if: inputs.publish
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $zip = "apps\windows\build\publish\Keystead-$version-windows-${{ matrix.architecture }}.zip"
+          if (-not (Test-Path $zip)) {
+            Write-Output "::error::There's no ${zip}: the app's version, from Cargo.toml, isn't the tag's."
+            exit 1
+          }
+      - name: Keep it for the release workflow, or to try
+        if: inputs.publish || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-app-${{ matrix.architecture }}
+          path: apps/windows/build/publish/
+          if-no-files-found: error
+          retention-days: 7

@@ -15,14 +15,15 @@ app for colleagues who never open a terminal.
 | `crates/keystead-server` | The server (`keystead-server`), one binary per organization |
 | `crates/keystead-client` | The client side shared by the CLI and the apps: sign-in, sync, verification, actions |
 | `crates/keystead-cli` | The command-line tool (`keystead`) with pass-style commands |
-| `crates/keystead-ffi` | The core's Swift bindings (UniFFI), linked into the Mac app |
+| `crates/keystead-ffi` | The core's bindings (UniFFI), linked into the Mac app (Swift) and the Windows app (C#) |
 | `apps/macos` | The macOS app, with a main window and a menu bar icon (SwiftUI, Xcode project); see its [README](apps/macos/README.md) |
+| `apps/windows` | The Windows app (WPF on .NET 10); see its [README](apps/windows/README.md) |
 | `docs/format.md` | The data format and API spec (version 1 draft) |
 | `prototypes/change-feed` | Prototype: the server's change feed on SQLite with 50 devices editing at once |
 | `prototypes/secure-enclave` | Prototype: a Secure Enclave device key unlocking the account key |
 | `prototypes/unlock-search` | Prototype: unlock and search speed for vaults of up to 100,000 items |
 
-Windows and Ubuntu apps come after macOS.
+An Ubuntu app comes after macOS and Windows.
 
 ## Building
 
@@ -413,17 +414,25 @@ tag's GitHub release are never replaced; delete one there first to replace it on
 - publishes `ghcr.io/elquimista/keystead-server` for `linux/amd64` and `linux/arm64`,
   tagged `0.2.1`, `0.2` and `latest`. Pre-releases such as `v0.3.0-rc.1` get only their own
   tag;
+- makes the tag's GitHub release, if there isn't one yet: the version's notes from
+  `CHANGELOG.md`, then how to install each app. A release made by hand before keeps its
+  notes. A pre-release's GitHub release is marked as one;
 - builds the Mac app on the tagged commit with the [macOS workflow](.github/workflows/macos.yml),
   checks it's the tag's version and runs on Apple silicon and Intel, and attaches
-  `Keystead-0.2.1.zip` and its SHA-256 checksum to the tag's GitHub release, making the
-  release if there isn't one yet: the version's notes from `CHANGELOG.md`, then install
-  notes. A release made by hand before keeps its notes. Its build provenance is recorded, so
-  `gh attestation verify Keystead-0.2.1.zip --repo elquimista/keystead` shows it was built
-  by this workflow from the tag. A pre-release's GitHub release is marked as one.
+  `Keystead-0.2.1.zip` and its SHA-256 checksum to the release;
+- builds the Windows app on the tagged commit with the
+  [Windows workflow](.github/workflows/windows.yml), on an x64 and an ARM64 runner, checks
+  each starts and is the tag's version, and attaches `Keystead-0.2.1-windows-x64.zip` and
+  `Keystead-0.2.1-windows-arm64.zip`, with their checksums, to the release.
 
-The image doesn't wait for the Mac app: GitHub's macOS runners can queue for a long time.
-If the Mac app's job fails or never gets a runner, use **Re-run failed jobs** on the run;
-the image is unaffected, and the app is attached when it succeeds.
+Each zip's build provenance is recorded, so `gh attestation verify Keystead-0.2.1.zip --repo
+elquimista/keystead` shows this workflow built it from the tag.
+
+The image doesn't wait for the apps, and the apps don't wait for each other: GitHub's macOS
+runners can queue for a long time. If an app's job fails or never gets a runner, use
+**Re-run failed jobs** on the run; the image and the other app are unaffected, and the app
+is attached when it succeeds. The Mac app's update check offers a release only once its
+Mac zip is there.
 
 After the first release, GitHub may list the image as private: on the repository's
 **Packages** entry, open **Package settings** and change the visibility to public, so
@@ -478,6 +487,21 @@ testers, not for rolling out to a team: notarizing needs a Developer ID certific
 paid Apple Developer Program), then the same secrets for it plus notarization credentials,
 for the macOS workflow to sign, notarize and staple with (see
 [apps/macos/README.md](apps/macos/README.md)).
+
+### Publishing the Windows app
+
+The Windows app isn't signed yet: there's no Windows code-signing certificate. Windows
+SmartScreen then says it protected the PC the first time each version opens, until someone
+chooses **More info** › **Run anyway**, as the release notes explain. Signing needs a
+code-signing certificate, from a certificate authority or Microsoft's own signing service,
+and a signing step in the Windows workflow, kept to tag runs as the Mac app's certificate
+is. Signed builds also start with fewer warnings as the certificate gains SmartScreen's
+trust.
+
+The workflow builds each zip with `apps/windows/scripts/package.ps1`, which anyone can run
+on a Windows PC to make the same zip for that kind of processor (see
+[apps/windows/README.md](apps/windows/README.md)). Running the Windows workflow by hand from
+the Actions tab keeps both zips for a week, to try a build before a release.
 
 ## License
 

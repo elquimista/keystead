@@ -16,6 +16,36 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The Windows 11 look (Application.ThemeMode) is still marked experimental in .NET 10. -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <!-- Keystead's icon, made from the Mac app's by scripts/make-icons.sh, with the Mac's
+         Dev badge in Debug builds. Windows also shows it on the window and the taskbar. -->
+    <ApplicationIcon Condition="'$(Configuration)' == 'Release'">Assets\Keystead.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(Configuration)' != 'Release'">Assets\Keystead-Dev.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- The version is the workspace's, from the root Cargo.toml, so there's no other place to
+       change it for a release: 0.36.0, or 0.36.0-rc.1 for a pre-release, whose files carry
+       0.36.0 as Windows wants. -->
+  <PropertyGroup>
+    <KeysteadVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\..\Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value)</KeysteadVersion>
+    <Version>$(KeysteadVersion)</Version>
+    <!-- Without the commit .NET adds after a +, so the app reports the tag's version. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!-- Publishing for a PC (dotnet publish -c Release -r win-x64, or win-arm64, on a PC of
+       that kind) makes Keystead.exe alone: .NET and WPF go inside it, so it runs on any
+       Windows 10 or 11 PC without installing .NET. Its native libraries, the core's among
+       them, are unpacked to %TEMP%\.net\Keystead the first time it starts. Neither
+       compiled ahead of time nor compressed: on an ARM64 PC the first took 25 ms off a
+       0.73-second start for 71 MB more, and the second would save 105 MB of the 170 but
+       add 0.18 seconds to every start. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- No .pdb beside it: a person downloading Keystead has no use for one. -->
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <!-- The core library for this configuration, from scripts/build-core.ps1, beside the app. -->

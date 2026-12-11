@@ -2,11 +2,11 @@ name: Release
 
 # Pushing a version tag (v0.1.0) publishes the server image to the GitHub Container
 # Registry as ghcr.io/<owner>/keystead-server, for linux/amd64 and linux/arm64, tagged
-# 0.1.0, 0.1 and latest, and attaches the Mac app to the tag's GitHub release, with the
-# version's notes from CHANGELOG.md. The tag must match the version in all three places the
-# release checklist names, a final release needs its notes, and CI must pass on the tagged
-# commit first. The image doesn't wait for the Mac app, whose macOS runner can queue for a
-# long time.
+# 0.1.0, 0.1 and latest, and attaches the Mac app and the Windows app to the tag's GitHub
+# release, with the version's notes from CHANGELOG.md. The tag must match the version in all
+# three places the release checklist names, a final release needs its notes, and CI must
+# pass on the tagged commit first. The image doesn't wait for the apps, and the apps don't
+# wait for each other: the macOS runner can queue for a long time.
 
 on:
   push:
@@ -69,32 +69,27 @@ jobs:
     # from the `release` environment its job names; the repository keeps no copy of it.
     secrets: inherit
 
-  # Attaches the Mac app and its checksum to the tag's GitHub release once CI has passed,
-  # making the release if there isn't one yet: the version's notes from CHANGELOG.md, then
-  # install notes. Its build provenance is
-  # recorded too, so anyone can check this workflow built the zip from the tag. Signed with
-  # the owner's Apple Development certificate, not notarized, until there's a Developer ID
-  # certificate: see README.md.
-  mac-release:
-    needs: [version, ci, macos]
+  # The Windows app on the tagged commit, zipped for x64 and ARM64 PCs for the
+  # windows-release job. Not signed yet: see README.md.
+  windows:
+    needs: version
+    uses: ./.github/workflows/windows.yml
+    with:
+      publish: true
+
+  # Makes the tag's GitHub release once CI has passed, if there isn't one yet: the version's
+  # notes from CHANGELOG.md, then how to install each app. mac-release and windows-release
+  # attach the apps as each is ready.
+  release-page:
+    needs: [version, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mac-app
-          path: mac-app
-      - name: Record how it was built
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
-        with:
-          subject-path: mac-app/*.zip
       - name: Write the notes
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -121,12 +116,20 @@ jobs:
 
           To check the download, compare \`shasum -a 256 Keystead-$VERSION.zip\` with Keystead-$VERSION.zip.sha256, or confirm this repository's release workflow built it from this tag with \`gh attestation verify Keystead-$VERSION.zip --repo $GITHUB_REPOSITORY\`.
 
+          ## Windows app
+
+          Download **Keystead-$VERSION-windows-x64.zip**, or **Keystead-$VERSION-windows-arm64.zip** if Settings › System › About lists an ARM processor, such as a Snapdragon. Open it, drag Keystead.exe to a folder of its own, and open it there. It needs Windows 10 version 2004 or later, or Windows 11, with Windows Hello (a PIN is enough) and a TPM; .NET is inside it.
+
+          It isn't signed yet, so the first time it opens, Windows says it protected your PC. Choose **More info**, then **Run anyway**. Each new version asks once.
+
+          To check the download, compare \`(Get-FileHash Keystead-$VERSION-windows-x64.zip).Hash\` in PowerShell with the .sha256 file beside it, or use \`gh attestation verify\` as for the Mac app.
+
           ## Server
 
           \`ghcr.io/$OWNER/keystead-server:$VERSION\`: see [deploy/README.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/deploy/README.md) for updating.
           EOF
           cat notes.md
-      - name: Attach it to the release
+      - name: Make the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -139,10 +142,66 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "Keystead $VERSION" \
               --notes-file notes.md "${flags[@]}"
           fi
+          gh release view "$GITHUB_REF_NAME" --json url --jq .url
+
+  # Attaches the Mac app and its checksum to the tag's GitHub release. Its build provenance
+  # is recorded too, so anyone can check this workflow built the zip from the tag. Signed
+  # with the owner's Apple Development certificate, not notarized, until there's a Developer
+  # ID certificate: see README.md. The Mac app's update check offers a release only once
+  # this zip is on it.
+  mac-release:
+    needs: [release-page, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-app
+          path: mac-app
+      - name: Record how it was built
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: mac-app/*.zip
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
           # Files already on the release stay as they are, so running this tag again can't
           # replace an app people may have downloaded. To replace them on purpose, delete
           # them from the release first.
           gh release upload "$GITHUB_REF_NAME" mac-app/*
+          gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
+
+  # Attaches the Windows app's zips, for x64 and ARM64 PCs, and their checksums to the tag's
+  # GitHub release, with their build provenance, as mac-release does for the Mac app.
+  windows-release:
+    needs: [release-page, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: windows-app-*
+          path: windows-app
+          merge-multiple: true
+      - name: Record how they were built
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: windows-app/*.zip
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # As for the Mac app, files already on the release stay as they are.
+          gh release upload "$GITHUB_REF_NAME" windows-app/*
           gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
 
   # Each platform builds natively on its own runner (emulating ARM to compile Rust is very

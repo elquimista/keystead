@@ -1,8 +1,11 @@
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Keystead.Core;
 
 namespace Keystead;
 
@@ -28,6 +31,8 @@ namespace Keystead;
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
+///   Keystead.exe --version                       prints the app's version, the core's and
+///                                                the processor it runs as: X64 or Arm64
 ///
 /// Output goes to standard output, so run them with it redirected, as
 /// `Start-Process -Wait -RedirectStandardOutput` does: the app has no console of its own.
@@ -42,6 +47,15 @@ public partial class App : Application
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 var passed = SignInCheck.Run(server, setupCode, "Windows check", Console.WriteLine);
                 Shutdown(passed ? 0 : 1);
+                break;
+            case ["--version"]:
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                // Loads the core too, so a packaged build shows it has a working one.
+                var version = typeof(App).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+                Console.WriteLine($"Keystead {version}, core {KeysteadFfiMethods.CoreVersion()}, "
+                    + $"{RuntimeInformation.ProcessArchitecture}");
+                Shutdown(0);
                 break;
             case ["--snapshot", var file, .. var options]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
