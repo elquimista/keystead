@@ -319,6 +319,10 @@ final class AppModel {
     /// Who this Mac approved, as the owner, because they joined with an invite's key; shown
     /// until dismissed.
     private(set) var approvedNames: [String] = []
+    /// The account's other devices added with its Recovery Kit since this Mac was added,
+    /// that the person hasn't said were theirs, from the last sync: the kit's words alone
+    /// add a device, so whoever has them may have.
+    private(set) var kitDevices: [AccountDevice] = []
     /// The warning about a server at an http:// address was dismissed, until the next unlock.
     private(set) var hidesPlainHTTPNotice = false
     /// The login something was last copied from, while the notice about it shows.
@@ -2189,6 +2193,7 @@ final class AppModel {
         copiedName = nil
         message = nil
         approvedNames = []
+        kitDevices = []
         hidesPlainHTTPNotice = false
         phase = .locked
     }
@@ -2452,6 +2457,7 @@ final class AppModel {
             if !result.approved.isEmpty {
                 approvedNames += result.approved
             }
+            update(\.kitDevices, to: try await perform { try $0.kitDevices() })
             if result.older > 0 || result.serverWentBack {
                 // A server restored from a backup looks like this; so does one that lies.
                 message = (result.older > 0
@@ -4305,8 +4311,31 @@ final class AppModel {
     /// Removes another of this account's devices, such as a lost Mac.
     func removeDevice(_ device: AccountDevice) async throws {
         let id = device.deviceId
+        #if DEBUG
+        if isDemo {
+            devices.removeAll { $0.deviceId == id }
+            kitDevices.removeAll { $0.deviceId == id }
+            return
+        }
+        #endif
         try await perform { try $0.removeDevice(deviceId: id) }
+        update(\.kitDevices, to: try await perform { try $0.kitDevices() })
         await reloadDevices()
+    }
+
+    /// The person added this device with the Recovery Kit themselves: this Mac stops
+    /// saying so.
+    func dismissKitDevice(_ device: AccountDevice) async {
+        let id = device.deviceId
+        kitDevices.removeAll { $0.deviceId == id }
+        #if DEBUG
+        if isDemo { return }
+        #endif
+        do {
+            try await perform { try $0.dismissKitDevice(deviceId: id) }
+        } catch {
+            message = describe(error)
+        }
     }
 
     /// How this Mac shows in the device list: its name from Sharing settings.
@@ -4452,10 +4481,10 @@ extension AppModel {
         model.devices = [
             AccountDevice(
                 deviceId: "00000000-0000-4000-8000-0000000000d1", name: "Olivia's MacBook Air",
-                addedAt: 1_760_000_000, current: false),
+                addedAt: 1_760_000_000, current: false, addedWith: "device"),
             AccountDevice(
                 deviceId: "00000000-0000-4000-8000-0000000000d2", name: "Olivia's MacBook Pro",
-                addedAt: 1_795_000_000, current: true),
+                addedAt: 1_795_000_000, current: true, addedWith: "setup"),
         ]
         if alone {
             // A new owner's only device, as right after setup.
@@ -4785,6 +4814,21 @@ extension AppModel {
         identity.server = plain ? "http://keys.example.com:8080" : "https://keys.example.com"
         identity.privateConnection = !plain
         self.identity = identity
+    }
+
+    /// Someone added a device to the demo account with its Recovery Kit, today at 14:02,
+    /// or, with `false`, it's gone again.
+    func showDemoKitDevice(_ added: Bool = true) {
+        let id = "00000000-0000-4000-8000-0000000000d3"
+        devices.removeAll { $0.deviceId == id }
+        kitDevices = []
+        guard added else { return }
+        let today = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: .now) ?? .now
+        let device = AccountDevice(
+            deviceId: id, name: "MacBook Pro", addedAt: Int64(today.timeIntervalSince1970),
+            current: false, addedWith: "kit")
+        devices.append(device)
+        kitDevices = [device]
     }
 
     func showDemoWelcome(_ page: WelcomePage) {

@@ -61,6 +61,10 @@ enum DebugSnapshots {
                 ("5h-back", { model.showDemoJoining(false) }),
                 ("5i-plain-http", { model.showDemoPlainHTTP() }),
                 ("5j-https-again", { model.showDemoPlainHTTP(false) }),
+                // A device added with the Recovery Kit: said on every page, and in the list.
+                ("5k-kit-device", { model.showDemoKitDevice() }),
+                ("5l-kit-device-listed", { model.selectedUserID = 1 }),
+                ("5m-kit-device-gone", { model.showDemoKitDevice(false) }),
                 ("6-login", {
                     model.section = .allLogins
                     model.selectedItemID = model.items.first?.id

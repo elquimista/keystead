@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use keystead_core::api::Avatars;
 use keystead_core::api::{
-    AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest,
+    AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest, AddedWith,
     ApprovalRequest, ClaimDeviceTransferRequest, ClaimedAccountSecret, Conflict,
-    CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceList, DeviceTransfer,
+    CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceInfo, DeviceList, DeviceTransfer,
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
     ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, Member, MemberKey, Members,
@@ -544,8 +544,24 @@ impl JoiningDevice {
             server: &self.line.server,
             ..account
         };
-        recover_with(path, account, Some(&self.line.owner_fingerprint), handover)
+        let from = FromDevice {
+            handover,
+            token: &self.line.token,
+        };
+        recover_with(
+            path,
+            account,
+            Some(&self.line.owner_fingerprint),
+            Some(from),
+        )
     }
+}
+
+/// What a device added from another brings to registering: what that one had seen, and
+/// the transfer's token, so the server counts it as added from a device, not the kit.
+struct FromDevice<'a> {
+    handover: Option<Handover>,
+    token: &'a str,
 }
 
 #[derive(Debug)]
@@ -591,6 +607,20 @@ pub struct DeviceRow {
     pub added_at: Option<i64>,
     /// The device this vault runs on.
     pub current: bool,
+    /// How it was added, when the server kept it (0.38.0 and later).
+    pub added_with: Option<AddedWith>,
+}
+
+impl From<DeviceInfo> for DeviceRow {
+    fn from(device: DeviceInfo) -> Self {
+        DeviceRow {
+            id: device.device_id,
+            name: device.name,
+            added_at: device.added_at,
+            current: device.current,
+            added_with: device.added_with,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -904,6 +934,9 @@ pub struct SyncSummary {
     /// People the owner's app approved, who joined with an invite's key (see
     /// [`Vault::approve_invited`]).
     pub approved: Vec<String>,
+    /// The account's devices added with its Recovery Kit that the person hasn't said were
+    /// theirs ([`Vault::kit_devices`]).
+    pub kit_devices: Vec<DeviceRow>,
 }
 
 /// What enrolling a new device needs, whatever the platform.
@@ -1021,8 +1054,12 @@ fn recover_with(
     path: &Path,
     account: NewAccount<'_>,
     owner_fingerprint: Option<&str>,
-    handover: Option<Handover>,
+    from_device: Option<FromDevice<'_>>,
 ) -> Result<Vault> {
+    let (handover, transfer) = match from_device {
+        Some(from) => (from.handover, Some(from.token.to_owned())),
+        None => (None, None),
+    };
     const ADVICE: &str = "check the owner's fingerprint on your recovery kit";
     check_server_address(account.server)?;
     let keys = AccountKeys::derive(account.secret);
@@ -1061,6 +1098,7 @@ fn recover_with(
             device_key,
             device_name: account.device_name.to_owned(),
             signature,
+            transfer,
         },
     )?;
     client.sign_in(account.device_id, account.signer.as_ref())?;
@@ -1778,6 +1816,7 @@ impl Vault {
         }
         self.keep_seen_copy();
         self.synced = Some((self.profile.changes, self.requests, Instant::now()));
+        summary.kit_devices = self.kit_devices();
         Ok(summary)
     }
 
@@ -2181,6 +2220,24 @@ impl Vault {
                     escrow_needed: page.escrow_needed,
                     escrow_folders: page.escrow_folders,
                 };
+                // Devices added with the kit, as the server lists them now; what this
+                // device was told about and the server no longer lists is forgotten.
+                let listed: BTreeSet<DeviceId> = page
+                    .kit_devices
+                    .iter()
+                    .map(|device| device.device_id)
+                    .collect();
+                // Through `replace`, so a sync that changes nothing writes nothing.
+                let known = self
+                    .profile
+                    .kit_devices_known
+                    .intersection(&listed)
+                    .copied()
+                    .collect();
+                self.profile
+                    .replace(|profile| &mut profile.kit_devices_known, known);
+                self.profile
+                    .replace(|profile| &mut profile.kit_devices, page.kit_devices);
                 last = Some((page.rekey_needed, page.group_rekey_needed, duties));
             }
         }
@@ -2385,16 +2442,29 @@ impl Vault {
             Err(Failure::Status { code: 404, .. }) => bail!(NEEDS_0_2),
             Err(error) => return Err(error.into()),
         };
-        Ok(list
-            .devices
-            .into_iter()
-            .map(|device| DeviceRow {
-                id: device.device_id,
-                name: device.name,
-                added_at: device.added_at,
-                current: device.current,
-            })
-            .collect())
+        Ok(list.devices.into_iter().map(DeviceRow::from).collect())
+    }
+
+    /// The account's other devices added with its Recovery Kit since this one was added,
+    /// that this device hasn't been told about yet ([`Vault::dismiss_kit_device`]), from
+    /// the last sync (0.38.0 and later). The kit's words alone add a device, with no other
+    /// device asked, so whoever has them may have: apps say so until the person says it
+    /// was them or removes it.
+    pub fn kit_devices(&self) -> Vec<DeviceRow> {
+        self.profile
+            .kit_devices
+            .iter()
+            .filter(|device| !self.profile.kit_devices_known.contains(&device.device_id))
+            .cloned()
+            .map(DeviceRow::from)
+            .collect()
+    }
+
+    /// The person says they added this device with the kit themselves: it's no longer
+    /// shown in [`Vault::kit_devices`] on this device.
+    pub fn dismiss_kit_device(&mut self, device: DeviceId) -> Result<()> {
+        self.profile.kit_devices_known.insert(device);
+        self.save()
     }
 
     /// Removes another of this account's devices, such as a lost one: it can't sign in
@@ -2402,6 +2472,18 @@ impl Vault {
     pub fn remove_device(&mut self, device: DeviceId) -> Result<()> {
         let path = format!("/v1/devices/{device}");
         let () = self.call(|client| client.delete(&path))??;
+        // Gone: nothing more to say about it, before the next sync too.
+        if self
+            .profile
+            .kit_devices
+            .iter()
+            .any(|kit| kit.device_id == device)
+        {
+            self.profile
+                .kit_devices
+                .retain(|kit| kit.device_id != device);
+            self.save()?;
+        }
         Ok(())
     }
 

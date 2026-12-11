@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use keystead_core::api::{Exposure, GroupInfo, KeyLink, Role, Roles, ViaGroup};
+use keystead_core::api::{DeviceInfo, Exposure, GroupInfo, KeyLink, Role, Roles, ViaGroup};
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::{DirectoryEntry, SignedBefore};
 use keystead_core::encoding::{Bytes, Key32};
@@ -166,6 +166,13 @@ pub struct Profile {
     /// the last sync. Empty before 0.5.0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exposures: Vec<Exposure>,
+    /// The account's other devices added with its Recovery Kit since this one was added,
+    /// as the last sync listed them (0.38.0 and later). Not secret: the server knows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kit_devices: Vec<DeviceInfo>,
+    /// Those of them the person said they added themselves, so this device stops saying so.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kit_devices_known: BTreeSet<DeviceId>,
     /// The highest key revision seen for each person, approved by the owner. Keys from an
     /// earlier revision are never trusted again, so a server can't swap them back in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -346,6 +353,8 @@ impl Profile {
             groups: BTreeMap::new(),
             team_groups: Vec::new(),
             exposures: Vec::new(),
+            kit_devices: Vec::new(),
+            kit_devices_known: BTreeSet::new(),
             key_revisions: BTreeMap::new(),
             removals: BTreeSet::new(),
             recovered_personal_keys: Vec::new(),

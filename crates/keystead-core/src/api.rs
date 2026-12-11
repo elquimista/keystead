@@ -225,10 +225,34 @@ pub struct RecoverRequest {
     #[serde(default)]
     pub device_name: String,
     pub signature: Bytes,
+    /// For a device added from another one: the token of the transfer it got the account
+    /// secret through (0.38.0 and later). Without one whose secret was claimed, the
+    /// device counts as added with the Recovery Kit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<String>,
+}
+
+/// How a device was added to its account, as the server recorded it (0.38.0 and later).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddedWith {
+    /// Claiming the server with its setup code: the owner's first device.
+    Setup,
+    /// Joining the team with an invite.
+    Invite,
+    /// The account secret alone, as a Recovery Kit gives it: no other device was asked.
+    Kit,
+    /// From another of the account's devices, with the code it showed.
+    Device,
+    /// Recovering with the owner's help.
+    Help,
+    /// A way a newer server knows.
+    #[serde(other)]
+    Other,
 }
 
 /// One of the signed-in user's devices.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub device_id: DeviceId,
     /// Empty for devices registered before devices had names.
@@ -237,6 +261,9 @@ pub struct DeviceInfo {
     pub added_at: Option<i64>,
     /// The device making this request.
     pub current: bool,
+    /// How it was added; absent for devices added before servers kept it (0.38.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_with: Option<AddedWith>,
 }
 
 /// `GET /v1/devices`: the signed-in user's devices.
@@ -948,6 +975,11 @@ pub struct SyncPage {
     /// their current key in escrow.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub escrow_folders: Vec<FolderId>,
+    /// On the last page: the account's other devices added with its Recovery Kit, the
+    /// account secret alone, since the calling device was added (0.38.0 and later). Whoever
+    /// has the kit's words can add one; apps say so on the account's other devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kit_devices: Vec<DeviceInfo>,
 }
 
 /// `GET /v1/sync/wait?cursor=N&view=V&seconds=S` (0.31.0 and later): answered as soon as a

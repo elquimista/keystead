@@ -12,9 +12,9 @@ use axum::http::request::Parts;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
-    AcceptInviteRequest, ApprovalRequest, ApproveRecoveryRequest, Challenge, ChallengeRequest,
-    ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceSeenCopy, Directory, Enrolled,
-    EscrowRequest, Invite, InviteRequest, Invites, ManagerlessFolder, PendingInvite,
+    AcceptInviteRequest, AddedWith, ApprovalRequest, ApproveRecoveryRequest, Challenge,
+    ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceSeenCopy, Directory,
+    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, ManagerlessFolder, PendingInvite,
     RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
     RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
     RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
@@ -191,6 +191,7 @@ pub(crate) async fn setup(
         owner,
         &request.device_key,
         &request.device_name,
+        AddedWith::Setup,
     )
     .await?;
     sqlx::query("DELETE FROM settings WHERE name IN ('setup_code', 'setup_code_expires')")
@@ -503,6 +504,7 @@ pub(crate) async fn accept_invite(
         UserId(user_id),
         &request.device_key,
         &request.device_name,
+        AddedWith::Invite,
     )
     .await?;
     tx.commit().await?;
@@ -627,12 +629,43 @@ pub(crate) async fn recover(
         _ => return Err(ApiError::Unauthorized),
     }
     let removed = make_room_for_device(&mut tx, user).await?;
+    // From another device only with the token of a transfer of this account whose secret
+    // was claimed just now, once; otherwise the secret came from the kit, as far as anyone
+    // can tell, and the account's other devices say so.
+    let added_with = match request.transfer.as_deref() {
+        Some(token) => {
+            sqlx::query(AssertSqlSafe(format!(
+                "DELETE FROM transfer_claims WHERE claimed_at < {NOW} - {TRANSFER_CLAIM_SECONDS}"
+            )))
+            .execute(&mut *tx)
+            .await?;
+            let claimed = match crate::transfers::token_hash(token) {
+                Ok(hash) => {
+                    sqlx::query("DELETE FROM transfer_claims WHERE token_hash = ? AND user_id = ?")
+                        .bind(&hash[..])
+                        .bind(user.0)
+                        .execute(&mut *tx)
+                        .await?
+                        .rows_affected()
+                        > 0
+                }
+                Err(_) => false,
+            };
+            if claimed {
+                AddedWith::Device
+            } else {
+                AddedWith::Kit
+            }
+        }
+        None => AddedWith::Kit,
+    };
     add_device(
         &mut tx,
         request.device_id,
         user,
         &request.device_key,
         &request.device_name,
+        added_with,
     )
     .await?;
     tx.commit().await?;
@@ -693,28 +726,37 @@ pub(crate) async fn devices(
     State(state): State<AppState>,
     auth: Auth,
 ) -> Result<Json<DeviceList>, ApiError> {
-    let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, name, added_at FROM devices WHERE user_id = ?
-         ORDER BY COALESCE(added_at, 0), id",
+    let rows: Vec<DeviceRow> = sqlx::query_as(
+        "SELECT id, name, added_at, added_with FROM devices WHERE user_id = ?
+         ORDER BY COALESCE(added_at, 0), rowid",
     )
     .bind(auth.user_id.0)
     .fetch_all(&state.readers)
     .await?;
     let devices = rows
         .into_iter()
-        .map(|(id, name, added_at)| {
-            let device_id: DeviceId = id
-                .parse()
-                .map_err(|_| ApiError::Internal("stored device id isn't a UUID".into()))?;
-            Ok(DeviceInfo {
-                current: device_id == auth.device_id,
-                device_id,
-                name,
-                added_at,
-            })
-        })
+        .map(|row| device_info(row, auth.device_id))
         .collect::<Result<_, ApiError>>()?;
     Ok(Json(DeviceList { devices }))
+}
+
+/// A device as `devices` stores it: id, name, when and how it was added.
+pub(crate) type DeviceRow = (String, String, Option<i64>, Option<String>);
+
+pub(crate) fn device_info(
+    (id, name, added_at, added_with): DeviceRow,
+    current: DeviceId,
+) -> Result<DeviceInfo, ApiError> {
+    let device_id: DeviceId = id
+        .parse()
+        .map_err(|_| ApiError::Internal("stored device id isn't a UUID".into()))?;
+    Ok(DeviceInfo {
+        current: device_id == current,
+        device_id,
+        name,
+        added_at,
+        added_with: added_with.as_deref().map(added_with_from),
+    })
 }
 
 /// How many devices' copies of what they've seen an account keeps: its newest, the most
@@ -1663,6 +1705,7 @@ pub(crate) async fn approve_recovery(
         user,
         &serde_json::from_str(&device_key)?,
         device_name.as_deref().unwrap_or_default(),
+        AddedWith::Help,
     )
     .await?;
     sqlx::query("UPDATE recoveries SET approved = 1 WHERE user_id = ?")
@@ -1809,6 +1852,7 @@ async fn add_device(
     user: UserId,
     key: &DevicePublicKey,
     name: &str,
+    added_with: AddedWith,
 ) -> Result<(), ApiError> {
     if name.chars().count() > MAX_NAME_LENGTH {
         return Err(ApiError::BadRequest(format!(
@@ -1823,17 +1867,45 @@ async fn add_device(
         return Err(ApiError::Conflict("device id already registered".into()));
     }
     sqlx::query(
-        "INSERT INTO devices (id, user_id, public_key, name, added_at)
-         VALUES (?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER))",
+        "INSERT INTO devices (id, user_id, public_key, name, added_at, added_with)
+         VALUES (?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), ?)",
     )
     .bind(device_id.to_string())
     .bind(user.0)
     .bind(serde_json::to_string(key)?)
     .bind(name.trim())
+    .bind(added_with_name(added_with))
     .execute(conn)
     .await?;
     Ok(())
 }
+
+/// How `devices.added_with` stores each way a device was added.
+fn added_with_name(added_with: AddedWith) -> &'static str {
+    match added_with {
+        AddedWith::Setup => "setup",
+        AddedWith::Invite => "invite",
+        AddedWith::Kit => "kit",
+        AddedWith::Device => "device",
+        AddedWith::Help => "help",
+        AddedWith::Other => "other",
+    }
+}
+
+fn added_with_from(name: &str) -> AddedWith {
+    match name {
+        "setup" => AddedWith::Setup,
+        "invite" => AddedWith::Invite,
+        "kit" => AddedWith::Kit,
+        "device" => AddedWith::Device,
+        "help" => AddedWith::Help,
+        _ => AddedWith::Other,
+    }
+}
+
+/// How long after a transfer's secret is claimed the device it went to can name it as it
+/// registers, so it counts as added from another device rather than with the kit.
+pub(crate) const TRANSFER_CLAIM_SECONDS: i64 = 10 * 60;
 
 async fn device_key(
     state: &AppState,

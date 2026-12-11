@@ -26,7 +26,7 @@ use keystead_core::api::{
     SavedVersion, SyncEntry, SyncPage, ViaGroup,
 };
 use keystead_core::folders::{FolderEntry, verify_folder_step};
-use keystead_core::ids::{FolderId, GroupId, ItemId, UserId};
+use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, ITEM_FORMAT, Sealed};
 use keystead_core::keys::WrappedKey;
 use keystead_core::shares::{ItemEntry, verify_item_step};
@@ -1948,7 +1948,14 @@ pub(crate) async fn sync(
             cursor: next_cursor,
             more: true,
             resume,
-            ..page_without_entries(&mut tx, auth.user_id, true, RolesWanted::TagOnly).await?
+            ..page_without_entries(
+                &mut tx,
+                auth.user_id,
+                auth.device_id,
+                true,
+                RolesWanted::TagOnly,
+            )
+            .await?
         };
         tx.commit().await?;
         return Ok(Json(page));
@@ -2084,6 +2091,7 @@ pub(crate) async fn sync(
         ..page_without_entries(
             &mut tx,
             auth.user_id,
+            auth.device_id,
             more,
             RolesWanted::UnlessTagged(params.roles_tag.as_deref()),
         )
@@ -2120,8 +2128,9 @@ pub(crate) async fn feed_moved(
 pub(crate) async fn last_page_tag(
     conn: &mut SqliteConnection,
     user: UserId,
+    device: DeviceId,
 ) -> Result<String, ApiError> {
-    let page = page_without_entries(conn, user, false, RolesWanted::TagOnly).await?;
+    let page = page_without_entries(conn, user, device, false, RolesWanted::TagOnly).await?;
     Ok(content_tag(&serde_json::to_vec(&page)?))
 }
 
@@ -2139,6 +2148,7 @@ enum RolesWanted<'a> {
 async fn page_without_entries(
     conn: &mut SqliteConnection,
     user: UserId,
+    device: DeviceId,
     more: bool,
     roles: RolesWanted<'_>,
 ) -> Result<SyncPage, ApiError> {
@@ -2185,6 +2195,27 @@ async fn page_without_entries(
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
+    // On the last page, the account's other devices added with the kit after this one was
+    // added (in the order they were stored, for two in the same second): ones before it
+    // were there when it came, and aren't news to it.
+    let kit_devices = if more {
+        Vec::new()
+    } else {
+        let rows: Vec<crate::accounts::DeviceRow> = sqlx::query_as(
+            "SELECT id, name, added_at, added_with FROM devices
+             WHERE user_id = ?1 AND added_with = 'kit'
+               AND (COALESCE(added_at, 0), rowid) >
+                   (SELECT COALESCE(added_at, 0), rowid FROM devices WHERE id = ?2)
+             ORDER BY COALESCE(added_at, 0), rowid",
+        )
+        .bind(user.0)
+        .bind(device.to_string())
+        .fetch_all(&mut *conn)
+        .await?;
+        rows.into_iter()
+            .map(|row| crate::accounts::device_info(row, device))
+            .collect::<Result<_, _>>()?
+    };
     // On the last page, the caller's roles and their tag; the roles only if the client
     // doesn't have them already, and never for a tag of the page.
     let (roles, roles_tag) = if more {
@@ -2222,6 +2253,7 @@ async fn page_without_entries(
             .iter()
             .map(|folder_id| parse_folder(folder_id))
             .collect::<Result<_, _>>()?,
+        kit_devices,
     })
 }
 

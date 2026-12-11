@@ -236,6 +236,30 @@ hand the account secret to a new one, without the recovery kit:
 4. The new device asks for the sealed secret (`POST …/claim`, no session) until it's there,
    opens it, and then registers itself exactly as recovery does, with the line's owner
    fingerprint, so a secret the server made up wouldn't match the owner-signed directory.
+   It also sends the line's token as `RecoverRequest.transfer` (0.38.0 and later), so the
+   server records it as added from another device (see How a device was added).
+
+**How a device was added** (0.38.0 and later). The server records it with each device, as
+`DeviceInfo.added_with`: `setup` (claiming the server), `invite` (joining), `help`
+(recovering with the owner's help), `device` (from another of the account's devices) or
+`kit` (the account secret alone, as a Recovery Kit gives it); absent for devices added
+before. A device registering with `POST /v1/recover` counts as `device` only if it names,
+as `transfer`, the token of a transfer of the same account whose secret was claimed in the
+last ten minutes, which it uses up; the server keeps a claimed transfer's token hash that
+long for this alone. Otherwise, a made-up token, another account's or none, it counts as
+`kit`: no other device was asked.
+
+Whoever has a Recovery Kit's words can add a device with them, so the account's other devices
+say so. A sync's last page lists, as `kit_devices`, the account's devices added with the kit
+after the calling device was added (by `added_at`, then the order the server stored them),
+so one added later isn't told of those it found there. Apps say so on each device until the
+person removes that device, or says they added it themselves, which each device remembers
+for itself; a device the server stops listing is forgotten. A waiting device (see Waiting
+for changes) is answered as soon as one is added, as it changes the page's tag. This is the
+server's word: a server could leave a device out, so it tells someone their kit was used
+with an honest server, not that it wasn't. Servers before 0.38.0 list none, and apps say
+nothing; apps before 0.38.0 add devices from another without a token, so those count as
+`kit`.
 
 **What the device has seen** (0.32.0 and later) goes with the secret, so the new device
 starts where the one adding it is, instead of taking whatever the server shows on its

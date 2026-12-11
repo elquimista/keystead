@@ -200,9 +200,9 @@ pub(crate) async fn claim(
         return Ok(Json(ClaimedAccountSecret::default()));
     }
     let mut tx = state.writer.begin().await?;
-    let (wrapped_secret, handover): (Option<String>, Option<String>) =
+    let (wrapped_secret, handover, user_id): (Option<String>, Option<String>, i64) =
         sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT wrapped_secret, handover FROM device_transfers
+            "SELECT wrapped_secret, handover, user_id FROM device_transfers
              WHERE token_hash = ? AND transfer_key IS NOT NULL AND expires_at >= {NOW}"
         )))
         .bind(&token_hash[..])
@@ -217,6 +217,16 @@ pub(crate) async fn claim(
             .bind(&token_hash[..])
             .execute(&mut *tx)
             .await?;
+        // Kept a few minutes, for the device it went to to name as it registers (see
+        // `accounts::recover`): it then counts as added from another device.
+        sqlx::query(AssertSqlSafe(format!(
+            "INSERT OR REPLACE INTO transfer_claims (token_hash, user_id, claimed_at)
+             VALUES (?, ?, {NOW})"
+        )))
+        .bind(&token_hash[..])
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(Json(ClaimedAccountSecret {
@@ -244,7 +254,7 @@ pub(crate) async fn cancel(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn token_hash(token: &str) -> Result<[u8; 32], ApiError> {
+pub(crate) fn token_hash(token: &str) -> Result<[u8; 32], ApiError> {
     let token = URL_SAFE_NO_PAD
         .decode(token.trim())
         .map_err(|_| ApiError::NotFound)?;

@@ -4622,7 +4622,8 @@ private struct DeviceRow: View {
                 Text(title)
                 if let added = device.addedAt {
                     Text("Added " + Date(timeIntervalSince1970: TimeInterval(added))
-                        .formatted(date: .abbreviated, time: .omitted))
+                        .formatted(date: .abbreviated, time: .omitted)
+                        + (device.addedWith == "kit" ? " with the Recovery Kit" : ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -4654,6 +4655,58 @@ private struct DeviceRow: View {
         } message: {
             Text("It won't be able to sign in any more. Do this for a lost or retired device. "
                 + "To use it again, recover your account on it with your Recovery Kit.")
+        }
+    }
+}
+
+/// A device added to the account with its Recovery Kit: the kit's words alone add one, with
+/// no other device asked, so whoever has them may have. Said on every page, as a recovery
+/// started for the account is, until it's removed or the person says it was them.
+private struct KitDeviceNotice: View {
+    let model: AppModel
+    let device: AccountDevice
+    @State private var confirming = false
+
+    private var title: String { device.name.isEmpty ? "An unnamed device" : "\u{201C}\(device.name)\u{201D}" }
+
+    /// "today at 14:02", "yesterday at 9:15", "on 3 Dec at 18:40".
+    private var when: String {
+        guard let added = device.addedAt else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(added))
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(date) { return " today at \(time)" }
+        if Calendar.current.isDateInYesterday(date) { return " yesterday at \(time)" }
+        return " on \(date.formatted(.dateTime.day().month(.abbreviated))) at \(time)"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("\(title) was added to your account with your Recovery Kit\(when). If it "
+                + "wasn\u{2019}t you, remove it: whoever added it has your kit\u{2019}s words.")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Remove\u{2026}", role: .destructive) { confirming = true }
+            Button("It Was Me") { Task { await model.dismissKitDevice(device) } }
+                .help("You added it with your Recovery Kit yourself")
+        }
+        .confirmationDialog("Remove \(title)?", isPresented: $confirming) {
+            Button("Remove", role: .destructive) {
+                Task {
+                    do {
+                        try await model.removeDevice(device)
+                    } catch {
+                        model.say(describe(error))
+                    }
+                }
+            }
+        } message: {
+            Text("It won\u{2019}t be able to sign in any more. Whoever added it has your Recovery "
+                + "Kit\u{2019}s words and could add another device with them. "
+                + (model.identity?.isOwner == true
+                    ? "\(appName) can\u{2019}t give the owner new words yet."
+                    : "Ask your team\u{2019}s owner to help you recover: that gives you new words, "
+                        + "and the old ones stop working."))
         }
     }
 }
@@ -4698,6 +4751,10 @@ private struct Notices: View {
                     .help("Hide until you next unlock")
                 }
                 .notice()
+            }
+            ForEach(model.kitDevices, id: \.deviceId) { device in
+                KitDeviceNotice(model: model, device: device)
+                    .notice()
             }
             if let message = model.message {
                 HStack(spacing: 8) {
@@ -4757,6 +4814,7 @@ private struct Notices: View {
         .animation(.default, value: model.copiedName)
         .animation(.default, value: model.message)
         .animation(.default, value: model.approvedNames)
+        .animation(.default, value: model.kitDevices.map(\.deviceId))
         .animation(.default, value: model.hidesPlainHTTPNotice)
         .animation(.default, value: model.updates.showsNotice)
     }

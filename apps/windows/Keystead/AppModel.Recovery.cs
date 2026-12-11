@@ -433,7 +433,9 @@ internal sealed partial class AppModel
                     device.DeviceId,
                     device.Name.Length > 0 ? device.Name : "A device without a name",
                     device.Current ? "This PC"
-                        : device.AddedAt is { } at ? $"Added {DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime:d}"
+                        : device.AddedAt is { } at
+                            ? $"Added {DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime:d}"
+                                + (device.AddedWith == "kit" ? " with the Recovery Kit" : "")
                         : "",
                     device.Current))
                 .ToList();
@@ -454,6 +456,7 @@ internal sealed partial class AppModel
         try
         {
             await Task.Run(() => open.RemoveDevice(device.Id));
+            await LoadKitDevicesAsync();
             await LoadDevicesAsync();
         }
         catch (Exception error)
@@ -461,6 +464,117 @@ internal sealed partial class AppModel
             Message = Describe(error);
         }
     }
+
+    // MARK: Devices added with the Recovery Kit
+
+    private IReadOnlyList<AccountDevice> kitDevices = [];
+    /// The account's other devices added with its Recovery Kit since this PC was added, that
+    /// the person hasn't said were theirs, from the last sync: the kit's words alone add a
+    /// device, so whoever has them may have. The notice shows the first.
+    public IReadOnlyList<AccountDevice> KitDevices
+    {
+        get => kitDevices;
+        private set
+        {
+            Set(ref kitDevices, value);
+            Notify(nameof(KitNoticeText));
+        }
+    }
+
+    /// "“MacBook Pro” was added to your account with your Recovery Kit today at 14:02. …"
+    public string KitNoticeText
+    {
+        get
+        {
+            if (kitDevices.FirstOrDefault() is not { } device)
+            {
+                return "";
+            }
+            var name = device.Name.Length > 0 ? $"“{device.Name}”" : "A device without a name";
+            var when = "";
+            if (device.AddedAt is { } at)
+            {
+                var added = DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime;
+                when = added.Date == DateTime.Today ? $" today at {added:t}"
+                    : added.Date == DateTime.Today.AddDays(-1) ? $" yesterday at {added:t}"
+                    : $" on {added:d} at {added:t}";
+            }
+            return $"{name} was added to your account with your Recovery Kit{when}. If it wasn't you, "
+                + "remove it: whoever added it has your kit's words.";
+        }
+    }
+
+    private async Task LoadKitDevicesAsync()
+    {
+        if (vault is not { } open)
+        {
+            return;
+        }
+        try
+        {
+            KitDevices = await Task.Run(open.KitDevices);
+        }
+        catch (Exception)
+        {
+            // Said again after the next sync.
+        }
+    }
+
+    /// Removes the device the notice is about.
+    public async Task RemoveKitDeviceAsync()
+    {
+        if (kitDevices.FirstOrDefault() is not { } device)
+        {
+            return;
+        }
+#if DEBUG
+        if (isDemo)
+        {
+            KitDevices = kitDevices.Skip(1).ToList();
+            return;
+        }
+#endif
+        await RemoveDeviceAsync(new DeviceRow(device.DeviceId, device.Name, "", false));
+    }
+
+    /// The person added the device the notice is about themselves: this PC stops saying so.
+    public async Task KitDeviceWasMeAsync()
+    {
+        if (kitDevices.FirstOrDefault() is not { } device)
+        {
+            return;
+        }
+        KitDevices = kitDevices.Skip(1).ToList();
+        if (vault is not { } open)
+        {
+            return;
+        }
+        try
+        {
+            await Task.Run(() => open.DismissKitDevice(device.DeviceId));
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+        }
+    }
+
+    /// Who loses what if the device the notice is about is removed, and what to do next.
+    public string RemoveKitDeviceText =>
+        "It won't be able to sign in any more. Whoever added it has your Recovery Kit's words and could add "
+        + "another device with them. "
+        + (Me?.IsOwner == true
+            ? "Keystead can't give the owner new words yet."
+            : "Ask your team's owner to help you recover: that gives you new words, and the old ones stop working.");
+
+#if DEBUG
+    /// Someone added a device to the demo account with its Recovery Kit, today at 14:02.
+    public void ShowDemoKitDevice()
+    {
+        var at = DateTime.Today.AddHours(14).AddMinutes(2);
+        KitDevices = [new AccountDevice("d3", "MacBook Pro", new DateTimeOffset(at).ToUnixTimeSeconds(), false, "kit")];
+    }
+#endif
 
 #if DEBUG
     /// The account page as a member's, or with a recovery started, for snapshots.

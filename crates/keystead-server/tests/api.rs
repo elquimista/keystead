@@ -7,7 +7,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use keystead_core::api::{
-    AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest,
+    AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest, AddedWith,
     ApprovalRequest, Challenge, ChallengeRequest, Conflict, CreateFolderRequest,
     CreateGroupRequest, DeviceList, Directory, Enrolled, FolderRole, GroupFolderKey,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole, Member,
@@ -1128,6 +1128,16 @@ async fn recovery_challenge(server: &Server, keys: AccountPublicKeys) -> (Status
 
 /// Recovers `person`'s account onto their (new) device, signing with `signer`'s keys.
 async fn recover(server: &Server, person: &Person, signer: &AccountKeys) -> (StatusCode, Value) {
+    recover_naming(server, person, signer, None).await
+}
+
+/// [`recover`], naming a transfer, as a device added from another one does.
+async fn recover_naming(
+    server: &Server,
+    person: &Person,
+    signer: &AccountKeys,
+    transfer: Option<String>,
+) -> (StatusCode, Value) {
     let (status, body) = recovery_challenge(server, person.keys.public()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let challenge: RecoveryChallenge = decode(body);
@@ -1149,6 +1159,7 @@ async fn recover(server: &Server, person: &Person, signer: &AccountKeys) -> (Sta
                 device_key,
                 device_name: "Alice's new Mac".into(),
                 signature,
+                transfer,
             }),
         )
         .await
@@ -1191,6 +1202,30 @@ async fn recovery_adds_a_device_and_the_lost_one_can_be_removed() {
     assert_eq!(current.device_id, new_mac.device_id);
     assert_eq!(current.name, "Alice's new Mac");
     assert!(current.added_at.is_some());
+    // The kit's words alone added it, and the account's other devices are told.
+    assert_eq!(current.added_with, Some(AddedWith::Kit));
+    assert_eq!(list.devices[0].added_with, Some(AddedWith::Setup));
+    let page = old_mac.sync(&server, 0, 1000).await;
+    assert_eq!(page.kit_devices.len(), 1);
+    assert_eq!(page.kit_devices[0].device_id, new_mac.device_id);
+    assert!(new_mac.sync(&server, 0, 1000).await.kit_devices.is_empty());
+
+    // Naming a transfer that doesn't exist, or another account's, still counts as the kit:
+    // only a transfer of this account whose secret was just claimed counts as a device.
+    let mut third = Person::with_secret("Alice", &secret);
+    let (status, body) = recover_naming(
+        &server,
+        &third,
+        &third.keys,
+        Some("bm90LWEtdHJhbnNmZXI".into()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    third.sign_in(&server).await;
+    let (_, body) = devices(&server, &third).await;
+    let list: DeviceList = decode(body);
+    let added = list.devices.iter().find(|device| device.current).unwrap();
+    assert_eq!(added.added_with, Some(AddedWith::Kit));
     assert!(
         list.devices
             .iter()
@@ -1291,6 +1326,7 @@ async fn a_recovery_challenge_works_once() {
         device_id: new_mac.device_id,
         device_key,
         device_name: String::new(),
+        transfer: None,
     };
     let (status, _) = server
         .call(Method::POST, "/v1/recover", None, json(&request))
@@ -1380,7 +1416,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 25);
+    assert_eq!(version, 26);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -2493,6 +2529,7 @@ async fn a_recovery_challenge_from_before_a_removal_adds_no_device() {
                     device_key,
                     device_name: "after removal".into(),
                     signature,
+                    transfer: None,
                 }),
             )
             .await;
@@ -3050,6 +3087,7 @@ async fn a_device_keeps_only_its_newest_sessions_and_challenges() {
             device_key,
             device_name: "Alice's new Mac".into(),
             signature,
+            transfer: None,
         };
         server
             .call(Method::POST, "/v1/recover", None, json(&request))

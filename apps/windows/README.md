@@ -36,6 +36,11 @@ details in a card. Spacing is compact.
   shown secret goes through the same clipboard as the copy buttons. Leaving a login with
   changes, or closing the window, asks whether to save them; locking drops them, as on
   the Mac. A server too old for a field says so on it instead of failing on Save.
+- **A device added with the Recovery Kit** (with a 0.38.0 or later server): the kit's words
+  alone add a device, with no other device asked, so whoever has them may have. A warning
+  bar over every page says so on the account's other devices, with the device's name and
+  when, until it's removed (Remove…) or the person says they added it (It was me), as the
+  Mac says it. The account page's devices list says "with the Recovery Kit" beside it.
 - More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,
   asking first when that changes who has it besides you; archive it, with why, or bring
   it back; and delete it (Delete), saying who loses it. Viewing shows the logins one goes
@@ -206,7 +211,7 @@ the selected login's secrets, made up too), `kit` and `aftersetup` (the Recovery
 all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's words pasted on
 the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
 kit, on US Letter), `adddevice` with `joined` (the Add a device dialog, waiting or with
-the new device joined), `end` (the account page scrolled to its foot), and
+the new device joined), `kitdevice` (a device added with the Recovery Kit, today at 14:02), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`

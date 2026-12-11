@@ -141,6 +141,7 @@ public partial class MainWindow : Window
         ShowKit();
         ShowAddDevice();
         ShowEditing();
+        KitNotice.Visibility = Visible(model.KitDevices.Count > 0);
     }
 
     /// A newer Keystead: the notice in the navigation pane (its icon when the pane is
@@ -762,6 +763,24 @@ public partial class MainWindow : Window
             _ = model.CopyAsync(row);
         }
     }
+
+    private async void RemoveKitDeviceClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.KitDevices.FirstOrDefault() is not { } device)
+        {
+            return;
+        }
+        var name = device.Name.Length > 0 ? device.Name : "this device";
+        var answer = MessageBox.Show(
+            this, model.RemoveKitDeviceText, $"Remove {name}?",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (answer == MessageBoxResult.OK)
+        {
+            await model.RemoveKitDeviceAsync();
+        }
+    }
+
+    private async void KitDeviceWasMeClicked(object sender, RoutedEventArgs e) => await model.KitDeviceWasMeAsync();
 
     private async void RemoveClicked(object sender, RoutedEventArgs e)
     {

@@ -11,7 +11,9 @@ use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
     RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join, recover, setup,
 };
-use keystead_core::api::{ApprovalRequest, EscrowRequest, PutItemRequest, Role, RoleRequest};
+use keystead_core::api::{
+    AddedWith, ApprovalRequest, EscrowRequest, PutItemRequest, Role, RoleRequest,
+};
 use keystead_core::directory::{DirectoryEntry, escrow_consent};
 use keystead_core::encoding::Bytes;
 use keystead_core::groups::GroupKeyring;
@@ -1911,6 +1913,114 @@ fn a_new_device_joins_from_one_the_account_already_has() {
     assert_eq!(alice.devices().unwrap().len(), 2);
     // It's done: the transfer is gone.
     assert!(joining.poll().is_err());
+}
+
+/// Adds a device to `from`'s account the way Add a Device does: a line, the new device's
+/// code typed back, then the new device registering itself.
+fn add_device_from(
+    fixture: &Fixture,
+    from: &mut Vault,
+    secret: &AccountSecret,
+    name: &str,
+) -> Vault {
+    use keystead_client::{DeviceSetupLine, JoiningDevice};
+    let line = from.start_adding_device().unwrap();
+    let joining =
+        JoiningDevice::start(DeviceSetupLine::parse(&line.command()).unwrap(), name).unwrap();
+    from.new_device().unwrap();
+    from.send_account_to_new_device(joining.code(), secret)
+        .unwrap();
+    let sent = joining.poll().unwrap().expect("sent");
+    joining
+        .finish(
+            &fixture.profile(name),
+            NewAccount {
+                server: &joining.line().server,
+                secret: &sent,
+                device_id: DeviceId::random(),
+                device_name: name,
+                signer: Arc::new(SoftwareDeviceKey::generate()),
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn devices_added_with_the_recovery_kit_are_told_to_the_accounts_other_devices() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+
+    // Added from another device, a laptop counts as that, and nobody is told.
+    let mut laptop = add_device_from(&fixture, &mut alice, &alice_secret, "Laptop");
+    let ways: Vec<_> = alice
+        .devices()
+        .unwrap()
+        .into_iter()
+        .map(|device| device.added_with)
+        .collect();
+    assert_eq!(ways, [Some(AddedWith::Setup), Some(AddedWith::Device)]);
+    assert!(alice.sync().unwrap().kit_devices.is_empty());
+    assert!(laptop.sync().unwrap().kit_devices.is_empty());
+
+    // Someone with the kit's words adds a device: no other device was asked.
+    let words = alice_secret.recovery_words();
+    let kit_secret = AccountSecret::from_recovery_words(&words).unwrap();
+    let mut stranger = recover(
+        &fixture.profile("stranger"),
+        NewAccount {
+            server: &fixture.url,
+            secret: &kit_secret,
+            device_id: DeviceId::random(),
+            device_name: "MacBook Pro",
+            signer: Arc::new(SoftwareDeviceKey::generate()),
+        },
+        None,
+    )
+    .unwrap();
+    let stranger_id = stranger
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|device| device.current)
+        .unwrap()
+        .id;
+    // Both devices that were there before hear of it, after their next sync; it doesn't
+    // hear of itself.
+    let told = alice.sync().unwrap().kit_devices;
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (told[0].id, told[0].name.as_str()),
+        (stranger_id, "MacBook Pro")
+    );
+    assert_eq!(told[0].added_with, Some(AddedWith::Kit));
+    assert_eq!(laptop.sync().unwrap().kit_devices.len(), 1);
+    assert!(stranger.sync().unwrap().kit_devices.is_empty());
+    // Until something's done about it, it's still there after opening the vault again.
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &alice_secret, alice_signer).unwrap();
+    assert_eq!(alice.kit_devices().len(), 1);
+
+    // A device added after it wasn't there before it: it isn't news to that one.
+    let mut desktop = add_device_from(&fixture, &mut laptop, &alice_secret, "Desktop");
+    assert!(desktop.sync().unwrap().kit_devices.is_empty());
+
+    // Alice says it was her on one device; the laptop still says so until it's removed.
+    alice.dismiss_kit_device(stranger_id).unwrap();
+    assert!(alice.kit_devices().is_empty());
+    assert!(alice.sync().unwrap().kit_devices.is_empty());
+    assert_eq!(laptop.sync().unwrap().kit_devices.len(), 1);
+    laptop.remove_device(stranger_id).unwrap();
+    assert!(
+        laptop.kit_devices().is_empty(),
+        "gone at once, before the next sync"
+    );
+    assert!(laptop.sync().unwrap().kit_devices.is_empty());
+    assert!(alice.sync().unwrap().kit_devices.is_empty());
 }
 
 #[test]

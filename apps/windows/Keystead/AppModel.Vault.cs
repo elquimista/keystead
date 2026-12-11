@@ -755,6 +755,7 @@ internal sealed partial class AppModel
         KitCopied = false;
         ForgetAddingDevice();
         Devices = [];
+        KitDevices = [];
     }
 
     /// Quitting ends the timer that clears a copied password, so it's cleared now.

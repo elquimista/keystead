@@ -647,6 +647,27 @@
             <Border Grid.Column="1" Background="{DynamicResource LayerFillColorDefaultBrush}"
                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,1"
                     CornerRadius="8,0,0,8">
+                <DockPanel>
+                <!-- A device added with the Recovery Kit: a warning InfoBar over every page, as
+                     the Mac says it on every page, until it's removed or it was you. -->
+                <Border x:Name="KitNotice" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Remove…" Padding="12,4" Click="RemoveKitDeviceClicked"
+                                    ToolTip="It can't sign in any more" />
+                            <Button Content="It was me" Padding="12,4" Margin="8,0,0,0" Click="KitDeviceWasMeClicked"
+                                    ToolTip="You added it with your Recovery Kit yourself" />
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                        <TextBlock Text="{Binding KitNoticeText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
                 <Grid>
                     <Grid x:Name="LoginsPane">
                         <Grid.ColumnDefinitions>
@@ -1259,6 +1280,7 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
+                </DockPanel>
             </Border>
 
             <!-- Status bar: what was just copied, and syncing. -->

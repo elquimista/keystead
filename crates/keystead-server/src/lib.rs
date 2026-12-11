@@ -343,6 +343,15 @@ const MIGRATIONS: &[&str] = &[
          saved_at INTEGER NOT NULL,
          PRIMARY KEY (user_id, device_id)
      ) WITHOUT ROWID;",
+    // 26 (0.38.0): how each device was added, so the account's other devices hear about
+    // one added with the Recovery Kit; and, for a few minutes after a transfer's secret is
+    // claimed, the transfer, which the device it added names as it registers.
+    "ALTER TABLE devices ADD COLUMN added_with TEXT;
+     CREATE TABLE transfer_claims (
+         token_hash BLOB PRIMARY KEY,
+         user_id INTEGER NOT NULL,
+         claimed_at INTEGER NOT NULL
+     ) WITHOUT ROWID;",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in

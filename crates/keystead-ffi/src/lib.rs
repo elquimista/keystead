@@ -188,6 +188,31 @@ pub struct AccountDevice {
     pub added_at: Option<i64>,
     /// The device this app runs on.
     pub current: bool,
+    /// How it was added: `setup`, `invite`, `kit` (the Recovery Kit's words alone),
+    /// `device` (from another of the account's devices) or `help` (recovering with the
+    /// owner's help); empty when the server didn't keep it (before 0.38.0).
+    pub added_with: String,
+}
+
+impl From<keystead_client::DeviceRow> for AccountDevice {
+    fn from(device: keystead_client::DeviceRow) -> Self {
+        use keystead_core::api::AddedWith;
+        AccountDevice {
+            device_id: device.id.to_string(),
+            name: device.name,
+            added_at: device.added_at,
+            current: device.current,
+            added_with: match device.added_with {
+                Some(AddedWith::Setup) => "setup",
+                Some(AddedWith::Invite) => "invite",
+                Some(AddedWith::Kit) => "kit",
+                Some(AddedWith::Device) => "device",
+                Some(AddedWith::Help) => "help",
+                Some(AddedWith::Other) | None => "",
+            }
+            .to_owned(),
+        }
+    }
 }
 
 /// An invite to join a server. `command` is the line to send to the new user.
@@ -1159,13 +1184,28 @@ impl Vault {
             .vault()?
             .devices()?
             .into_iter()
-            .map(|device| AccountDevice {
-                device_id: device.id.to_string(),
-                name: device.name,
-                added_at: device.added_at,
-                current: device.current,
-            })
+            .map(AccountDevice::from)
             .collect())
+    }
+
+    /// The account's other devices added with its Recovery Kit since this one was added,
+    /// that the person hasn't said were theirs, from the last sync (0.38.0 and later
+    /// servers). The kit's words alone add a device, so whoever has them may have: show
+    /// each until it's removed or the person says it was them.
+    pub fn kit_devices(&self) -> Result<Vec<AccountDevice>, CoreError> {
+        Ok(self
+            .vault()?
+            .kit_devices()
+            .into_iter()
+            .map(AccountDevice::from)
+            .collect())
+    }
+
+    /// The person added this device with the kit themselves: stop saying so on this device.
+    pub fn dismiss_kit_device(&self, device_id: String) -> Result<(), CoreError> {
+        Ok(self
+            .vault()?
+            .dismiss_kit_device(device_id_from(&device_id)?)?)
     }
 
     /// Gives this Mac the sign-in key `signer` holds, in place of the one it signs in with

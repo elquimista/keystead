@@ -287,6 +287,11 @@ pub fn remove_device(home: &Path, device: DeviceId) -> Result<()> {
     open(home)?.remove_device(device)
 }
 
+/// The person added this device with the Recovery Kit themselves: stop warning about it.
+pub fn dismiss_kit_device(home: &Path, device: DeviceId) -> Result<()> {
+    open(home)?.dismiss_kit_device(device)
+}
+
 pub fn invite(home: &Path, name: &str) -> Result<InviteInfo> {
     open(home)?.invite(name)
 }
@@ -1163,6 +1168,24 @@ pub fn warn_rejected(summary: &SyncSummary) {
     for problem in &summary.rekey_problems {
         eprintln!("warning: couldn't give a folder or group its new key ({problem}); will retry");
     }
+    // The kit's words alone add a device, so whoever has them may have.
+    for device in &summary.kit_devices {
+        let name = if device.name.is_empty() {
+            "an unnamed device".to_owned()
+        } else {
+            format!("\u{201c}{}\u{201d}", device.name)
+        };
+        eprintln!(
+            "warning: {name} was added to your account with your Recovery Kit{}. Not you? \
+             Remove it with `keystead devices remove {id}`, as whoever added it has your kit's \
+             words. If it was you: `keystead devices was-me {id}`.",
+            device
+                .added_at
+                .map(|at| format!(" on {}", date(at)))
+                .unwrap_or_default(),
+            id = device.id,
+        );
+    }
 }
 
 /// What to say when the server sent older copies than this device had seen, or its
@@ -1234,4 +1257,24 @@ fn refuse_existing(home: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// A day as `2026-12-11`, in UTC, from seconds since 1970.
+pub fn date(seconds: i64) -> String {
+    // Howard Hinnant's days-to-civil algorithm.
+    let days = seconds.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }

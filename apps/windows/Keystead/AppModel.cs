@@ -329,6 +329,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             {
                 Me = await Task.Run(open.Identity);
                 await ReloadAsync();
+                await LoadKitDevicesAsync();
                 lastSynced = DateTime.Now;
                 SyncStatus = $"Synced at {lastSynced:t}";
             }

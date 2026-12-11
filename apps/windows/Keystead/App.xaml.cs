@@ -25,7 +25,7 @@ namespace Keystead;
 ///                                                narrow, collapsed, account, member,
 ///                                                recovering, reveal, kit, aftersetup,
 ///                                                words, typed, approved, printpage,
-///                                                adddevice, joined,
+///                                                adddevice, joined, kitdevice,
 ///                                                section=<name>, select=<login>,
 ///                                                search=<text>, end (the account page
 ///                                                scrolled to its foot), update=<available,
@@ -205,6 +205,10 @@ public partial class App : Application
         if (options.Contains("adddevice"))
         {
             model.ShowDemoAddDevice(joined: options.Contains("joined"));
+        }
+        if (options.Contains("kitdevice"))
+        {
+            model.ShowDemoKitDevice();
         }
         if (Option("update") is { } update)
         {

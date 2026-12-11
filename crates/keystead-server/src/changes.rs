@@ -232,7 +232,7 @@ async fn view(state: &AppState, auth: Auth, writes: u64) -> Result<String, ApiEr
             former: Vec::new(),
         })?
     };
-    let page = last_page_tag(&mut conn, auth.user_id).await?;
+    let page = last_page_tag(&mut conn, auth.user_id, auth.device_id).await?;
     let all = [
         team.directory,
         groups_tag,

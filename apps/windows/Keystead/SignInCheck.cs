@@ -251,6 +251,19 @@ internal static class SignInCheck
                     }
                     report($"Recovered the owner's account from its 24 words on a new device in {Ms(watch)}; "
                         + $"its login came back, and the account lists {devices} devices");
+
+                    // The kit's words alone added it: the owner's first device is told.
+                    step = "hearing that the kit was used";
+                    vault.Sync();
+                    var told = vault.KitDevices();
+                    var kitListed = vault.Devices().FirstOrDefault(device => device.DeviceId == kitDeviceId)?.AddedWith;
+                    if (told.Length != 1 || told[0].DeviceId != kitDeviceId || kitListed != "kit")
+                    {
+                        report($"FAILED {step}: told of {told.Length} device(s), listed as added with “{kitListed}”");
+                        return false;
+                    }
+                    vault.DismissKitDevice(kitDeviceId);
+                    report($"The first device heard that the kit added one, and stops saying so once told it was the owner ({vault.KitDevices().Length} left)");
                 }
 
                 step = "adding a device";
@@ -291,8 +304,16 @@ internal static class SignInCheck
                         report($"FAILED {step}: same account and login {back}, devices {devices}");
                         return false;
                     }
+                    var addedWith = vault.Devices().FirstOrDefault(device => device.DeviceId == addedDeviceId)?.AddedWith;
+                    vault.Sync();
+                    if (addedWith != "device" || vault.KitDevices().Length != 0)
+                    {
+                        report($"FAILED {step}: listed as added with “{addedWith}”, kit devices told {vault.KitDevices().Length}");
+                        return false;
+                    }
                     report($"Added a device with a line and its code in {Ms(watch)}: a wrong code was refused, "
-                        + $"the account went to {sentTo}, its login came back, and the account lists {devices} devices");
+                        + $"the account went to {sentTo}, its login came back, the account lists {devices} devices, "
+                        + "and the new one counts as added from another device, not the kit");
                 }
 
                 step = "recovering with the owner's help";

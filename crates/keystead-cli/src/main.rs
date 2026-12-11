@@ -10,6 +10,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use keystead_cli::commands::{self, EditOutcome, ShareWith};
 use keystead_cli::default_home;
+use keystead_core::api::AddedWith;
 use keystead_core::ids::UserId;
 use keystead_core::items::{CustomField, Details, Overview, SignIn};
 use zeroize::Zeroizing;
@@ -480,6 +481,8 @@ enum DevicesCommand {
     Add,
     /// Remove one of your other devices, such as a lost one; it can't sign in any more
     Remove { device_id: String },
+    /// Say you added a device with your Recovery Kit yourself, so it's not warned about
+    WasMe { device_id: String },
 }
 
 #[derive(Subcommand)]
@@ -953,10 +956,27 @@ fn run(cli: Cli) -> Result<()> {
                         name.push_str(" (this device)");
                     }
                     let added = device.added_at.map(date).unwrap_or_default();
-                    vec![device.id.to_string(), name, added]
+                    let with = match device.added_with {
+                        Some(AddedWith::Setup) => "setting up the server",
+                        Some(AddedWith::Invite) => "an invite",
+                        Some(AddedWith::Kit) => "the Recovery Kit",
+                        Some(AddedWith::Device) => "another device",
+                        Some(AddedWith::Help) => "the owner's help",
+                        Some(AddedWith::Other) | None => "",
+                    };
+                    vec![device.id.to_string(), name, added, with.to_owned()]
                 })
                 .collect();
-            print_table(&["ID", "NAME", "ADDED"], rows);
+            print_table(&["ID", "NAME", "ADDED", "ADDED WITH"], rows);
+        }
+        Command::Devices {
+            action: Some(DevicesCommand::WasMe { device_id }),
+        } => {
+            let device = device_id.parse().map_err(|_| {
+                anyhow::anyhow!("{device_id} isn't a device id; see `keystead devices`")
+            })?;
+            commands::dismiss_kit_device(&home, device)?;
+            println!("OK: that device won't be mentioned again on this one.");
         }
         Command::Devices {
             action: Some(DevicesCommand::Add),
@@ -2260,22 +2280,7 @@ fn saved_or_conflict(outcome: EditOutcome, saved: &str) {
 }
 
 fn date(seconds: i64) -> String {
-    // Howard Hinnant's days-to-civil algorithm.
-    let days = seconds.div_euclid(86_400) + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+    keystead_cli::commands::date(seconds)
 }
 
 fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
