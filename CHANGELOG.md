@@ -2,6 +2,28 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.40.0
+
+Update the server, then the apps. Changing a Recovery Kit needs a 0.40.0 server; with an older one, 0.40.0 apps say the server needs updating, and everything else works as before. Older apps keep working with a 0.40.0 server, but the owner can change their own kit only once every device on the team has opened Keystead 0.40.0 since the server was updated: older apps can't follow the owner's new keys. The server adds what it needs to its database when it starts.
+
+**Server**
+
+- A member's change of their Recovery Kit waits up to seven days for the owner to approve the new fingerprint, as a recovery does. Meanwhile the old kit adds no device, no device is added from another, and only the device that started the change makes changes for the account. Once it's approved, the account's other devices are signed out.
+- The owner's change of their kit takes effect 72 hours after it starts, and any of the owner's devices can cancel it meanwhile. The server won't start or finish one while a device on the team runs an app older than 0.40.0, and names those devices: apps now send their version, which the server records as they sign in. When it's done, the owner's other devices are signed out and invites nobody has used stop working.
+- `GET /v1/owner/keys` lists every change of the owner's keys, each signed by the old keys and the new, so apps follow them from the fingerprint they started with.
+
+**All apps**
+
+- Change your Recovery Kit if someone may have seen its words: on the Mac in Settings › Account or People › You, on Windows on the account page, with the CLI `keystead recovery-kit --change`. You get 24 new words at once, and from then on the old ones add no device.
+- A member reads the new kit's fingerprint to the owner, who approves it with Approve New Kit… under People on the Mac, or `keystead recovery approve`; the Windows app doesn't approve yet. The device that made the change keeps everything you had, shared folders and groups included; your other devices are signed out, to add again from it.
+- The owner's change takes effect after 72 hours, at the next sync of the device that started it. Everyone's apps then follow the owner's new keys and say so, and Recovery Kits printed before, with the owner's old fingerprint, still work. Invites nobody had used stop working, and the owner's app lists them to send again.
+- While a change waits, every device of the account says so, with Cancel Change…: if you didn't start it, someone has your kit's words. Cancelling, from any of your devices, keeps your current kit.
+- The People lists say who is changing their Recovery Kit.
+
+**Mac app**
+
+- Notifications about devices added with your Recovery Kit now show while Keystead is the app in front, such as with its locked window on screen; macOS kept them out of sight then.
+
 ## 0.39.1
 
 Update the apps; the server is the same as 0.39.0's, and its image is published again as 0.39.1.

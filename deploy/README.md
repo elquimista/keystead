@@ -486,6 +486,12 @@ keeps one request open, answered within 55 seconds, under the 60 seconds nginx g
 server by default (`proxy_read_timeout`); if you lowered it, raise it to 60 seconds or
 more, or apps fall back to syncing every five minutes.
 
+**Updating to 0.40.0.** Changing a Recovery Kit: update the server first, as 0.40.0 apps
+change kits only with a 0.40.0 server and say it needs updating otherwise. Older apps keep
+working with it. But they can't follow the owner's new keys, so the server won't let the
+owner change their kit until every device on the team has opened Keystead 0.40.0 since the
+update; it names the devices that haven't, to update or remove.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
