@@ -47,6 +47,10 @@ struct SheetContent: View {
             JoinedSheet(model: model)
         case .recoveryKit(let afterSetup):
             RecoveryKitSheet(model: model, afterSetup: afterSetup)
+        case .changeKit:
+            ChangeKitSheet(model: model)
+        case .newRecoveryKit:
+            RecoveryKitSheet(model: model, afterSetup: false, newKit: true)
         case .signOut:
             SignOutSheet(model: model) { model.sheet = .recoveryKit(afterSetup: false) }
         case .newGroup:
@@ -1787,15 +1791,23 @@ private struct HelpRecoverSheet: View {
     @State private var signedOut = false
 
     private var claimed: Bool { request?.claimed == true }
+    /// They're changing their Recovery Kit from a device they have, not recovering.
+    private var kitChange: Bool { request?.kitChange ?? user.kitChange }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Avatar(user, size: 28)
-                Text("Help \(user.name) Recover")
+                Text(kitChange ? "Approve \(user.name)'s New Recovery Kit" : "Help \(user.name) Recover")
                     .font(.title3.weight(.semibold))
             }
-            if let approved {
+            if let approved, kitChange {
+                Outcome(
+                    symbol: "checkmark.seal.fill",
+                    title: "\(approved.name)'s new Recovery Kit is approved",
+                    detail: "The device they changed it on moves to it at its next sync, and their "
+                        + "other devices are signed out. Their old kit opens nothing any more.")
+            } else if let approved {
                 Outcome(
                     symbol: "checkmark.seal.fill",
                     title: "\(approved.name)'s new keys are approved",
@@ -1809,6 +1821,20 @@ private struct HelpRecoverSheet: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, minHeight: 100)
+            } else if claimed, kitChange {
+                Text("\(user.name) is changing their Recovery Kit. Ask them to read out the "
+                    + "fingerprint their device shows for it, in person or on a call, and type it here.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Form {
+                    Section {
+                        CodeField("Fingerprint", text: $fingerprint)
+                    } footer: {
+                        FormFooter("If it doesn't match, don't approve: someone with their old kit may "
+                            + "have started it. Their other devices are signed out when you approve; "
+                            + "the one that started it stays.")
+                    }
+                }
+                .sheetForm()
             } else if let request, claimed {
                 Text("\(user.name)'s new Mac is ready. Ask them to read out the fingerprint it "
                     + "shows, in person or on a call, and type it here.")
@@ -1883,7 +1909,7 @@ private struct HelpRecoverSheet: View {
                     Button(role: .destructive) {
                         run { try await cancel() }
                     } label: {
-                        Text("Cancel Recovery")
+                        Text(kitChange ? "Cancel Change" : "Cancel Recovery")
                             .foregroundStyle(.red)
                     }
                     .disabled(busy)

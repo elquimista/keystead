@@ -403,7 +403,10 @@ pub(crate) async fn restore_folder_key(
         .bind(request.generation)
         .fetch_one(&mut *tx)
         .await?;
-        if !escrowed {
+        // Or the device that changed this account's kit, which still holds the old keys.
+        if !escrowed
+            && !crate::kit_changes::changed_keys_here(&mut tx, user, auth.device_id).await?
+        {
             return Err(ApiError::Forbidden(
                 "only someone who can open this folder can give it back to you".into(),
             ));
@@ -2241,6 +2244,16 @@ async fn page_without_entries(
             .map(|folder_id| parse_folder(folder_id))
             .collect::<Result<_, _>>()?,
         kit_devices,
+        key_change: if more {
+            None
+        } else {
+            crate::kit_changes::key_change_waiting(&mut *conn, user).await?
+        },
+        owner_change: if more || user != UserId(1) {
+            None
+        } else {
+            crate::kit_changes::owner_change_waiting(&mut *conn).await?
+        },
     })
 }
 

@@ -152,6 +152,38 @@ pub struct PendingRecovery {
     pub claimed: bool,
     /// Their own logins and folders come back too: their personal key is in escrow.
     pub escrow: bool,
+    /// They're changing their Recovery Kit from a device they have, not recovering: the
+    /// new keys' fingerprint is on that device (0.40.0 and later).
+    pub kit_change: bool,
+}
+
+/// A change of this account's Recovery Kit while it waits (0.40.0 and later).
+#[derive(uniffi::Record)]
+pub struct KitChange {
+    /// Started on this device, which finishes it; keep its new secret until a sync says
+    /// `kit_changed` or `kit_change_ended`.
+    pub here: bool,
+    /// The device it was started on.
+    pub device_name: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    /// A member's change lapses then unless the owner approves it; the owner's takes
+    /// effect then. Unix seconds.
+    pub until: i64,
+    /// The new keys' fingerprint, which a member reads to the owner.
+    pub fingerprint: String,
+    /// The owner's own change, which waits until `until` instead of for an approval.
+    pub owner: bool,
+}
+
+/// The team's owner changed their Recovery Kit (0.40.0 and later): say so once, with
+/// their new fingerprint, and offer a new kit to print, as the old one names the old
+/// fingerprint (it still works).
+#[derive(uniffi::Record)]
+pub struct OwnerChangeNotice {
+    /// When this device followed the change, Unix seconds.
+    pub at: i64,
+    pub fingerprint: String,
 }
 
 /// A recovery the owner approved.
@@ -267,7 +299,11 @@ pub struct User {
     pub escrow: bool,
     /// The owner has started a recovery for them that isn't approved yet.
     pub recovering: bool,
-    /// Their keys were replaced after recovering with the owner's help.
+    /// With `recovering`: they're changing their Recovery Kit, waiting for the owner to
+    /// approve it after hearing the new fingerprint (0.40.0 and later).
+    pub kit_change: bool,
+    /// Their keys were replaced after recovering with the owner's help, or changing their
+    /// Recovery Kit.
     pub keys_replaced: bool,
     /// For the owner: they joined with an invite's key, but it doesn't prove the keys the
     /// server lists for them. Approve them only if the fingerprint they read out matches.
@@ -807,6 +843,7 @@ impl From<keystead_client::UserRow> for User {
             removed: user.removed,
             escrow: user.escrow,
             recovering: user.recovering,
+            kit_change: user.kit_change,
             keys_replaced: user.keys_replaced,
             invite_mismatch: user.invite_mismatch,
             avatar_id: user.avatar_id,
@@ -935,6 +972,14 @@ pub struct SyncResult {
     pub server_went_back: bool,
     /// People the owner's app approved because they joined with an invite's key.
     pub approved: Vec<String>,
+    /// The change of this account's Recovery Kit started on this device is done: keep its
+    /// new secret from now on, in place of the old, and show the new kit to save.
+    pub kit_changed: bool,
+    /// It ended without being done (cancelled, or lapsed): drop the new secret.
+    pub kit_change_ended: bool,
+    /// After the owner's change of their kit: invites nobody had used, which stopped
+    /// working, to send again.
+    pub revoked_invites: Vec<String>,
 }
 
 impl From<SyncSummary> for SyncResult {
@@ -946,6 +991,9 @@ impl From<SyncSummary> for SyncResult {
             older: summary.older.try_into().unwrap_or(u32::MAX),
             server_went_back: summary.server_went_back,
             approved: summary.approved,
+            kit_changed: summary.kit_changed,
+            kit_change_ended: summary.kit_change_ended,
+            revoked_invites: summary.revoked_invites,
         }
     }
 }
@@ -1149,6 +1197,7 @@ impl Vault {
             .map(|request| PendingRecovery {
                 claimed: request.claimed,
                 escrow: request.escrow,
+                kit_change: request.kit_change,
             }))
     }
 
@@ -1206,6 +1255,57 @@ impl Vault {
         Ok(self
             .vault()?
             .dismiss_kit_device(device_id_from(&device_id)?)?)
+    }
+
+    /// Starts changing this account's Recovery Kit to `new_secret`, 32 random bytes the
+    /// app makes and keeps as it keeps the account secret, until a sync says
+    /// `kit_changed` (keep it instead of the old) or `kit_change_ended` (drop it). From now
+    /// on the old kit adds no device. Returns the new keys' fingerprint: a member reads it
+    /// to the owner, who approves it; the owner's change takes effect after a wait.
+    pub fn start_kit_change(&self, new_secret: Vec<u8>) -> Result<String, CoreError> {
+        let secret = account_secret_from(new_secret)?;
+        Ok(self.vault()?.start_kit_change(&secret)?.fingerprint)
+    }
+
+    /// The new secret again after unlocking, while a change started on this device waits,
+    /// for a sync to finish it with.
+    pub fn resume_kit_change(&self, new_secret: Vec<u8>) -> Result<(), CoreError> {
+        let secret = account_secret_from(new_secret)?;
+        self.vault()?.resume_kit_change(&secret);
+        Ok(())
+    }
+
+    /// Stops a change of this account's kit before it's done, from any of its devices; on
+    /// the one that started it, drop the new secret.
+    pub fn cancel_kit_change(&self) -> Result<(), CoreError> {
+        Ok(self.vault()?.cancel_kit_change()?)
+    }
+
+    /// A change of this account's kit while it waits, as the last sync said.
+    pub fn kit_change(&self) -> Result<Option<KitChange>, CoreError> {
+        Ok(self.vault()?.kit_change().map(|change| KitChange {
+            here: change.here,
+            device_name: change.device_name,
+            started_at: change.started_at,
+            until: change.until,
+            fingerprint: change.fingerprint,
+            owner: change.owner,
+        }))
+    }
+
+    /// That the team's owner changed their Recovery Kit, until dismissed.
+    pub fn owner_change_notice(&self) -> Result<Option<OwnerChangeNotice>, CoreError> {
+        Ok(self
+            .vault()?
+            .owner_change_notice()
+            .map(|notice| OwnerChangeNotice {
+                at: notice.at,
+                fingerprint: notice.fingerprint.clone(),
+            }))
+    }
+
+    pub fn dismiss_owner_change_notice(&self) -> Result<(), CoreError> {
+        Ok(self.vault()?.dismiss_owner_change_notice()?)
     }
 
     /// Gives this Mac the sign-in key `signer` holds, in place of the one it signs in with

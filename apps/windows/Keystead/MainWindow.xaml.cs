@@ -146,7 +146,83 @@ public partial class MainWindow : Window
         ShowAddDevice();
         ShowEditing();
         KitNotice.Visibility = Visible(model.KitDevices.Count > 0);
+        ShowKitChange();
     }
+
+    /// Changing the Recovery Kit: the bars over every page, and the account page's card.
+    private void ShowKitChange()
+    {
+        var change = model.KitChange;
+        KitChangeBar.Visibility = Visible(change is not null);
+        if (change is not null)
+        {
+            // Started elsewhere: a caution, as whoever started it may have the kit's words.
+            KitChangeBar.SetResourceReference(Border.BackgroundProperty, change.Here
+                ? "SystemFillColorAttentionBackgroundBrush" : "SystemFillColorCautionBackgroundBrush");
+            KitChangeGlyph.Text = change.Here ? "\uE8D7" : "\uE7BA";
+            KitChangeGlyph.SetResourceReference(ForegroundProperty, change.Here
+                ? "AccentTextFillColorPrimaryBrush" : "SystemFillColorCautionBrush");
+            KitChangeText.Text = model.KitChangeText;
+            ShowNewKitButton.Visibility = Visible(change.Here);
+        }
+        KitChangedBar.Visibility = Visible(model.KitChanged);
+        KitChangedGlyph.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+        KitChangedText.Text = "Your Recovery Kit changed. The old one opens nothing now, and your other devices "
+            + "were signed out: add them again from this PC.";
+        OwnerChangedBar.Visibility = Visible(model.OwnerChange is not null);
+        OwnerChangedGlyph.SetResourceReference(ForegroundProperty, "AccentTextFillColorPrimaryBrush");
+        OwnerChangedText.Text = model.OwnerChangeText;
+        RevokedInvitesBar.Visibility = Visible(model.RevokedInvites.Count > 0);
+        RevokedInvitesGlyph.SetResourceReference(ForegroundProperty, "SystemFillColorCautionBrush");
+        RevokedInvitesText.Text = model.RevokedInvitesText;
+        // The account page: change the kit, or show the new one of the change started here.
+        ChangeKitCard.Visibility = Visible(change is null or { Here: true });
+        ChangeKitTitle.Text = change is { Here: true } ? "New Recovery Kit" : "Change Recovery Kit";
+        ChangeKitButton.Content = change is { Here: true } ? "Show…" : "Change…";
+        ChangeKitDetail.Text = change is { Here: true }
+            ? "The new kit of the change you started on this PC. It takes your current kit's place once the change is done."
+            : "If someone may have seen your kit, change it: you get new words, and the old ones stop working.";
+    }
+
+    private async void ChangeKitClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.KitChange is { Here: true })
+        {
+            await model.ShowNewKitAsync();
+            return;
+        }
+        var answer = MessageBox.Show(
+            this, model.ChangeKitText, "Change your Recovery Kit?",
+            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (answer == MessageBoxResult.OK)
+        {
+            await model.StartKitChangeAsync();
+        }
+    }
+
+    private async void ShowNewKitClicked(object sender, RoutedEventArgs e) => await model.ShowNewKitAsync();
+
+    private async void CancelKitChangeClicked(object sender, RoutedEventArgs e)
+    {
+        var text = model.KitChange is { Here: true }
+            ? "Your current kit works as before, and the new one won't."
+            : "Your current kit works as before. If someone else started it, they have your kit's words: change it "
+                + "yourself afterwards.";
+        var answer = MessageBox.Show(
+            this, text, "Cancel the change of your Recovery Kit?",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (answer == MessageBoxResult.OK)
+        {
+            await model.CancelKitChangeAsync();
+        }
+    }
+
+    private void KitChangedDismissClicked(object sender, RoutedEventArgs e) => model.DismissKitChanged();
+
+    private async void OwnerChangedDismissClicked(object sender, RoutedEventArgs e) =>
+        await model.DismissOwnerChangeAsync();
+
+    private void RevokedInvitesDismissClicked(object sender, RoutedEventArgs e) => model.DismissRevokedInvites();
 
     /// A newer Keystead: the notice in the navigation pane (its icon when the pane is
     /// collapsed), and the account page's Updates section.
@@ -236,8 +312,12 @@ public partial class MainWindow : Window
             KitWords.ItemsSource = null;
             return;
         }
-        KitTitle.Text = model.KitAfterSetup ? "Save your Recovery Kit" : "Your Recovery Kit";
-        KitLead.Text = model.KitAfterSetup
+        KitTitle.Text = model.KitAfterSetup ? "Save your Recovery Kit"
+            : model.KitIsNew ? "Your new Recovery Kit" : "Your Recovery Kit";
+        KitLead.Text = model.KitIsNew
+            ? "It takes your current kit's place once the change is done. Print it, or write the 24 words down by "
+                + "hand, and keep the page somewhere safe and offline."
+            : model.KitAfterSetup
             ? "Your owner account exists only on this PC. If it's lost, broken or wiped, the Recovery Kit "
                 + "is the only way back: without it, nobody could invite or approve people on your server "
                 + "again. Print it, or write the 24 words down by hand, and keep the page somewhere safe and offline."

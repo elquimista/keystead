@@ -3,6 +3,8 @@
 //! Configuration comes from environment variables:
 //! - `KEYSTEAD_LISTEN`: address to listen on (default `127.0.0.1:8080`)
 //! - `KEYSTEAD_DATA`: folder for the database (default `./keystead-data`)
+//! - `KEYSTEAD_OWNER_CHANGE_WAIT`: seconds the owner's change of their Recovery Kit waits
+//!   (default 72 hours); for checks on a throwaway server, never a real one
 //!
 //! `keystead-server healthcheck` asks a running server for `/v1/health` and exits
 //! non-zero if it doesn't answer. Container images without `curl` use it as their health
@@ -31,7 +33,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         PathBuf::from(std::env::var("KEYSTEAD_DATA").unwrap_or_else(|_| DEFAULT_DATA.to_owned()));
     std::fs::create_dir_all(&data)?;
 
-    let state = AppState::open(&data.join("keystead.sqlite")).await?;
+    let mut state = AppState::open(&data.join("keystead.sqlite")).await?;
+    if let Some(seconds) = std::env::var("KEYSTEAD_OWNER_CHANGE_WAIT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        let seconds: i64 = seconds.trim().parse()?;
+        println!("The owner's change of their Recovery Kit waits {seconds} seconds.");
+        state = state.with_owner_change_wait(seconds);
+    }
     if let Some(code) = state.pending_setup_code().await? {
         println!("This server isn't set up yet. Setup code: {code}");
         println!("Use it once to become the owner, for example: keystead setup <server> {code}");

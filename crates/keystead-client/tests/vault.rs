@@ -63,6 +63,9 @@ struct Fixture {
     before_item_roles: Arc<AtomicBool>,
     /// How many times anyone has fetched `/v1/sync`.
     syncs: Arc<AtomicU32>,
+    /// While set, giving a folder's key or a group's secret to someone answers 503, as a
+    /// server that's away would.
+    restores_fail: Arc<AtomicBool>,
     /// How many logins anyone has saved one at a time (`PUT /v1/items/{id}`).
     single_saves: Arc<AtomicU32>,
 }
@@ -126,6 +129,26 @@ async fn as_before_settings(
     next.run(request).await
 }
 
+/// Fails giving folder keys and group secrets back, while asked to.
+async fn failing_restores(
+    axum::extract::State(failing): axum::extract::State<Arc<AtomicBool>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = request.uri().path();
+    if failing.load(Ordering::Relaxed)
+        && request.method() == axum::http::Method::PUT
+        && path.contains("/members/")
+        && (path.ends_with("/key") || path.ends_with("/secret"))
+    {
+        // Read first, as a server does, so the connection stays usable.
+        let _ = axum::body::to_bytes(request.into_body(), usize::MAX).await;
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    next.run(request).await
+}
+
 /// Answers `/v1/sync/wait` as a server before 0.31.0 would, while asked to.
 async fn as_before_waiting(
     axum::extract::State(before): axum::extract::State<Arc<AtomicBool>>,
@@ -150,7 +173,11 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (state, setup_code, listener) = runtime.block_on(async {
-            let state = AppState::open(&root.join("server.sqlite")).await.unwrap();
+            // The owner's change of their kit waits no time here, as on a throwaway server.
+            let state = AppState::open(&root.join("server.sqlite"))
+                .await
+                .unwrap()
+                .with_owner_change_wait(0);
             let code = state.pending_setup_code().await.unwrap().unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             (state, code, listener)
@@ -161,7 +188,12 @@ impl Fixture {
         let before_item_roles = Arc::new(AtomicBool::new(false));
         let syncs = Arc::new(AtomicU32::new(0));
         let single_saves = Arc::new(AtomicU32::new(0));
+        let restores_fail = Arc::new(AtomicBool::new(false));
         let router = keystead_server::router(state)
+            .layer(axum::middleware::from_fn_with_state(
+                restores_fail.clone(),
+                failing_restores,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 (syncs.clone(), single_saves.clone()),
                 count_requests,
@@ -190,6 +222,7 @@ impl Fixture {
             before_waiting,
             before_item_roles,
             syncs,
+            restores_fail,
             single_saves,
         }
     }
@@ -1944,6 +1977,370 @@ fn add_device_from(
             },
         )
         .unwrap()
+}
+
+/// A new device for `secret`'s account, from its Recovery Kit.
+fn from_kit(
+    fixture: &Fixture,
+    name: &str,
+    secret: &AccountSecret,
+    owner: Option<&str>,
+) -> anyhow::Result<Vault> {
+    recover(
+        &fixture.profile(name),
+        NewAccount {
+            server: &fixture.url,
+            secret,
+            device_id: DeviceId::random(),
+            device_name: name,
+            signer: Arc::new(SoftwareDeviceKey::generate()),
+        },
+        owner,
+    )
+}
+
+#[test]
+fn a_member_changes_their_kit_and_keeps_what_they_had() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    alice
+        .share_folder("Production", carol_id, Role::View)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    alice.add(Some("Production"), overview, details).unwrap();
+    bob.sync().unwrap();
+    let (overview, details) = login("Bob's bank", "b4nk");
+    let bank = bob.add(None, overview, details).unwrap();
+    // A login Bob saved with his old keys, which Carol must still take as his.
+    let aws = bob
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "AWS root")
+        .unwrap()
+        .id;
+    bob.edit(aws, "rotated").unwrap();
+    let mut laptop = add_device_from(&fixture, &mut bob, &bob_secret, "Laptop");
+
+    let new_secret = AccountSecret::generate();
+    let started = bob.start_kit_change(&new_secret).unwrap();
+    assert!(!started.owner);
+    // From now on the old kit adds no device, and the account adds none from another.
+    let Err(error) = from_kit(&fixture, "Thief", &bob_secret, None) else {
+        panic!("the old kit added a device");
+    };
+    assert!(format!("{error:#}").contains("being replaced"), "{error:#}");
+    assert!(bob.start_adding_device().is_err());
+    // Bob's other device sees it, to cancel it if it wasn't him.
+    laptop.sync().unwrap();
+    let waiting = laptop.kit_change().unwrap();
+    assert!(!waiting.here && !waiting.owner);
+    assert_eq!(waiting.fingerprint, started.fingerprint);
+    // Until it's done, only the device that started it makes changes for Bob: nothing a
+    // device added with his old kit signs meanwhile makes the owner's list.
+    let (overview, details) = login("Sneaky", "x");
+    let error = laptop.add(None, overview, details).unwrap_err();
+    assert!(format!("{error:#}").contains("being changed"), "{error:#}");
+    bob.sync().unwrap();
+    assert!(bob.kit_change().unwrap().here);
+
+    // The owner sees it, and approves it after hearing the fingerprint.
+    let row = alice
+        .users()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.user_id == bob_id)
+        .unwrap();
+    assert!(row.recovering && row.kit_change);
+    assert!(alice.approve_recovery(bob_id, "0000 0000").is_err());
+    alice
+        .approve_recovery(bob_id, &started.fingerprint)
+        .unwrap();
+
+    // Bob's device moves to the new keys, and has everything it had.
+    let summary = bob.sync().unwrap();
+    assert!(summary.kit_changed, "{:?}", summary.rekey_problems);
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    assert_eq!(bob.whoami().fingerprint, started.fingerprint);
+    assert!(bob.kit_change().is_none());
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(bank).unwrap().1.password, "b4nk");
+    assert_eq!(bob.open_item(aws).unwrap().1.password, "rotated");
+    // The device that asked carries on; the others are signed out.
+    assert!(laptop.sync().is_err());
+
+    // What Alice saves from now on, Bob opens with his new keys.
+    alice.sync().unwrap();
+    let (overview, details) = login("GitHub", "gh-pass");
+    let github = alice.add(Some("Production"), overview, details).unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(github).unwrap().1.password, "gh-pass");
+    // Carol trusts his new keys, and what his old ones had signed.
+    let summary = carol.sync().unwrap();
+    assert_eq!(summary.rejected, 0);
+    assert_eq!(carol.open_item(aws).unwrap().1.password, "rotated");
+    assert!(
+        carol
+            .users()
+            .unwrap()
+            .iter()
+            .any(|row| row.user_id == bob_id && row.approved)
+    );
+
+    // The old kit opens nothing; the new one adds a device.
+    let owner = alice.whoami().fingerprint;
+    assert!(from_kit(&fixture, "Old kit", &bob_secret, Some(&owner)).is_err());
+    let mut phone = from_kit(&fixture, "Phone", &new_secret, Some(&owner)).unwrap();
+    phone.sync().unwrap();
+    assert_eq!(phone.open_item(bank).unwrap().1.password, "b4nk");
+}
+
+#[test]
+fn a_change_of_a_kit_cancelled_on_another_device_ends_and_the_old_kit_works_again() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let mut laptop = add_device_from(&fixture, &mut bob, &bob_secret, "Laptop");
+    let before = bob.whoami().fingerprint;
+    bob.start_kit_change(&AccountSecret::generate()).unwrap();
+    laptop.sync().unwrap();
+    laptop.cancel_kit_change().unwrap();
+    let summary = bob.sync().unwrap();
+    assert!(summary.kit_change_ended && !summary.kit_changed);
+    assert_eq!(bob.whoami().fingerprint, before);
+    let row = alice
+        .users()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.user_id == bob_id)
+        .unwrap();
+    assert!(!row.recovering);
+    from_kit(
+        &fixture,
+        "Phone",
+        &bob_secret,
+        Some(&alice.whoami().fingerprint),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_change_of_a_kit_done_while_the_server_is_away_keeps_everything_for_later() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    // A folder only Bob is in, which nobody else could give him back.
+    bob.sync().unwrap();
+    bob.create_folder("Bob's").unwrap();
+    let (overview, details) = login("Private", "pr1vate");
+    let private = bob.add(Some("Bob's"), overview, details).unwrap();
+    let started = bob.start_kit_change(&AccountSecret::generate()).unwrap();
+    alice
+        .approve_recovery(bob_id, &started.fingerprint)
+        .unwrap();
+    // The change is done, but giving the folder to the new keys fails for now.
+    fixture.restores_fail.store(true, Ordering::Relaxed);
+    let summary = bob.sync().unwrap();
+    assert!(summary.kit_changed);
+    assert!(!summary.rekey_problems.is_empty());
+    // Back: the next sync gives it, from the copy kept for the new keys.
+    fixture.restores_fail.store(false, Ordering::Relaxed);
+    bob.sync().unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(private).unwrap().1.password, "pr1vate");
+}
+
+#[test]
+fn a_recovery_the_owner_starts_after_a_change_of_kit_is_an_ordinary_one() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let owner = alice.whoami().fingerprint;
+    let recover_bob = |alice: &mut Vault, name: &str| {
+        let line = alice.start_recovery(bob_id, false).unwrap();
+        let secret = AccountSecret::generate();
+        let signer: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
+        let device_id = DeviceId::random();
+        let claim = claim_recovery(
+            &line,
+            &new_device(&fixture, &secret, device_id, signer.clone()),
+        )
+        .unwrap();
+        let request = alice.recovery_request(bob_id).unwrap().unwrap();
+        assert!(request.claimed && !request.kit_change);
+        alice.approve_recovery(bob_id, &claim.fingerprint).unwrap();
+        let mut recovered = keystead_client::finish_recovery(
+            &fixture.profile(name),
+            new_device(&fixture, &secret, device_id, signer),
+            &line,
+        )
+        .unwrap();
+        recovered.sync().unwrap();
+        (recovered, secret)
+    };
+
+    // Bob's change waits; the owner starts a recovery for him instead, which replaces it.
+    bob.start_kit_change(&AccountSecret::generate()).unwrap();
+    let line = alice.start_recovery(bob_id, false).unwrap();
+    let summary = bob.sync().unwrap();
+    assert!(summary.kit_change_ended);
+    assert!(bob.kit_change().is_none());
+    alice.cancel_recovery(bob_id).unwrap();
+    drop(line);
+    let (mut bob, bob_secret) = recover_bob(&mut alice, "Bob 2");
+    // His kit works as ever.
+    from_kit(&fixture, "Bob 3", &bob_secret, Some(&owner)).unwrap();
+
+    // After a change approved, a recovery is an ordinary one too.
+    let started = bob.start_kit_change(&AccountSecret::generate()).unwrap();
+    alice
+        .approve_recovery(bob_id, &started.fingerprint)
+        .unwrap();
+    assert!(bob.sync().unwrap().kit_changed);
+    let (mut again, _) = recover_bob(&mut alice, "Bob 4");
+    assert!(again.sync().unwrap().rekey_problems.is_empty());
+}
+
+#[test]
+fn the_owner_changes_their_kit_and_everyone_follows() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        alice_secret,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    let old_fingerprint = alice.whoami().fingerprint;
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    let (overview, details) = login("Alice's bank", "4lice");
+    let bank = alice.add(None, overview, details).unwrap();
+    bob.set_escrow(true).unwrap();
+    let (overview, details) = login("Bob's bank", "b4nk");
+    let bobs_bank = bob.add(None, overview, details).unwrap();
+    let mut desktop = add_device_from(&fixture, &mut alice, &alice_secret, "Desktop");
+    alice.invite("Dave").unwrap();
+    bob.sync().unwrap();
+    carol.sync().unwrap();
+
+    let new_secret = AccountSecret::generate();
+    let started = alice.start_kit_change(&new_secret).unwrap();
+    assert!(started.owner);
+    // While it waits, the old kit adds no device, and only the device that started it
+    // makes changes as the owner; the others can still see it, and cancel it.
+    assert!(from_kit(&fixture, "Thief", &alice_secret, None).is_err());
+    desktop.sync().unwrap();
+    let waiting = desktop.kit_change().unwrap();
+    assert!(waiting.owner && !waiting.here);
+    let (overview, details) = login("Sneaky", "x");
+    let error = desktop.add(None, overview, details).unwrap_err();
+    assert!(format!("{error:#}").contains("being changed"), "{error:#}");
+
+    // The wait is over (none here): the next sync on the device that started it finishes.
+    let summary = alice.sync().unwrap();
+    assert!(summary.kit_changed, "{:?}", summary.rekey_problems);
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    assert_eq!(summary.revoked_invites, ["Dave"]);
+    assert_eq!(alice.whoami().fingerprint, started.fingerprint);
+    alice.sync().unwrap();
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "4lice");
+    assert_eq!(alice.open_item(aws).unwrap().1.password, "s3cret");
+    assert!(desktop.sync().is_err());
+
+    // Members follow the hand-over, say so once, and keep trusting everyone and what the
+    // old keys had signed.
+    let summary = bob.sync().unwrap();
+    assert_eq!(summary.rejected, 0);
+    let notice = bob.owner_change_notice().unwrap();
+    assert_eq!(notice.fingerprint, started.fingerprint);
+    assert_eq!(bob.whoami().owner_fingerprint, started.fingerprint);
+    assert_eq!(bob.open_item(aws).unwrap().1.password, "s3cret");
+    bob.dismiss_owner_change_notice().unwrap();
+    assert!(bob.owner_change_notice().is_none());
+    assert!(carol.users().unwrap().iter().all(|row| row.approved));
+    // The owner's new keys sign what comes next.
+    alice.sync().unwrap();
+    let (overview, details) = login("GitHub", "gh-pass");
+    let github = alice.add(Some("Production"), overview, details).unwrap();
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(github).unwrap().1.password, "gh-pass");
+
+    // Kits and lines made before name the old fingerprint, and still work.
+    let mut phone = from_kit(&fixture, "Phone", &bob_secret, Some(&old_fingerprint)).unwrap();
+    assert_eq!(phone.sync().unwrap().rejected, 0);
+    assert_eq!(phone.open_item(aws).unwrap().1.password, "s3cret");
+    // The owner's old kit opens nothing; the new one is the owner's.
+    assert!(from_kit(&fixture, "Old", &alice_secret, None).is_err());
+    let mut laptop = from_kit(&fixture, "Laptop", &new_secret, None).unwrap();
+    laptop.sync().unwrap();
+    assert_eq!(laptop.open_item(bank).unwrap().1.password, "4lice");
+    // Bob's personal key in escrow is the new keys' to open: when he loses everything,
+    // his own logins come back.
+    let line = alice.start_recovery(bob_id, true).unwrap();
+    assert_eq!(line.owner_fingerprint, started.fingerprint);
+    let secret = AccountSecret::generate();
+    let signer: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
+    let device_id = DeviceId::random();
+    let claim = claim_recovery(
+        &line,
+        &new_device(&fixture, &secret, device_id, signer.clone()),
+    )
+    .unwrap();
+    assert!(alice.recovery_request(bob_id).unwrap().unwrap().escrow);
+    let approved = alice.approve_recovery(bob_id, &claim.fingerprint).unwrap();
+    assert!(approved.own_logins);
+    let mut new_bob = keystead_client::finish_recovery(
+        &fixture.profile("new-bob"),
+        new_device(&fixture, &secret, device_id, signer),
+        &line,
+    )
+    .unwrap();
+    new_bob.sync().unwrap();
+    new_bob.sync().unwrap();
+    assert_eq!(new_bob.open_item(bobs_bank).unwrap().1.password, "b4nk");
 }
 
 #[test]

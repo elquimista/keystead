@@ -315,6 +315,21 @@ keystead devices remove <device id>  # lock out a lost one
 keystead sign-out                    # this machine forgets the account (asks first)
 ```
 
+If someone may have seen your kit, change it (needs a 0.40.0 server): you get new words,
+and from the start the old ones add no device. A member reads the new fingerprint to the
+owner, who approves it as for a recovery; the owner's own change takes effect after 72
+hours, which any of the owner's devices can cancel meanwhile. Either way, until it's done
+only the device that started it makes changes for the account, and then the account's
+other devices are signed out. Kits and lines made before still work after the owner's
+change: apps follow the owner's keys from the old fingerprint.
+
+```sh
+keystead recovery-kit --change       # start, or show the change waiting, with the new words
+keystead recovery approve <user id> --fingerprint <fingerprint>  # the owner
+keystead sync                        # the device that started it moves to the new kit
+keystead recovery-kit --cancel       # stop it, from any of the account's devices
+```
+
 Lost every device and the recovery kit too? The owner can help you back in with new keys
 (needs a 0.13.0 server). Once the owner approves them, what's shared with you comes back as
 everyone's apps sync. Your own logins, and the folders only you are in, come back only if

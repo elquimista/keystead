@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     /// The sheets the Account tab opens, in the Settings window itself.
     enum AccountSheet: String, Identifiable {
-        case recoveryKit, signOut, keysteadPassword
+        case recoveryKit, changeKit, newKit, signOut, keysteadPassword
         var id: String { rawValue }
     }
 
@@ -122,6 +122,10 @@ struct SettingsView: View {
                 switch sheet {
                 case .recoveryKit:
                     RecoveryKitSheet(model: model, afterSetup: false)
+                case .changeKit:
+                    ChangeKitSheet(model: model)
+                case .newKit:
+                    RecoveryKitSheet(model: model, afterSetup: false, newKit: true)
                 case .signOut:
                     SignOutSheet(model: model) { self.sheet = .recoveryKit }
                 case .keysteadPassword:
@@ -310,10 +314,16 @@ private struct AccountSettings: View {
                 }
                 Section {
                     ActionRow(title: "Recovery Kit", button: "Show\u{2026}") { sheet = .recoveryKit }
+                    if let change = model.kitChange, change.here {
+                        ActionRow(title: "New Recovery Kit", button: "Show\u{2026}") { sheet = .newKit }
+                    } else if model.kitChange == nil {
+                        ActionRow(title: "Change Recovery Kit", button: "Change\u{2026}") { sheet = .changeKit }
+                    }
                     ActionRow(title: "Sign out of this Mac", button: "Sign Out\u{2026}") { sheet = .signOut }
                 } footer: {
                     SettingsFooter("Your Recovery Kit brings your account back on a new Mac if this "
-                        + "one is lost. Signing out makes this Mac forget your account.")
+                        + "one is lost. If someone may have seen it, change it: the old one stops "
+                        + "working. Signing out makes this Mac forget your account.")
                 }
             } else {
                 Text(model.phase == .welcome

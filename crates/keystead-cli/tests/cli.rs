@@ -29,7 +29,11 @@ impl Fixture {
 
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (state, setup_code, listener) = runtime.block_on(async {
-            let state = AppState::open(&root.join("server.sqlite")).await.unwrap();
+            // The owner's change of their kit waits no time here.
+            let state = AppState::open(&root.join("server.sqlite"))
+                .await
+                .unwrap()
+                .with_owner_change_wait(0);
             let code = state.pending_setup_code().await.unwrap().unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             (state, code, listener)
@@ -357,6 +361,90 @@ fn joining_checks_the_owner_fingerprint() {
     );
     assert!(!fixture.home("bob").join("profile.json").exists());
     assert!(!fixture.home("bob").join("device.json").exists());
+}
+
+#[test]
+fn members_and_the_owner_change_their_recovery_kits() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    let bob = fixture.home("bob");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let invite = commands::invite(&alice, "Bob").unwrap();
+    let me = commands::join(
+        &bob,
+        &invite.server,
+        &invite.token,
+        &invite.owner_fingerprint,
+        None,
+    )
+    .unwrap();
+    commands::approve(&alice, me.user_id, &me.fingerprint).unwrap();
+    commands::create_folder(&alice, "Production").unwrap();
+    commands::share_folder(&alice, "Production", me.user_id, Role::Edit).unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    commands::add(&alice, Some("Production"), overview, details).unwrap();
+    let (old_words, _) = commands::recovery_kit(&bob).unwrap();
+
+    // Bob changes his kit; the owner approves the fingerprint he reads out.
+    let shown = commands::change_kit(&bob).unwrap();
+    let state = shown.state.unwrap();
+    assert!(state.here && !state.owner);
+    let new_words = shown.words.unwrap();
+    assert_ne!(new_words, old_words);
+    // Asking again shows the same change, not a new one.
+    assert_eq!(
+        commands::change_kit(&bob).unwrap().words.unwrap(),
+        new_words
+    );
+    let users = commands::users(&alice).unwrap();
+    assert!(
+        users
+            .iter()
+            .any(|user| user.user_id == me.user_id && user.kit_change)
+    );
+    commands::approve_recovery(&alice, me.user_id, &state.fingerprint).unwrap();
+    let report = commands::sync(&bob).unwrap();
+    assert!(report.summary.kit_changed);
+    assert_eq!(commands::recovery_kit(&bob).unwrap().0, new_words);
+    assert_eq!(show_password(&bob, "AWS root"), "s3cret");
+    // The old words open nothing; the new ones do.
+    let owner = commands::whoami(&alice).unwrap().fingerprint;
+    assert!(
+        commands::recover(&fixture.home("old"), &fixture.url, Some(&owner), &old_words).is_err()
+    );
+    commands::recover(
+        &fixture.home("bob-2"),
+        &fixture.url,
+        Some(&owner),
+        &new_words,
+    )
+    .unwrap();
+
+    // The owner changes theirs; with no wait here, the next sync finishes it.
+    let (alice_old, _) = commands::recovery_kit(&alice).unwrap();
+    let shown = commands::change_kit(&alice).unwrap();
+    assert!(shown.state.is_none_or(|state| state.owner));
+    commands::sync(&alice).unwrap();
+    let alice_new = commands::recovery_kit(&alice).unwrap();
+    assert_ne!(alice_new.0, alice_old);
+    assert_eq!(alice_new.0, shown.words.unwrap());
+    // Bob follows, and is told once.
+    let report = commands::sync(&bob).unwrap();
+    assert_eq!(
+        report.owner_changed.as_deref(),
+        Some(alice_new.1.fingerprint.as_str())
+    );
+    assert!(commands::sync(&bob).unwrap().owner_changed.is_none());
+    assert_eq!(show_password(&bob, "AWS root"), "s3cret");
+    // A line made with the owner's old fingerprint still works.
+    commands::recover(
+        &fixture.home("bob-3"),
+        &fixture.url,
+        Some(&owner),
+        &new_words,
+    )
+    .unwrap();
+    assert!(commands::recover(&fixture.home("alice-old"), &fixture.url, None, &alice_old).is_err());
 }
 
 #[test]

@@ -219,6 +219,28 @@ public partial class App : Application
         {
             model.ShowDemoKitDevice();
         }
+        // Changing the Recovery Kit: waiting here or elsewhere, the owner's, done, and the
+        // owner's change heard.
+        if (options.Contains("kitchangehere"))
+        {
+            model.ShowDemoKitChange(here: true, owner: false);
+        }
+        if (options.Contains("kitchangeelsewhere"))
+        {
+            model.ShowDemoKitChange(here: false, owner: false);
+        }
+        if (options.Contains("ownerkitchange"))
+        {
+            model.ShowDemoKitChange(here: true, owner: true);
+        }
+        if (options.Contains("kitchanged"))
+        {
+            model.ShowDemoKitChanged();
+        }
+        if (options.Contains("ownerchanged"))
+        {
+            model.ShowDemoOwnerChange();
+        }
         if (Option("update") is { } update)
         {
             model.Updates.ShowDemo(update switch

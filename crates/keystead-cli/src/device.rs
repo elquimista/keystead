@@ -64,17 +64,23 @@ pub struct DeviceFile {
     recovering: Option<DeviceId>,
 }
 
-/// The two secrets, as a Keychain item holds them.
+/// The two secrets, as a Keychain item holds them, and the account's new secret while a
+/// change of its Recovery Kit started here waits (0.40.0 and later).
 #[derive(Serialize, Deserialize)]
 struct Keys {
     device_key: Bytes,
     account_secret: Bytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_secret: Option<Bytes>,
 }
 
 impl Drop for Keys {
     fn drop(&mut self) {
         self.device_key.0.zeroize();
         self.account_secret.0.zeroize();
+        if let Some(new) = &mut self.new_secret {
+            new.0.zeroize();
+        }
     }
 }
 
@@ -89,14 +95,20 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account_secret: Option<Bytes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_secret: Option<Bytes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     recovering: Option<DeviceId>,
 }
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        for bytes in [&mut self.device_key, &mut self.account_secret]
-            .into_iter()
-            .flatten()
+        for bytes in [
+            &mut self.device_key,
+            &mut self.account_secret,
+            &mut self.new_secret,
+        ]
+        .into_iter()
+        .flatten()
         {
             bytes.0.zeroize();
         }
@@ -116,6 +128,7 @@ impl DeviceFile {
             keys: Keys {
                 device_key: Bytes(key.to_bytes().to_vec()),
                 account_secret: Bytes(secret.as_bytes().to_vec()),
+                new_secret: None,
             },
             recovering: None,
         }
@@ -171,6 +184,7 @@ impl DeviceFile {
             keys: Keys {
                 device_key,
                 account_secret,
+                new_secret: stored.new_secret.take(),
             },
             recovering: stored.recovering,
         };
@@ -236,6 +250,7 @@ impl DeviceFile {
         if kept == KeptIn::File {
             stored.device_key = Some(Bytes(self.keys.device_key.0.clone()));
             stored.account_secret = Some(Bytes(self.keys.account_secret.0.clone()));
+            stored.new_secret = self.keys.new_secret.clone();
         }
         write_private(&path, &Zeroizing::new(serde_json::to_vec_pretty(&stored)?))?;
         Ok(kept)
@@ -252,14 +267,40 @@ impl DeviceFile {
     }
 
     pub fn secret(&self) -> Result<AccountSecret> {
-        let bytes: [u8; 32] = self
-            .keys
-            .account_secret
-            .as_slice()
-            .try_into()
-            .context("stored account secret is damaged")?;
-        Ok(AccountSecret::from_bytes(bytes))
+        secret_from(&self.keys.account_secret)
     }
+
+    /// The account's new secret, while a change of its Recovery Kit started here waits.
+    pub fn new_secret(&self) -> Result<Option<AccountSecret>> {
+        self.keys.new_secret.as_ref().map(secret_from).transpose()
+    }
+
+    /// Keeps the new secret of a change started here, or forgets it (`None`) when the change
+    /// ended without being done. Call `save` after.
+    pub fn set_new_secret(&mut self, secret: Option<&AccountSecret>) {
+        if let Some(old) = &mut self.keys.new_secret {
+            old.0.zeroize();
+        }
+        self.keys.new_secret = secret.map(|secret| Bytes(secret.as_bytes().to_vec()));
+    }
+
+    /// The change is done: the new secret is the account's from now on. Call `save` after.
+    pub fn take_new_secret(&mut self) -> bool {
+        let Some(new) = self.keys.new_secret.take() else {
+            return false;
+        };
+        self.keys.account_secret.0.zeroize();
+        self.keys.account_secret = new;
+        true
+    }
+}
+
+fn secret_from(bytes: &Bytes) -> Result<AccountSecret> {
+    let bytes: [u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .context("stored account secret is damaged")?;
+    Ok(AccountSecret::from_bytes(bytes))
 }
 
 /// `device.json`, if there is one.

@@ -16,14 +16,17 @@ use keystead_core::api::{
     DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
     GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
     ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, KitDevices, Member,
-    MemberKey, Members, PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest,
-    PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest,
-    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
-    SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
-    WATCH_HEADER, WaitAnswer, WatchTokenRequest,
+    MemberKey, Members, OwnerChain, PendingInvite, PersonalSettings, PurgeItemsRequest,
+    PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
+    RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest,
+    SavedItems, SeenCopies, SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry,
+    SyncPage, UpdateGroupRequest, WATCH_HEADER, WaitAnswer, WatchTokenRequest,
 };
 use keystead_core::avatars::Avatar;
-use keystead_core::directory::{DirectoryEntry, SignedBefore, sign_removal};
+use keystead_core::directory::{
+    DirectoryEntry, EarlierOwnerKeys, OwnerAnchor, OwnerKeys, SignedBefore, follow_owner,
+    sign_removal,
+};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring};
@@ -53,6 +56,7 @@ use crate::profile::{FolderRecord, GroupRecord, OWNER, Profile, group_revision};
 mod archive;
 mod avatars;
 mod health;
+mod kit_change;
 mod membership;
 mod recovery;
 mod settings;
@@ -63,6 +67,7 @@ pub use archive::{ArchivedMany, LoginPlace, archived_folders, in_folder};
 pub use share_many::{ShareWith, SharedMany};
 
 pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
+pub use kit_change::{KitChangeStarted, KitChangeState};
 use recovery::RecoveryDuties;
 pub use recovery::{
     ApprovedRecovery, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest,
@@ -619,7 +624,11 @@ pub struct UserRow {
     pub escrow: bool,
     /// The owner has started a recovery for them that isn't approved yet.
     pub recovering: bool,
-    /// Their keys were replaced, after recovering with the owner's help.
+    /// With `recovering`: it's a change of their Recovery Kit they asked for, from a
+    /// device they have, waiting for the owner to approve it (0.40.0 and later).
+    pub kit_change: bool,
+    /// Their keys were replaced, after recovering with the owner's help or changing their
+    /// Recovery Kit.
     pub keys_replaced: bool,
     /// For the owner: they joined with an invite's key, but it doesn't prove the keys the
     /// server lists for them. Approve them only if the fingerprint they read out matches.
@@ -979,6 +988,16 @@ pub struct SyncSummary {
     /// The account's devices added with its Recovery Kit that the person hasn't said were
     /// theirs ([`Vault::kit_devices`]).
     pub kit_devices: Vec<DeviceRow>,
+    /// The change of this account's Recovery Kit started on this device is done: the
+    /// platform keeps the new secret from now on, in place of the old (0.40.0 and later).
+    pub kit_changed: bool,
+    /// The change of this account's Recovery Kit started on this device ended without
+    /// being done: cancelled, or lapsed. The platform drops the new secret; the old one
+    /// stays.
+    pub kit_change_ended: bool,
+    /// After the owner's change of their kit: the invites nobody had used, which stopped
+    /// working.
+    pub revoked_invites: Vec<String>,
 }
 
 /// What enrolling a new device needs, whatever the platform.
@@ -1054,7 +1073,8 @@ pub fn join(
     let directory: Directory = client.get("/v1/directory", &[])?;
 
     let owner = owner_entry(&directory)?;
-    check_owner(
+    let trusted = check_owner(
+        &client,
         owner,
         Owner::Fingerprint(owner_fingerprint),
         "ask the owner for a new invite",
@@ -1073,6 +1093,7 @@ pub fn join(
         account.device_id,
         owner.keys.clone(),
     );
+    profile.trust_owner(trusted);
     profile.set_directory(directory.entries);
     Vault::create(path, profile, keys, account.signer)
 }
@@ -1125,7 +1146,7 @@ fn recover_with(
         Err(error) => return Err(error.into()),
     };
     // Before registering anything, so a mistyped fingerprint leaves no trace.
-    check_owner(&challenge.owner, expected, ADVICE)?;
+    check_owner(&client, &challenge.owner, expected, ADVICE)?;
     let device_key = account.signer.public_key();
     let signature = keys.sign(&recovery_message(
         challenge.challenge.as_slice(),
@@ -1147,7 +1168,7 @@ fn recover_with(
     let directory: Directory = client.get("/v1/directory", &[])?;
 
     let owner = owner_entry(&directory)?;
-    check_owner(owner, expected, ADVICE)?;
+    let trusted = check_owner(&client, owner, expected, ADVICE)?;
     let me = directory
         .entries
         .iter()
@@ -1160,7 +1181,7 @@ fn recover_with(
     // device was given proves nothing: a server can register keys from a secret it made
     // up under anyone's name, and would then read what the device saves as its own. The
     // device comes off the account again, so nothing half-added is left behind.
-    if me.user_id != owner.user_id && me.verify(&owner.keys).is_err() {
+    if me.user_id != owner.user_id && me.verify(trusted.keys()).is_err() {
         let _ = client.post_empty::<()>("/v1/sign-out");
         if me.approval.is_none() {
             bail!(
@@ -1177,6 +1198,7 @@ fn recover_with(
         account.device_id,
         owner.keys.clone(),
     );
+    profile.trust_owner(trusted);
     if let Some(handover) = handover {
         profile.take_handover(handover, &keys);
     }
@@ -1211,16 +1233,74 @@ enum Owner<'a> {
     Me(&'a AccountPublicKeys),
 }
 
-/// Checks the owner is who `expected` says and their self-approval verifies. `advice` says
-/// what to do if not.
-fn check_owner(owner: &DirectoryEntry, expected: Owner<'_>, advice: &str) -> Result<()> {
+/// The owner's keys a new device trusts: the ones in use, and the earlier ones they handed
+/// over from, if they changed their Recovery Kit (0.40.0 and later).
+pub(crate) struct TrustedOwner {
+    pub keys: AccountPublicKeys,
+    pub revision: u32,
+    pub earlier: Vec<EarlierOwnerKeys>,
+}
+
+impl TrustedOwner {
+    pub fn keys(&self) -> OwnerKeys<'_> {
+        OwnerKeys {
+            current: &self.keys,
+            earlier: &self.earlier,
+        }
+    }
+}
+
+/// Checks the owner is who `expected` says and their self-approval verifies. If the owner
+/// changed their Recovery Kit since the line or kit was made, follows their hand-overs from
+/// the keys it names to the ones in use. `advice` says what to do if not.
+fn check_owner(
+    client: &Client,
+    owner: &DirectoryEntry,
+    expected: Owner<'_>,
+    advice: &str,
+) -> Result<TrustedOwner> {
     if owner.user_id != OWNER {
         bail!("the server sent someone else as the owner. Don't trust this server.");
     }
-    let self_approved = owner.verify(&owner.keys).is_ok();
+    let trusted = if owner.revision == 0 {
+        TrustedOwner {
+            keys: owner.keys.clone(),
+            revision: 0,
+            earlier: Vec::new(),
+        }
+    } else {
+        let chain: OwnerChain = client.get("/v1/owner/keys", &[])?;
+        let anchor = match expected {
+            Owner::Fingerprint(fingerprint) => OwnerAnchor::Fingerprint(fingerprint),
+            Owner::Me(keys) => OwnerAnchor::Pinned(keys, owner.revision),
+        };
+        match follow_owner(anchor, &chain.steps) {
+            Ok(followed) if followed.keys == owner.keys && followed.revision == owner.revision => {
+                TrustedOwner {
+                    keys: followed.keys,
+                    revision: followed.revision,
+                    earlier: followed.earlier,
+                }
+            }
+            _ => TrustedOwner {
+                keys: owner.keys.clone(),
+                revision: owner.revision,
+                earlier: Vec::new(),
+            },
+        }
+    };
+    let self_approved = owner.verify(trusted.keys()).is_ok();
+    // A fingerprint of earlier keys counts if the hand-overs lead from them to these.
+    let named = |fingerprint: &str| {
+        trusted.keys.fingerprint_matches(fingerprint)
+            || trusted
+                .earlier
+                .iter()
+                .any(|earlier| earlier.keys.fingerprint_matches(fingerprint))
+    };
     match expected {
         Owner::Fingerprint(fingerprint) => {
-            if !owner.keys.fingerprint_matches(fingerprint) || !self_approved {
+            if !named(fingerprint) || !self_approved {
                 bail!(
                     "the owner's fingerprint on this server is {}, not {}. Don't trust this \
                      server; {advice}.",
@@ -1239,7 +1319,7 @@ fn check_owner(owner: &DirectoryEntry, expected: Owner<'_>, advice: &str) -> Res
             }
         }
     }
-    Ok(())
+    Ok(trusted)
 }
 
 /// How a generated password is made: how long, and whether digits and symbols go in with
@@ -1322,6 +1402,8 @@ pub struct SyncFetch {
     /// then on (see `Views`).
     view: Option<String>,
     fetched: Fetched,
+    /// When it began.
+    began: Instant,
 }
 
 /// Tags of the lists a sync got, which a server on 0.19.0 or later gives, so the next one
@@ -1581,6 +1663,8 @@ pub struct Vault {
     could_save: HashMap<(FolderId, UserId), Option<bool>>,
     /// The keys of the groups this account is in, from the profile.
     groups: GroupKeyring,
+    /// A change of this account's Recovery Kit, as this run knows it.
+    kit: kit_change::KitRun,
     /// Login histories fetched this session, by login, newest first; kept encrypted.
     history: HashMap<ItemId, Vec<EncryptedItem>>,
     /// A device being added from this one: the transfer's id and token.
@@ -1667,6 +1751,7 @@ impl Vault {
             server_keeps_seen: None,
             seen_copy_at: None,
             watch_tried: None,
+            kit: kit_change::KitRun::default(),
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1710,6 +1795,7 @@ impl Vault {
             server_keeps_seen: None,
             seen_copy_at: None,
             watch_tried: None,
+            kit: kit_change::KitRun::default(),
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
@@ -1750,7 +1836,7 @@ impl Vault {
             is_owner: self.profile.user_id == OWNER,
             owner_fingerprint: self.profile.owner.fingerprint(),
             escrow: self.escrow_on(),
-            recovering: me.is_some_and(|entry| entry.recovering),
+            recovering: me.is_some_and(|entry| entry.recovering && !entry.kit_change),
             private_connection: private_connection(&self.profile.server),
         }
     }
@@ -1778,6 +1864,7 @@ impl Vault {
             },
             view: self.views().answered.clone(),
             fetched: Fetched::default(),
+            began: Instant::now(),
         }
     }
 
@@ -1816,6 +1903,10 @@ impl Vault {
     /// may be from before that, so it fetches again here instead.
     pub fn finish_sync(&mut self, fetch: SyncFetch) -> Result<SyncSummary> {
         let mut summary = SyncSummary::default();
+        let began = fetch.began;
+        // While a change of this account's kit started here waits: copies for the new keys
+        // of what this sync may take away.
+        self.prepare_kit_restores();
         let (mut folders, mut groups, mut duties) = self.take_fetched(fetch, &mut summary)?;
         // Removals from before they were signed get the owner's signature.
         self.sign_removals_from_before();
@@ -1860,6 +1951,18 @@ impl Vault {
             let (folders, _, duties) = self.pull(&mut summary)?;
             let rekeyed = self.rekey_folders(folders, &mut summary);
             self.put_folders_in_escrow(duties.escrow_folders, &rekeyed, &mut summary);
+        }
+        // A change of this account's kit started here: done once approved, or its wait is
+        // over. Then what moved to the new keys comes in, and gets new keys itself.
+        self.progress_kit_change(began, &mut summary);
+        if !summary.kit_changed {
+            // Any not given to the new keys yet, after an earlier one.
+            self.give_kit_restores(&mut summary);
+        }
+        if summary.kit_changed {
+            let (folders, _, duties) = self.pull(&mut summary)?;
+            let rekeyed = self.rekey_folders(folders, &mut summary);
+            self.do_recovery_duties(duties, &rekeyed, &mut summary);
         }
         self.keep_seen_copy();
         let now = Instant::now();
@@ -2060,7 +2163,7 @@ impl Vault {
             .filter(|entry| {
                 entry.removed
                     && entry.user_id != OWNER
-                    && !entry.removal_verifies(&self.profile.owner)
+                    && !entry.removal_verifies(self.profile.owner_keys())
             })
             .map(|entry| entry.user_id)
             .collect();
@@ -2149,6 +2252,7 @@ impl Vault {
             tags,
             view,
             fetched,
+            began: _,
         } = fetch;
         if self.connection.generation == connection_generation {
             self.connection = connection;
@@ -2196,6 +2300,12 @@ impl Vault {
         // Each list replaces the profile's only if it differs, so a sync that brings
         // nothing new leaves the profile as it was, and `save` doesn't write it.
         if let Fresh::Changed { value, tag } = directory {
+            // The owner's new keys, if they changed their kit, before anything is checked
+            // against them.
+            self.follow_owner(&value)?;
+            // A change of this account's kit approved just now: moved to the new keys while
+            // the profile still has everything the old ones open.
+            self.switch_if_approved(&value, summary);
             self.profile.take_directory(value);
             tags.directory = tag;
         }
@@ -2291,6 +2401,7 @@ impl Vault {
                     .replace(|profile| &mut profile.kit_devices_known, known);
                 self.profile
                     .replace(|profile| &mut profile.kit_devices, page.kit_devices);
+                self.kit.heard(page.key_change, page.owner_change);
                 last = Some((page.rekey_needed, page.group_rekey_needed, duties));
             }
         }
@@ -2305,6 +2416,7 @@ impl Vault {
     /// Everyone on the server, and whether the pinned owner approved them.
     pub fn users(&mut self) -> Result<Vec<UserRow>> {
         let directory: Directory = self.call(|client| client.get("/v1/directory", &[]))??;
+        self.follow_owner(&directory.entries)?;
         self.profile.take_directory(directory.entries);
         self.save()?;
         // As after a sync: whoever is left waits for the next try, or for the owner.
@@ -2326,6 +2438,7 @@ impl Vault {
                 fingerprint: entry.keys.fingerprint(),
                 escrow: entry.consented_to_escrow(),
                 recovering: entry.recovering,
+                kit_change: entry.recovering && entry.kit_change,
                 keys_replaced: entry.revision > 0,
                 invite_mismatch: self.invite_mismatch(entry),
                 avatar_id: self

@@ -21,14 +21,14 @@ pub use vault::{
     ApprovedRecovery, ArchivedMany, ChangeWait, DeletedMany, DeletedRow, DeviceRow,
     DeviceSetupLine, EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow,
     GroupRow, GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan,
-    ImportSummary, InviteInfo, ItemRow, JoiningDevice, KdbxExport, LoginPlace, MAX_ACCOUNT_NAME,
-    MemberRow, NewAccount, NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS,
-    PasswordHealth, PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest,
-    RelatedLink, RenamedFolder, SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary,
-    ToChangeRow, UndeletedMany, UserRow, Vault, WAIT_SECONDS, Waited, WebsiteIconJob, Whoami,
-    archived_folders, claim_recovery, finish_recovery, generate_password, generate_password_with,
-    in_folder, join, kit_devices_while_locked, recover, recovery_approved, recovery_progress,
-    setup, tile_image_id,
+    ImportSummary, InviteInfo, ItemRow, JoiningDevice, KdbxExport, KitChangeStarted,
+    KitChangeState, LoginPlace, MAX_ACCOUNT_NAME, MemberRow, NewAccount, NewFolder,
+    OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth, PasswordRecipe,
+    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink, RenamedFolder,
+    SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow, UndeletedMany,
+    UserRow, Vault, WAIT_SECONDS, Waited, WebsiteIconJob, Whoami, archived_folders, claim_recovery,
+    finish_recovery, generate_password, generate_password_with, in_folder, join,
+    kit_devices_while_locked, recover, recovery_approved, recovery_progress, setup, tile_image_id,
 };
 
 use keystead_core::encoding::Bytes;

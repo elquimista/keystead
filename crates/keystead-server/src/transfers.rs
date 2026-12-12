@@ -41,6 +41,12 @@ pub(crate) async fn start(
     let mut token = [0u8; 32];
     OsRng.fill_bytes(&mut token);
     let mut tx = state.writer.begin().await?;
+    // The new device would get the old secret, which stops working with the change.
+    if crate::kit_changes::kit_being_replaced(&mut tx, auth.user_id).await? {
+        return Err(ApiError::Conflict(
+            "your Recovery Kit is being changed; add devices once that's done".into(),
+        ));
+    }
     if device_count(&mut tx, auth.user_id).await? >= MAX_DEVICES {
         return Err(ApiError::Conflict(format!(
             "this account has {MAX_DEVICES} devices, the most it can have. Remove one you no \

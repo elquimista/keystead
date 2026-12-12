@@ -225,18 +225,25 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         }
         Message = null;
         byte[]? secret = null;
+        byte[]? newSecret = null;
         try
         {
             var device = store.Load();
-            secret = await OpenSecretAsync(device);
-            if (secret is null)
+            if (await OpenSecretsAsync(device) is not { } secrets)
             {
                 return;
             }
+            (secret, newSecret) = secrets;
             Show("Unlocking…");
             var keySigner = TpmSigner.Open(device.SignInKey);
             var key = secret;
             var opened = await Task.Run(() => Vault.Open(store.ProfilePath, key, keySigner));
+            // A change of the Recovery Kit started here waits: the vault holds the new keys
+            // too, for a sync to finish it with.
+            if (newSecret is { } next)
+            {
+                opened.ResumeKitChange(next);
+            }
             await OpenedAsync(opened, keySigner);
         }
         catch (Exception error)
@@ -251,6 +258,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             {
                 CryptographicOperations.ZeroMemory(secret);
             }
+            if (newSecret is not null)
+            {
+                CryptographicOperations.ZeroMemory(newSecret);
+            }
         }
     }
 
@@ -258,6 +269,21 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     /// you before showing the Recovery Kit or letting the owner keep your key. Null, with a
     /// message, if Windows Hello no longer has Keystead's key; throws if it's refused.
     private async Task<byte[]?> OpenSecretAsync(DeviceStore.Device device)
+    {
+        if (await OpenSecretsAsync(device) is not { } secrets)
+        {
+            return null;
+        }
+        if (secrets.NewSecret is { } unused)
+        {
+            CryptographicOperations.ZeroMemory(unused);
+        }
+        return secrets.Secret;
+    }
+
+    /// The account secret, and its new one while a change of the Recovery Kit started on
+    /// this PC waits, from one Windows Hello signature.
+    private async Task<(byte[] Secret, byte[]? NewSecret)?> OpenSecretsAsync(DeviceStore.Device device)
     {
         var hello = await WindowsHello.OpenAsync(device.HelloKey);
         var publicKey = hello is null ? null : WindowsHello.PublicKey(hello);
@@ -270,8 +296,12 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         var signature = await WindowsHello.SignAsync(hello, device.Challenge);
         try
         {
-            return KeysteadFfiMethods.UnwrapForWindowsHello(
+            var secret = KeysteadFfiMethods.UnwrapForWindowsHello(
                 device.AccountSecret.ToJsonString(), signature, device.Challenge, publicKey);
+            var next = device.NewAccountSecret is { } wrapped
+                ? KeysteadFfiMethods.UnwrapForWindowsHello(wrapped.ToJsonString(), signature, device.Challenge, publicKey)
+                : null;
+            return (secret, next);
         }
         finally
         {
@@ -324,10 +354,11 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         SyncStatus = "Syncing…";
         try
         {
-            await Task.Run(open.Sync);
+            var result = await Task.Run(open.Sync);
             if (vault == open)
             {
                 Me = await Task.Run(open.Identity);
+                await AfterSyncAsync(open, result);
                 await ReloadAsync();
                 await LoadKitDevicesAsync();
                 lastSynced = DateTime.Now;

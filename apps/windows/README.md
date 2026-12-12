@@ -73,6 +73,13 @@ Recovering works as on the Mac:
   shown, copy the way passwords do, and print through Windows' print dialog, where
   Microsoft Print to PDF saves it, on the same page the Mac app prints. Nothing keeps
   them, and they close when Keystead locks.
+- **Changing the Recovery Kit** (0.40.0 servers and later), as on the Mac: Change… on the
+  account page asks first, then Windows Hello, and shows the new kit. The new secret is
+  wrapped for Windows Hello beside the account's in `device.json` (`new_account_secret`),
+  with the same signature, before the server hears of it; unlocking opens both. Bars over
+  every page say what's next, that a change was started elsewhere (to cancel it), that it's
+  done, that the owner changed theirs, and which invites that stopped. The owner approves a
+  member's change on the Mac or with the CLI.
 - **Recover your account** on the welcome page takes the kit's words in 24 numbered
   boxes laid out like the kit, as on the Mac, hidden as passwords are until shown; the
   account page then lists your devices, to remove the one you lost.
@@ -200,8 +207,9 @@ invite, reads it back from the line the owner sends, as the join page does, join
 with a second TPM key, and checks the owner's sync approves the new person on its own;
 then recovers the owner's account on a third key from its Recovery Kit's words; adds a
 fourth device to it with a line and the code that device shows, after checking a wrong
-code is refused; and recovers the new person's account with the owner's help (claim,
-approval by fingerprint, finishing). In between, it adds, edits, moves, archives and
+code is refused; recovers the new person's account with the owner's help (claim,
+approval by fingerprint, finishing); and changes that account's Recovery Kit (asked from
+its device, approved by the owner, finished by a sync). In between, it adds, edits, moves, archives and
 deletes logins through the calls the window makes. It prints each step and `PASSED`, or
 `FAILED` and why (exit code 1). It keeps nothing: its keys have their own names, and it
 deletes them, the profiles and their folder afterwards. The server stays claimed, so use a
@@ -217,7 +225,10 @@ the selected login's secrets, made up too), `kit` and `aftersetup` (the Recovery
 all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's words pasted on
 the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
 kit, on US Letter), `adddevice` with `joined` (the Add a device dialog, waiting or with
-the new device joined), `kitdevice` (a device added with the Recovery Kit, today at 14:02), `end` (the account page scrolled to its foot), and
+the new device joined), `kitdevice` (a device added with the Recovery Kit, today at 14:02),
+`kitchangehere`, `kitchangeelsewhere`, `ownerkitchange`, `kitchanged` and `ownerchanged`
+(changing the Recovery Kit: waiting on this PC or another, the owner's, done, and the
+owner's change heard), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`

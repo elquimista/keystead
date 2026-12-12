@@ -123,7 +123,7 @@ impl Vault {
     }
 
     /// Makes these the settings: keeps them here, then saves them on the server.
-    fn change_settings(&mut self, settings: Settings) -> Result<SettingsSaved> {
+    pub(super) fn change_settings(&mut self, settings: Settings) -> Result<SettingsSaved> {
         let mut record = self.profile.settings.clone();
         record.unsaved = self.sealed_unless_saved(&record, settings)?;
         self.profile

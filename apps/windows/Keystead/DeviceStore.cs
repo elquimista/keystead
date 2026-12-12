@@ -24,7 +24,11 @@ internal sealed class DeviceStore
         string HelloKey,
         byte[] Challenge,
         byte[] HelloPublicKey,
-        JsonObject AccountSecret);
+        JsonObject AccountSecret,
+        // While a change of the Recovery Kit started on this PC waits (0.40.0 and later): the
+        // account's new secret, wrapped for Windows Hello as `AccountSecret` is. It takes the
+        // old one's place once the change is done.
+        JsonObject? NewAccountSecret = null);
 
     private static readonly JsonSerializerOptions Json = new()
     {

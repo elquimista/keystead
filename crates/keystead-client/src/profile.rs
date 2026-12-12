@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use keystead_core::api::{DeviceInfo, Exposure, GroupInfo, KeyLink, Role, Roles, ViaGroup};
 use keystead_core::avatars::Avatar;
-use keystead_core::directory::{DirectoryEntry, SignedBefore};
+use keystead_core::directory::{DirectoryEntry, EarlierOwnerKeys, OwnerKeys, SignedBefore};
 use keystead_core::encoding::{Bytes, Key32};
 use keystead_core::folders::{FolderEntry, verify_folder_entries};
 use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries_with};
@@ -153,9 +153,27 @@ pub struct Profile {
     pub name: String,
     pub user_id: UserId,
     pub device_id: DeviceId,
-    /// The owner's keys, pinned when this device enrolled. Directory entries are trusted
-    /// only if the owner signed them.
+    /// The owner's keys, pinned when this device enrolled, and moved on only along the
+    /// owner's hand-overs (0.40.0 and later). Directory entries are trusted only if the
+    /// owner signed them.
     pub owner: AccountPublicKeys,
+    /// The revision of `owner`: one more each time the owner changed their Recovery Kit.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub owner_revision: u32,
+    /// The owner's keys before each change of their Recovery Kit, with the list of what
+    /// they had signed: they count for that alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_owners: Vec<EarlierOwnerKeys>,
+    /// The team's owner changed their Recovery Kit, as this device followed it: said once,
+    /// until the person dismisses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_change_notice: Option<OwnerChangeNotice>,
+    /// While a change of this account's Recovery Kit started here waits, and until the
+    /// server takes them: the account's folder keys and group secrets, wrapped for the new
+    /// keys, for this device to give them to the new keys itself once the change is done,
+    /// whatever a sync takes away meanwhile. Only the new keys open them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kit_restores: Vec<KitRestore>,
     pub cursor: i64,
     pub folders: BTreeMap<FolderId, FolderRecord>,
     pub items: BTreeMap<ItemId, EncryptedItem>,
@@ -293,6 +311,56 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// A folder key or group secret of this account, wrapped for the new keys of a change of
+/// its Recovery Kit, at its generation then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KitRestore {
+    Folder {
+        folder_id: FolderId,
+        generation: u32,
+        wrapped_key: WrappedKey,
+    },
+    Group {
+        group_id: GroupId,
+        generation: u32,
+        wrapped_secret: WrappedKey,
+    },
+}
+
+impl KitRestore {
+    /// Which folder or group, and which of its keys.
+    pub fn place(&self) -> (Option<FolderId>, Option<GroupId>, u32) {
+        match self {
+            Self::Folder {
+                folder_id,
+                generation,
+                ..
+            } => (Some(*folder_id), None, *generation),
+            Self::Group {
+                group_id,
+                generation,
+                ..
+            } => (None, Some(*group_id), *generation),
+        }
+    }
+}
+
+/// That the team's owner changed their Recovery Kit (0.40.0 and later): their keys' new
+/// revision, when this device followed the change, and their new fingerprint. Kits and
+/// lines made before still work, but name the old fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerChangeNotice {
+    pub revision: u32,
+    /// Unix seconds.
+    pub at: i64,
+    pub fingerprint: String,
+}
+
 /// The newest this device has seen of what it no longer holds: a login it lost, a folder
 /// it left, a group it was taken out of. Every copy the server hands it is signed, but an
 /// older copy is signed too. What a device holds says how far it has seen; this keeps
@@ -358,6 +426,10 @@ impl Profile {
             user_id,
             device_id,
             owner,
+            owner_revision: 0,
+            earlier_owners: Vec::new(),
+            owner_change_notice: None,
+            kit_restores: Vec::new(),
             cursor: 0,
             folders: BTreeMap::new(),
             items: BTreeMap::new(),
@@ -648,6 +720,28 @@ impl Profile {
         }
     }
 
+    /// Takes the owner's keys a new device checked, and the earlier ones they handed over
+    /// from, with the lists of what those had signed.
+    pub(crate) fn trust_owner(&mut self, trusted: crate::vault::TrustedOwner) {
+        for earlier in &trusted.earlier {
+            if self.signed_before(OWNER, earlier.revision).is_none() {
+                self.signed_before.push(earlier.signed.clone());
+            }
+        }
+        self.owner = trusted.keys;
+        self.owner_revision = trusted.revision;
+        self.earlier_owners = trusted.earlier;
+    }
+
+    /// The owner's keys as this device trusts them: the pinned ones, and earlier ones for
+    /// what they had signed.
+    pub fn owner_keys(&self) -> OwnerKeys<'_> {
+        OwnerKeys {
+            current: &self.owner,
+            earlier: &self.earlier_owners,
+        }
+    }
+
     /// Whether the owner removed this user from the team: as the server says, or as the
     /// owner signed, which a server can't take back.
     pub fn is_removed(&self, user: UserId) -> bool {
@@ -662,10 +756,13 @@ impl Profile {
     /// owner approved for each person.
     pub fn set_directory(&mut self, entries: Vec<DirectoryEntry>) {
         for entry in &entries {
-            if entry.removal_verifies(&self.owner) {
+            if entry.removal_verifies(self.owner_keys()) {
                 self.removals.insert(entry.user_id);
             }
-            if entry.verify_checked(&self.owner, &self.checked).is_ok() {
+            if entry
+                .verify_checked(self.owner_keys(), &self.checked)
+                .is_ok()
+            {
                 let pinned = self.key_revisions.entry(entry.user_id).or_insert(0);
                 *pinned = (*pinned).max(entry.revision);
             }
@@ -680,7 +777,9 @@ impl Profile {
         self.directory.iter().find(|entry| {
             entry.user_id == user
                 && entry.revision >= pinned
-                && entry.verify_checked(&self.owner, &self.checked).is_ok()
+                && entry
+                    .verify_checked(self.owner_keys(), &self.checked)
+                    .is_ok()
         })
     }
 
@@ -866,11 +965,14 @@ impl Profile {
                 .signed_before(user, entry.revision)
                 .is_some_and(|list| list.removal && list.contains(digest));
         (counts && verify(&entry.keys))
-            || entry.retired_keys(&self.owner).into_iter().any(|retired| {
-                self.signed_before(user, retired.revision)
-                    .is_some_and(|list| list.contains(digest))
-                    && verify(&retired.keys)
-            })
+            || entry
+                .retired_keys(self.owner_keys())
+                .into_iter()
+                .any(|retired| {
+                    self.signed_before(user, retired.revision)
+                        .is_some_and(|list| list.contains(digest))
+                        && verify(&retired.keys)
+                })
     }
 
     /// The owner's list of what `user`'s keys at `revision` had signed, if fetched.
@@ -883,7 +985,7 @@ impl Profile {
     /// Keeps the owner's list of what someone's retired keys had signed, if the owner
     /// signed it.
     pub fn add_signed_before(&mut self, list: SignedBefore) -> Result<()> {
-        list.verify(&self.owner)
+        list.verify(self.owner_keys())
             .context("the list of what someone's earlier keys signed isn't the owner's")?;
         if self.signed_before(list.user_id, list.revision).is_none() {
             self.signed_before.push(list);
@@ -899,7 +1001,7 @@ impl Profile {
             if self.trusted_entry(entry.user_id) != Some(entry) {
                 continue;
             }
-            for retired in entry.retired_keys(&self.owner) {
+            for retired in entry.retired_keys(self.owner_keys()) {
                 if self
                     .signed_before(entry.user_id, retired.revision)
                     .is_none()

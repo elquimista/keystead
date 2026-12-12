@@ -378,6 +378,20 @@ account back on a new Mac with a Recovery Kit.
   list under People › You. Needs a 0.2.0 server. With a 0.33.0 server the new Mac starts
   from what your devices had seen, from the copies each keeps on the server, sealed, after
   a sync (at most hourly), so it turns away older versions a server hands it.
+- **Changing the Recovery Kit** (0.40.0 servers and later), for a kit someone may have
+  seen: Change Recovery Kit… (Settings › Account, or People › You) explains it, asks for
+  Touch ID, and shows the new kit to save. The new secret is wrapped to this Mac's keys as
+  the account's is (`DeviceStore.Device.newAccountSecret`, or beside it for a Keystead
+  password) before the server hears of it; unlocking opens it too, for the vault to finish
+  the change with. From the start the old kit adds no device, and only this Mac makes
+  changes for the account. A member reads the new fingerprint to the owner, whose People
+  page shows "Changing Recovery Kit" and approves it in the Help Recover sheet; the owner's
+  own change takes effect after 72 hours (every device on the team must be on 0.40.0). A
+  bar on every page says what's next, or, on the account's other devices, that a change
+  was started and how to cancel it. Once it's done the new secret takes the old one's place,
+  the other devices are signed out, and a bar says so. Members hear once that the owner
+  changed their kit, with the new fingerprint, and invites the owner's change stopped are
+  listed. Snapshots 5n to 5w show each.
 - **Devices added with the Recovery Kit** (0.38.0 servers and later): the words alone add
   a device, with no other device asked, so whoever has them may have. A bar over the
   window says so on the account's other devices, with the device's name and when, until

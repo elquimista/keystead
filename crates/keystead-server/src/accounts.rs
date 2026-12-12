@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query, State};
-use axum::http::StatusCode;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
@@ -18,10 +18,10 @@ use keystead_core::api::{
     PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
     RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
     RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
-    SignInRequest, SignedRemoval, WATCH_HEADER, WatchTokenRequest,
+    SignInRequest, SignedRemoval, VERSION_HEADER, WATCH_HEADER, WatchTokenRequest,
 };
 use keystead_core::directory::{
-    DirectoryEntry, SignedBefore, verify_escrow_consent, verify_removal,
+    DirectoryEntry, OwnerKeys, SignedBefore, verify_escrow_consent, verify_removal,
 };
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
@@ -78,8 +78,8 @@ const RECOVERY_LIFETIME_SECONDS: i64 = 7 * 24 * 60 * 60;
 const NOW: &str = "CAST(strftime('%s', 'now') AS INTEGER)";
 
 pub(crate) struct SessionInfo {
-    user_id: UserId,
-    device_id: DeviceId,
+    pub(crate) user_id: UserId,
+    pub(crate) device_id: DeviceId,
     expires: Instant,
     /// When renewing stops working: `RENEWAL_LIMIT` after the device signed in with its
     /// key, carried over to each renewed session.
@@ -145,15 +145,25 @@ impl FromRequestParts<AppState> for Auth {
         let bytes = URL_SAFE_NO_PAD
             .decode(token)
             .map_err(|_| ApiError::Unauthorized)?;
-        let sessions = state.sessions.lock().expect("session lock poisoned");
-        match sessions.get(&hash(&bytes)) {
-            Some(session) if session.expires > Instant::now() => Ok(Self {
-                user_id: session.user_id,
-                device_id: session.device_id,
-                renewable_until: session.renewable_until,
-            }),
-            _ => Err(ApiError::Unauthorized),
-        }
+        let auth = {
+            let sessions = state.sessions.lock().expect("session lock poisoned");
+            match sessions.get(&hash(&bytes)) {
+                Some(session) if session.expires > Instant::now() => Self {
+                    user_id: session.user_id,
+                    device_id: session.device_id,
+                    renewable_until: session.renewable_until,
+                },
+                _ => return Err(ApiError::Unauthorized),
+            }
+        };
+        crate::kit_changes::check_writes(
+            state,
+            auth.user_id,
+            auth.device_id,
+            &parts.method,
+            parts.uri.path(),
+        )?;
+        Ok(auth)
     }
 }
 
@@ -167,7 +177,7 @@ pub(crate) async fn setup(
     let mut entry = DirectoryEntry::new(owner, &request.name, request.keys.clone());
     entry.approval = Some(request.approval.clone());
     entry
-        .verify(&request.keys)
+        .verify(OwnerKeys::only(&request.keys))
         .map_err(|_| ApiError::BadRequest("the owner's self-approval does not verify".into()))?;
 
     // Checked without the writer first (see `AppState::writer`), then again with it.
@@ -261,6 +271,7 @@ pub(crate) async fn challenge(
 /// challenge works once.
 pub(crate) async fn sign_in(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<SignInRequest>,
 ) -> Result<Json<Session>, ApiError> {
     let pending = state
@@ -281,6 +292,19 @@ pub(crate) async fn sign_in(
         request.signature.as_slice(),
     )
     .map_err(|_| ApiError::Unauthorized)?;
+    // Which Keystead the device runs (0.40.0 and later send it), for the owner's change of
+    // their keys to wait for every device to follow it. Written only when it changed.
+    if let Some(version) = headers
+        .get(VERSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .filter(|version| version.len() <= 32)
+    {
+        sqlx::query("UPDATE devices SET app_version = ?1 WHERE id = ?2 AND app_version IS NOT ?1")
+            .bind(version)
+            .bind(request.device_id.to_string())
+            .execute(&state.writer)
+            .await?;
+    }
     let renewable_until = Instant::now() + RENEWAL_LIMIT;
     Ok(Json(
         start_session(&state, user_id, request.device_id, renewable_until).await?,
@@ -534,7 +558,7 @@ pub(crate) async fn approve(
     }
     entry.approval = Some(request.approval.clone());
     entry
-        .verify(&owner.keys)
+        .verify(OwnerKeys::only(&owner.keys))
         .map_err(|_| ApiError::BadRequest("approval does not verify".into()))?;
     sqlx::query("UPDATE users SET approval = ? WHERE id = ?")
         .bind(request.approval.as_slice())
@@ -564,6 +588,9 @@ pub(crate) async fn recovery_challenge(
         ApiError::Forbidden("this server has no account for that recovery kit".into())
     })?;
     let mut conn = state.readers.acquire().await?;
+    if crate::kit_changes::kit_being_replaced(&mut conn, UserId(user_id)).await? {
+        return Err(crate::kit_changes::kit_replaced());
+    }
     let owner = user_entry(&mut conn, UserId(1))
         .await?
         .ok_or_else(|| ApiError::Internal("the server has no owner".into()))?;
@@ -627,6 +654,9 @@ pub(crate) async fn recover(
     match user_entry(&mut tx, user).await? {
         Some(now) if !now.removed && now.keys == entry.keys => {}
         _ => return Err(ApiError::Unauthorized),
+    }
+    if crate::kit_changes::kit_being_replaced(&mut tx, user).await? {
+        return Err(crate::kit_changes::kit_replaced());
     }
     let removed = make_room_for_device(&mut tx, user).await?;
     // From another device only with the token of a transfer of this account whose secret
@@ -835,11 +865,15 @@ pub(crate) async fn sign_out(
     auth: Auth,
     _body: axum::body::Bytes,
 ) -> Result<StatusCode, ApiError> {
+    let mut tx = state.writer.begin().await?;
     sqlx::query("DELETE FROM devices WHERE id = ? AND user_id = ?")
         .bind(auth.device_id.to_string())
         .bind(auth.user_id.0)
-        .execute(&state.writer)
+        .execute(&mut *tx)
         .await?;
+    crate::kit_changes::forget_changes_from(&mut tx, auth.device_id).await?;
+    tx.commit().await?;
+    state.kit_change_device_gone(auth.device_id);
     state
         .sessions
         .lock()
@@ -904,15 +938,20 @@ pub(crate) async fn remove_device(
             "this is the device you're using; remove it from another one".into(),
         ));
     }
+    let mut tx = state.writer.begin().await?;
     let removed = sqlx::query("DELETE FROM devices WHERE id = ? AND user_id = ?")
         .bind(device_id.to_string())
         .bind(auth.user_id.0)
-        .execute(&state.writer)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     if removed == 0 {
         return Err(ApiError::NotFound);
     }
+    // A change of the account's kit started on that device lapses with it.
+    crate::kit_changes::forget_changes_from(&mut tx, device_id).await?;
+    tx.commit().await?;
+    state.kit_change_device_gone(device_id);
     state
         .sessions
         .lock()
@@ -1198,11 +1237,11 @@ fn check_removal(
 ) -> Result<(), ApiError> {
     let user = removed.user_id;
     if user == owner.user_id
-        || verify_removal(&owner.keys, user, removal).is_err()
+        || verify_removal(OwnerKeys::only(&owner.keys), user, removal).is_err()
         || !list.removal
         || list.user_id != user
         || list.revision != removed.revision
-        || list.verify(&owner.keys).is_err()
+        || list.verify(OwnerKeys::only(&owner.keys)).is_err()
     {
         return Err(ApiError::BadRequest(
             "the removal, or the list of what they had signed, isn't signed by the team's \
@@ -1261,6 +1300,7 @@ async fn promote(
 /// Ends a removed person's sessions, and the recovery challenges given out for their
 /// account, so neither outlives the removal.
 fn forget_sessions(state: &AppState, user: UserId) {
+    state.kit_change_over(user);
     state
         .sessions
         .lock()
@@ -1319,7 +1359,8 @@ pub(crate) async fn start_recovery(
         "INSERT INTO recoveries (user_id, token_hash, expires_at) VALUES (?, ?, {NOW} + ?)
          ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
              expires_at = excluded.expires_at, approved = 0, encryption_key = NULL,
-             signing_key = NULL, device_id = NULL, device_key = NULL, device_name = NULL"
+             signing_key = NULL, device_id = NULL, device_key = NULL, device_name = NULL,
+             kit_change = 0, started_at = NULL"
     )))
     .bind(user.0)
     .bind(&hash(&token)[..])
@@ -1333,6 +1374,8 @@ pub(crate) async fn start_recovery(
             .await?;
     }
     tx.commit().await?;
+    // It takes the place of a change of their kit that was waiting.
+    state.kit_change_over(user);
     if params.sign_out_devices {
         state
             .sessions
@@ -1355,16 +1398,16 @@ pub(crate) async fn recovery_in_progress(
     let mut conn = state.readers.acquire().await?;
     require_owner(&mut conn, auth.user_id).await?;
     // The new keys, if claimed, and the escrowed personal key, if any.
-    type Waiting = (Option<Vec<u8>>, Option<Vec<u8>>, Option<String>);
+    type Waiting = (Option<Vec<u8>>, Option<Vec<u8>>, Option<String>, bool);
     let row: Option<Waiting> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT r.encryption_key, r.signing_key, u.escrow
+        "SELECT r.encryption_key, r.signing_key, u.escrow, r.kit_change
              FROM recoveries r JOIN users u ON u.id = r.user_id
              WHERE r.user_id = ? AND NOT r.approved AND r.expires_at > {NOW}"
     )))
     .bind(user_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let (encryption, signing, escrow) = row.ok_or(ApiError::NotFound)?;
+    let (encryption, signing, escrow, kit_change) = row.ok_or(ApiError::NotFound)?;
     let keys = match (encryption, signing) {
         (Some(encryption), Some(signing)) => Some(AccountPublicKeys {
             encryption: stored_key(encryption)?,
@@ -1376,12 +1419,16 @@ pub(crate) async fn recovery_in_progress(
         keys,
         escrow: escrow.as_deref().map(serde_json::from_str).transpose()?,
         signed: signed_digests(&mut conn, UserId(user_id)).await?,
+        kit_change,
     }))
 }
 
 /// Digests of everything `user` signed that the server holds: every login version, current
 /// or in history, deleted or not, and every group change.
-async fn signed_digests(conn: &mut SqliteConnection, user: UserId) -> Result<Vec<Bytes>, ApiError> {
+pub(crate) async fn signed_digests(
+    conn: &mut SqliteConnection,
+    user: UserId,
+) -> Result<Vec<Bytes>, ApiError> {
     let items: Vec<String> = sqlx::query_scalar(
         "SELECT body FROM items WHERE json_extract(body, '$.author') = ?1
          UNION ALL
@@ -1478,6 +1525,7 @@ pub(crate) async fn cancel_recovery(
         return Err(ApiError::NotFound);
     }
     tx.commit().await?;
+    state.kit_change_over(UserId(user_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1607,16 +1655,23 @@ pub(crate) async fn approve_recovery(
         Option<String>,
         Option<String>,
         Option<String>,
+        bool,
     );
     let claim: Option<Claim> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT encryption_key, signing_key, device_id, device_key, device_name FROM recoveries
-         WHERE user_id = ? AND NOT approved AND expires_at > {NOW}"
+        "SELECT encryption_key, signing_key, device_id, device_key, device_name, kit_change
+         FROM recoveries WHERE user_id = ? AND NOT approved AND expires_at > {NOW}"
     )))
     .bind(user.0)
     .fetch_optional(&mut *tx)
     .await?;
-    let (Some(encryption), Some(signing), Some(device_id), Some(device_key), device_name) =
-        claim.ok_or(ApiError::NotFound)?
+    let (
+        Some(encryption),
+        Some(signing),
+        Some(device_id),
+        Some(device_key),
+        device_name,
+        kit_change,
+    ) = claim.ok_or(ApiError::NotFound)?
     else {
         return Err(ApiError::Conflict(
             "they haven't used the recovery line on their new device yet".into(),
@@ -1640,7 +1695,7 @@ pub(crate) async fn approve_recovery(
     approved.revision = request.revision;
     approved.approval = Some(request.approval.clone());
     approved
-        .verify(&owner.keys)
+        .verify(OwnerKeys::only(&owner.keys))
         .map_err(|_| ApiError::BadRequest("approval does not verify".into()))?;
     // What the old keys had signed, as the owner signed it; they verify nothing else.
     let signed = &request.signed_before;
@@ -1649,9 +1704,20 @@ pub(crate) async fn approve_recovery(
             "the list of what their keys signed is for other keys".into(),
         ));
     }
-    signed.verify(&owner.keys).map_err(|_| {
+    signed.verify(OwnerKeys::only(&owner.keys)).map_err(|_| {
         ApiError::BadRequest("the list of what their keys signed doesn't verify".into())
     })?;
+    // Everything the server holds that they signed, even since the owner's app asked: a
+    // device of theirs, such as the one changing their kit, may have saved meanwhile.
+    if signed_digests(&mut tx, user)
+        .await?
+        .iter()
+        .any(|digest| !signed.contains(digest))
+    {
+        return Err(ApiError::Conflict(
+            "they signed something since this list was made; try again".into(),
+        ));
+    }
 
     sqlx::query(
         "INSERT INTO retired_keys
@@ -1673,9 +1739,11 @@ pub(crate) async fn approve_recovery(
     .await?;
     // The escrowed personal key stays until the new device puts its own in escrow, so if
     // it never gets that far, another recovery still brings everything back.
+    // After a change of their kit, the device that asked still holds the old keys, and
+    // gives the account's folders and groups to the new ones itself.
     sqlx::query(
         "UPDATE users SET encryption_key = ?, signing_key = ?, approval = ?, revision = ?,
-             escrow_consent = NULL, recovered_key = ?
+             escrow_consent = NULL, recovered_key = ?, kit_changed_device = ?
          WHERE id = ?",
     )
     .bind(&approved.keys.encryption.0[..])
@@ -1689,25 +1757,36 @@ pub(crate) async fn approve_recovery(
             .map(serde_json::to_string)
             .transpose()?,
     )
+    .bind(kit_change.then_some(device_id.as_str()))
     .bind(user.0)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM devices WHERE user_id = ?")
-        .bind(user.0)
-        .execute(&mut *tx)
-        .await?;
     let device_id: DeviceId = device_id
         .parse()
         .map_err(|_| ApiError::Internal("stored device id doesn't parse".into()))?;
-    add_device(
-        &mut tx,
-        device_id,
-        user,
-        &serde_json::from_str(&device_key)?,
-        device_name.as_deref().unwrap_or_default(),
-        AddedWith::Help,
-    )
-    .await?;
+    if kit_change {
+        // Their own change: the device that asked stays, as it was added; their others,
+        // which hold only the old secret, stop working.
+        sqlx::query("DELETE FROM devices WHERE user_id = ? AND id != ?")
+            .bind(user.0)
+            .bind(device_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM devices WHERE user_id = ?")
+            .bind(user.0)
+            .execute(&mut *tx)
+            .await?;
+        add_device(
+            &mut tx,
+            device_id,
+            user,
+            &serde_json::from_str(&device_key)?,
+            device_name.as_deref().unwrap_or_default(),
+            AddedWith::Help,
+        )
+        .await?;
+    }
     sqlx::query("UPDATE recoveries SET approved = 1 WHERE user_id = ?")
         .bind(user.0)
         .execute(&mut *tx)
@@ -1721,6 +1800,7 @@ pub(crate) async fn approve_recovery(
     }
     recovered(&mut tx, user).await?;
     tx.commit().await?;
+    state.kit_change_over(user);
     state
         .sessions
         .lock()
@@ -1745,6 +1825,17 @@ pub(crate) async fn put_escrow(
         ));
     }
     refuse_while_recovering(&mut tx, auth.user_id).await?;
+    // Escrow is wrapped for the owner's keys; while the owner hands theirs over, it would be
+    // for keys about to go. The duty stays, and the next sync after the change does it.
+    let owner_changing: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM owner_changes)")
+        .fetch_one(&mut *tx)
+        .await?;
+    if owner_changing {
+        return Err(ApiError::Conflict(
+            "the team's owner is changing their Recovery Kit; escrow waits until that's done"
+                .into(),
+        ));
+    }
     let me = user_entry(&mut tx, auth.user_id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
@@ -1831,7 +1922,7 @@ pub(crate) async fn delete_escrow(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn require_owner(
+pub(crate) async fn require_owner(
     conn: &mut SqliteConnection,
     user: UserId,
 ) -> Result<DirectoryEntry, ApiError> {

@@ -668,6 +668,80 @@
                         <TextBlock Text="{Binding KitNoticeText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
+                <!-- Changing the Recovery Kit: the change waiting (what comes next on the PC that
+                     started it, a way to stop it on the others), the change done, the owner's
+                     change, and invites it stopped. As the Mac says them. -->
+                <Border x:Name="KitChangeBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button x:Name="ShowNewKitButton" Content="Show new kit…" Padding="12,4"
+                                    Click="ShowNewKitClicked" ToolTip="Windows Hello asks first" />
+                            <Button Content="Cancel change…" Padding="12,4" Margin="8,0,0,0" Click="CancelKitChangeClicked" />
+                        </StackPanel>
+                        <TextBlock x:Name="KitChangeGlyph" DockPanel.Dock="Left" Text="&#xE8D7;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                        <TextBlock x:Name="KitChangeText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+                <Border x:Name="KitChangedBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorSuccessBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Show new kit…" Padding="12,4" Click="ShowKitClicked"
+                                    ToolTip="Windows Hello asks first" />
+                            <Button Padding="8,4" Margin="8,0,0,0" Click="KitChangedDismissClicked" ToolTip="Dismiss"
+                                    AutomationProperties.Name="Dismiss">
+                                <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="KitChangedGlyph" DockPanel.Dock="Left" Text="&#xE73E;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                        <TextBlock x:Name="KitChangedText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+                <Border x:Name="OwnerChangedBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Print kit…" Padding="12,4" Click="ShowKitClicked"
+                                    ToolTip="Windows Hello asks first" />
+                            <Button Padding="8,4" Margin="8,0,0,0" Click="OwnerChangedDismissClicked" ToolTip="Dismiss"
+                                    AutomationProperties.Name="Dismiss">
+                                <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="OwnerChangedGlyph" DockPanel.Dock="Left" Text="&#xE8D7;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                        <TextBlock x:Name="OwnerChangedText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+                <Border x:Name="RevokedInvitesBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Padding="8,4" Margin="8,0,0,0" Click="RevokedInvitesDismissClicked" ToolTip="Dismiss"
+                                    AutomationProperties.Name="Dismiss">
+                                <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="RevokedInvitesGlyph" DockPanel.Dock="Left" Text="&#xE715;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                        <TextBlock x:Name="RevokedInvitesText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
                 <Grid>
                     <Grid x:Name="LoginsPane">
                         <Grid.ColumnDefinitions>
@@ -1181,6 +1255,19 @@
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    Text="If this PC is lost, broken or wiped, your Recovery Kit's 24 words bring your account back on a new one." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border x:Name="ChangeKitCard" Style="{StaticResource Card}" Margin="0,8,0,0">
+                                <DockPanel Margin="16,10,12,10">
+                                    <Button x:Name="ChangeKitButton" DockPanel.Dock="Right" Content="Change…" Padding="14,5"
+                                            VerticalAlignment="Center" Click="ChangeKitClicked"
+                                            ToolTip="Windows Hello asks first" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock x:Name="ChangeKitTitle" Text="Change Recovery Kit" />
+                                        <TextBlock x:Name="ChangeKitDetail" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="If someone may have seen your kit, change it: you get new words, and the old ones stop working." />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>

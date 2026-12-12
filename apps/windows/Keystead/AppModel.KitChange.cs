@@ -1,0 +1,338 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using Keystead.Core;
+
+namespace Keystead;
+
+/// Changing this account's Recovery Kit (0.40.0 and later), as on the Mac: a new secret,
+/// wrapped for Windows Hello beside the account's before the server hears of it, until a
+/// sync says the change is done (it takes the old one's place) or ended (it's dropped). A
+/// member's change waits for the owner to approve its fingerprint, the owner's for 72 hours.
+/// The owner approves members' changes on the Mac or with the CLI.
+internal sealed partial class AppModel
+{
+    private KitChange? kitChange;
+    /// A change of this account's kit while it waits, from the last sync.
+    public KitChange? KitChange
+    {
+        get => kitChange;
+        private set => Set(ref kitChange, value);
+    }
+
+    private bool kitChanged;
+    /// The change of the kit started on this PC is done, until dismissed.
+    public bool KitChanged
+    {
+        get => kitChanged;
+        private set => Set(ref kitChanged, value);
+    }
+
+    private OwnerChangeNotice? ownerChange;
+    /// The team's owner changed their Recovery Kit, until dismissed.
+    public OwnerChangeNotice? OwnerChange
+    {
+        get => ownerChange;
+        private set => Set(ref ownerChange, value);
+    }
+
+    private IReadOnlyList<string> revokedInvites = [];
+    /// After the owner's change of their kit: invites nobody had used, which stopped working.
+    public IReadOnlyList<string> RevokedInvites
+    {
+        get => revokedInvites;
+        private set => Set(ref revokedInvites, value);
+    }
+
+    private bool kitIsNew;
+    /// The kit that shows is the new one of a change started on this PC.
+    public bool KitIsNew
+    {
+        get => kitIsNew;
+        private set => Set(ref kitIsNew, value);
+    }
+
+    /// The team owner's name, from the last sync, for saying who approves a change.
+    private string? ownerName;
+    private string OwnerName => ownerName ?? "your team's owner";
+    /// The same, starting a sentence.
+    private string OwnerNameFirst => ownerName ?? "Your team's owner";
+
+    /// What the change waiting means here.
+    public string KitChangeText
+    {
+        get
+        {
+            if (KitChange is not { } change)
+            {
+                return "";
+            }
+            if (change.Here)
+            {
+                return change.Owner
+                    ? $"Your new Recovery Kit takes effect {When(change.Until)}. Until then, only this PC makes changes as the owner."
+                    : $"Your new Recovery Kit waits for {OwnerName} to approve it. Read them its fingerprint: {change.Fingerprint}.";
+            }
+            var device = change.DeviceName.Length > 0 ? $"“{change.DeviceName}”" : "another device";
+            return $"A change of your Recovery Kit was started on {device} {When(change.StartedAt)}. If it wasn't you, "
+                + "cancel it: whoever started it has your kit's words. Until it's done, only that device makes changes "
+                + "for your account.";
+        }
+    }
+
+    /// What starting a change means, for the question before it.
+    public string ChangeKitText => Me?.IsOwner == true
+        ? "Your account gets new keys and a new kit of 24 words. From now on your current kit adds no device; once "
+            + "the change is done it opens nothing.\n\nIt takes effect after 72 hours, so a change you didn't start can "
+            + "be cancelled from any of your devices. Until then only this PC makes changes as the owner. Then your other "
+            + "devices are signed out, invites nobody has used stop working, and your team's apps follow your new keys. "
+            + "Every device on the team must have Keystead 0.40.0 or later."
+        : "Your account gets new keys and a new kit of 24 words. From now on your current kit adds no device; once "
+            + $"the change is done it opens nothing.\n\n{OwnerNameFirst} approves the change after you read them its "
+            + "fingerprint. Until then only this PC makes changes for your account. Then your other devices are signed "
+            + "out: add them again from this PC.";
+
+    public string OwnerChangeText => OwnerChange is { } notice
+        ? $"{OwnerNameFirst} changed their Recovery Kit. Their fingerprint is now {notice.Fingerprint}. Your Recovery Kit "
+            + "still works; print it again to have the new fingerprint on it."
+        : "";
+
+    public string RevokedInvitesText =>
+        $"These invites stopped working with your old kit: {string.Join(", ", RevokedInvites)}. Invite "
+        + (RevokedInvites.Count == 1 ? "them" : "each of them") + " again.";
+
+    /// Starts changing this account's Recovery Kit, after Windows Hello: the new secret is
+    /// kept, wrapped as the account's is, before the server hears of it. Then shows the new
+    /// kit to save.
+    public async Task StartKitChangeAsync()
+    {
+        if (vault is not { } open || Me is null)
+        {
+            return;
+        }
+        Message = null;
+#if DEBUG
+        if (isDemo)
+        {
+            Message = "The demo can't change its Recovery Kit.";
+            return;
+        }
+#endif
+        byte[]? secret = null;
+        var kept = false;
+        try
+        {
+            var device = store.Load();
+            var hello = await WindowsHello.OpenAsync(device.HelloKey);
+            var publicKey = hello is null ? null : WindowsHello.PublicKey(hello);
+            if (hello is null || publicKey is null || !publicKey.AsSpan().SequenceEqual(device.HelloPublicKey))
+            {
+                Message = "Windows Hello no longer has Keystead's key, as after its PIN was reset.";
+                return;
+            }
+            var signature = await WindowsHello.SignAsync(hello, device.Challenge);
+            try
+            {
+                // The same Windows Hello key as the account's: it opens it, so it's yours.
+                var current = KeysteadFfiMethods.UnwrapForWindowsHello(
+                    device.AccountSecret.ToJsonString(), signature, device.Challenge, publicKey);
+                CryptographicOperations.ZeroMemory(current);
+                secret = RandomNumberGenerator.GetBytes(32);
+                var wrapped = KeysteadFfiMethods.WrapForWindowsHello(secret, signature, device.Challenge, publicKey);
+                store.Save(device with { NewAccountSecret = JsonNode.Parse(wrapped)!.AsObject() });
+                kept = true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(signature);
+            }
+            var bytes = secret;
+            await Task.Run(() => open.StartKitChange(bytes));
+            var words = KeysteadFfiMethods.RecoveryWords(secret);
+            await SyncAsync();
+            ShowKit(words, afterSetup: false, newKit: true);
+        }
+        catch (Exception error)
+        {
+            if (kept)
+            {
+                DropNewSecret();
+            }
+            Message = error is WindowsHello.Refused { Cancelled: true } ? null : Describe(error);
+        }
+        finally
+        {
+            if (secret is not null)
+            {
+                CryptographicOperations.ZeroMemory(secret);
+            }
+        }
+    }
+
+    /// Shows the new kit of the change started on this PC again, after Windows Hello.
+    public async Task ShowNewKitAsync()
+    {
+        if (Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        Message = null;
+        try
+        {
+            var opened = await OpenSecretsAsync(store.Load());
+            if (opened is not { } secrets)
+            {
+                return;
+            }
+            CryptographicOperations.ZeroMemory(secrets.Secret);
+            if (secrets.NewSecret is not { } secret)
+            {
+                Message = "No change of your Recovery Kit was started on this PC.";
+                return;
+            }
+            ShowKit(KeysteadFfiMethods.RecoveryWords(secret), afterSetup: false, newKit: true);
+            CryptographicOperations.ZeroMemory(secret);
+        }
+        catch (Exception error)
+        {
+            Message = error is WindowsHello.Refused { Cancelled: true } ? null : Describe(error);
+        }
+    }
+
+    /// Stops a change of this account's kit before it's done, from any of its devices.
+    public async Task CancelKitChangeAsync()
+    {
+        if (vault is not { } open)
+        {
+            return;
+        }
+        try
+        {
+            await Task.Run(open.CancelKitChange);
+            DropNewSecret();
+            KitChange = null;
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+        }
+    }
+
+    public void DismissKitChanged() => KitChanged = false;
+
+    public void DismissRevokedInvites() => RevokedInvites = [];
+
+    public async Task DismissOwnerChangeAsync()
+    {
+        OwnerChange = null;
+        if (vault is { } open)
+        {
+            try
+            {
+                await Task.Run(open.DismissOwnerChangeNotice);
+            }
+            catch (Exception)
+            {
+                // Said again after the next sync.
+            }
+        }
+    }
+
+    /// What a sync said about changes of Recovery Kits.
+    private async Task AfterSyncAsync(Vault open, SyncResult result)
+    {
+        if (result.KitChanged)
+        {
+            KeepNewSecret();
+            KitChanged = true;
+        }
+        if (result.KitChangeEnded)
+        {
+            DropNewSecret();
+            Message = "The change of your Recovery Kit ended without being done: it was cancelled, or it lapsed. "
+                + "Your current kit works as before.";
+        }
+        if (result.RevokedInvites.Length > 0)
+        {
+            RevokedInvites = result.RevokedInvites;
+        }
+        try
+        {
+            ownerName = (await Task.Run(open.KnownUsers)).FirstOrDefault(user => user.IsOwner)?.Name;
+            KitChange = await Task.Run(open.KitChange);
+            OwnerChange = await Task.Run(open.OwnerChangeNotice);
+        }
+        catch (Exception)
+        {
+            // Said again after the next sync.
+        }
+    }
+
+    /// The change is done: the new secret is the account's from now on, the old forgotten.
+    private void KeepNewSecret()
+    {
+        try
+        {
+            var device = store.Load();
+            if (device.NewAccountSecret is { } next)
+            {
+                store.Save(device with { AccountSecret = next, NewAccountSecret = null });
+            }
+        }
+        catch (Exception error)
+        {
+            Message = $"Couldn't keep your new Recovery Kit's secret on this PC ({Describe(error)}). "
+                + "Keep Keystead open and try again.";
+        }
+    }
+
+    /// The change ended without being done: the new secret is forgotten.
+    private void DropNewSecret()
+    {
+        try
+        {
+            var device = store.Load();
+            if (device.NewAccountSecret is not null)
+            {
+                store.Save(device with { NewAccountSecret = null });
+            }
+        }
+        catch (Exception)
+        {
+            // Nothing opens it but Windows Hello, and the next change replaces it.
+        }
+    }
+
+    /// "today at 2:02 PM", "on 14 Dec at 2:02 PM".
+    private static string When(long seconds)
+    {
+        var at = DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
+        return at.Date == DateTime.Today ? $"today at {at:t}"
+            : at.Date == DateTime.Today.AddDays(1) ? $"tomorrow at {at:t}"
+            : $"on {at:d MMM} at {at:t}";
+    }
+
+#if DEBUG
+    /// A change of the demo account's kit while it waits, for snapshots.
+    public void ShowDemoKitChange(bool here, bool owner)
+    {
+        var started = new DateTimeOffset(DateTime.Today.AddHours(14).AddMinutes(2)).ToUnixTimeSeconds();
+        KitChange = new KitChange(
+            here, "MacBook Pro", started, started + (owner ? 72 : 7 * 24) * 3600,
+            "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b", owner);
+    }
+
+    public void ShowDemoKitChanged()
+    {
+        KitChange = null;
+        KitChanged = true;
+    }
+
+    public void ShowDemoOwnerChange()
+    {
+        KitChanged = false;
+        OwnerChange = new OwnerChangeNotice(
+            DateTimeOffset.Now.ToUnixTimeSeconds(), "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b");
+        RevokedInvites = ["Riley"];
+    }
+#endif
+}

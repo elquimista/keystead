@@ -8,80 +8,35 @@ import SwiftUI
 struct RecoveryKitSheet: View {
     let model: AppModel
     let afterSetup: Bool
+    /// The new kit of a change of the kit started on this Mac, while it waits.
+    var newKit = false
     @Environment(\.dismiss) private var dismiss
     @State private var kit: RecoveryKit?
     @State private var error: String?
     @State private var loading = false
-    @State private var revealed = false
-    /// When the words were last copied, while the clipboard still holds them.
-    @State private var copiedAt: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let kit {
-                Text("Your Recovery Kit")
-                    .font(.title3.weight(.semibold))
-                Text("Print this page, or write the 24 words down by hand, and keep it somewhere "
-                    + "safe and offline. With it, you can bring your account back on a new Mac.")
-                    .fixedSize(horizontal: false, vertical: true)
-                RecoveryKitWords(words: kit.words, hidden: !revealed)
-                HStack(spacing: 12) {
-                    Button {
-                        revealed.toggle()
-                    } label: {
-                        Label(revealed ? "Hide Words" : "Show Words",
-                              systemImage: revealed ? "eye.slash" : "eye")
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    Button {
-                        model.copyRecoveryWords(of: kit)
-                        copiedAt = .now
-                    } label: {
-                        Label("Copy Words", systemImage: "doc.on.doc")
-                    }
-                    .help("Copy only the 24 words, to this Mac's clipboard")
-                    if copiedAt != nil {
-                        Text("Copied to this Mac only. The clipboard clears in 30 seconds.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .task(id: copiedAt) {
-                    guard copiedAt != nil else { return }
-                    try? await Task.sleep(for: SecureClipboard.clearAfter)
-                    if !Task.isCancelled { copiedAt = nil }
-                }
-                Form {
-                    Section {
-                        LabeledContent("Server", value: kit.server)
-                        LabeledContent("Owner's fingerprint") {
-                            Text(kit.ownerFingerprint + (kit.ownerFingerprint == kit.fingerprint ? " (you)" : ""))
-                                .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
-                    } footer: {
-                        Text("Anyone with these words can be you on \(host(kit.server)). Don't "
-                            + "photograph them. If you copy them, paste them only somewhere as safe as "
-                            + "Keystead, like an encrypted vault, never into a note, chat or email.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .sheetForm()
-                HStack {
-                    Spacer()
-                    Button("Print…") { printRecoveryKit(kit) }
-                    Button("Done") { dismiss() }
-                        .keyboardShortcut(.defaultAction)
-                }
+                RecoveryKitShown(
+                    model: model, kit: kit,
+                    title: newKit ? "Your New Recovery Kit" : "Your Recovery Kit",
+                    intro: newKit
+                        ? "It takes your current kit's place once the change is done. Print this "
+                            + "page, or write the 24 words down by hand, and keep it somewhere safe "
+                            + "and offline."
+                        : "Print this page, or write the 24 words down by hand, and keep it "
+                            + "somewhere safe and offline. With it, you can bring your account back on "
+                            + "a new Mac."
+                ) { dismiss() }
             } else {
-                Text(afterSetup ? "Save Your Recovery Kit" : "Recovery Kit")
+                Text(afterSetup ? "Save Your Recovery Kit" : newKit ? "New Recovery Kit" : "Recovery Kit")
                     .font(.title3.weight(.semibold))
                 Text(
-                    afterSetup
+                    newKit
+                        ? "The new kit of the change you started on this Mac. It takes your current "
+                            + "kit's place once the change is done."
+                        : afterSetup
                         ? "Your owner account exists only on this Mac. If it's lost, broken or "
                             + "wiped, the Recovery Kit is the only way back: without it, nobody "
                             + "could invite or approve people on your server again."
@@ -104,7 +59,7 @@ struct RecoveryKitSheet: View {
                     Spacer()
                     Button(afterSetup ? "Later" : "Cancel") { dismiss() }
                         .keyboardShortcut(.cancelAction)
-                    Button("Show Recovery Kit") { Task { await load() } }
+                    Button(newKit ? "Show New Kit" : "Show Recovery Kit") { Task { await load() } }
                         .keyboardShortcut(.defaultAction)
                         .disabled(loading)
                 }
@@ -117,7 +72,6 @@ struct RecoveryKitSheet: View {
         .onChange(of: model.phase) {
             if model.phase != .unlocked {
                 kit = nil
-                revealed = false
                 dismiss()
             }
         }
@@ -133,12 +87,214 @@ struct RecoveryKitSheet: View {
         loading = true
         error = nil
         do {
-            kit = try await model.recoveryKit()
+            kit = try await (newKit ? model.newRecoveryKit() : model.recoveryKit())
         } catch let failure {
             error = describe(failure)
         }
         loading = false
     }
+}
+
+/// A Recovery Kit shown: the words, hidden until asked for, to print or copy, with the
+/// server and the owner's fingerprint.
+struct RecoveryKitShown<Note: View>: View {
+    let model: AppModel
+    let kit: RecoveryKit
+    let title: String
+    let intro: String
+    var note: Note?
+    let done: () -> Void
+    @State private var revealed = false
+    /// When the words were last copied, while the clipboard still holds them.
+    @State private var copiedAt: Date?
+
+    init(
+        model: AppModel, kit: RecoveryKit, title: String, intro: String,
+        note: Note? = nil, done: @escaping () -> Void
+    ) {
+        self.model = model
+        self.kit = kit
+        self.title = title
+        self.intro = intro
+        self.note = note
+        self.done = done
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(intro)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note {
+                note
+            }
+            RecoveryKitWords(words: kit.words, hidden: !revealed)
+            HStack(spacing: 12) {
+                Button {
+                    revealed.toggle()
+                } label: {
+                    Label(revealed ? "Hide Words" : "Show Words",
+                          systemImage: revealed ? "eye.slash" : "eye")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                Button {
+                    model.copyRecoveryWords(of: kit)
+                    copiedAt = .now
+                } label: {
+                    Label("Copy Words", systemImage: "doc.on.doc")
+                }
+                .help("Copy only the 24 words, to this Mac's clipboard")
+                if copiedAt != nil {
+                    Text("Copied to this Mac only. The clipboard clears in 30 seconds.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .task(id: copiedAt) {
+                guard copiedAt != nil else { return }
+                try? await Task.sleep(for: SecureClipboard.clearAfter)
+                if !Task.isCancelled { copiedAt = nil }
+            }
+            Form {
+                Section {
+                    LabeledContent("Server", value: kit.server)
+                    LabeledContent("Owner's fingerprint") {
+                        Text(kit.ownerFingerprint + (kit.ownerFingerprint == kit.fingerprint ? " (you)" : ""))
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                } footer: {
+                    Text("Anyone with these words can be you on \(host(kit.server)). Don't "
+                        + "photograph them. If you copy them, paste them only somewhere as safe as "
+                        + "Keystead, like an encrypted vault, never into a note, chat or email.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .sheetForm()
+            HStack {
+                Spacer()
+                Button("Print…") { printRecoveryKit(kit) }
+                Button("Done") { done() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+extension RecoveryKitShown where Note == EmptyView {
+    init(model: AppModel, kit: RecoveryKit, title: String, intro: String, done: @escaping () -> Void) {
+        self.init(model: model, kit: kit, title: title, intro: intro, note: nil, done: done)
+    }
+}
+
+/// Changing the Recovery Kit (0.40.0 and later): what happens, then the new kit to save,
+/// with what comes next.
+struct ChangeKitSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var kit: RecoveryKit?
+    @State private var error: String?
+    @State private var busy = false
+
+    private var isOwner: Bool { model.identity?.isOwner == true }
+    private var ownerName: String { model.users.first(where: \.isOwner)?.name ?? "your team's owner" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let kit {
+                RecoveryKitShown(
+                    model: model, kit: kit, title: "Your New Recovery Kit",
+                    intro: "Print this page, or write the 24 words down by hand, and keep it somewhere "
+                        + "safe and offline.",
+                    note: next
+                ) { dismiss() }
+            } else {
+                Text("Change Recovery Kit")
+                    .font(.title3.weight(.semibold))
+                Text("Your account gets new keys and a new kit of 24 words. From now on your current "
+                    + "kit adds no device; once the change is done it opens nothing.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(isOwner
+                    ? "It takes effect after 72 hours, so a change you didn't start can be cancelled "
+                        + "from any of your devices. Until then only this Mac makes changes as the "
+                        + "owner. Then your other devices are signed out, invites nobody has used stop "
+                        + "working, and your team's apps follow your new keys. Every device on the team "
+                        + "must have \(appName) 0.40.0 or later."
+                    : "\(ownerName) approves the change after you read them its fingerprint. Until "
+                        + "then only this Mac makes changes for your account. Then your other devices "
+                        + "are signed out: add them again from this Mac.")
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Change Kit") { Task { await start() } }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .onChange(of: model.phase) {
+            if model.phase != .unlocked {
+                kit = nil
+                dismiss()
+            }
+        }
+    }
+
+    /// What comes next, beside the new kit.
+    private var next: some View {
+        let change = model.kitChange
+        return Group {
+            if let change, change.owner {
+                Text("It takes effect \(when(change.until)), at this Mac's first sync after that.")
+            } else if let change {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Read this fingerprint to \(ownerName), in person or on a call, for them to "
+                        + "approve the change:")
+                    Text(change.fingerprint)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func start() async {
+        busy = true
+        error = nil
+        do {
+            kit = try await model.startKitChange()
+        } catch let failure {
+            error = describe(failure)
+        }
+        busy = false
+    }
+}
+
+/// "on 14 Dec at 14:02" from seconds since 1970.
+func when(_ seconds: Int64) -> String {
+    let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if Calendar.current.isDateInToday(date) { return "today at \(time)" }
+    if Calendar.current.isDateInTomorrow(date) { return "tomorrow at \(time)" }
+    return "on \(date.formatted(.dateTime.day().month(.abbreviated))) at \(time)"
 }
 
 /// The 24 words in six rows of four, numbered across the rows so they read in order like

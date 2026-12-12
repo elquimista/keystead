@@ -56,8 +56,18 @@ enum Command {
     },
     /// Show your account and fingerprint
     Whoami,
-    /// Show your recovery kit: 24 words that bring your account back on a new device
-    RecoveryKit,
+    /// Show your recovery kit: 24 words that bring your account back on a new device.
+    /// --change gives the account new words, for a kit someone may have seen
+    RecoveryKit {
+        /// Change your Recovery Kit: new words and new keys. A member's change waits for the
+        /// owner to approve the new fingerprint; the owner's takes effect after 72 hours.
+        /// From the start, the old kit adds no device
+        #[arg(long, conflicts_with = "cancel")]
+        change: bool,
+        /// Cancel a change of your Recovery Kit that's waiting, from any of your devices
+        #[arg(long)]
+        cancel: bool,
+    },
     /// Add this machine to your account from a device that already has it: run
     /// `keystead devices add` there (or Add a Device in the app) and use the line it shows
     AddDevice {
@@ -748,19 +758,45 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
         }
-        Command::RecoveryKit => {
+        Command::RecoveryKit { cancel: true, .. } => {
+            commands::cancel_kit_change(&home)?;
+            println!(
+                "Cancelled the change of your Recovery Kit. Your current kit works as before."
+            );
+        }
+        Command::RecoveryKit { change: true, .. } => {
+            let shown = commands::change_kit(&home)?;
+            let me = &shown.me;
+            if let Some(words) = &shown.words {
+                println!("Your new Recovery Kit for {} on {}\n", me.name, me.server);
+                print_words(words);
+                println!();
+                println!("Write these down now and keep them somewhere safe and offline.");
+            }
+            match &shown.state {
+                Some(state) if state.owner => println!(
+                    "Its fingerprint: {}\nIt takes effect on {}, at this machine's first sync \
+                     after that. Until then only this machine makes changes as the owner, and \
+                     any of your devices can cancel it. Your old kit adds no device from now on.",
+                    state.fingerprint,
+                    commands::date(state.until)
+                ),
+                Some(state) => println!(
+                    "Read this fingerprint to the team's owner, in person or on a call, for them \
+                     to approve it: {}\nThen run `keystead sync` here: this machine moves to the \
+                     new kit, and your other devices are signed out. Until then your old kit \
+                     adds no device, and only this machine makes changes for your account. The \
+                     change lapses on {} if the owner hasn't approved it.",
+                    state.fingerprint,
+                    commands::date(state.until)
+                ),
+                None => println!("Your Recovery Kit changed."),
+            }
+        }
+        Command::RecoveryKit { .. } => {
             let (words, me) = commands::recovery_kit(&home)?;
             println!("Recovery kit for {} on {}\n", me.name, me.server);
-            let words: Vec<&str> = words.split(' ').collect();
-            for row in 0..6 {
-                let line: Vec<String> = (0..4)
-                    .map(|column| {
-                        let index = row * 4 + column;
-                        format!("{:>4}  {:<10}", index + 1, words[index])
-                    })
-                    .collect();
-                println!("{}", line.join("").trim_end());
-            }
+            print_words(&words);
             println!("\nYour fingerprint:    {}", me.fingerprint);
             println!("Owner's fingerprint: {}\n", me.owner_fingerprint);
             println!("Anyone with these words can be you on this server. Write them down, keep");
@@ -1013,6 +1049,8 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|user| {
                     let mut status = if user.removed {
                         "removed"
+                    } else if user.recovering && user.kit_change {
+                        "changing their Recovery Kit"
                     } else if user.recovering {
                         "recovering"
                     } else if user.approved {
@@ -2132,12 +2170,59 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Sync => {
-            let summary = commands::sync(&home)?;
-            commands::warn_rejected(&summary);
+            let report = commands::sync(&home)?;
+            let summary = &report.summary;
+            commands::warn_rejected(summary);
+            if summary.kit_changed {
+                println!(
+                    "Your Recovery Kit changed: the old one opens nothing now. `keystead \
+                     recovery-kit` shows the new one. Add your other devices again from this one."
+                );
+            }
+            if summary.kit_change_ended {
+                println!(
+                    "The change of your Recovery Kit ended without being done (cancelled, or it \
+                     lapsed). Your current kit works as before."
+                );
+            }
+            if !summary.revoked_invites.is_empty() {
+                println!(
+                    "These invites stopped working with your old keys; invite them again: {}",
+                    summary.revoked_invites.join(", ")
+                );
+            }
+            if let Some(state) = report.kit_change.as_ref().filter(|state| !state.here) {
+                eprintln!(
+                    "warning: a change of your Recovery Kit started on \u{201c}{}\u{201d} is \
+                     waiting. If it wasn't you, cancel it with `keystead recovery-kit --cancel`.",
+                    state.device_name
+                );
+            }
+            if let Some(fingerprint) = &report.owner_changed {
+                println!(
+                    "The team's owner changed their Recovery Kit. Their fingerprint is now \
+                     {fingerprint}. Your kit still works; `keystead recovery-kit` shows it with \
+                     the new fingerprint."
+                );
+            }
             println!("Synced {} change(s).", summary.received);
         }
     }
     Ok(())
+}
+
+/// A Recovery Kit's 24 words, in six rows of four, numbered across the rows.
+fn print_words(words: &str) {
+    let words: Vec<&str> = words.split(' ').collect();
+    for row in 0..6 {
+        let line: Vec<String> = (0..4)
+            .map(|column| {
+                let index = row * 4 + column;
+                format!("{:>4}  {:<10}", index + 1, words[index])
+            })
+            .collect();
+        println!("{}", line.join("").trim_end());
+    }
 }
 
 /// Where there's no login Keychain, says the keys are in a file that isn't encrypted.

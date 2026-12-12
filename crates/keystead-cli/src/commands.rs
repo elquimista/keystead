@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use keystead_client::{
     ApprovedRecovery, ArchivedMany, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan,
-    ImportSummary, ImportedLogin, JoiningDevice, KdbxExport, NewAccount, NewFolder, PasswordHealth,
-    RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder, SharedMany,
-    Vault, claim_recovery, finish_recovery, read_kdbx, recovery_progress,
+    ImportSummary, ImportedLogin, JoiningDevice, KdbxExport, KitChangeState, NewAccount, NewFolder,
+    PasswordHealth, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RenamedFolder,
+    SharedMany, Vault, claim_recovery, finish_recovery, read_kdbx, recovery_progress,
 };
 pub use keystead_client::{
     DeletedRow, DeviceRow, EditOutcome, GroupRow, GroupShareRow, HealthRow, HistoryRow, InviteInfo,
@@ -20,7 +20,7 @@ pub use keystead_client::{
 pub use keystead_core::api::{PendingInvite, Role};
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{CustomField, Details, Overview, Related, SIGN_IN_ACCOUNTS, SignIn};
-use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
+use keystead_core::keys::{AccountKeys, AccountSecret, SoftwareDeviceKey};
 use keystead_core::otp::OneTimeCode;
 pub use keystead_core::settings::HealthProblem;
 
@@ -263,6 +263,80 @@ pub fn add_this_device(
 /// How long either side of adding a device waits for the other, and how often it asks.
 const TRANSFER_WAIT: Duration = Duration::from_secs(10 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(2);
+
+/// A change of this account's Recovery Kit, as `keystead recovery-kit --change` shows it.
+pub struct KitChangeShown {
+    /// The new kit's words, for a change started on this machine.
+    pub words: Option<String>,
+    pub state: Option<KitChangeState>,
+    pub me: Whoami,
+}
+
+/// Starts changing this account's Recovery Kit, or shows the change started here that waits.
+/// The new secret is kept beside the account's before the server hears of it.
+pub fn change_kit(home: &Path) -> Result<KitChangeShown> {
+    let mut vault = open(home)?;
+    let summary = vault.sync()?;
+    after_sync(home, &summary)?;
+    let mut device = DeviceFile::load(home)?;
+    if let Some(state) = vault.kit_change() {
+        let words = match device.new_secret()? {
+            Some(new) if state.here => Some(new.recovery_words().to_string()),
+            _ => bail!(
+                "a change of your Recovery Kit started on \u{201c}{}\u{201d} is waiting. If it \
+                 wasn't you, cancel it with `keystead recovery-kit --cancel`",
+                state.device_name
+            ),
+        };
+        return Ok(KitChangeShown {
+            words,
+            state: Some(state),
+            me: vault.whoami(),
+        });
+    }
+    let new = AccountSecret::generate();
+    device.set_new_secret(Some(&new));
+    device.save(home)?;
+    if let Err(error) = vault.start_kit_change(&new) {
+        device.set_new_secret(None);
+        device.save(home)?;
+        return Err(error);
+    }
+    let summary = vault.sync()?;
+    after_sync(home, &summary)?;
+    Ok(KitChangeShown {
+        words: Some(new.recovery_words().to_string()),
+        state: vault.kit_change(),
+        me: vault.whoami(),
+    })
+}
+
+/// Stops a change of this account's kit before it's done, from any of its devices.
+pub fn cancel_kit_change(home: &Path) -> Result<()> {
+    open(home)?.cancel_kit_change()?;
+    let mut device = DeviceFile::load(home)?;
+    if device.new_secret()?.is_some() {
+        device.set_new_secret(None);
+        device.save(home)?;
+    }
+    Ok(())
+}
+
+/// After a sync: a change of the kit started here that's done makes the new secret the
+/// account's; one that ended drops it.
+fn after_sync(home: &Path, summary: &SyncSummary) -> Result<()> {
+    if !summary.kit_changed && !summary.kit_change_ended {
+        return Ok(());
+    }
+    let mut device = DeviceFile::load(home)?;
+    if summary.kit_changed {
+        device.take_new_secret();
+    } else {
+        device.set_new_secret(None);
+    }
+    device.save(home)?;
+    Ok(())
+}
 
 /// The account's recovery kit: its secret as 24 words, plus who and where it's for.
 pub fn recovery_kit(home: &Path) -> Result<(String, Whoami)> {
@@ -1147,8 +1221,30 @@ pub fn remove_many(home: &Path, names: &[String], folder: Option<&str>) -> Resul
     vault.delete_many(&ids)
 }
 
-pub fn sync(home: &Path) -> Result<SyncSummary> {
-    open(home)?.sync()
+/// What a sync brought, with what it says about changes of Recovery Kits.
+pub struct SyncReport {
+    pub summary: SyncSummary,
+    /// A change of this account's kit while it waits.
+    pub kit_change: Option<KitChangeState>,
+    /// The team's owner changed their kit: their new fingerprint, told once.
+    pub owner_changed: Option<String>,
+}
+
+pub fn sync(home: &Path) -> Result<SyncReport> {
+    let mut vault = open(home)?;
+    let summary = vault.sync()?;
+    after_sync(home, &summary)?;
+    let owner_changed = vault
+        .owner_change_notice()
+        .map(|notice| notice.fingerprint.clone());
+    if owner_changed.is_some() {
+        vault.dismiss_owner_change_notice()?;
+    }
+    Ok(SyncReport {
+        summary,
+        kit_change: vault.kit_change(),
+        owner_changed,
+    })
 }
 
 pub fn warn_rejected(summary: &SyncSummary) {
@@ -1207,12 +1303,30 @@ pub fn older_note(summary: &SyncSummary) -> String {
 }
 
 fn open(home: &Path) -> Result<Vault> {
-    let device = DeviceFile::load(home)?;
-    let vault = Vault::open(
+    let mut device = DeviceFile::load(home)?;
+    let mut vault = Vault::open(
         &profile_path(home),
         &device.secret()?,
         Arc::new(device.key()?),
     )?;
+    // A change of the kit started here: done already (the directory lists the new keys
+    // for this account), so the new secret is the account's; or still waiting.
+    if let Some(new) = device.new_secret()? {
+        let fingerprint = AccountKeys::derive(&new).public().fingerprint();
+        let me = vault.whoami().user_id;
+        let done = vault
+            .known_users()
+            .iter()
+            .any(|user| user.user_id == me && user.approved && user.fingerprint == fingerprint);
+        if done {
+            device.take_new_secret();
+            device.save(home)?;
+            vault = Vault::open(&profile_path(home), &new, Arc::new(device.key()?))?;
+            eprintln!("Your Recovery Kit changed: `keystead recovery-kit` shows the new one.");
+        } else {
+            vault.resume_kit_change(&new);
+        }
+    }
     let me = vault.whoami();
     if !me.private_connection {
         eprintln!(

@@ -346,6 +346,28 @@ internal static class SignInCheck
                 }
                 report($"Recovered {helpedName}'s account with the owner's help in {Ms(watch)}: "
                     + "claimed with new keys, approved by fingerprint, signed in");
+
+                step = "changing a Recovery Kit";
+                watch.Restart();
+                helped.Sync();
+                var changeSecret = RandomNumberGenerator.GetBytes(32);
+                var changeFingerprint = helped.StartKitChange(changeSecret);
+                CryptographicOperations.ZeroMemory(changeSecret);
+                // As the app does: a sync after starting shows it waiting.
+                helped.Sync();
+                var changing = helped.KitChange();
+                var asked = vault.Users().Any(user => user.UserId == joined.UserId && user.KitChange);
+                vault.ApproveRecovery(joined.UserId, changeFingerprint);
+                var changed = helped.Sync().KitChanged;
+                var changedTo = helped.Identity().Fingerprint;
+                if (changing is not { Here: true } || !asked || !changed || changedTo != changeFingerprint)
+                {
+                    report($"FAILED {step}: waiting here {changing?.Here}, the owner saw it {asked}, "
+                        + $"done {changed}, keys now {(changedTo == changeFingerprint ? "new" : "old")}");
+                    return false;
+                }
+                report($"Changed {helpedName}'s Recovery Kit in {Ms(watch)}: asked from their device, approved after "
+                    + "the owner checked its fingerprint, and that device moved to the new keys");
             }
 
             report("PASSED");

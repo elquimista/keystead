@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::directory::{DirectoryEntry, SignedBefore};
+use crate::directory::{DirectoryEntry, KeyChange, OwnerHandover, OwnerStep, SignedBefore};
 use crate::encoding::{Bytes, Key32};
 use crate::folders::FolderEntry;
 use crate::groups::GroupEntry;
@@ -82,6 +82,10 @@ pub struct Health {
     /// Whether the server keeps people's pictures (`/v1/avatars`, 0.28.0 and later).
     #[serde(default)]
     pub avatars: bool,
+    /// Whether people can change their Recovery Kit, the owner too, and the server keeps
+    /// the owner's hand-overs (`/v1/key-change`, `/v1/owner/keys`, 0.40.0 and later).
+    #[serde(default)]
+    pub key_changes: bool,
 }
 
 fn item_format_1() -> u8 {
@@ -286,6 +290,106 @@ pub struct KitDevices {
 /// The header a device's check token goes in, never the address: `GET /v1/devices/kit`.
 pub const WATCH_HEADER: &str = "Keystead-Watch";
 
+/// The header every request from Keystead's apps and CLI carries (0.40.0 and later): their
+/// version, like `0.40.0`. The server notes it for the device at sign-in, so the owner's
+/// app can tell which devices can follow a change of the owner's keys.
+pub const VERSION_HEADER: &str = "Keystead-Version";
+
+/// `POST /v1/key-change` (0.40.0 and later): someone asks, from a device they have, for
+/// new keys when they change their Recovery Kit. The owner approves them as after a
+/// recovery (`POST /v1/users/{id}/recovery/approval`). Not for the owner, who uses
+/// `POST /v1/owner/key-change`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeyChangeRequest {
+    pub change: KeyChange,
+}
+
+/// A change of this account's Recovery Kit waiting for the owner's approval, as the
+/// account's devices see it on a sync's last page (0.40.0 and later).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyChangeWaiting {
+    /// The device it was started on, which finishes it.
+    pub device_id: DeviceId,
+    pub device_name: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    /// When it lapses if the owner hasn't approved it, in Unix seconds.
+    pub expires_at: i64,
+    pub revision: u32,
+    pub keys: AccountPublicKeys,
+}
+
+/// `POST /v1/owner/key-change` (0.40.0 and later): the owner starts changing their
+/// Recovery Kit, handing their keys over to new ones. It takes effect after a wait
+/// (`OwnerChangeWaiting::finishes_at`), when the device that started it finishes it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OwnerKeyChangeRequest {
+    pub handover: OwnerHandover,
+}
+
+/// The owner's change of their Recovery Kit while it waits, as the owner's devices see it
+/// on a sync's last page (0.40.0 and later). Any of them can cancel it
+/// (`DELETE /v1/owner/key-change`); until it's done, only the device that started it makes
+/// changes as the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerChangeWaiting {
+    pub device_id: DeviceId,
+    pub device_name: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    /// From when the device that started it can finish it, in Unix seconds.
+    pub finishes_at: i64,
+    pub handover: OwnerHandover,
+}
+
+/// `POST /v1/owner/key-change/finish` (0.40.0 and later): after the wait, the device that
+/// started the owner's change finishes it: the owner's entry for the new keys, signed by
+/// them; the list of what the old keys had signed, signed by the new; and members'
+/// personal keys in escrow, wrapped for the new keys.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FinishOwnerChangeRequest {
+    pub approval: Bytes,
+    pub signed_before: SignedBefore,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub escrows: Vec<EscrowedKey>,
+}
+
+/// `GET /v1/owner/key-change` (owner, 0.40.0 and later): the owner's change while it
+/// waits, with what finishing it needs: digests of everything the server holds that the
+/// owner's keys signed, and members' personal keys in escrow, wrapped for them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OwnerChangeState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<OwnerChangeWaiting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signed: Vec<Bytes>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub escrows: Vec<EscrowedKey>,
+}
+
+/// Someone's personal key in escrow, wrapped for the owner.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EscrowedKey {
+    pub user_id: UserId,
+    pub wrapped_key: WrappedKey,
+}
+
+/// The answer to finishing the owner's change: the names of the invites nobody had used,
+/// which stopped working with the old keys.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OwnerChangeFinished {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked_invites: Vec<String>,
+}
+
+/// `GET /v1/owner/keys` (0.40.0 and later), without signing in: every change of the
+/// owner's keys, oldest first, for apps to follow from the keys they pinned, or from a
+/// fingerprint on a line or a Recovery Kit made before.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OwnerChain {
+    pub steps: Vec<OwnerStep>,
+}
+
 /// `GET /v1/devices`: the signed-in user's devices.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DeviceList {
@@ -320,6 +424,10 @@ pub struct RecoveryInProgress {
     /// adds what it holds and signs the list when approving.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signed: Vec<Bytes>,
+    /// They asked for these keys themselves, changing their Recovery Kit from a device
+    /// they still have (0.40.0 and later), rather than recovering with a line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kit_change: bool,
 }
 
 /// `POST /v1/recovery/claim`: the new device sends its new keys and its device key. It
@@ -1000,6 +1108,14 @@ pub struct SyncPage {
     /// has the kit's words can add one; apps say so on the account's other devices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kit_devices: Vec<DeviceInfo>,
+    /// On the last page: a change of this account's Recovery Kit waiting for the owner's
+    /// approval (0.40.0 and later), for every device of the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_change: Option<KeyChangeWaiting>,
+    /// On the last page, for the owner's devices: the owner's change of their Recovery Kit
+    /// while it waits (0.40.0 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_change: Option<OwnerChangeWaiting>,
 }
 
 /// `GET /v1/sync/wait?cursor=N&view=V&seconds=S` (0.31.0 and later): answered as soon as a

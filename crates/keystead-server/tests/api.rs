@@ -25,8 +25,14 @@ use keystead_core::api::{
     DeletedItems, FolderEntryRequest, Health, Invites, PersonalSettings, PurgeItemsRequest,
     PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
+use keystead_core::api::{
+    FinishOwnerChangeRequest, KeyChangeRequest, OwnerChain, OwnerKeyChangeRequest,
+};
 use keystead_core::avatars::Avatar;
-use keystead_core::directory::{DirectoryEntry, InviteProof, SignedBefore, sign_removal};
+use keystead_core::directory::{
+    DirectoryEntry, InviteProof, OwnerKeys, SignedBefore, sign_removal,
+};
+use keystead_core::directory::{KeyChange, OwnerHandover};
 use keystead_core::encoding::Bytes;
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring, verify_entries};
@@ -490,7 +496,9 @@ fn trusted_keys(
         .iter()
         .find(|entry| entry.user_id == user)
         .expect("user is in the directory");
-    entry.verify(owner).expect("entry is approved by the owner");
+    entry
+        .verify(OwnerKeys::only(owner))
+        .expect("entry is approved by the owner");
     entry.keys.clone()
 }
 
@@ -1190,6 +1198,85 @@ async fn kit_watched(server: &Server, token: Option<&str>) -> (StatusCode, Value
 }
 
 #[tokio::test]
+async fn the_owners_change_of_their_kit_waits_for_every_device_and_its_time() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    let new = AccountKeys::derive(&AccountSecret::generate());
+    let start = json(&OwnerKeyChangeRequest {
+        handover: OwnerHandover::sign(1, &alice.keys, &new),
+    });
+    // Only the owner, and only once every device can follow it: these signed in without
+    // saying which Keystead they run, as apps before 0.40.0 do.
+    let (status, _) = bob
+        .call(&server, Method::POST, "/v1/owner/key-change", start.clone())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, error) = alice
+        .call(&server, Method::POST, "/v1/owner/key-change", start.clone())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(error.to_string().contains("Bob's"), "{error}");
+    server
+        .sql("UPDATE devices SET app_version = '0.40.0'")
+        .await;
+    // A hand-over the new keys didn't sign isn't taken.
+    let mut forged = OwnerHandover::sign(1, &alice.keys, &new);
+    forged.to = AccountKeys::derive(&AccountSecret::generate()).public();
+    let (status, _) = alice
+        .call(
+            &server,
+            Method::POST,
+            "/v1/owner/key-change",
+            json(&OwnerKeyChangeRequest { handover: forged }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = alice
+        .call(&server, Method::POST, "/v1/owner/key-change", start.clone())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // From now on the old kit adds no device.
+    let (status, _) = recovery_challenge(&server, alice.keys.public()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // It can't be finished before its time: 72 hours.
+    let mut entry = DirectoryEntry::new(UserId(1), "Alice", new.public());
+    entry.revision = 1;
+    entry.approve(&new);
+    let mut signed_before = SignedBefore::new(UserId(1), 0, []);
+    signed_before.approve(&new);
+    let finish = json(&FinishOwnerChangeRequest {
+        approval: entry.approval.clone().unwrap(),
+        signed_before,
+        escrows: Vec::new(),
+    });
+    let (status, error) = alice
+        .call(&server, Method::POST, "/v1/owner/key-change/finish", finish)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let (status, chain) = server.call(Method::GET, "/v1/owner/keys", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(decode::<OwnerChain>(chain).steps.is_empty());
+    // A member asks for theirs with the member's route, never the owner.
+    let change = json(&KeyChangeRequest {
+        change: KeyChange::sign(UserId(1), 1, &alice.keys, &new),
+    });
+    let (status, _) = alice
+        .call(&server, Method::POST, "/v1/key-change", change)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Cancelled, the old kit works again.
+    let (status, _) = alice
+        .call(&server, Method::DELETE, "/v1/owner/key-change", None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = recovery_challenge(&server, alice.keys.public()).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_check_token_asks_which_devices_the_kit_added_and_nothing_else() {
     let server = Server::new().await;
     let secret = AccountSecret::generate();
@@ -1487,7 +1574,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -4572,7 +4659,7 @@ async fn a_removal_keeps_only_the_owners_signature_and_list_for_that_person() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let entry = entry_of(&bob).await;
-    assert!(entry.removed && entry.removal_verifies(&alice.keys.public()));
+    assert!(entry.removed && entry.removal_verifies(OwnerKeys::only(&alice.keys.public())));
     let (status, body) = carol
         .call(
             &server,
@@ -4625,7 +4712,7 @@ async fn a_removal_keeps_only_the_owners_signature_and_list_for_that_person() {
     assert!(
         entry_of(&carol)
             .await
-            .removal_verifies(&alice.keys.public())
+            .removal_verifies(OwnerKeys::only(&alice.keys.public()))
     );
     let dan = invite(&server, &alice, "Dan").await;
     let for_dan = sign_removal(&alice.keys, dan.user_id);

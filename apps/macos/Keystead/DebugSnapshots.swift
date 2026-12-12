@@ -65,6 +65,30 @@ enum DebugSnapshots {
                 ("5k-kit-device", { model.showDemoKitDevice() }),
                 ("5l-kit-device-listed", { model.selectedUserID = 1 }),
                 ("5m-kit-device-gone", { model.showDemoKitDevice(false) }),
+                // Changing the Recovery Kit: the sheet, then each notice it brings.
+                ("5n-change-kit", { model.sheet = .changeKit }),
+                ("5o-closed", { model.sheet = nil }),
+                ("5p-kit-change-waiting", { model.showDemoKitChange(here: true, owner: false) }),
+                ("5q-kit-change-elsewhere", { model.showDemoKitChange(here: false, owner: false) }),
+                ("5r-owner-kit-change", { model.showDemoKitChange(here: true, owner: true) }),
+                ("5s-kit-changed", {
+                    model.hideDemoKitChange()
+                    model.showDemoKitChanged()
+                }),
+                ("5t-owner-changed", {
+                    model.showDemoKitChanged(false)
+                    model.showDemoOwnerChange()
+                }),
+                ("5u-member-changing", {
+                    model.showDemoOwnerChange(false)
+                    model.showDemoMemberKitChange()
+                    model.selectedUserID = 2
+                }),
+                ("5v-approve-new-kit", { model.sheet = .helpRecover(model.users[1]) }),
+                ("5w-closed", {
+                    model.sheet = nil
+                    model.showDemoMemberKitChange(false)
+                }),
                 ("6-login", {
                     model.section = .allLogins
                     model.selectedItemID = model.items.first?.id

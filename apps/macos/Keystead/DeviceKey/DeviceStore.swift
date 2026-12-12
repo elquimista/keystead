@@ -26,6 +26,10 @@ struct DeviceStore {
         /// With a Keystead password (Settings › Security), the account secret wrapped to
         /// keys that Touch ID or that password opens, never the Mac password.
         var passwordUnlock: PasswordUnlock?
+        /// While a change of the Recovery Kit started on this Mac waits (0.40.0 and later):
+        /// the account's new secret, wrapped to `agreementKey` as `accountSecret` is. It
+        /// takes the old one's place once the change is done.
+        var newAccountSecret: WrappedKey?
     }
 
     /// The account secret, wrapped twice: to a key only Touch ID opens, if Touch ID was set
@@ -38,6 +42,10 @@ struct DeviceStore {
         /// The random secret that opens the sign-in key, wrapped to each key as well.
         var touchIDSigningSecret: WrappedKey?
         var passwordSigningSecret: WrappedKey?
+        /// While a change of the Recovery Kit started on this Mac waits: the new secret,
+        /// wrapped to each key as the account secret is.
+        var newTouchIDSecret: WrappedKey?
+        var newPasswordSecret: WrappedKey?
     }
 
     private let directory = URL.applicationSupportDirectory

@@ -1,0 +1,688 @@
+//! Changing this account's Recovery Kit (0.40.0 and later): new words, so new keys, from a
+//! device the person already has. The platform makes the new secret and keeps it, as it
+//! keeps the account's, until the change is done; the vault holds the keys from it while
+//! unlocked ([`Vault::start_kit_change`], [`Vault::resume_kit_change`]).
+//!
+//! A member's change waits for the owner, who approves the new keys after checking their
+//! fingerprint with the person, as after a recovery. The owner's waits a set time (72
+//! hours), during which any of the owner's devices can cancel it. Then a sync on the
+//! device that started it moves this account to the new keys: it gives its folders and
+//! groups to them itself, while it still holds the old ones, seals its own logins and
+//! settings with the new personal key, and says so ([`SyncSummary::kit_changed`]), for the
+//! platform to keep the new secret instead of the old. The account's other devices are
+//! signed out; it adds them again from this one.
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use keystead_core::api::{
+    EscrowedKey, FinishOwnerChangeRequest, KeyChangeRequest, KeyChangeWaiting, OwnerChain,
+    OwnerChangeFinished, OwnerChangeState, OwnerChangeWaiting, OwnerKeyChangeRequest,
+    RestoreFolderKeyRequest, RestoreGroupSecretRequest,
+};
+use keystead_core::directory::{
+    DirectoryEntry, EarlierOwnerKeys, KeyChange, OwnerAnchor, OwnerHandover, SignedBefore,
+    follow_owner, signature_digest,
+};
+use keystead_core::groups::GroupEntry;
+use keystead_core::items::EncryptedItem;
+use keystead_core::keys::{AccountKeys, AccountSecret};
+
+use super::{SyncSummary, Vault};
+use crate::http::Failure;
+use crate::profile::{KitRestore, MAX_RECOVERED_KEYS, OWNER, OwnerChangeNotice};
+
+/// Changing a Recovery Kit came with 0.40.0.
+const NEEDS_0_40: &str = "the server is older than Keystead 0.40.0 and can't change a \
+                          Recovery Kit; update it to 0.40.0 or later";
+
+/// What this run knows of a change of this account's kit.
+#[derive(Default)]
+pub(super) struct KitRun {
+    /// The keys from the new secret the platform keeps, while a change started here waits.
+    new_keys: Option<AccountKeys>,
+    /// When this run got them: a sync that began before can't tell whether the change
+    /// still waits.
+    since: Option<Instant>,
+    /// A change of this account's kit waiting for the owner, as the last sync said.
+    member: Option<KeyChangeWaiting>,
+    /// The owner's change while it waits, as the last sync said (owner only).
+    owner: Option<OwnerChangeWaiting>,
+}
+
+impl KitRun {
+    /// What the last sync page said about changes of this account's kit.
+    pub(super) fn heard(
+        &mut self,
+        member: Option<KeyChangeWaiting>,
+        owner: Option<OwnerChangeWaiting>,
+    ) {
+        self.member = member;
+        self.owner = owner;
+    }
+}
+
+/// A change of this account's Recovery Kit while it waits, for the app to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KitChangeState {
+    /// Started on this device, which finishes it.
+    pub here: bool,
+    /// The device it was started on.
+    pub device_name: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    /// For a member's change, when it lapses unless the owner approves it; for the owner's,
+    /// when it takes effect. Unix seconds.
+    pub until: i64,
+    /// The new keys' fingerprint, which a member reads to the owner.
+    pub fingerprint: String,
+    /// The owner's own change, which waits until `until` instead of for an approval.
+    pub owner: bool,
+}
+
+/// What starting a change gives the app to show: the new keys' fingerprint.
+#[derive(Clone, Debug)]
+pub struct KitChangeStarted {
+    pub fingerprint: String,
+    /// The owner's change: it takes effect on its own after the wait.
+    pub owner: bool,
+}
+
+impl Vault {
+    /// Starts changing this account's Recovery Kit to `new_secret`, which the platform
+    /// keeps, as it keeps the account's, until a sync says the change is done or ended.
+    /// From now on the old kit adds no device. A member's change waits for the owner to
+    /// approve the new keys' fingerprint; the owner's, for the server's wait.
+    pub fn start_kit_change(&mut self, new_secret: &AccountSecret) -> Result<KitChangeStarted> {
+        if !self.server_health()?.key_changes {
+            bail!(NEEDS_0_40);
+        }
+        // As the directory is now: the owner may have approved this account since.
+        self.users()?;
+        let new = AccountKeys::derive(new_secret);
+        let me = self.profile.user_id;
+        let current = self.profile.trusted_entry(me).context(
+            "the owner hasn't approved this account yet; change your kit once they have",
+        )?;
+        let revision = current
+            .revision
+            .checked_add(1)
+            .context("this account's keys can't change again")?;
+        let owner = me == OWNER;
+        let answer = if owner {
+            let request = OwnerKeyChangeRequest {
+                handover: OwnerHandover::sign(revision, &self.keys, &new),
+            };
+            self.call(|client| client.post::<_, ()>("/v1/owner/key-change", &request))?
+        } else {
+            let request = KeyChangeRequest {
+                change: KeyChange::sign(me, revision, &self.keys, &new),
+            };
+            self.call(|client| client.post::<_, ()>("/v1/key-change", &request))?
+        };
+        match answer {
+            Ok(()) => {}
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) => bail!(NEEDS_0_40),
+            Err(error) => return Err(error.into()),
+        }
+        let fingerprint = new.public().fingerprint();
+        self.kit.new_keys = Some(new);
+        self.kit.since = Some(Instant::now());
+        self.prepare_kit_restores();
+        Ok(KitChangeStarted { fingerprint, owner })
+    }
+
+    /// The new secret again, after unlocking, while a change started on this device waits:
+    /// a sync finishes the change with it once it's approved, or its wait is over.
+    pub fn resume_kit_change(&mut self, new_secret: &AccountSecret) {
+        self.kit.new_keys = Some(AccountKeys::derive(new_secret));
+        self.kit.since = Some(Instant::now());
+        self.prepare_kit_restores();
+    }
+
+    /// Stops a change of this account's kit before it's done, from any of its devices. On
+    /// the device that started it, the platform drops the new secret.
+    pub fn cancel_kit_change(&mut self) -> Result<()> {
+        self.profile.kit_restores.clear();
+        let me = self.profile.user_id;
+        let path = if me == OWNER {
+            "/v1/owner/key-change".to_owned()
+        } else {
+            format!("/v1/users/{me}/recovery")
+        };
+        match self.call(|client| client.delete::<()>(&path))? {
+            Ok(()) | Err(Failure::Status { code: 404, .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.kit.new_keys = None;
+        self.kit.since = None;
+        self.kit.member = None;
+        self.kit.owner = None;
+        Ok(())
+    }
+
+    /// A change of this account's kit while it waits, as the last sync said.
+    pub fn kit_change(&self) -> Option<KitChangeState> {
+        let here = |device| device == self.profile.device_id;
+        if let Some(waiting) = &self.kit.owner {
+            return Some(KitChangeState {
+                here: here(waiting.device_id),
+                device_name: waiting.device_name.clone(),
+                started_at: waiting.started_at,
+                until: waiting.finishes_at,
+                fingerprint: waiting.handover.to.fingerprint(),
+                owner: true,
+            });
+        }
+        self.kit.member.as_ref().map(|waiting| KitChangeState {
+            here: here(waiting.device_id),
+            device_name: waiting.device_name.clone(),
+            started_at: waiting.started_at,
+            until: waiting.expires_at,
+            fingerprint: waiting.keys.fingerprint(),
+            owner: false,
+        })
+    }
+
+    /// After a sync: moves this account to its new keys if the change started here was
+    /// approved, or its wait is over; says so if it ended without. `began` is when the
+    /// sync's fetch began.
+    pub(super) fn progress_kit_change(&mut self, began: Instant, summary: &mut SyncSummary) {
+        let Some(new) = self.kit.new_keys.as_ref() else {
+            return;
+        };
+        let new_public = new.public();
+        let me = self.profile.user_id;
+        // Done already: approved (a member), or finished in an earlier run (the owner).
+        let done = self
+            .profile
+            .trusted_entry(me)
+            .is_some_and(|entry| entry.keys == new_public);
+        if me == OWNER && !done {
+            let ready = self.kit.owner.as_ref().filter(|waiting| {
+                waiting.device_id == self.profile.device_id && waiting.handover.to == new_public
+            });
+            if let Some(waiting) = ready {
+                if unix_now() < waiting.finishes_at {
+                    return;
+                }
+                let waiting = waiting.clone();
+                if let Err(error) = self.finish_owner_change(&waiting, summary) {
+                    summary.rekey_problems.push(format!(
+                        "couldn't finish changing your Recovery Kit ({error:#})"
+                    ));
+                }
+                return;
+            }
+        } else if done {
+            if let Some(new) = self.kit.new_keys.take() {
+                self.switch_keys(new, summary);
+                summary.kit_changed = true;
+            }
+            self.kit.since = None;
+            return;
+        } else if self.kit.member.is_some() {
+            return;
+        }
+        // Nothing waits any more, and the sync began after this run had the new keys:
+        // someone cancelled it, the owner started a recovery instead, or it lapsed. Or the
+        // owner approved it after this sync fetched the directory and before its last page:
+        // the directory now says which.
+        if !self.kit.since.is_some_and(|since| began >= since) {
+            return;
+        }
+        if me != OWNER {
+            if self.users().is_err() {
+                // Asked again at the next sync.
+                return;
+            }
+            let approved = self
+                .profile
+                .trusted_entry(me)
+                .is_some_and(|entry| entry.keys == new_public);
+            if approved && let Some(new) = self.kit.new_keys.take() {
+                self.switch_keys(new, summary);
+                self.kit.since = None;
+                summary.kit_changed = true;
+                return;
+            }
+            if self
+                .profile
+                .directory
+                .iter()
+                .any(|entry| entry.user_id == me && entry.recovering && entry.kit_change)
+            {
+                return;
+            }
+        }
+        self.kit.new_keys = None;
+        self.kit.since = None;
+        self.profile.kit_restores.clear();
+        let _ = self.save();
+        summary.kit_change_ended = true;
+    }
+
+    /// While a change started here waits: this account's folder keys and group secrets,
+    /// wrapped for the new keys, kept in the profile, for any that came or got a new key
+    /// since. Taken before a sync takes anything in, so what one takes away is still there
+    /// to give back once the change is done.
+    pub(super) fn prepare_kit_restores(&mut self) {
+        let Some(new) = self.kit.new_keys.as_ref() else {
+            return;
+        };
+        let new_public = new.public();
+        let have: Vec<_> = self
+            .profile
+            .kit_restores
+            .iter()
+            .map(KitRestore::place)
+            .collect();
+        let mut more = Vec::new();
+        for (&group_id, record) in &self.profile.groups {
+            if have.contains(&(None, Some(group_id), record.generation)) {
+                continue;
+            }
+            let Ok(secret) =
+                self.keys
+                    .unwrap_group_secret(&record.wrapped_secret, group_id, record.generation)
+            else {
+                continue;
+            };
+            if let Ok(wrapped_secret) =
+                new_public.wrap_group_secret(&secret, group_id, record.generation)
+            {
+                more.push(KitRestore::Group {
+                    group_id,
+                    generation: record.generation,
+                    wrapped_secret,
+                });
+            }
+        }
+        for (&folder_id, record) in &self.profile.folders {
+            if record.via_group.is_some()
+                || have.contains(&(Some(folder_id), None, record.generation))
+            {
+                continue;
+            }
+            let Ok(key) = record.open_key(&self.keys, &self.groups, folder_id) else {
+                continue;
+            };
+            if let Ok(wrapped_key) = new_public.wrap_folder_key(&key, folder_id) {
+                more.push(KitRestore::Folder {
+                    folder_id,
+                    generation: record.generation,
+                    wrapped_key,
+                });
+            }
+        }
+        if more.is_empty() {
+            return;
+        }
+        // A newer key's copy replaces the older one's.
+        for restore in &more {
+            let (folder, group, _) = restore.place();
+            self.profile.kit_restores.retain(|kept| {
+                let (kept_folder, kept_group, _) = kept.place();
+                (kept_folder, kept_group) != (folder, group)
+            });
+        }
+        self.profile.kit_restores.extend(more);
+        let _ = self.save();
+    }
+
+    /// Gives the account's folders and groups to its new keys, from the copies kept for
+    /// them, until each is done or no longer waits for one (a newer key reached it, or it's
+    /// gone); the rest the next sync tries again.
+    pub(super) fn give_kit_restores(&mut self, summary: &mut SyncSummary) {
+        if self.kit.new_keys.is_some() || self.profile.kit_restores.is_empty() {
+            return;
+        }
+        let me = self.profile.user_id;
+        let (groups, folders): (Vec<_>, Vec<_>) = self
+            .profile
+            .kit_restores
+            .clone()
+            .into_iter()
+            .partition(|restore| matches!(restore, KitRestore::Group { .. }));
+        let mut left = Vec::new();
+        // Groups first: folders shared with them open through them.
+        for restore in groups.into_iter().chain(folders) {
+            let answer = match &restore {
+                KitRestore::Group {
+                    group_id,
+                    generation,
+                    wrapped_secret,
+                } => {
+                    let path = format!("/v1/groups/{group_id}/members/{me}/secret");
+                    let request = RestoreGroupSecretRequest {
+                        generation: *generation,
+                        wrapped_secret: wrapped_secret.clone(),
+                    };
+                    self.call(|client| client.put::<_, ()>(&path, &request))
+                }
+                KitRestore::Folder {
+                    folder_id,
+                    generation,
+                    wrapped_key,
+                } => {
+                    let path = format!("/v1/folders/{folder_id}/members/{me}/key");
+                    let request = RestoreFolderKeyRequest {
+                        generation: *generation,
+                        wrapped_key: wrapped_key.clone(),
+                    };
+                    self.call(|client| client.put::<_, ()>(&path, &request))
+                }
+            };
+            let problem = match answer {
+                Ok(
+                    Ok(())
+                    | Err(Failure::Status {
+                        code: 403 | 404 | 409,
+                        ..
+                    }),
+                ) => continue,
+                Ok(Err(error)) => format!("{error}"),
+                Err(error) => format!("{error:#}"),
+            };
+            summary.rekey_problems.push(format!(
+                "couldn't give your new keys a folder or group yet ({problem})"
+            ));
+            left.push(restore);
+        }
+        self.profile.kit_restores = left;
+        let _ = self.save();
+    }
+
+    /// A member's change approved: the directory a sync just fetched lists this account's
+    /// new keys, approved by the owner. Moves to them before the sync takes anything else
+    /// in, as what it brings may already be waiting for copies for the new keys.
+    pub(super) fn switch_if_approved(
+        &mut self,
+        entries: &[DirectoryEntry],
+        summary: &mut SyncSummary,
+    ) {
+        let me = self.profile.user_id;
+        let Some(new) = self.kit.new_keys.as_ref() else {
+            return;
+        };
+        if me == OWNER {
+            return;
+        }
+        let new_public = new.public();
+        let approved = entries.iter().any(|entry| {
+            entry.user_id == me
+                && entry.keys == new_public
+                && entry.verify(self.profile.owner_keys()).is_ok()
+        });
+        if approved && let Some(new) = self.kit.new_keys.take() {
+            self.switch_keys(new, summary);
+            self.kit.since = None;
+            self.kit.member = None;
+            summary.kit_changed = true;
+        }
+    }
+
+    /// The owner's change, after the wait: signs the owner's entry for the new keys with
+    /// them, and the list of what the old keys had signed; wraps members' escrowed personal
+    /// keys for the new ones; then pins them here and moves this account to them.
+    fn finish_owner_change(
+        &mut self,
+        waiting: &OwnerChangeWaiting,
+        summary: &mut SyncSummary,
+    ) -> Result<()> {
+        let new = self
+            .kit
+            .new_keys
+            .take()
+            .context("this device doesn't hold the new keys")?;
+        match self.hand_owner_keys_over(&new, waiting) {
+            Ok(revoked_invites) => {
+                self.kit.since = None;
+                self.kit.owner = None;
+                self.switch_keys(new, summary);
+                summary.kit_changed = true;
+                summary.revoked_invites = revoked_invites;
+                Ok(())
+            }
+            Err(error) => {
+                // Kept for the next sync to try again.
+                self.kit.new_keys = Some(new);
+                Err(error)
+            }
+        }
+    }
+
+    /// Finishes the owner's change on the server, and pins the new keys here. Returns the
+    /// invites that stopped working.
+    fn hand_owner_keys_over(
+        &mut self,
+        new: &AccountKeys,
+        waiting: &OwnerChangeWaiting,
+    ) -> Result<Vec<String>> {
+        let state: OwnerChangeState =
+            self.call(|client| client.get("/v1/owner/key-change", &[]))??;
+        let current = self
+            .profile
+            .trusted_entry(OWNER)
+            .cloned()
+            .context("the owner's entry doesn't check out")?;
+        if waiting.handover.from != current.keys
+            || waiting.handover.revision != current.revision + 1
+        {
+            bail!("the owner's keys changed since this change started; cancel it");
+        }
+        let old_public = current.keys.clone();
+        // What this app holds that the old keys signed, in case the server left any out,
+        // and what only the owner signs, from the directory.
+        let items = self
+            .profile
+            .items
+            .values()
+            .filter(|item| item.author == OWNER && item.verify(&old_public).is_ok())
+            .map(EncryptedItem::signature_digest);
+        let groups = self
+            .profile
+            .team_groups
+            .iter()
+            .flat_map(|group| &group.entries)
+            .filter(|entry| entry.signer == OWNER && entry.verify(&old_public).is_ok())
+            .map(GroupEntry::signature_digest);
+        let directory = self.profile.directory.iter().flat_map(|entry| {
+            entry
+                .approval
+                .iter()
+                .chain(entry.removal.iter())
+                .chain(entry.retired.iter().map(|retired| &retired.approval))
+                .map(|signature| signature_digest(signature.as_slice()))
+                .collect::<Vec<_>>()
+        });
+        let lists = self
+            .profile
+            .signed_before
+            .iter()
+            .chain(
+                self.profile
+                    .earlier_owners
+                    .iter()
+                    .map(|earlier| &earlier.signed),
+            )
+            .map(|list| signature_digest(list.approval.as_slice()));
+        let mut signed_before = SignedBefore::new(
+            OWNER,
+            current.revision,
+            state
+                .signed
+                .into_iter()
+                .chain(items)
+                .chain(groups)
+                .chain(directory)
+                .chain(lists),
+        );
+        signed_before.approve(new);
+        let mut entry = DirectoryEntry::new(OWNER, &current.name, new.public());
+        entry.revision = waiting.handover.revision;
+        entry.approve(new);
+        // Every member's escrowed key, or none: the server takes them all or nothing.
+        let mut escrows = Vec::new();
+        for escrowed in &state.escrows {
+            let key = self
+                .keys
+                .unwrap_personal_key(&escrowed.wrapped_key, escrowed.user_id)
+                .with_context(|| {
+                    format!(
+                        "{}'s personal key in escrow doesn't open with your keys",
+                        self.profile.user_name(escrowed.user_id)
+                    )
+                })?;
+            escrows.push(EscrowedKey {
+                user_id: escrowed.user_id,
+                wrapped_key: new.public().wrap_personal_key(&key, escrowed.user_id)?,
+            });
+        }
+        let request = FinishOwnerChangeRequest {
+            approval: entry.approval.clone().expect("just approved"),
+            signed_before: signed_before.clone(),
+            escrows,
+        };
+        let finished: OwnerChangeFinished =
+            self.call(|client| client.post("/v1/owner/key-change/finish", &request))??;
+        // The new keys are the owner's here from now on, the old ones only for what they
+        // had signed, as every member's app will have it.
+        let revision = waiting.handover.revision;
+        {
+            let profile = &mut *self.profile;
+            profile.earlier_owners.push(EarlierOwnerKeys {
+                revision: current.revision,
+                keys: old_public,
+                signed: signed_before.clone(),
+            });
+            profile.owner = new.public();
+            profile.owner_revision = revision;
+            if profile.signed_before(OWNER, current.revision).is_none() {
+                profile.signed_before.push(signed_before);
+            }
+            let pinned = profile.key_revisions.entry(OWNER).or_insert(0);
+            *pinned = (*pinned).max(revision);
+        }
+        self.save()?;
+        Ok(finished.revoked_invites)
+    }
+
+    /// Moves this account to its new keys while this device still holds the old ones: the
+    /// account's folders and groups get copies for the new keys (kept in the profile first,
+    /// so none is lost if giving them back fails), the old personal key goes with the new
+    /// keys to open what it sealed, and the settings are sealed again. What was shared with
+    /// it directly comes back through others' apps, as after a recovery.
+    fn switch_keys(&mut self, new: AccountKeys, summary: &mut SyncSummary) {
+        let me = self.profile.user_id;
+        let new_public = new.public();
+        let settings = self.settings();
+        // Copies of anything not prepared yet, while the old keys still open it.
+        self.kit.new_keys = Some(new);
+        self.prepare_kit_restores();
+        let Some(new) = self.kit.new_keys.take() else {
+            return;
+        };
+        let earlier = new_public.wrap_personal_key(&self.keys.personal_key(), me);
+        self.keys = new;
+        if let Ok(wrapped) = earlier
+            && self.profile.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
+        {
+            self.profile.recovered_personal_keys.push(wrapped);
+        }
+        if let Err(error) = self.save() {
+            summary.rekey_problems.push(format!("{error:#}"));
+        }
+        self.give_kit_restores(summary);
+        if settings != Default::default()
+            && let Err(error) = self.change_settings(settings)
+        {
+            summary.rekey_problems.push(format!(
+                "couldn't seal your settings with your new keys ({error:#})"
+            ));
+        }
+    }
+
+    /// Follows the owner's hand-overs if the directory names the owner at a later revision
+    /// than this device pinned: every step must hold together from the keys it pinned, and
+    /// keep the earlier ones it took. Then the owner's keys here are the new ones, and the
+    /// old count only for what they had signed. Says so, once, on a member's device.
+    pub(super) fn follow_owner(&mut self, entries: &[DirectoryEntry]) -> Result<bool> {
+        let Some(owner) = entries.iter().find(|entry| entry.user_id == OWNER) else {
+            return Ok(false);
+        };
+        if owner.revision <= self.profile.owner_revision {
+            return Ok(false);
+        }
+        let chain: OwnerChain = match self.call(|client| client.get("/v1/owner/keys", &[]))? {
+            Ok(chain) => chain,
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) => bail!(UNCHECKED_OWNER),
+            Err(error) => return Err(error.into()),
+        };
+        let followed = follow_owner(
+            OwnerAnchor::Pinned(&self.profile.owner, self.profile.owner_revision),
+            &chain.steps,
+        )
+        .map_err(|_| anyhow::anyhow!(UNCHECKED_OWNER))?;
+        if followed.revision != owner.revision || followed.keys != owner.keys {
+            bail!(UNCHECKED_OWNER);
+        }
+        // One hand-over for each revision: the server can't show another later.
+        for kept in &self.profile.earlier_owners {
+            if !followed.earlier.contains(kept) {
+                bail!(
+                    "the server shows the team's owner changing their keys in two different \
+                     ways. Don't trust this server, and tell the owner."
+                );
+            }
+        }
+        let fingerprint = followed.keys.fingerprint();
+        let profile = &mut *self.profile;
+        for earlier in &followed.earlier {
+            if profile.signed_before(OWNER, earlier.revision).is_none() {
+                profile.signed_before.push(earlier.signed.clone());
+            }
+        }
+        profile.owner = followed.keys;
+        profile.owner_revision = followed.revision;
+        profile.earlier_owners = followed.earlier;
+        let pinned = profile.key_revisions.entry(OWNER).or_insert(0);
+        *pinned = (*pinned).max(followed.revision);
+        if profile.user_id != OWNER {
+            profile.owner_change_notice = Some(OwnerChangeNotice {
+                revision: followed.revision,
+                at: unix_now(),
+                fingerprint,
+            });
+        }
+        Ok(true)
+    }
+
+    /// That the team's owner changed their Recovery Kit, until the person dismisses it.
+    pub fn owner_change_notice(&self) -> Option<&OwnerChangeNotice> {
+        self.profile.owner_change_notice.as_ref()
+    }
+
+    pub fn dismiss_owner_change_notice(&mut self) -> Result<()> {
+        if self.profile.owner_change_notice.is_some() {
+            self.profile.owner_change_notice = None;
+            self.save()?;
+        }
+        Ok(())
+    }
+}
+
+/// What a device says when the owner's keys changed in a way it can't follow.
+const UNCHECKED_OWNER: &str = "the team's owner has new keys that this device can't check \
+                               against the ones it trusts. Don't trust this server, and tell \
+                               the owner.";
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}

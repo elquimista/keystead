@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::bail;
-use keystead_core::api::{Challenge, ChallengeRequest, Session, SignInRequest};
+use keystead_core::api::{Challenge, ChallengeRequest, Session, SignInRequest, VERSION_HEADER};
 use keystead_core::ids::DeviceId;
 use keystead_core::keys::sign_in_message;
 use serde::Serialize;
@@ -252,7 +252,11 @@ impl Client {
     }
 
     fn request(&self, method: &str, path: &str) -> ureq::Request {
-        let request = self.agent.request(method, &format!("{}{path}", self.base));
+        // Which Keystead this is, which the server notes at sign-in (0.40.0 and later).
+        let request = self
+            .agent
+            .request(method, &format!("{}{path}", self.base))
+            .set(VERSION_HEADER, env!("CARGO_PKG_VERSION"));
         match &self.token {
             Some(token) => request.set("Authorization", &format!("Bearer {token}")),
             None => request,

@@ -4048,7 +4048,8 @@ private struct PersonActions: ToolbarContent {
             .disabled(!canShare)
             Menu {
                 if let user {
-                    Button(user.recovering ? "Continue Recovery…" : "Help Recover…") {
+                    Button(user.kitChange ? "Approve New Kit…"
+                        : user.recovering ? "Continue Recovery…" : "Help Recover…") {
                         model.sheet = .helpRecover(user)
                     }
                     Divider()
@@ -4164,12 +4165,24 @@ private struct PersonDetail: View {
                     ActionRow(title: "Recovery Kit", button: "Show…") {
                         model.sheet = .recoveryKit(afterSetup: false)
                     }
+                    if user.approved {
+                        if let change = model.kitChange, change.here {
+                            ActionRow(title: "New Recovery Kit", button: "Show…") {
+                                model.sheet = .newRecoveryKit
+                            }
+                        } else if model.kitChange == nil {
+                            ActionRow(title: "Change Recovery Kit", button: "Change…") {
+                                model.sheet = .changeKit
+                            }
+                        }
+                    }
                 } header: {
                     header
                 } footer: {
                     Text(user.approved
                         ? "If this Mac is lost, broken or wiped, your Recovery Kit brings your "
-                            + "account back on a new one."
+                            + "account back on a new one. If someone may have seen it, change it: "
+                            + "the old one stops working."
                         : "The owner's Keystead approves you the next time it syncs, if you "
                             + "joined with an invite from Keystead 0.18.0 or later. If not, read "
                             + "them your fingerprint, in person or on a call.")
@@ -4281,7 +4294,11 @@ private struct PersonDetail: View {
                 PasswordsToChange(model: model, user: user)
                 if model.isOwner && !user.isOwner {
                     Section {
-                        if user.recovering {
+                        if user.recovering && user.kitChange {
+                            ActionRow(title: "Their new Recovery Kit waits for you", button: "Approve…") {
+                                model.sheet = .helpRecover(user)
+                            }
+                        } else if user.recovering {
                             ActionRow(title: "A recovery is waiting for you", button: "Continue…") {
                                 model.sheet = .helpRecover(user)
                             }
@@ -4289,9 +4306,14 @@ private struct PersonDetail: View {
                             LabeledContent("Escrow", value: user.escrow ? "On" : "Off")
                         }
                     } header: {
-                        Text("If \(user.name) loses everything")
+                        Text(user.kitChange
+                            ? "\(user.name) is changing their Recovery Kit"
+                            : "If \(user.name) loses everything")
                     } footer: {
-                        Text(user.escrow
+                        Text(user.kitChange
+                            ? "Approve it once they read you the fingerprint their device shows for "
+                                + "it. Their other devices are signed out then."
+                            : user.escrow
                             ? "With new keys, what's shared with them comes back, and their own "
                                 + "logins and folders too: they keep them in escrow with you."
                             : "With new keys, what's shared with them comes back. Their own "
@@ -4702,11 +4724,57 @@ private struct KitDeviceNotice: View {
             }
         } message: {
             Text("It won\u{2019}t be able to sign in any more. Whoever added it has your Recovery "
-                + "Kit\u{2019}s words and could add another device with them. "
-                + (model.identity?.isOwner == true
-                    ? "\(appName) can\u{2019}t give the owner new words yet."
-                    : "Ask your team\u{2019}s owner to help you recover: that gives you new words, "
-                        + "and the old ones stop working."))
+                + "Kit\u{2019}s words and could add another device with them: change your kit in "
+                + "Settings \u{203A} Account, and the old one stops working.")
+        }
+    }
+}
+
+/// A change of this account's Recovery Kit while it waits: what comes next on the Mac that
+/// started it, and a way to stop it on the others, as whoever started it has the kit's words.
+private struct KitChangeNotice: View {
+    let model: AppModel
+    let change: KitChange
+    @State private var confirming = false
+
+    private var ownerName: String { model.users.first(where: \.isOwner)?.name ?? "your team's owner" }
+
+    private var text: String {
+        if change.here {
+            return change.owner
+                ? "Your new Recovery Kit takes effect \(when(change.until)). Until then, only this "
+                    + "Mac makes changes as the owner."
+                : "Your new Recovery Kit waits for \(ownerName) to approve it. Read them its "
+                    + "fingerprint: \(change.fingerprint)."
+        }
+        let device = change.deviceName.isEmpty ? "another device" : "\u{201C}\(change.deviceName)\u{201D}"
+        return "A change of your Recovery Kit was started on \(device) \(when(change.startedAt)). If "
+            + "it wasn\u{2019}t you, cancel it: whoever started it has your kit\u{2019}s words. Until "
+            + "it\u{2019}s done, only that device makes changes for your account."
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: change.here ? "key.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(change.here ? Color.accentColor : .orange)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if change.here {
+                Button("Show New Kit\u{2026}") { model.sheet = .newRecoveryKit }
+            }
+            Button("Cancel Change\u{2026}", role: .destructive) { confirming = true }
+        }
+        .confirmationDialog("Cancel the change of your Recovery Kit?", isPresented: $confirming) {
+            Button("Cancel Change", role: .destructive) {
+                Task { await model.cancelKitChange() }
+            }
+            Button("Keep It", role: .cancel) {}
+        } message: {
+            Text(change.here
+                ? "Your current kit works as before, and the new one won\u{2019}t."
+                : "Your current kit works as before. If someone else started it, they have your "
+                    + "kit\u{2019}s words: change it yourself afterwards.")
         }
     }
 }
@@ -4755,6 +4823,62 @@ private struct Notices: View {
             ForEach(model.kitDevices, id: \.deviceId) { device in
                 KitDeviceNotice(model: model, device: device)
                     .notice()
+            }
+            if let change = model.kitChange {
+                KitChangeNotice(model: model, change: change)
+                    .notice()
+            }
+            if model.kitChanged {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Text("Your Recovery Kit changed. The old one opens nothing now, and your other "
+                        + "devices were signed out: add them again from this Mac.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Show New Kit\u{2026}") { model.sheet = .recoveryKit(afterSetup: false) }
+                    Button {
+                        model.dismissKitChanged()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .notice()
+            }
+            if !model.revokedInvites.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "envelope.badge")
+                        .foregroundStyle(.orange)
+                    Text("These invites stopped working with your old kit: "
+                        + "\(ListFormatter.localizedString(byJoining: model.revokedInvites)). Invite "
+                        + (model.revokedInvites.count == 1 ? "them" : "each of them") + " again.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        model.dismissRevokedInvites()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .notice()
+            }
+            if let notice = model.ownerChangeNotice {
+                HStack(spacing: 8) {
+                    Image(systemName: "key.fill")
+                        .foregroundStyle(.tint)
+                    Text("\(model.users.first(where: \.isOwner)?.name ?? "Your team's owner") changed "
+                        + "their Recovery Kit. Their fingerprint is now \(notice.fingerprint). Your "
+                        + "Recovery Kit still works; print it again to have the new fingerprint on it.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Print Kit\u{2026}") { model.sheet = .recoveryKit(afterSetup: false) }
+                    Button {
+                        Task { await model.dismissOwnerChangeNotice() }
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .notice()
             }
             if let message = model.message {
                 HStack(spacing: 8) {
@@ -4842,6 +4966,7 @@ func matches(_ search: String, _ fields: String...) -> Bool {
 func status(of user: User) -> String {
     if user.isOwner { return "Owner" }
     if user.removed { return "Removed" }
+    if user.recovering && user.kitChange { return "Changing Recovery Kit" }
     if user.recovering { return "Recovering" }
     return user.approved ? "Approved" : "Waiting for approval"
 }

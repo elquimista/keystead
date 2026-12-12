@@ -117,6 +117,7 @@ mod tests {
             escrow_consent: None,
             escrow_sequence: 0,
             recovering: false,
+            kit_change: false,
             invite: None,
         }
     }

@@ -9,6 +9,7 @@ mod avatars;
 mod changes;
 mod error;
 mod groups;
+mod kit_changes;
 mod settings;
 mod transfers;
 mod vault;
@@ -356,6 +357,26 @@ const MIGRATIONS: &[&str] = &[
     // account's devices were added with the Recovery Kit, while the device is locked.
     "ALTER TABLE devices ADD COLUMN watch_hash BLOB;
      CREATE UNIQUE INDEX devices_watch ON devices (watch_hash) WHERE watch_hash IS NOT NULL;",
+    // 28 (0.40.0): changing a Recovery Kit. A member's change waits as a recovery, marked,
+    // with when it started; the device that changed an account's keys, which may give the
+    // account's folders and groups to the new ones itself; the owner's change while it
+    // waits, and each one done, for apps to follow; and each device's app version, from
+    // its last sign-in, so the owner's change waits for every device to follow it.
+    "ALTER TABLE recoveries ADD COLUMN kit_change INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE recoveries ADD COLUMN started_at INTEGER;
+     ALTER TABLE users ADD COLUMN kit_changed_device TEXT;
+     ALTER TABLE devices ADD COLUMN app_version TEXT;
+     CREATE TABLE owner_changes (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         handover TEXT NOT NULL,
+         device_id TEXT NOT NULL,
+         started_at INTEGER NOT NULL,
+         finishes_at INTEGER NOT NULL
+     );
+     CREATE TABLE owner_steps (
+         revision INTEGER PRIMARY KEY,
+         step TEXT NOT NULL
+     );",
 ];
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
@@ -373,6 +394,12 @@ pub struct AppState {
     recoveries: Arc<Mutex<HashMap<Vec<u8>, accounts::PendingRecovery>>>,
     /// Word of writes for the requests waiting for changes (`GET /v1/sync/wait`).
     changes: Arc<changes::Changes>,
+    /// For each account whose Recovery Kit is being changed, the device that started it:
+    /// the only one that makes changes for the account until it's done (see
+    /// `kit_changes::check_writes`).
+    changing_kits: Arc<Mutex<HashMap<UserId, kit_changes::Changing>>>,
+    /// How long the owner's change waits, in seconds: 72 hours unless set otherwise.
+    owner_change_wait: i64,
 }
 
 impl AppState {
@@ -438,6 +465,7 @@ impl AppState {
             tx.commit().await?;
         }
 
+        let changing_kits = kit_changes::load_changing(&mut *writer.acquire().await?).await?;
         Ok(Self {
             writer,
             readers,
@@ -445,7 +473,16 @@ impl AppState {
             challenges: Arc::default(),
             recoveries: Arc::default(),
             changes: Arc::new(changes::Changes::new()),
+            changing_kits: Arc::new(Mutex::new(changing_kits)),
+            owner_change_wait: OWNER_CHANGE_WAIT,
         })
+    }
+
+    /// Sets how long the owner's change of their Recovery Kit waits, in seconds, instead
+    /// of 72 hours: for tests, and checks on a throwaway server.
+    pub fn with_owner_change_wait(mut self, seconds: i64) -> Self {
+        self.owner_change_wait = seconds.max(0);
+        self
     }
 
     /// Answers the requests waiting for changes at once, and any that come later, so the
@@ -579,6 +616,18 @@ pub fn router(state: AppState) -> Router {
             "/v1/users/{user_id}/retired/{revision}",
             get(accounts::signed_before),
         )
+        .route("/v1/key-change", post(kit_changes::start_key_change))
+        .route(
+            "/v1/owner/key-change",
+            post(kit_changes::start_owner_change)
+                .get(kit_changes::owner_change_state)
+                .delete(kit_changes::cancel_owner_change),
+        )
+        .route(
+            "/v1/owner/key-change/finish",
+            post(kit_changes::finish_owner_change),
+        )
+        .route("/v1/owner/keys", get(kit_changes::owner_chain))
         .route("/v1/recovery/claim", post(accounts::claim_recovery))
         .route("/v1/recovery/state", post(accounts::recovery_state))
         .route(
@@ -705,8 +754,13 @@ async fn health() -> Json<Health> {
         invite_keys: true,
         settings: true,
         avatars: true,
+        key_changes: true,
     })
 }
+
+/// How long the owner's change of their Recovery Kit waits before it takes effect: long
+/// enough to notice one the owner didn't start over a weekend, and cancel it.
+const OWNER_CHANGE_WAIT: i64 = 72 * 60 * 60;
 
 /// How long a setup code works. A server is claimed right after it's first started, so a
 /// code still lying in an old log, or a server left unclaimed, isn't a way to own it for
@@ -772,7 +826,7 @@ type UserRow = (
     bool,
     Option<Vec<u8>>,
     i64,
-    bool,
+    i64,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
@@ -781,9 +835,10 @@ type UserRow = (
 const USER_COLUMNS: &str = "SELECT id, name, encryption_key, signing_key, approval, \
                             removed_at IS NOT NULL, revision, escrow_on, escrow_consent, \
                             escrow_sequence, \
-                            EXISTS (SELECT 1 FROM recoveries r WHERE r.user_id = users.id \
-                                    AND NOT r.approved \
-                                    AND r.expires_at > CAST(strftime('%s', 'now') AS INTEGER)), \
+                            COALESCE((SELECT 1 + r.kit_change FROM recoveries r \
+                                      WHERE r.user_id = users.id AND NOT r.approved \
+                                      AND r.expires_at > CAST(strftime('%s', 'now') AS INTEGER)), \
+                                     0), \
                             CASE WHEN approval IS NULL AND removed_at IS NULL \
                                  THEN invite_nonce END, \
                             CASE WHEN approval IS NULL AND removed_at IS NULL \
@@ -862,7 +917,7 @@ fn entry_from_row(
         escrow,
         escrow_consent,
         escrow_sequence,
-        recovering,
+        waiting,
         invite_nonce,
         invite_proof,
         removal,
@@ -901,7 +956,8 @@ fn entry_from_row(
         escrow,
         escrow_consent: escrow_consent.map(Into::into),
         escrow_sequence: escrow_sequence as u64,
-        recovering,
+        recovering: waiting > 0,
+        kit_change: waiting == 2,
         invite: invite_nonce
             .zip(invite_proof)
             .map(|(nonce, proof)| InviteProof {

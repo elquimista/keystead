@@ -457,6 +457,95 @@ a group stay out of escrow.
 The owner can open an escrowed account's own items and those folders at any time; apps
 say so. Without escrow, they don't come back for them.
 
+### Changing a Recovery Kit
+
+From 0.40.0 (`"key_changes": true` in `GET /v1/health`) an account can get a new account
+secret, so new words and new keys, from a device the person still has: for a kit someone
+may have seen. The device's platform makes
+the new secret and keeps it as it keeps the account's, until the change is done or ends;
+the app holds the keys from it while unlocked. From the start the old kit adds no device
+(`POST /v1/recover/challenge` and `POST /v1/recover` answer 403), the account adds none from
+another (`POST /v1/device-transfers` answers 409), and only the device that started the
+change makes changes for the account: anything but reading, cancelling, signing out and
+managing devices answers 409 from its other devices. So the list of what the old keys had
+signed, made when the change is approved or finished, holds nothing another device signed
+meanwhile, such as one someone added with the old kit before; apps tell the account's
+devices about those (see Recovering on a new device), to remove them first.
+
+**A member's change** waits for the owner, as a recovery does. The device sends the new
+public keys, signed with the keys now and the new ones (`POST /v1/key-change`,
+`{"change": {"user_id", "revision", "keys", "by_old", "by_new"}}`), both over
+
+```
+transcript("keystead/key-change/v1", user id, new revision, old encryption key,
+           old signing key, new encryption key, new signing key)
+```
+
+The server takes it from an approved member, never the owner, with the revision one above
+theirs and both signatures good, and only if no recovery or change of theirs waits. It
+waits as a recovery (a week), marked: the directory entry has `"recovering": true` and
+`"kit_change": true`, `GET /v1/users/{id}/recovery` says `"kit_change": true`, and the
+last sync page of each of the account's devices carries `key_change` (`KeyChangeWaiting`:
+the device it was started on, when, when it lapses, the new revision and keys). Any of
+them, or the owner, cancels it with `DELETE /v1/users/{id}/recovery`; a recovery the owner
+starts replaces it. The owner approves it exactly as a recovery, after hearing the new
+fingerprint from the person: the entry at the next revision and the signed list of what
+the old keys signed (`POST /v1/users/{id}/recovery/approval`). The server then keeps the
+device that asked, as it was added, removes the account's other devices, and marks what
+the old keys could open as waiting for copies for the new ones, as after a recovery.
+
+The device that asked moves to the new keys when a sync's directory lists them, approved,
+before taking the rest of that sync in: it still holds the old keys, so it gives the
+account's folders and groups to the new ones itself (`PUT /v1/folders/{id}/members/{user}/key`
+and `PUT /v1/groups/{id}/members/{user}/secret`, which the server allows for oneself from
+the device that changed the account's keys), keeps the old personal key wrapped for the
+new keys as after a recovery to seal its own items again, and seals its settings again.
+What was shared with it directly comes back through others' apps, as after a recovery. A
+sync that no longer shows the change, begun after the app had the new keys, means it
+ended: the platform drops the new secret.
+
+**The owner's change.** Nobody can vouch for the owner's new keys, so the old keys hand
+over to them: `POST /v1/owner/key-change`, `{"handover": {"revision", "from", "to",
+"by_old", "by_new"}}`, both signatures over
+
+```
+transcript("keystead/owner-keys/v1", new revision, old encryption key, old signing key,
+           new encryption key, new signing key)
+```
+
+The server takes it only once every device of everyone on the team runs Keystead 0.40.0
+or later, which follows the owner's keys: every request from the apps and the CLI carries
+their version in `Keystead-Version`, and the server notes it for the device at sign-in. It
+answers 409 naming the devices that don't. The change waits 72 hours (`finishes_at`); the
+last sync page of each of the owner's devices carries `owner_change`
+(`OwnerChangeWaiting`), and any of them cancels it with `DELETE /v1/owner/key-change`. If
+the device that started it is removed or signs out, it lapses. After the wait, that
+device finishes it on a sync: it gets `GET /v1/owner/key-change` (the digests of every
+signature the server holds by the owner's keys: as any account's, and the directory's
+approvals, removals and lists' approvals; and members' personal keys in escrow, wrapped
+for the old keys), adds what it holds itself, and sends `POST /v1/owner/key-change/finish`
+with its own entry at the new revision, approved by the new keys; the list of what the old
+keys had signed, `SignedBefore` for user 1 at the old revision, signed by the new keys; and
+the escrowed personal keys wrapped for the new keys. The server retires the old keys with
+the list, keeps the step (`{"handover", "signed_before"}`), revokes the invites nobody
+used (their names come back, for the owner to send again), removes the owner's other
+devices, and marks what the old keys could open as after a recovery. The device moves to
+the new keys as a member's does.
+
+**Following the owner's keys.** `GET /v1/owner/keys`, without signing in, lists every step,
+oldest first (`OwnerChain`). An app that sees the owner's entry at a higher revision than
+it pinned follows them from its pinned keys: both signatures of every step, revisions one
+apart, each starting from the keys the last ended with, each list signed by the step's new
+keys, and its pinned keys at their revision in the chain. Steps it took before must be
+there unchanged: one hand-over for each revision. Then the owner's keys are the new ones
+(`owner`, `owner_revision`), and each earlier set (`earlier_owners`, with its list) verifies
+an owner signature only if the signature's digest is on its list: directory approvals,
+removals, lists, group and folder entries, item versions. Lines and kits made before name
+the owner's fingerprint then; a new device follows the chain from the keys it names: later
+keys vouch for earlier ones, as every hand-over names both. Members' apps say once that the
+owner changed their kit, with the new fingerprint (`owner_change_notice`), and offer a new
+kit to print.
+
 ## Items
 
 An item version has two encrypted parts:
@@ -782,6 +871,10 @@ lost device until then.
 Unsigned flags show who has `escrow` on, as the server says, and who is `recovering`. Clients before 0.13.0
 can't check a revision above 0, and stop trusting that person until they're updated.
 
+Someone who changes their Recovery Kit gets new keys the same way (0.40.0 and later); the
+owner hands theirs over instead, and from then on the owner's earlier keys verify only
+what their list names (see Changing a Recovery Kit).
+
 **Signed removals** (0.32.0 and later). `"removed": true` is the server's word, which only
 takes access away, so apps have always acted on it. A server could also leave it out, or
 take it back, so the owner signs each removal too:
@@ -1007,6 +1100,12 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `DELETE /v1/users/{id}/recovery` | | 204 | Owner, or the person themselves |
 | `POST /v1/users/{id}/recovery/approval` | `ApproveRecoveryRequest` | 204 | Owner |
 | `GET /v1/users/{id}/retired/{revision}` | | `SignedBefore` | Anyone signed in |
+| `POST /v1/key-change` | `KeyChangeRequest` | 204 | Anyone approved but the owner, for themselves (0.40.0) |
+| `POST /v1/owner/key-change` | `OwnerKeyChangeRequest` | 204, or 409 naming devices that can't follow it | Owner (0.40.0) |
+| `GET /v1/owner/key-change` | | `OwnerChangeState` | Owner (0.40.0) |
+| `DELETE /v1/owner/key-change` | | 204 | Owner, any device (0.40.0) |
+| `POST /v1/owner/key-change/finish` | `FinishOwnerChangeRequest` | `OwnerChangeFinished` | The owner's device that started it, after the wait (0.40.0) |
+| `GET /v1/owner/keys` | | `OwnerChain` | Anyone, without signing in (0.40.0) |
 | `POST /v1/recovery/claim` | `ClaimRecoveryRequest` | `RecoveryClaimed` | The new device, with the token |
 | `POST /v1/recovery/state` | `RecoveryTokenRequest` | `RecoveryState` | The new device, with the token |
 | `PUT /v1/escrow` | `EscrowRequest` | 204 | Anyone but the owner, for themselves |

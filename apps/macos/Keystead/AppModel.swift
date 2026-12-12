@@ -119,6 +119,10 @@ final class AppModel {
         case joined
         /// The recovery kit; right after setup it first explains why it matters.
         case recoveryKit(afterSetup: Bool)
+        /// Changing the Recovery Kit, then the new kit.
+        case changeKit
+        /// The new kit of a change of the kit started on this Mac, while it waits.
+        case newRecoveryKit
         case signOut
         case newGroup
         /// Importing logins from a Passbolt export, or a KeePass or KeePassXC file, already
@@ -157,6 +161,8 @@ final class AppModel {
             case .fingerprint: "fingerprint"
             case .joined: "joined"
             case .recoveryKit: "recovery-kit"
+            case .changeKit: "change-kit"
+            case .newRecoveryKit: "new-recovery-kit"
             case .signOut: "sign-out"
             case .newGroup: "new-group"
             case .importLogins: "import-logins"
@@ -328,6 +334,16 @@ final class AppModel {
     /// Hears each new list of them, for a notification while the window isn't in front
     /// (see `KitAlerts`).
     @ObservationIgnored var onKitDevices: (([AccountDevice]) -> Void)?
+    /// A change of this account's Recovery Kit while it waits, from the last sync.
+    private(set) var kitChange: KitChange?
+    /// The change of the kit started on this Mac is done, until dismissed: the old kit
+    /// opens nothing now, and the account's other devices were signed out.
+    private(set) var kitChanged = false
+    /// The team's owner changed their Recovery Kit, until dismissed.
+    private(set) var ownerChangeNotice: OwnerChangeNotice?
+    /// After the owner's change of their kit: invites nobody had used, which stopped
+    /// working, until dismissed.
+    private(set) var revokedInvites: [String] = []
 
     /// This Mac's profile, for asking while locked which devices the kit added; nil before
     /// it's set up.
@@ -1701,7 +1717,7 @@ final class AppModel {
         #if DEBUG
         if isDemo {
             await demoLatency()
-            return PendingRecovery(claimed: true, escrow: true)
+            return PendingRecovery(claimed: true, escrow: true, kitChange: user.kitChange)
         }
         #endif
         let id = user.userId
@@ -1880,6 +1896,11 @@ final class AppModel {
             lockNote = nil
             phase = .working(Self.unlockingStatus)
             let (vault, signer) = try await openVault(with: approval)
+            // A change of the Recovery Kit started here waits: the vault holds the new keys
+            // too, for a sync to finish it with.
+            if let newSecret = approval.newSecret {
+                try vault.resumeKitChange(newSecret: newSecret.withUnsafeBytes { Data($0) })
+            }
             try await finishUnlocking(vault, signer: signer)
             if awayWhileUnlocking {
                 lockBecauseAway()
@@ -1925,6 +1946,9 @@ final class AppModel {
         let secret: SymmetricKey
         /// The random secret that opens a sign-in key made since; nil for one from before.
         let signingSecret: SymmetricKey?
+        /// The account's new secret, while a change of its Recovery Kit started on this Mac
+        /// waits.
+        let newSecret: SymmetricKey?
 
         /// What the sign-in key signs with: its secret, if it has one, so signing in never
         /// asks; else the approval, which asks again once it has run out.
@@ -1947,16 +1971,19 @@ final class AppModel {
         reason: String, password: String? = nil, askForPassword: Bool = true
     ) async throws -> Approval {
         let device = try store.load()
-        /// What `key` opens: the account secret, and the sign-in key's secret if wrapped.
+        /// What `key` opens: the account secret, the sign-in key's secret if wrapped, and the
+        /// account's new secret while a change of its kit waits.
         func open(
-            _ key: SecureEnclaveDeviceKey, _ secret: WrappedKey, _ signing: WrappedKey?, _ context: LAContext
+            _ key: SecureEnclaveDeviceKey, _ secret: WrappedKey, _ signing: WrappedKey?, _ context: LAContext,
+            new: WrappedKey?
         ) throws -> Approval {
             Approval(
                 context: context,
                 secret: try AccountSecretWrap.unwrap(secret, with: key.privateKey),
                 signingSecret: try signing.map {
                     try AccountSecretWrap.unwrap($0, with: key.privateKey, info: AccountSecretWrap.signInKeyInfo)
-                })
+                },
+                newSecret: try new.map { try AccountSecretWrap.unwrap($0, with: key.privateKey) })
         }
         guard let unlock = device.passwordUnlock else {
             let context = try await DeviceAuthentication.authenticate(reason: reason)
@@ -1965,7 +1992,7 @@ final class AppModel {
                     + "your Recovery Kit.")
             }
             let key = try SecureEnclaveDeviceKey.restore(from: handle, context: context)
-            return try open(key, wrapped, device.signingSecret, context)
+            return try open(key, wrapped, device.signingSecret, context, new: device.newAccountSecret)
         }
         if password == nil, let handle = unlock.touchIDKey, let wrapped = unlock.touchIDSecret,
             DeviceAuthentication.touchIDAvailable
@@ -1973,7 +2000,7 @@ final class AppModel {
             do {
                 let context = try await DeviceAuthentication.authenticateWithTouchID(reason: reason)
                 let key = try SecureEnclaveDeviceKey.restore(from: handle, context: context)
-                return try open(key, wrapped, unlock.touchIDSigningSecret, context)
+                return try open(key, wrapped, unlock.touchIDSigningSecret, context, new: unlock.newTouchIDSecret)
             } catch let error as LAError
                 where [.userFallback, .biometryLockout, .biometryNotAvailable, .biometryNotEnrolled]
                     .contains(error.code)
@@ -1988,7 +2015,9 @@ final class AppModel {
                     from: unlock.passwordKey, context: DeviceAuthentication.context(password: typed))
                 // Without a secret of its own, the sign-in key asks for Touch ID or the Mac
                 // password when signing in afresh.
-                return try open(key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext())
+                return try open(
+                    key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext(),
+                    new: unlock.newPasswordSecret)
             } catch where DeviceAuthentication.isWrongPassword(error) {
                 return nil
             }
@@ -2055,9 +2084,17 @@ final class AppModel {
             passwordKey: passwordKey.dataRepresentation,
             passwordSecret: passwordSecret,
             touchIDSigningSecret: try touchIDKey.flatMap(wrapSigning),
-            passwordSigningSecret: try wrapSigning(passwordKey))
+            passwordSigningSecret: try wrapSigning(passwordKey),
+            // A change of the kit waiting keeps its new secret, wrapped to the new keys too.
+            newTouchIDSecret: try approval.newSecret.flatMap { new in
+                try touchIDKey.map { try AccountSecretWrap.wrap(new, to: $0.publicKey) }
+            },
+            newPasswordSecret: try approval.newSecret.map {
+                try AccountSecretWrap.wrap($0, to: passwordKey.publicKey)
+            })
         device.agreementKey = nil
         device.accountSecret = nil
+        device.newAccountSecret = nil
         device.signingSecret = nil
         try store.save(device)
         readUnlockSetting()
@@ -2132,6 +2169,9 @@ final class AppModel {
         let agreementKey = try SecureEnclaveDeviceKey.create()
         device.agreementKey = agreementKey.dataRepresentation
         device.accountSecret = try AccountSecretWrap.wrap(approval.secret, to: agreementKey.publicKey)
+        device.newAccountSecret = try approval.newSecret.map {
+            try AccountSecretWrap.wrap($0, to: agreementKey.publicKey)
+        }
         device.signingSecret = try approval.signingSecret.map {
             try AccountSecretWrap.wrap($0, to: agreementKey.publicKey, info: AccountSecretWrap.signInKeyInfo)
         }
@@ -2208,6 +2248,10 @@ final class AppModel {
         message = nil
         approvedNames = []
         kitDevices = []
+        kitChange = nil
+        kitChanged = false
+        ownerChangeNotice = nil
+        revokedInvites = []
         hidesPlainHTTPNotice = false
         phase = .locked
     }
@@ -2472,7 +2516,22 @@ final class AppModel {
                 approvedNames += result.approved
             }
             update(\.kitDevices, to: try await perform { try $0.kitDevices() })
-            if result.older > 0 || result.serverWentBack {
+            if result.kitChanged {
+                keepNewSecret()
+                kitChanged = true
+            }
+            if result.kitChangeEnded {
+                dropNewSecret()
+            }
+            if !result.revokedInvites.isEmpty {
+                revokedInvites = result.revokedInvites
+            }
+            update(\.kitChange, to: try await perform { try $0.kitChange() })
+            update(\.ownerChangeNotice, to: try await perform { try $0.ownerChangeNotice() })
+            if result.kitChangeEnded {
+                message = "The change of your Recovery Kit ended without being done: it was "
+                    + "cancelled, or it lapsed. Your current kit works as before."
+            } else if result.older > 0 || result.serverWentBack {
                 // A server restored from a backup looks like this; so does one that lies.
                 message = (result.older > 0
                     ? "The server sent older copies of \(result.older) login(s), folder(s) or "
@@ -4210,6 +4269,121 @@ final class AppModel {
         return RecoveryKit(words: try recoveryWords(accountSecret: secret), identity: identity)
     }
 
+    // MARK: - Changing the Recovery Kit
+
+    /// Starts changing this account's Recovery Kit, after Touch ID: a new secret, kept on
+    /// this Mac wrapped as the account's is before the server hears of it, until the change
+    /// is done or ends. Returns the new kit, to save now. From now on the old kit adds no
+    /// device; a member's change waits for the owner to approve it, the owner's for 72 hours.
+    func startKitChange() async throws -> RecoveryKit {
+        guard let identity else { throw AppError("Unlock \(appName) first.") }
+        #if DEBUG
+        if isDemo { throw AppError("The demo can't change its Recovery Kit.") }
+        #endif
+        let approval = try await approve(reason: "change your Recovery Kit")
+        let secret = SymmetricKey(size: .bits256)
+        var device = try store.load()
+        try wrapNewSecret(secret, into: &device, context: approval.context)
+        try store.save(device)
+        let bytes = secret.withUnsafeBytes { Data($0) }
+        do {
+            _ = try await perform { try $0.startKitChange(newSecret: bytes) }
+        } catch {
+            dropNewSecret()
+            throw error
+        }
+        await refresh()
+        return RecoveryKit(words: try recoveryWords(accountSecret: bytes), identity: identity)
+    }
+
+    /// The new kit of the change started on this Mac, again, after Touch ID.
+    func newRecoveryKit() async throws -> RecoveryKit {
+        guard let identity else { throw AppError("Unlock \(appName) first.") }
+        guard let secret = try await approve(reason: "show your new Recovery Kit").newSecret else {
+            throw AppError("No change of your Recovery Kit was started on this Mac.")
+        }
+        return RecoveryKit(
+            words: try recoveryWords(accountSecret: secret.withUnsafeBytes { Data($0) }), identity: identity)
+    }
+
+    /// Stops a change of this account's kit before it's done, from any of its devices.
+    func cancelKitChange() async {
+        do {
+            try await perform { try $0.cancelKitChange() }
+            dropNewSecret()
+            kitChange = nil
+        } catch {
+            message = describe(error)
+        }
+    }
+
+    func dismissKitChanged() {
+        kitChanged = false
+    }
+
+    func dismissOwnerChangeNotice() async {
+        ownerChangeNotice = nil
+        try? await perform { try $0.dismissOwnerChangeNotice() }
+    }
+
+    func dismissRevokedInvites() {
+        revokedInvites = []
+    }
+
+    /// Wraps the new secret to this Mac's keys as the account secret is wrapped: to the key
+    /// Touch ID or the Mac password opens, or to the Touch ID and Keystead password keys.
+    /// Only their public halves are used, so this asks nothing.
+    private func wrapNewSecret(
+        _ secret: SymmetricKey, into device: inout DeviceStore.Device, context: LAContext
+    ) throws {
+        if var unlock = device.passwordUnlock {
+            let passwordKey = try SecureEnclaveDeviceKey.restore(from: unlock.passwordKey, context: context)
+            unlock.newPasswordSecret = try AccountSecretWrap.wrap(secret, to: passwordKey.publicKey)
+            unlock.newTouchIDSecret = try unlock.touchIDKey.map {
+                try AccountSecretWrap.wrap(
+                    secret, to: try SecureEnclaveDeviceKey.restore(from: $0, context: context).publicKey)
+            }
+            device.passwordUnlock = unlock
+        } else if let handle = device.agreementKey {
+            let key = try SecureEnclaveDeviceKey.restore(from: handle, context: context)
+            device.newAccountSecret = try AccountSecretWrap.wrap(secret, to: key.publicKey)
+        } else {
+            throw AppError("This Mac's key is missing. Sign out and recover your account with your "
+                + "Recovery Kit.")
+        }
+    }
+
+    /// The change is done: the new secret is the account's from now on, the old forgotten.
+    private func keepNewSecret() {
+        guard var device = try? store.load() else { return }
+        if let new = device.newAccountSecret {
+            device.accountSecret = new
+        }
+        if var unlock = device.passwordUnlock {
+            if let new = unlock.newPasswordSecret { unlock.passwordSecret = new }
+            if let new = unlock.newTouchIDSecret { unlock.touchIDSecret = new }
+            unlock.newPasswordSecret = nil
+            unlock.newTouchIDSecret = nil
+            device.passwordUnlock = unlock
+        }
+        device.newAccountSecret = nil
+        do {
+            try store.save(device)
+        } catch {
+            message = "Couldn't keep your new Recovery Kit's secret on this Mac (\(describe(error))). "
+                + "Keep \(appName) open and try again."
+        }
+    }
+
+    /// The change ended without being done: the new secret is forgotten.
+    private func dropNewSecret() {
+        guard var device = try? store.load() else { return }
+        device.newAccountSecret = nil
+        device.passwordUnlock?.newPasswordSecret = nil
+        device.passwordUnlock?.newTouchIDSecret = nil
+        try? store.save(device)
+    }
+
     /// Starts adding another device to this account; returns the setup line to copy to it.
     func startAddingDevice() async throws -> String {
         #if DEBUG
@@ -4467,7 +4641,8 @@ extension AppModel {
     ) -> User {
         User(
             userId: id, name: name, approved: approved, isOwner: owner, removed: removed,
-            escrow: escrow, recovering: false, keysReplaced: false, inviteMismatch: inviteMismatch,
+            escrow: escrow, recovering: false, kitChange: false, keysReplaced: false,
+            inviteMismatch: inviteMismatch,
             avatarId: id == 2 ? tileImageId(png: demoMoPicture) : "")
     }
 
@@ -4828,6 +5003,45 @@ extension AppModel {
         identity.server = plain ? "http://keys.example.com:8080" : "https://keys.example.com"
         identity.privateConnection = !plain
         self.identity = identity
+    }
+
+    /// A change of the demo account's Recovery Kit while it waits: started on this Mac or
+    /// another, the owner's or a member's; nil for none.
+    func showDemoKitChange(here: Bool, owner: Bool) {
+        let today = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: .now) ?? .now
+        let started = Int64(today.timeIntervalSince1970)
+        kitChange = KitChange(
+            here: here, deviceName: "MacBook Pro", startedAt: started,
+            until: started + (owner ? 72 : 7 * 24) * 3600,
+            fingerprint: "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b", owner: owner)
+    }
+
+    func hideDemoKitChange() {
+        kitChange = nil
+    }
+
+    func showDemoKitChanged(_ on: Bool = true) {
+        kitChanged = on
+    }
+
+    /// The team's owner changed their Recovery Kit, and invites stopped working.
+    func showDemoOwnerChange(_ on: Bool = true) {
+        ownerChangeNotice = on
+            ? OwnerChangeNotice(at: Int64(Date.now.timeIntervalSince1970),
+                fingerprint: "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b")
+            : nil
+        revokedInvites = on ? ["Riley"] : []
+    }
+
+    /// Mo is changing their Recovery Kit, waiting for the owner to approve it.
+    func showDemoMemberKitChange(_ on: Bool = true) {
+        users = users.map { user in
+            guard user.userId == 2 else { return user }
+            var user = user
+            user.recovering = on
+            user.kitChange = on
+            return user
+        }
     }
 
     /// Someone added a device to the demo account with its Recovery Kit, today at 14:02,

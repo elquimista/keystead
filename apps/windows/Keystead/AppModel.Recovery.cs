@@ -271,13 +271,14 @@ internal sealed partial class AppModel
         private set => Set(ref kitCopied, value);
     }
 
-    private void ShowKit(string words, bool afterSetup)
+    private void ShowKit(string words, bool afterSetup, bool newKit = false)
     {
         if (Me is not { } me)
         {
             return;
         }
         KitAfterSetup = afterSetup;
+        KitIsNew = newKit;
         KitWordsShown = false;
         KitCopied = false;
         Kit = new(words.Split(' ', StringSplitOptions.RemoveEmptyEntries), me.Name, me.Server, me.Fingerprint, me.OwnerFingerprint);
@@ -583,10 +584,7 @@ internal sealed partial class AppModel
     /// Who loses what if the device the notice is about is removed, and what to do next.
     public string RemoveKitDeviceText =>
         "It won't be able to sign in any more. Whoever added it has your Recovery Kit's words and could add "
-        + "another device with them. "
-        + (Me?.IsOwner == true
-            ? "Keystead can't give the owner new words yet."
-            : "Ask your team's owner to help you recover: that gives you new words, and the old ones stop working.");
+        + "another device with them: change your kit on your account page, and the old one stops working.";
 
 #if DEBUG
     /// Someone added a device to the demo account with its Recovery Kit, today at 14:02.

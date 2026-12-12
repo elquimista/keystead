@@ -94,6 +94,9 @@ pub struct RecoveryRequest {
     /// Their personal key is in escrow, so their own logins and the folders only they
     /// could open can come back.
     pub escrow: bool,
+    /// They're changing their Recovery Kit from a device they have (0.40.0 and later),
+    /// rather than recovering: the new keys came from that device.
+    pub kit_change: bool,
 }
 
 /// A recovery the owner approved.
@@ -188,7 +191,8 @@ pub fn finish_recovery(path: &Path, account: NewAccount<'_>, line: &RecoveryLine
     client.sign_in(account.device_id, account.signer.as_ref())?;
     let directory: Directory = client.get("/v1/directory", &[])?;
     let owner = owner_entry(&directory)?;
-    check_owner(
+    let trusted = check_owner(
+        &client,
         owner,
         Owner::Fingerprint(&line.owner_fingerprint),
         "ask the owner for a new recovery line",
@@ -196,7 +200,7 @@ pub fn finish_recovery(path: &Path, account: NewAccount<'_>, line: &RecoveryLine
     let me = directory
         .entries
         .iter()
-        .find(|entry| entry.keys == keys.public() && entry.verify(&owner.keys).is_ok())
+        .find(|entry| entry.keys == keys.public() && entry.verify(trusted.keys()).is_ok())
         .context("the owner hasn't approved this device's keys. Don't trust this server.")?;
     let mut profile = Profile::new(
         account.server,
@@ -205,6 +209,7 @@ pub fn finish_recovery(path: &Path, account: NewAccount<'_>, line: &RecoveryLine
         account.device_id,
         owner.keys.clone(),
     );
+    profile.trust_owner(trusted);
     profile.set_directory(directory.entries.clone());
     Vault::create(path, profile, keys, account.signer)
 }
@@ -242,6 +247,7 @@ impl Vault {
             Ok(request) => Ok(Some(RecoveryRequest {
                 claimed: request.keys.is_some(),
                 escrow: request.escrow.is_some(),
+                kit_change: request.kit_change,
             })),
             Err(Failure::Status { code: 404, .. }) => Ok(None),
             Err(error) => Err(error.into()),
@@ -494,7 +500,7 @@ impl Vault {
         let agreed_before = self
             .profile
             .trusted_entry(self.profile.user_id)
-            .is_some_and(|entry| entry.earlier_keys_consented(&self.profile.owner));
+            .is_some_and(|entry| entry.earlier_keys_consented(self.profile.owner_keys()));
         for item_id in own {
             if let Err(error) = self.resave(item_id) {
                 summary.rekey_problems.push(format!(

@@ -467,7 +467,11 @@ pub(crate) async fn restore_group_secret(
     .bind(auth.user_id.0)
     .fetch_one(&mut *tx)
     .await?;
-    if !in_group {
+    // Or, for themselves, the device that changed their kit, which still holds the old
+    // keys.
+    let changed_here = user == auth.user_id
+        && crate::kit_changes::changed_keys_here(&mut tx, user, auth.device_id).await?;
+    if !in_group && !changed_here {
         return Err(ApiError::Forbidden(
             "only someone in the group can give its secret".into(),
         ));
