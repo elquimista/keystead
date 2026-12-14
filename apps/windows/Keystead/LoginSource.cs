@@ -36,7 +36,32 @@ internal interface ILoginSource
     /// Who has a folder besides you, people and groups, to tell whether moving a login into
     /// or out of it changes who has it.
     HashSet<string> FolderOthers(string folder);
+
+    /// Whom a login can be shared with: the team's approved people, you among them, and its
+    /// groups, as of the last sync.
+    Team TeamMembers();
+    /// Who has a login directly, and the groups it's shared with, with roles: asks the server.
+    Sharing LoginSharing(string itemId);
+    /// Shares a login with a person or a group, without the rest of its folder; returns
+    /// their name.
+    string ShareLogin(string itemId, ShareWith with, Role role);
+    /// Changes the role of someone, or a group, a login is shared with directly.
+    void SetLoginRole(string itemId, ShareWith with, Role role);
+    /// Takes a person's or a group's copy of a login away; returns their name.
+    string UnshareLogin(string itemId, ShareWith with);
 }
+
+/// A person, by user id, or a group, by name, that a login is shared with or could be.
+internal sealed record ShareWith(long? UserId, string? Group)
+{
+    public static ShareWith Person(long userId) => new(userId, null);
+    public static ShareWith GroupNamed(string name) => new(null, name);
+}
+
+/// The team as sharing sees it: approved people who haven't been removed, and the groups.
+internal sealed record Team(Teammate[] People, TeamGroup[] Groups);
+internal sealed record Teammate(long UserId, string Name);
+internal sealed record TeamGroup(string Id, string Name);
 
 /// What the server keeps, by the version it runs: older ones take fewer of a login's
 /// fields, and the editor says so rather than failing on Save.
@@ -80,4 +105,33 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
             .Concat(sharing.Groups.Select(group => $"group {group.GroupId}"))
             .ToHashSet();
     }
+
+    public Team TeamMembers() => new(
+        vault.KnownUsers()
+            .Where(user => user.Approved && !user.Removed)
+            .Select(user => new Teammate(user.UserId, user.Name))
+            .ToArray(),
+        vault.Groups().Select(group => new TeamGroup(group.Id, group.Name)).ToArray());
+
+    public Sharing LoginSharing(string itemId) => vault.LoginSharing(itemId);
+
+    public string ShareLogin(string itemId, ShareWith with, Role role) => with.UserId is { } userId
+        ? vault.ShareLogin(itemId, userId, role)
+        : vault.ShareLoginWithGroup(itemId, with.Group!, role);
+
+    public void SetLoginRole(string itemId, ShareWith with, Role role)
+    {
+        if (with.UserId is { } userId)
+        {
+            vault.SetLoginRole(itemId, userId, role);
+        }
+        else
+        {
+            vault.SetLoginGroupRole(itemId, with.Group!, role);
+        }
+    }
+
+    public string UnshareLogin(string itemId, ShareWith with) => with.UserId is { } userId
+        ? vault.UnshareLogin(itemId, userId)
+        : vault.UnshareLoginGroup(itemId, with.Group!);
 }

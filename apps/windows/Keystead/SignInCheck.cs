@@ -231,6 +231,54 @@ internal static class SignInCheck
                     ? "The server's invites have no key: the owner approves by fingerprint"
                     : $"The owner's sync approved {joined.Name} on its own");
 
+                // Sharing, through the same calls the Share dialog makes.
+                if (listed2)
+                {
+                    step = "sharing a login as the Share dialog does";
+                    var them = ShareWith.Person(joined.UserId);
+                    var offered = source.TeamMembers().People.Any(person => person.UserId == joined.UserId);
+                    var sharedWith = source.ShareLogin(loginId, them, Role.View);
+                    guest.Sync();
+                    var opens = guest.Items().Any(login => login.Id == loginId) && guest.Password(loginId) == password;
+                    source.SetLoginRole(loginId, them, Role.Edit);
+                    var listedRole = source.LoginSharing(loginId).People.FirstOrDefault(person => person.UserId == joined.UserId)?.Role;
+                    guest.Sync();
+                    var theirRole = guest.Items().FirstOrDefault(login => login.Id == loginId)?.Role;
+                    source.UnshareLogin(loginId, them);
+                    guest.Sync();
+                    var lost = !guest.Items().Any(login => login.Id == loginId)
+                        && !source.LoginSharing(loginId).People.Any(person => person.UserId == joined.UserId);
+                    if (!offered || sharedWith != joined.Name || !opens || listedRole != Role.Edit || theirRole != Role.Edit || !lost)
+                    {
+                        report($"FAILED {step}: offered {offered}, shared with “{sharedWith}”, they open it {opens}, "
+                            + $"listed as {listedRole}, their role {theirRole}, taken away {lost}");
+                        return false;
+                    }
+                    report($"Shared a login with {joined.Name}, who opened it; made them an editor, then took it away");
+
+                    step = "sharing a login with a group";
+                    const string groupName = "Windows check group";
+                    vault.CreateGroup(groupName, [joined.UserId]);
+                    var group = ShareWith.GroupNamed(groupName);
+                    var groupOffered = source.TeamMembers().Groups.Any(each => each.Name == groupName);
+                    source.ShareLogin(loginId, group, Role.View);
+                    guest.Sync();
+                    var throughGroup = guest.Items().Any(login => login.Id == loginId) && guest.Password(loginId) == password;
+                    source.SetLoginRole(loginId, group, Role.Edit);
+                    var groupRole = source.LoginSharing(loginId).Groups.FirstOrDefault(each => each.Name == groupName)?.Role;
+                    source.UnshareLogin(loginId, group);
+                    guest.Sync();
+                    var groupLost = !guest.Items().Any(login => login.Id == loginId)
+                        && source.LoginSharing(loginId).Groups.Length == 0;
+                    if (!groupOffered || !throughGroup || groupRole != Role.Edit || !groupLost)
+                    {
+                        report($"FAILED {step}: offered {groupOffered}, they open it {throughGroup}, listed as {groupRole}, "
+                            + $"taken away {groupLost}");
+                        return false;
+                    }
+                    report($"Shared it with a group {joined.Name} is in, made the group editors, then took it away");
+                }
+
                 step = "recovering with the Recovery Kit";
                 watch.Restart();
                 var me = vault.Identity();

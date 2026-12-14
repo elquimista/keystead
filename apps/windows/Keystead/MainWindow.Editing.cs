@@ -37,6 +37,13 @@ public partial class MainWindow
         DetailsPanel.Visibility = Visible(model.Selected is not null && editing is null);
         EditButton.IsEnabled = model.CanEditSelected;
         MoreButton.IsEnabled = editing is null && model.Selected?.Item is { } item && AppModel.CanChange(item);
+        // Share for its managers; Access, to see who has it, for everyone else.
+        var shown = model.Selected?.Item;
+        var manages = shown is not null && AppModel.Manages(shown);
+        ShareLoginButton.IsEnabled = editing is null && shown is not null;
+        ShareLoginLabel.Text = manages ? "Share" : "Access";
+        ShareLoginGlyph.Text = manages ? "" : "";
+        ShareLoginButton.ToolTip = manages ? "Share this login with someone or a group" : "See who has this login";
         RelatedPanel.Visibility = Visible(model.RelatedRows.Count > 0);
         if (editing != shownEditor)
         {
@@ -1125,7 +1132,7 @@ public partial class MainWindow
             }
             return true;
         }
-        return false;
+        return ShareKeyPressed(e);
     }
 
     /// Locking takes the questions and lists away, unanswered.
@@ -1138,6 +1145,7 @@ public partial class MainWindow
             waiting.TrySetResult(askCancel);
         }
         Picked(null);
+        CloseShare();
         TilePopup.IsOpen = false;
     }
 
@@ -1327,7 +1335,7 @@ public partial class MainWindow
     /// Editing for `--snapshot`: options `edit`, `newlogin`, `filled`, `changed`,
     /// `signin=<how>`, `showpassword`, `shownotes`, `related`, `editend`, `tilepicker`,
     /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`,
-    /// `ask=<delete, archive, move or leave>`.
+    /// `ask=<delete, archive, move, share or leave>`, `rolemenu` (with `ask=share`).
     internal async Task ShowDemoEditingAsync(string[] options)
     {
         string? Option(string name) =>
@@ -1418,6 +1426,21 @@ public partial class MainWindow
                 break;
             case "move":
                 MoveClicked(this, new RoutedEventArgs());
+                break;
+            case "share":
+                await ShowShareAsync();
+                UpdateLayout();
+                // The first role that can change, its menu open.
+                var roleButton = new[] { SharePeople, ShareGroups }
+                    .SelectMany(list => Enumerable.Range(0, list.Items.Count)
+                        .Select(index => list.ItemContainerGenerator.ContainerFromIndex(index))
+                        .OfType<DependencyObject>()
+                        .Select(Descendant<Button>))
+                    .FirstOrDefault(button => button is { IsVisible: true });
+                if (options.Contains("rolemenu") && roleButton is not null)
+                {
+                    AccessRoleClicked(roleButton, new RoutedEventArgs());
+                }
                 break;
             case "leave":
                 // A change, then another login clicked.

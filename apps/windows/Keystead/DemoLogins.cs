@@ -54,7 +54,91 @@ internal sealed class DemoLogins : ILoginSource
     private readonly Dictionary<string, LoginDetails> saved = [];
     private int nextId = 100;
 
-    public ItemSummary[] Items() => [.. logins];
+    private static readonly Teammate[] Teammates =
+    [
+        new(1, "Sam Rivera"), new(2, "Mo Chen"), new(3, "Priya Patel"), new(4, "Jordan Lee"),
+    ];
+    private static readonly TeamGroup[] TeamGroups = [new("g1", "On-call"), new("g2", "Finance team")];
+
+    /// Who has each login directly, and the groups it's shared with, as the server would say:
+    /// whoever made one outside folders, then everyone it's shared with.
+    private readonly Dictionary<string, (List<Person> People, List<GroupShare> Groups)> shares = new()
+    {
+        ["4"] = ([new(2, "Mo Chen", Role.Edit, false)], []),
+        ["11"] = ([new(1, "Sam Rivera", Role.Manage, true)], [new("g1", "On-call", Role.View, false)]),
+        ["13"] = ([new(2, "Mo Chen", Role.Manage, false), new(1, "Sam Rivera", Role.View, true)], []),
+    };
+
+    public ItemSummary[] Items() => [.. logins.Select(login =>
+    {
+        var (people, groups) = Shares(login);
+        return login with
+        {
+            SharedWith = [.. people.Where(person => !person.IsMe && person.Name != login.Owner).Select(person => person.Name)],
+            SharedWithGroups = [.. groups.Select(group => group.Name)],
+        };
+    })];
+
+    private (List<Person> People, List<GroupShare> Groups) Shares(ItemSummary login)
+    {
+        if (!shares.TryGetValue(login.Id, out var found))
+        {
+            found = (login.Folder is null && !login.SharedWithMe ? [new(Me.UserId, Me.Name, Role.Manage, true)] : [], []);
+            shares[login.Id] = found;
+        }
+        return found;
+    }
+
+    public Team TeamMembers() => new(Teammates, TeamGroups);
+
+    public Sharing LoginSharing(string itemId)
+    {
+        var (people, groups) = Shares(Find(itemId));
+        return new Sharing([.. people], [.. groups]);
+    }
+
+    public string ShareLogin(string itemId, ShareWith with, Role role)
+    {
+        var (people, groups) = Shares(Find(itemId));
+        if (with.UserId is { } userId)
+        {
+            var mate = Teammates.First(mate => mate.UserId == userId);
+            people.Add(new(userId, mate.Name, role, userId == Me.UserId));
+            return mate.Name;
+        }
+        var group = TeamGroups.First(group => group.Name == with.Group);
+        groups.Add(new(group.Id, group.Name, role, false));
+        return group.Name;
+    }
+
+    public void SetLoginRole(string itemId, ShareWith with, Role role)
+    {
+        var (people, groups) = Shares(Find(itemId));
+        if (with.UserId is { } userId)
+        {
+            var index = people.FindIndex(person => person.UserId == userId);
+            people[index] = people[index] with { Role = role };
+        }
+        else
+        {
+            var index = groups.FindIndex(group => group.Name == with.Group);
+            groups[index] = groups[index] with { Role = role };
+        }
+    }
+
+    public string UnshareLogin(string itemId, ShareWith with)
+    {
+        var (people, groups) = Shares(Find(itemId));
+        if (with.UserId is { } userId)
+        {
+            var person = people.First(person => person.UserId == userId);
+            people.Remove(person);
+            return person.Name;
+        }
+        var group = groups.First(group => group.Name == with.Group);
+        groups.Remove(group);
+        return group.Name;
+    }
 
     public FolderSummary[] FolderSummaries() => Folders;
 

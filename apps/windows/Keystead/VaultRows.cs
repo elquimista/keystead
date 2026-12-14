@@ -80,6 +80,8 @@ internal sealed class LoginRow : INotifyPropertyChanged
     public Visibility MoveVisibility => Shown(AppModel.CanMove(Item));
     public Visibility ArchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is null);
     public Visibility UnarchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is not null);
+    /// Share… for its managers; Access… for everyone else, to see who has it.
+    public string ShareHeader => AppModel.Manages(Item) ? "Share…" : "Access…";
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 

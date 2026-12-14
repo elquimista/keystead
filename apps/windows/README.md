@@ -50,9 +50,17 @@ details in a card. Spacing is compact.
 - More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,
   asking first when that changes who has it besides you; archive it, with why, or bring
   it back; and delete it (Delete), saying who loses it. Viewing shows the logins one goes
-  with and the one it signs in through, a click away. Not there yet: sharing a login,
-  its history, and reading a one-time code's secret from a QR code; the Mac app does
-  those.
+  with and the one it signs in through, a click away. Not there yet: its history, and
+  reading a one-time code's secret from a QR code; the Mac app does those.
+- **Sharing a login**, as the Mac's Share sheet (`MainWindow.Sharing.cs`,
+  `AppModel.Sharing.cs`): Share beside Edit, and Share… in the list's right-click menu,
+  share it with an approved person or a group, as Can view, Can edit or Can manage,
+  without the rest of its folder. The dialog lists who has it directly and its groups;
+  each row's role is a menu for the login's managers, to change it or remove them. Who
+  made a login outside folders always manages it, so their row says "Made it". For
+  everyone else the button is Access, showing the same lists. Sharing several logins at
+  once isn't there yet: the list picks one at a time. `--check` shares a login with the
+  guest it invites, then with a group they're in, changing the role and taking it away.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent

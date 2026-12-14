@@ -49,9 +49,10 @@
                       Visibility="{Binding WebsiteVisibility}" />
             <MenuItem Header="Copy website address" Click="CopyWebsiteClicked"
                       Visibility="{Binding WebsiteVisibility}" />
-            <Separator Visibility="{Binding ChangeVisibility}" />
+            <Separator />
             <MenuItem Header="Edit" InputGestureText="Ctrl+E" Click="EditClicked"
                       Visibility="{Binding ChangeVisibility}" />
+            <MenuItem Header="{Binding ShareHeader}" Click="ShareLoginClicked" />
             <MenuItem Header="Move to folder…" Click="MoveClicked" Visibility="{Binding MoveVisibility}" />
             <MenuItem Header="Archive…" Click="ArchiveClicked" Visibility="{Binding ArchiveVisibility}" />
             <MenuItem Header="Unarchive" Click="UnarchiveClicked" Visibility="{Binding UnarchiveVisibility}" />
@@ -283,6 +284,48 @@
                     </StackPanel>
                 </DockPanel>
             </Button>
+        </DataTemplate>
+
+        <!-- Someone or a group with a login directly, in the Share dialog: their initials or
+             the group's symbol, the name, and their role, a menu for the login's managers. -->
+        <DataTemplate x:Key="AccessRowTemplate">
+            <Border BorderThickness="{Binding DividerThickness}"
+                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                <DockPanel MinHeight="44" Margin="14,0,8,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ProgressBar IsIndeterminate="True" Width="32" Margin="0,0,10,0" VerticalAlignment="Center"
+                                     Visibility="{Binding BusyVisibility}" />
+                        <TextBlock Text="{Binding FixedText}" ToolTip="{Binding FixedTip}" Margin="0,0,6,0"
+                                   VerticalAlignment="Center" Visibility="{Binding FixedVisibility}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <Button Style="{StaticResource MenuLabel}" Margin="0" Click="AccessRoleClicked"
+                                Visibility="{Binding MenuVisibility}" AutomationProperties.Name="{Binding MenuName}"
+                                Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding RoleLabel}" />
+                                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                           Margin="6,1,2,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <Grid Width="24" Height="24" VerticalAlignment="Center">
+                        <Border CornerRadius="12" Background="{DynamicResource ControlStrongFillColorDefaultBrush}"
+                                Visibility="{Binding PersonVisibility}">
+                            <TextBlock Text="{Binding Initials}" FontSize="10" FontWeight="SemiBold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border CornerRadius="4" Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                Visibility="{Binding GroupVisibility}">
+                            <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12"
+                                       Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Margin="12,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                        <Run Text="{Binding Name, Mode=OneWay}" /><Run Text="{Binding Note, Mode=OneWay}"
+                             Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </TextBlock>
+                </DockPanel>
+            </Border>
         </DataTemplate>
 
         <!-- A choice in the dialog that picks a folder or a login. -->
@@ -852,6 +895,13 @@
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE70F;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Edit" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ShareLoginButton" Style="{StaticResource CommandButton}"
+                                                Click="ShareLoginClicked" ToolTip="Share this login with someone or a group">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="ShareLoginGlyph" Text="&#xE8FA;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock x:Name="ShareLoginLabel" Text="Share" />
                                             </StackPanel>
                                         </Button>
                                         <Button x:Name="MoreButton" Style="{StaticResource CommandButton}"
@@ -1595,6 +1645,75 @@
                         <TextBlock x:Name="PickEmpty" Margin="0,24" HorizontalAlignment="Center" TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Share…, as the Mac's Share sheet: whom with and which role, then who has the
+             login directly and its groups, whose roles its managers change. Access… shows
+             the same lists to everyone else. -->
+        <Grid x:Name="ShareOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="500" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="ShareDoneButton" Width="126" Style="{DynamicResource AccentButtonStyle}"
+                                        Click="ShareDoneClicked" />
+                                <Button x:Name="ShareCancelButton" Content="Cancel" Width="126" Margin="8,0,0,0"
+                                        Click="ShareCancelClicked" />
+                            </StackPanel>
+                            <ProgressBar x:Name="ShareBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                                         VerticalAlignment="Center" Visibility="Collapsed" />
+                        </DockPanel>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Top" Margin="24,22,24,0">
+                        <TextBlock x:Name="ShareTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="ShareText" Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,20">
+                        <StackPanel Margin="24,0">
+                            <StackPanel x:Name="SharePickPanel" Margin="0,12,0,0">
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel MinHeight="44" Margin="14,0,8,0">
+                                            <ComboBox x:Name="ShareWithBox" DockPanel.Dock="Right" MinWidth="200" MaxWidth="260"
+                                                      VerticalAlignment="Center" SelectionChanged="ShareWithChanged"
+                                                      AutomationProperties.Name="With" />
+                                            <TextBlock Text="With" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                                            <DockPanel MinHeight="44" Margin="14,0,8,0">
+                                                <ComboBox x:Name="ShareRoleBox" DockPanel.Dock="Right" MinWidth="200" MaxWidth="260"
+                                                          VerticalAlignment="Center" AutomationProperties.Name="Access" />
+                                                <TextBlock Text="Access" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="ShareNote" Style="{StaticResource SectionFoot}" />
+                            </StackPanel>
+                            <TextBlock x:Name="SharePeopleTitle" Text="Has it directly" Style="{StaticResource SectionTitle}" />
+                            <Border x:Name="SharePeopleCard" Style="{StaticResource Card}">
+                                <ItemsControl x:Name="SharePeople" Focusable="False"
+                                              ItemTemplate="{StaticResource AccessRowTemplate}" />
+                            </Border>
+                            <TextBlock x:Name="ShareGroupsTitle" Style="{StaticResource SectionTitle}" />
+                            <Border x:Name="ShareGroupsCard" Style="{StaticResource Card}">
+                                <ItemsControl x:Name="ShareGroups" Focusable="False"
+                                              ItemTemplate="{StaticResource AccessRowTemplate}" />
+                            </Border>
+                            <TextBlock x:Name="ShareProblem" Margin="2,12,0,0" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
         </Grid>

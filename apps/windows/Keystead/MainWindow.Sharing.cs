@@ -1,0 +1,341 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Keystead.Core;
+
+namespace Keystead;
+
+/// Someone or a group with a login directly, as a row of the Share dialog: their initials or
+/// the group's symbol, the name, and their role, which a manager changes from its menu.
+internal sealed class AccessRow(ShareWith with, string name, Role role, string note, bool isGroup, bool canChange, string? madeIt, bool first)
+    : INotifyPropertyChanged
+{
+    public ShareWith With { get; } = with;
+    public string Name { get; } = name;
+    public Role Role { get; } = role;
+    /// " (you)", or " (you're in it)" for a group of yours.
+    public string Note { get; } = note;
+    public string RoleLabel => MainWindow.RoleLabel(Role);
+    public string RemoveTitle => With.UserId is not null && Note.Length > 0 ? "Leave" : $"Remove {Name}";
+    public string MenuName => $"{Name}'s access: {RoleLabel}";
+
+    public string Initials { get; } = string.Concat(name
+        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Take(2)
+        .Select(word => char.ToUpper(word[0], System.Globalization.CultureInfo.CurrentCulture)));
+    public Visibility PersonVisibility => isGroup ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility GroupVisibility => isGroup ? Visibility.Visible : Visibility.Collapsed;
+
+    /// Who made a login outside folders always manages it, so their row says so instead.
+    public string FixedText => madeIt is not null ? "Made it" : RoleLabel;
+    public string? FixedTip => madeIt;
+    public Visibility FixedVisibility => canChange ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility MenuVisibility => canChange ? Visibility.Visible : Visibility.Collapsed;
+    public Thickness DividerThickness => first ? new Thickness(0) : new Thickness(0, 1, 0, 0);
+
+    private bool busy;
+    /// Its change is on its way to the server.
+    public bool Busy
+    {
+        get => busy;
+        set
+        {
+            busy = value;
+            PropertyChanged?.Invoke(this, new(nameof(BusyVisibility)));
+        }
+    }
+    public Visibility BusyVisibility => busy ? Visibility.Visible : Visibility.Collapsed;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+/// Share…: a dialog over the window, as the Mac's Share sheet is. Its managers pick someone
+/// approved or a group and a role, and see who has it directly, whose roles they change and
+/// whom they take off; everyone else sees who has it.
+public partial class MainWindow
+{
+    private ShareState? shareShown;
+    private bool shareBusy;
+
+    private static readonly (Role Role, string Label)[] Roles =
+        [(Role.View, "Can view"), (Role.Edit, "Can edit"), (Role.Manage, "Can manage")];
+
+    internal static string RoleLabel(Role role) => Roles.First(entry => entry.Role == role).Label;
+
+    private async void ShareLoginClicked(object sender, RoutedEventArgs e) => await ShowShareAsync();
+
+    private async Task ShowShareAsync()
+    {
+        if (model.IsEditing || model.Selected?.Item is not { } item || item.Id == LoginEditor.NewLoginId)
+        {
+            return;
+        }
+        ShareState? state;
+        try
+        {
+            state = await model.SharingAsync(item);
+        }
+        catch (Exception error)
+        {
+            model.Message = AppModel.Describe(error);
+            return;
+        }
+        // Something else asked or changed meanwhile: not shown over it.
+        if (state is null || asking is not null || model.IsEditing || model.Selected?.Id != item.Id
+            || model.Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        ShowShare(state, fresh: true);
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (SharePickPanel.Visibility == Visibility.Visible)
+            {
+                ShareWithBox.Focus();
+            }
+            else
+            {
+                ShareDoneButton.Focus();
+            }
+        });
+    }
+
+    /// Fills the dialog in: afresh, or again after a change, keeping whom and which role
+    /// were picked.
+    private void ShowShare(ShareState state, bool fresh)
+    {
+        var item = state.Item;
+        var manages = AppModel.Manages(item);
+        var picked = fresh ? null : (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
+        var role = !fresh && ShareRoleBox.SelectedItem is ComboBoxItem { Tag: Role chosen } ? chosen : Role.Edit;
+        shareShown = state;
+
+        ShareTitle.Text = manages ? $"Share “{item.Name}”" : $"Access to “{item.Name}”";
+        ShareText.Text = !manages
+            ? "Only people who manage this login can share it."
+            : state.Targets.Count > 0 ? ""
+            : state.AnyoneElse ? "Everyone approved, and every group, can already open this login."
+            : "There's no one approved to share with yet. " + (model.Me?.IsOwner == true
+                ? "Invite people with the Mac app or the CLI, then approve them once they've joined."
+                : "The owner approves people as they join.");
+        ShareText.Visibility = Visible(ShareText.Text.Length > 0);
+
+        fillingChoices = true;
+        ShareWithBox.Items.Clear();
+        var bothKinds = state.Targets.Any(target => target.IsGroup) && state.Targets.Any(target => !target.IsGroup);
+        foreach (var group in state.Targets.GroupBy(target => target.IsGroup))
+        {
+            if (bothKinds)
+            {
+                ShareWithBox.Items.Add(new ComboBoxItem
+                {
+                    Content = group.Key ? "Groups" : "People", IsEnabled = false, FontWeight = FontWeights.SemiBold,
+                    FontSize = 12, Focusable = false,
+                });
+            }
+            foreach (var target in group)
+            {
+                ShareWithBox.Items.Add(new ComboBoxItem { Content = target.Name, Tag = target });
+            }
+        }
+        ShareWithBox.SelectedItem = ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget target && target == picked)
+            ?? ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget);
+        ShareRoleBox.Items.Clear();
+        foreach (var (each, label) in Roles)
+        {
+            ShareRoleBox.Items.Add(new ComboBoxItem { Content = label, Tag = each });
+        }
+        ShareRoleBox.SelectedItem = ShareRoleBox.Items.OfType<ComboBoxItem>().First(entry => (Role)entry.Tag == role);
+        fillingChoices = false;
+        SharePickPanel.Visibility = Visible(manages && state.Targets.Count > 0);
+
+        // Who has it directly, then the groups.
+        var people = state.Sharing.People;
+        var maker = item.Folder is null ? item.Owner ?? model.Me?.Name : null;
+        SharePeople.ItemsSource = people.Select((person, index) =>
+        {
+            var made = person.Name == maker && person.Role == Role.Manage
+                ? person.IsMe ? "It's your login, so you always manage it." : $"It's {person.Name}'s login, so they always manage it."
+                : null;
+            return new AccessRow(
+                ShareWith.Person(person.UserId), person.Name, person.Role, person.IsMe ? " (you)" : "", isGroup: false,
+                canChange: manages && made is null, made, first: index == 0);
+        }).ToList();
+        SharePeopleTitle.Visibility = SharePeopleCard.Visibility = Visible(people.Length > 0);
+        var groups = state.Sharing.Groups;
+        ShareGroups.ItemsSource = groups.Select((group, index) => new AccessRow(
+            ShareWith.GroupNamed(group.Name), group.Name, group.Role, group.IsMine ? " (you're in it)" : "", isGroup: true,
+            canChange: manages, madeIt: null, first: index == 0)).ToList();
+        ShareGroupsTitle.Text = groups.Length == 1 ? "1 group" : $"{groups.Length} groups";
+        ShareGroupsTitle.Visibility = ShareGroupsCard.Visibility = Visible(groups.Length > 0);
+
+        ShowShareProblem(state.Problem);
+        ShareDoneButton.Content = manages ? "Share" : "Done";
+        ShareCancelButton.Visibility = Visible(manages);
+        UpdateShareNote();
+        ShareOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ShowShareProblem(string? problem)
+    {
+        ShareProblem.Text = problem ?? "";
+        ShareProblem.Visibility = Visible(problem is not null);
+    }
+
+    /// Who will see it, under the pickers, and whether Share can go ahead.
+    private void UpdateShareNote()
+    {
+        if (shareShown is not { } state)
+        {
+            return;
+        }
+        var target = (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
+        ShareNote.Text = target is null ? ""
+            : (target.IsGroup ? $"Everyone in {target.Name}" : target.Name) + " will see this login"
+                + (state.Item.Folder is { } folder ? $", not the rest of “{folder}”." : ".");
+        ShareNote.Visibility = Visible(ShareNote.Text.Length > 0);
+        var manages = AppModel.Manages(state.Item);
+        ShareDoneButton.IsEnabled = !shareBusy && (!manages || target is not null);
+        ShareWithBox.IsEnabled = ShareRoleBox.IsEnabled = !shareBusy;
+    }
+
+    private void ShareWithChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!fillingChoices)
+        {
+            UpdateShareNote();
+        }
+    }
+
+    private async void ShareDoneClicked(object sender, RoutedEventArgs e) => await ShareChosenAsync();
+
+    private async Task ShareChosenAsync()
+    {
+        if (shareShown is not { } state || shareBusy)
+        {
+            return;
+        }
+        if (!AppModel.Manages(state.Item))
+        {
+            CloseShare();
+            return;
+        }
+        if ((ShareWithBox.SelectedItem as ComboBoxItem)?.Tag is not ShareTarget target
+            || ShareRoleBox.SelectedItem is not ComboBoxItem { Tag: Role role })
+        {
+            return;
+        }
+        shareBusy = true;
+        ShareBar.Visibility = Visibility.Visible;
+        UpdateShareNote();
+        var problem = await model.ShareAsync(state.Item, target, role);
+        shareBusy = false;
+        ShareBar.Visibility = Visibility.Collapsed;
+        if (shareShown != state)
+        {
+            return;
+        }
+        if (problem is null)
+        {
+            CloseShare();
+        }
+        else
+        {
+            ShowShareProblem(problem);
+            UpdateShareNote();
+        }
+    }
+
+    private void ShareCancelClicked(object sender, RoutedEventArgs e) => CloseShare();
+
+    private void CloseShare()
+    {
+        if (ShareOverlay.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        shareShown = null;
+        ShareOverlay.Visibility = Visibility.Collapsed;
+        SharePeople.ItemsSource = null;
+        ShareGroups.ItemsSource = null;
+        LoginList.Focus();
+    }
+
+    /// A row's role, as a menu: the roles, the current one checked, then Remove.
+    private void AccessRoleClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: AccessRow row } button || shareShown is null || shareBusy)
+        {
+            return;
+        }
+        var menu = new ContextMenu();
+        foreach (var (role, label) in Roles)
+        {
+            var entry = new MenuItem { Header = label, IsCheckable = true, IsChecked = role == row.Role };
+            entry.Click += async (_, _) => await ChangeAccessAsync(row, role);
+            menu.Items.Add(entry);
+        }
+        menu.Items.Add(new Separator());
+        var remove = new MenuItem { Header = Literal(row.RemoveTitle) };
+        remove.Click += async (_, _) => await ChangeAccessAsync(row, role: null);
+        menu.Items.Add(remove);
+        Open(menu, button, fromRight: true);
+    }
+
+    /// Gives a row another role, or takes it off with none, then shows who has it now.
+    private async Task ChangeAccessAsync(AccessRow row, Role? role)
+    {
+        if (shareShown is not { } state || shareBusy || role == row.Role)
+        {
+            return;
+        }
+        shareBusy = true;
+        row.Busy = true;
+        UpdateShareNote();
+        var problem = role is { } changed
+            ? await model.SetShareRoleAsync(state.Item, row.With, changed)
+            : await model.UnshareAsync(state.Item, row.With);
+        // Leaving it takes it out of your list: nothing more to show.
+        if (problem is null && model.Selected?.Id != state.Item.Id)
+        {
+            shareBusy = false;
+            CloseShare();
+            return;
+        }
+        var item = model.Selected?.Item is { } now && now.Id == state.Item.Id ? now : state.Item;
+        var fresh = await model.SharingAsync(item);
+        shareBusy = false;
+        row.Busy = false;
+        if (shareShown != state || fresh is null)
+        {
+            return;
+        }
+        ShowShare(fresh with { Problem = problem ?? fresh.Problem }, fresh: false);
+    }
+
+    /// The dialog's keys: Escape cancels, Enter shares, unless a list of choices is open.
+    private bool ShareKeyPressed(KeyEventArgs e)
+    {
+        if (ShareOverlay.Visibility != Visibility.Visible)
+        {
+            return false;
+        }
+        if (ShareWithBox.IsDropDownOpen || ShareRoleBox.IsDropDownOpen)
+        {
+            return true;
+        }
+        if (e.Key == Key.Escape)
+        {
+            CloseShare();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && Keyboard.FocusedElement is not Button)
+        {
+            _ = ShareChosenAsync();
+            e.Handled = true;
+        }
+        return true;
+    }
+}
