@@ -1182,7 +1182,7 @@ public partial class MainWindow
             }
             return true;
         }
-        return HistoryKeyPressed(e) || ShareKeyPressed(e);
+        return HistoryKeyPressed(e) || ShareKeyPressed(e) || PortKeyPressed(e);
     }
 
     /// Locking takes the questions and lists away, unanswered.
@@ -1197,6 +1197,8 @@ public partial class MainWindow
         Picked(null);
         CloseShare();
         CloseHistory();
+        portBusy = false;
+        ClosePort();
         TilePopup.IsOpen = false;
     }
 

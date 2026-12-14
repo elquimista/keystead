@@ -393,6 +393,39 @@ internal static class EditCheck
             && model.Rows.All(row => row.Name != "Hetzner Cloud") && model.Notice == "Deleted “Customers” and 1 inside it.",
             "Delete folder deletes both, and its login goes to Recently deleted");
 
+        // Export and import, with the demo's made-up file: any path opens with its passphrase.
+        var exportPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"keystead-editcheck-{Environment.ProcessId}.kdbx");
+        var exported = await model.ExportAsync(exportPath, "a demo passphrase that's long enough");
+        Check(exported is { LeftOut: 0 } && exported.Logins == model.LoginCount && System.IO.File.Exists(exportPath),
+            "Export… writes every login you can open to the file chosen");
+        System.IO.File.Delete(exportPath);
+        var importRefused = false;
+        try
+        {
+            (await model.ReadImportAsync("export.kdbx", "not it")).Dispose();
+        }
+        catch (CoreException.WrongPassphrase)
+        {
+            importRefused = true;
+        }
+        Check(importRefused, "Import… refuses a passphrase that doesn't open the file");
+        using (var importFile = await model.ReadImportAsync("export.kdbx", DemoLogins.ImportPassphrase))
+        {
+            var preview = await model.PlanImportAsync(importFile, null);
+            Check(AppModel.ImportTotal(preview) == 14 && AppModel.ImportSummary(preview, "export.kdbx")
+                == "14 logins in “export.kdbx”: 12 into 3 folders, 2 of them new and 2 into no folder. New folders and logins in "
+                    + "none are yours alone until you share them."
+                && AppModel.ImportNotes(preview) == "1 already here (same folder, name and username) are left out. 3 come with "
+                    + "one-time codes. 2 come with custom fields.",
+                "it says what it would import, and where");
+            var into = await model.PlanImportAsync(importFile, "Imported");
+            Check(into.Own == 0 && into.Folders.Any(folder => folder is { Name: "Imported", New: true, Logins: 2 }),
+                "logins in no folder can go into a folder of their own");
+            var imported = await model.ImportAsync(importFile, "Imported", AppModel.ImportTotal(into));
+            Check(imported is { Added: 14, FoldersCreated: 3, Stopped: false } && model.FolderExists("Passbolt / Marketing")
+                && model.FolderExists("Imported"), "it imports them, creating the folders they need");
+        }
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

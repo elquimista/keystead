@@ -251,6 +251,81 @@ internal sealed class DemoLogins : ILoginSource
         return group.Name;
     }
 
+    /// The made-up KeePass file's passphrase: any file opens with it, as a Passbolt export
+    /// of 15 logins, one of them already here.
+    public const string ImportPassphrase = "correct horse battery staple";
+
+    /// What the made-up file holds: three folders' logins, two new, and two in none.
+    private static readonly (string Folder, int Logins)[] Imported =
+        [("Passbolt / Marketing", 6), ("Passbolt / Support", 4), ("Production", 2)];
+
+    public ImportFile ReadImport(string path, string passphrase)
+    {
+        Thread.Sleep(JobDelay);
+        if (passphrase != ImportPassphrase)
+        {
+            throw new CoreException.WrongPassphrase("That passphrase doesn't open the file.");
+        }
+        return new ImportFile(null, 15);
+    }
+
+    public ImportPreview PlanImport(ImportFile file, string? unfiled)
+    {
+        lock (gate)
+        {
+            List<ImportFolderSummary> into = [.. Imported.Select(each =>
+                new ImportFolderSummary(each.Folder, !folders.Any(folder => folder.Name == each.Folder), (uint)each.Logins))];
+            if (unfiled is not null)
+            {
+                into.Add(new ImportFolderSummary(unfiled, !folders.Any(folder => folder.Name == unfiled), 2));
+            }
+            return new ImportPreview([.. into], unfiled is null ? 2u : 0u, 1, [], 3, 2, false);
+        }
+    }
+
+    /// Adds made-up logins as the file's would go: slowly enough to watch, and to Stop.
+    public ImportResult Import(ImportFile file, string? unfiled, JobProgress progress)
+    {
+        var plan = PlanImport(file, unfiled);
+        var total = plan.Folders.Aggregate(plan.Own, (sum, folder) => sum + folder.Logins);
+        uint added = 0, created = 0;
+        var stopped = false;
+        foreach (var (folder, count) in plan.Folders.Select(each => (each.Name, each.Logins)).Append((null!, plan.Own)))
+        {
+            lock (gate)
+            {
+                if (folder is not null && !folders.Any(each => each.Name == folder))
+                {
+                    CreateFolder(folder);
+                    created++;
+                }
+            }
+            for (var index = 1; index <= count && !stopped; index++)
+            {
+                Thread.Sleep(JobDelay);
+                lock (gate)
+                {
+                    var id = (nextId++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    var name = $"{(folder ?? "Imported").Split(" / ")[^1]} login {index}";
+                    logins.Add(Login(id, name, $"{name.Replace(' ', '.').ToLowerInvariant()}@example.com", "", folder: folder));
+                }
+                added++;
+                stopped = !progress.Advanced(added, total);
+            }
+        }
+        return new ImportResult(added, created, plan.Duplicates, 0, stopped);
+    }
+
+    /// Not a KeePass file: the demo has no core to write one.
+    public ExportedFile ExportLogins(string passphrase)
+    {
+        lock (gate)
+        {
+            return new ExportedFile(System.Text.Encoding.UTF8.GetBytes("Keystead demo export: not a KeePass file.\n"),
+                (uint)logins.Count, 0);
+        }
+    }
+
     public FolderSummary[] FolderSummaries()
     {
         lock (gate)

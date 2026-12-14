@@ -74,6 +74,15 @@ details in a card. Spacing is compact.
   everyone else the button is Access, showing the same lists. Several selected share
   together (see Several at once). `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **Import and export**, as the Mac's File menu has them (`AppModel.ImportExport.cs`,
+  `MainWindow.ImportExport.cs`), on the account page. Import… reads a KeePass file (.kdbx)
+  from KeePass or KeePassXC, or a Passbolt export, with its passphrase, in memory; shows
+  how many logins go into which folders (new ones marked), which are already here and left
+  out, and can put those in no folder into a folder of their own; then imports them, with
+  how far it's got and Stop. Export… asks for a passphrase twice and where to save, then
+  Windows Hello, and writes every login you can open to a KeePass file, folders as groups
+  and one-time codes kept. `--check` exports, refuses a wrong passphrase, reads the file
+  back and has the guest import it.
 - **Folders**, as on the Mac (`AppModel.Folders.cs`, `MainWindow.Folders.cs`): New folder,
   under the folders in the navigation pane (Ctrl+Shift+N), makes one only you can see
   until you share it. A folder's right-click menu has New folder inside… (named "Parent /
@@ -312,7 +321,10 @@ foot), `changepassword` (as the warning bar's Change password opens it), `tilepi
 (`section=Recently deleted`) has
 `ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). Folders have `newfolder`,
 `newfolderin=<folder>`, `renamefolder=<folder>`, `deletefolder=<folder>`,
-`sharefolder=<folder>` and `foldermenu=<folder>`. `several=<login>,<login>,…`
+`sharefolder=<folder>` and `foldermenu=<folder>`. Import and export have `export`,
+`exported`, `import` (asking for the passphrase), `importwrong`, `importpreview`,
+`importunfiled` and `imported`, with a made-up file that opens with "correct horse battery
+staple". `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health
@@ -327,8 +339,8 @@ edits (reading a one-time code from a picture of a QR code that macOS drew among
 moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
-restores an earlier version from a login's history, changes several logins at once, and
-makes, shares, renames and deletes folders,
+restores an earlier version from a login's history, changes several logins at once,
+makes, shares, renames and deletes folders, and exports and imports,
 and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a

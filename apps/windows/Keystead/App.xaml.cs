@@ -217,6 +217,11 @@ public partial class App : Application
         {
             await window.ShowDemoSeveralAsync(options, several);
         }
+        else if (options.Any(option => option is "export" or "exported" or "import" or "importwrong" or "importpreview"
+            or "importunfiled" or "imported"))
+        {
+            await window.ShowDemoPortAsync(options);
+        }
         else if (options.Any(option => option == "newfolder" || option.StartsWith("newfolderin=", StringComparison.Ordinal)
             || option.StartsWith("renamefolder=", StringComparison.Ordinal) || option.StartsWith("deletefolder=", StringComparison.Ordinal)
             || option.StartsWith("sharefolder=", StringComparison.Ordinal) || option.StartsWith("foldermenu=", StringComparison.Ordinal)))

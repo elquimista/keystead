@@ -17,8 +17,8 @@ namespace Keystead;
 /// line and the code that device shows, after a wrong code is refused; and recovering the
 /// new person's account with the owner's help; and in between, adding, editing, moving,
 /// archiving and deleting logins as the window does, checking their passwords as Password
-/// health does, sharing one and listing it on To change once it's taken away, and changing
-/// several at once. The account secrets stay in memory; the
+/// health does, sharing one and listing it on To change once it's taken away, changing
+/// several at once, managing folders, and exporting to a KeePass file and importing it. The account secrets stay in memory; the
 /// keys, the profiles and their folder are deleted at the end. It says what each step did,
 /// never a password or a word.
 internal static class SignInCheck
@@ -467,6 +467,45 @@ internal static class SignInCheck
                     }
                     report($"Made a folder and shared it with {joined.Name}, made one inside it shared alike, renamed both at once and "
                         + "made them an editor; they left it, then both were deleted and the login inside went to Recently deleted");
+
+                    step = "exporting and importing as the account page does";
+                    const string exportPassphrase = "a long passphrase for the Windows check";
+                    var exportedFile = source.ExportLogins(exportPassphrase);
+                    var exportPath = Path.Combine(folder, "check-export.kdbx");
+                    File.WriteAllBytes(exportPath, exportedFile.Data);
+                    var importRefused = false;
+                    try
+                    {
+                        source.ReadImport(exportPath, "not the passphrase").Dispose();
+                    }
+                    catch (CoreException.WrongPassphrase)
+                    {
+                        importRefused = true;
+                    }
+                    using var exportRead = source.ReadImport(exportPath, exportPassphrase);
+                    var ownPlan = source.PlanImport(exportRead, null);
+                    var guestSource = new VaultSource(guest);
+                    // Up to date first, as importing is: the folder deleted above leaves their list then.
+                    guest.Sync();
+                    var guestBefore = guest.Items().Length;
+                    var guestPlan = guestSource.PlanImport(exportRead, "Windows check import");
+                    var importHeard = 0;
+                    var guestImport = guestSource.Import(exportRead, "Windows check import", new JobRelay((_, _) => importHeard++));
+                    var guestAfter = guest.Items().Length;
+                    File.Delete(exportPath);
+                    if (exportedFile.Logins == 0 || exportRead.Count != exportedFile.Logins || !importRefused
+                        || AppModel.ImportTotal(ownPlan) != 0 || ownPlan.Duplicates != exportedFile.Logins
+                        || guestImport.Added == 0 || guestImport.Added != AppModel.ImportTotal(guestPlan) || importHeard == 0
+                        || guestAfter - guestBefore != guestImport.Added)
+                    {
+                        report($"FAILED {step}: exported {exportedFile.Logins}, read {exportRead.Count}, wrong passphrase refused "
+                            + $"{importRefused}, the owner's import would add {AppModel.ImportTotal(ownPlan)} with {ownPlan.Duplicates} "
+                            + $"already here, {joined.Name} imported {guestImport.Added} of {AppModel.ImportTotal(guestPlan)} "
+                            + $"({importHeard} reports) and has {guestAfter - guestBefore} more");
+                        return false;
+                    }
+                    report($"Exported {exportedFile.Logins} logins to a KeePass file and read it back after a wrong passphrase was "
+                        + $"refused: the owner's import would add none, as all are here, and {joined.Name} imported all {guestImport.Added}");
                 }
 
                 step = "recovering with the Recovery Kit";

@@ -1,3 +1,4 @@
+using System.IO;
 using Keystead.Core;
 
 namespace Keystead;
@@ -84,6 +85,18 @@ internal interface ILoginSource
     /// or out of it changes who has it.
     HashSet<string> FolderOthers(string folder);
 
+    /// Reads a KeePass file (.kdbx) with the passphrase it was exported with, in memory;
+    /// nothing is saved by reading. Throws `CoreException.WrongPassphrase` for one that
+    /// doesn't open it.
+    ImportFile ReadImport(string path, string passphrase);
+    /// What importing it would do; logins in no folder go into `unfiled`, or stay yours.
+    ImportPreview PlanImport(ImportFile file, string? unfiled);
+    /// Imports it, creating the folders it needs, for you only. `progress` hears how many
+    /// are in, and can stop it between batches.
+    ImportResult Import(ImportFile file, string? unfiled, JobProgress progress);
+    /// Every login you can open, in a KeePass file encrypted with `passphrase`.
+    ExportedFile ExportLogins(string passphrase);
+
     /// Creates a folder of yours; only you can see it until you share it.
     void CreateFolder(string name);
     /// Creates a folder inside another, "Parent / Name", shared like it if asked.
@@ -117,6 +130,16 @@ internal interface ILoginSource
     void SetLoginRole(string itemId, ShareWith with, Role role);
     /// Takes a person's or a group's copy of a login away; returns their name.
     string UnshareLogin(string itemId, ShareWith with);
+}
+
+/// A KeePass file read for importing: the logins in it, held in memory by the core until
+/// imported or closed (the demo's has none, only a count).
+internal sealed class ImportFile(LoginExport? export, uint count) : IDisposable
+{
+    public LoginExport? Export { get; } = export;
+    public uint Count { get; } = count;
+
+    public void Dispose() => Export?.Dispose();
 }
 
 /// A person, by user id, or a group, by name, that a login is shared with or could be.
@@ -194,6 +217,25 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
             .Concat(sharing.Groups.Select(group => $"group {group.GroupId}"))
             .ToHashSet();
     }
+
+    public ImportFile ReadImport(string path, string passphrase)
+    {
+        var bytes = File.ReadAllBytes(path);
+        try
+        {
+            var export = LoginExport.Read(bytes, passphrase);
+            return new ImportFile(export, export.Count());
+        }
+        finally
+        {
+            Array.Clear(bytes);
+        }
+    }
+
+    public ImportPreview PlanImport(ImportFile file, string? unfiled) => vault.PlanImport(file.Export!, unfiled);
+    public ImportResult Import(ImportFile file, string? unfiled, JobProgress progress) =>
+        vault.Import(file.Export!, unfiled, progress);
+    public ExportedFile ExportLogins(string passphrase) => vault.ExportLogins(passphrase);
 
     public void CreateFolder(string name) => vault.CreateFolder(name);
     public FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent) =>

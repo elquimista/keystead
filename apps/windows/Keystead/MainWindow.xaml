@@ -1713,6 +1713,35 @@
                                 </DockPanel>
                             </Border>
 
+                            <!-- As the Mac's File menu: from and to KeePass files. -->
+                            <TextBlock Text="Import and export" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <DockPanel Margin="16,10,12,10">
+                                        <Button DockPanel.Dock="Right" Content="Import…" Padding="14,5" MinWidth="96"
+                                                VerticalAlignment="Center" Click="ImportClicked" />
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Text="Import from a KeePass file" />
+                                            <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       Text="A .kdbx file from KeePass or KeePassXC, or a Passbolt export in the KDBX format. You see what it would add before anything is saved." />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                                        <DockPanel Margin="16,10,12,10">
+                                            <Button DockPanel.Dock="Right" Content="Export…" Padding="14,5" MinWidth="96"
+                                                    VerticalAlignment="Center" Click="ExportClicked" ToolTip="Windows Hello asks first" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <TextBlock Text="Export to a KeePass file" />
+                                                <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           Text="Every login you can open, with folders as groups and one-time codes kept, encrypted with a passphrase you choose. KeePassXC and KeePass open it." />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="Recovery" FontWeight="SemiBold" Margin="2,20,0,8" />
                             <Border Style="{StaticResource Card}">
                                 <DockPanel Margin="16,10,12,10">
@@ -2128,6 +2157,82 @@
 
         <!-- Delete all… under way, as Finder's Empty Trash shows it on the Mac: how far it's got,
              and Stop. -->
+        <!-- Importing from a KeePass file, or exporting to one: a passphrase, then what would
+             be imported, then what was. -->
+        <Grid x:Name="PortOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="520" MaxHeight="640" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="PortDoneButton" MinWidth="126" Padding="16,5"
+                                        Style="{DynamicResource AccentButtonStyle}" Click="PortDoneClicked" />
+                                <Button x:Name="PortCancelButton" Content="Cancel" Width="126" Margin="8,0,0,0"
+                                        Click="PortCancelClicked" />
+                            </StackPanel>
+                            <ProgressBar x:Name="PortBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                                         VerticalAlignment="Center" Visibility="Collapsed" />
+                        </DockPanel>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Top" Margin="24,22,24,0">
+                        <TextBlock x:Name="PortTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="PortText" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,20">
+                        <StackPanel Margin="24,0">
+                            <StackPanel x:Name="PortFields" Margin="0,12,0,0">
+                                <DockPanel x:Name="PortFileRow" Margin="0,0,0,10">
+                                    <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                                               VerticalAlignment="Center" Margin="0,0,8,0"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="PortFileName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                                <local:SecretBox x:Name="PortPassphrase" What="the passphrase" KeyDown="PortFieldKeyDown" />
+                                <local:SecretBox x:Name="PortAgain" Margin="0,8,0,0" What="the passphrase"
+                                                 Placeholder="The same passphrase again" KeyDown="PortFieldKeyDown" />
+                            </StackPanel>
+                            <StackPanel x:Name="PortPreview">
+                                <Border Style="{StaticResource Card}" Margin="0,12,0,0" Padding="0,2">
+                                    <ItemsControl x:Name="PortFolders" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel MinHeight="36" Margin="14,0,14,0">
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" FontSize="12"
+                                                               VerticalAlignment="Center" Margin="12,0,0,0"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                               FontSize="16" VerticalAlignment="Center" Margin="{Binding Indent}"
+                                                               ToolTip="{Binding Tip}"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                                <TextBlock x:Name="PortNotes" Style="{StaticResource SectionFoot}" />
+                                <DockPanel x:Name="PortUnfiledRow" Margin="0,12,0,0">
+                                    <CheckBox x:Name="PortIntoFolder" Content="Put logins in no folder into" VerticalAlignment="Center"
+                                              Checked="PortUnfiledChanged" Unchecked="PortUnfiledChanged" />
+                                    <TextBox x:Name="PortFolderName" Margin="12,0,0,0" Text="Imported" VerticalAlignment="Center"
+                                             TextChanged="PortUnfiledChanged" AutomationProperties.Name="Folder for logins in no folder" />
+                                </DockPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="PortProblem" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
         <Grid x:Name="JobOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center"
