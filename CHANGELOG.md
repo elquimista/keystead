@@ -2,6 +2,18 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.41.0
+
+The Windows app shares logins, keeps Recently deleted, shows a login's history, and has To change and Password health, as the Mac app does. The server and the CLI are the same as 0.40.0, so updating them is optional; the server image is published again as 0.41.0. The Mac app is unchanged.
+
+**Windows app**
+
+- Share a login with an approved person or a group, without the rest of its folder: Share beside Edit, or Share… in the list's right-click menu, as Can view, Can edit or Can manage. The dialog lists who has it directly and its groups, and each row's role is a menu for the login's managers, to change it or take it away. Everyone else sees the same lists under Access.
+- Recently deleted, last in the navigation pane, lists the logins deleted in the last 30 days that you could edit, with who deleted each and when. Recover brings one back for everyone who had it, as it was; Delete… deletes it for good, and Delete all… everything there, showing how far it's got, with Stop. It needs a 0.9.0 server.
+- History… in More or the right-click menu (Ctrl+H) shows a login's versions, with who saved each, when and what it changed, and every field of the one picked, its secrets hidden until shown and copied as the login's own are. Restore this version… brings it back as a new version. Editors and managers only.
+- To change and Password health, near the top of the navigation pane with how many logins need something done: To change lists the passwords people who lost access may still know, saying who and when; Password health those that are weak, reused or over a year old, saying which beside each login. A login on either has a warning on its page, each login sharing its password a link to it, with Change password, Keep it and Ignore. What you ignore folds into Ignored at the end of Password health, for each of your devices.
+- Not there yet: the owner's People and Groups pages, which approve recoveries and changed Recovery Kits, selecting several logins at once, and reading a one-time code's secret from a QR code. The Mac app and the CLI do those.
+
 ## 0.40.0
 
 Update the server, then the apps. Changing a Recovery Kit needs a 0.40.0 server; with an older one, 0.40.0 apps say the server needs updating, and everything else works as before. Older apps keep working with a 0.40.0 server, but the owner can change their own kit only once every device on the team has opened Keystead 0.40.0 since the server was updated: older apps can't follow the owner's new keys. The server adds what it needs to its database when it starts.
