@@ -228,6 +228,10 @@ public partial class App : Application
             model.NavExpanded = false;
         }
 #if DEBUG
+        if (Option("archivefolder") is { } archiving)
+        {
+            await model.ArchiveFolderAsync(archiving, "Contract ended");
+        }
         // Folders opened first, so one inside another can be chosen.
         foreach (var option in options.Where(option => option.StartsWith("expand=", StringComparison.Ordinal)))
         {
@@ -362,7 +366,7 @@ public partial class App : Application
             model.KitWordsShown = options.Contains("words");
         }
 #if DEBUG
-        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal)))
+        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("askarchive=", StringComparison.Ordinal)))
         {
             window.ShowDemoFolderTree(options);
         }

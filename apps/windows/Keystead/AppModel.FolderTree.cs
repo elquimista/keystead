@@ -36,40 +36,52 @@ internal sealed partial class AppModel
         return at < 0 ? name : name[(at + FolderSeparator.Length)..];
     }
 
-    /// Levels shown that aren't folders: "Clients" when only "Clients / Acme" is one.
-    public IReadOnlySet<string> FolderLevels
+    /// Levels shown that aren't folders: "Clients" when only "Clients / Acme" is one; among
+    /// archived folders, only those inside one.
+    private static HashSet<string> Levels(HashSet<string> names, Func<string, string?> parentOf)
     {
-        get
+        var levels = new HashSet<string>();
+        foreach (var name in names)
         {
-            var names = folderList.Select(folder => folder.Name).ToHashSet();
-            var levels = new HashSet<string>();
-            foreach (var name in names)
+            for (var above = parentOf(name); above is not null && !names.Contains(above); above = parentOf(above))
             {
-                for (var above = ParentFolder(name); above is not null; above = ParentFolder(above))
-                {
-                    if (!names.Contains(above))
-                    {
-                        levels.Add(above);
-                    }
-                }
+                levels.Add(above);
             }
-            return levels;
         }
+        return levels;
     }
 
-    /// The pane's folders, each after the one it's inside, those inside a closed one left out.
+    /// The pane's folders in use, each after the one it's inside, those inside a closed one
+    /// left out.
     private List<NavEntry> FolderEntries()
     {
         if (!restoredExpanded && folderList.Length > 0)
         {
             RestoreExpanded();
         }
-        var names = folderList.Select(folder => folder.Name).ToHashSet();
-        var all = names.Concat(FolderLevels).ToList();
-        var inside = all.ToLookup(ParentFolder);
-        var order = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        var names = folderList.Select(folder => folder.Name).Where(name => ArchivedFolderContaining(name) is null).ToHashSet();
         var entries = new List<NavEntry>();
-        void Add(string? parent, int depth)
+        AddTree(entries, names, ParentFolder, depth: 0, archived: false);
+        return entries;
+    }
+
+    /// The archived folders, under Archive: each with the folders inside it, named from it,
+    /// "Old Agency" for "Clients / Old Agency".
+    private List<NavEntry> ArchivedEntries()
+    {
+        var roots = ArchivedRoots.ToHashSet();
+        var names = folderList.Select(folder => folder.Name).Where(name => ArchivedFolderContaining(name) is not null).ToHashSet();
+        var entries = new List<NavEntry>();
+        AddTree(entries, names, name => roots.Contains(name) ? null : ParentFolder(name), depth: 1, archived: true);
+        return entries;
+    }
+
+    private void AddTree(List<NavEntry> entries, HashSet<string> names, Func<string, string?> parentOf, int depth, bool archived)
+    {
+        var all = names.Concat(Levels(names, parentOf)).ToList();
+        var inside = all.ToLookup(parentOf);
+        var order = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        void Add(string? parent, int level)
         {
             foreach (var name in inside[parent].OrderBy(LastPart, order))
             {
@@ -77,23 +89,31 @@ internal sealed partial class AppModel
                 NavFold? fold = null;
                 if (inside.Contains(name))
                 {
-                    if (!folds.TryGetValue(name, out fold))
-                    {
-                        fold = folds[name] = new NavFold();
-                    }
+                    fold = Fold(name);
                     fold.Expanded = open;
                 }
-                entries.Add(new NavEntry(NavKind.Folder, LastPart(name), "", name, Depth: depth, Fold: fold,
-                    IsLevel: !names.Contains(name)));
+                entries.Add(new NavEntry(NavKind.Folder, LastPart(name), "\uE8B7", name, Depth: level, Fold: fold,
+                    IsLevel: !names.Contains(name), Archived: archived));
                 if (fold is not null && open)
                 {
-                    Add(name, depth + 1);
+                    Add(name, level + 1);
                 }
             }
         }
-        Add(null, 0);
-        return entries;
+        Add(null, depth);
     }
+
+    private NavFold Fold(string name)
+    {
+        if (!folds.TryGetValue(name, out var fold))
+        {
+            fold = folds[name] = new NavFold();
+        }
+        return fold;
+    }
+
+    /// Archive's own fold, over the archived folders.
+    private const string ArchiveFoldKey = "\u0001Archive";
 
     /// Opens or closes a folder or level in the pane, and remembers it. Closing the one that
     /// holds the folder shown shows it instead, as File Explorer does.
@@ -121,6 +141,11 @@ internal sealed partial class AppModel
         {
             opened |= expandedFolders.Add(above);
         }
+        if (ArchivedFolderContaining(name) is not null && !Settings.ShowsArchivedFolders)
+        {
+            Settings.ShowsArchivedFolders = true;
+            opened = true;
+        }
         if (opened)
         {
             SaveExpanded();
@@ -131,6 +156,11 @@ internal sealed partial class AppModel
     /// The folder or level a folder or level is inside, shown: Left on a closed one.
     public void ShowParentFolder(string name)
     {
+        if (ArchivedRoots.Contains(name))
+        {
+            Section = Sections.FirstOrDefault(entry => entry.Kind == NavKind.Archive) ?? Section;
+            return;
+        }
         if (ParentFolder(name) is { } parent
             && Sections.FirstOrDefault(entry => entry.Kind == NavKind.Folder && entry.Folder == parent) is { } entry)
         {
@@ -203,7 +233,7 @@ internal sealed partial class AppModel
         var moving = ids.Select(Find).OfType<ItemSummary>().Where(CanMove).ToList();
         return moving.Count > 0 && entry switch
         {
-            { Kind: NavKind.Folder, IsLevel: false, Folder: { } folder } =>
+            { Kind: NavKind.Folder, IsLevel: false, Archived: false, Folder: { } folder } =>
                 folderList.Any(each => each.Name == folder && each.Role != Role.View) && moving.Any(item => item.Folder != folder),
             { Kind: NavKind.NoFolder } => moving.Any(item => item.Folder is not null),
             _ => false,

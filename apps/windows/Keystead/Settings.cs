@@ -11,7 +11,7 @@ namespace Keystead;
 internal sealed class Settings : INotifyPropertyChanged
 {
     private sealed record Saved(int AutoLockMinutes, string? QuickSearch = null, bool? KeepRunning = null,
-        bool? ToldStillRunning = null, string[]? ExpandedFolders = null);
+        bool? ToldStillRunning = null, string[]? ExpandedFolders = null, bool? ShowsArchivedFolders = null);
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static string SavedPath => Path.Combine(AppIdentity.Folder, "settings.json");
@@ -21,6 +21,7 @@ internal sealed class Settings : INotifyPropertyChanged
     private bool keepRunning = true;
     private bool toldStillRunning;
     private string[] expandedFolders = [];
+    private bool showsArchivedFolders = true;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -43,6 +44,7 @@ internal sealed class Settings : INotifyPropertyChanged
                 keepRunning = saved.KeepRunning ?? keepRunning;
                 toldStillRunning = saved.ToldStillRunning ?? false;
                 expandedFolders = saved.ExpandedFolders ?? [];
+                showsArchivedFolders = saved.ShowsArchivedFolders ?? true;
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -135,6 +137,21 @@ internal sealed class Settings : INotifyPropertyChanged
         }
     }
 
+    /// Whether Archive shows the archived folders under it, as the Mac keeps it.
+    public bool ShowsArchivedFolders
+    {
+        get => showsArchivedFolders;
+        set
+        {
+            if (value == showsArchivedFolders)
+            {
+                return;
+            }
+            showsArchivedFolders = value;
+            Save();
+        }
+    }
+
     private void Save()
     {
         if (!Saves)
@@ -146,7 +163,8 @@ internal sealed class Settings : INotifyPropertyChanged
             Directory.CreateDirectory(AppIdentity.Folder);
             var temporary = SavedPath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(
-                new Saved(autoLockMinutes, quickSearch.ToString(), keepRunning, toldStillRunning, expandedFolders), Json));
+                new Saved(autoLockMinutes, quickSearch.ToString(), keepRunning, toldStillRunning, expandedFolders,
+                    showsArchivedFolders), Json));
             File.Move(temporary, SavedPath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

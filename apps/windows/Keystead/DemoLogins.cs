@@ -1024,6 +1024,38 @@ internal sealed class DemoLogins : ILoginSource
     public uint UnarchiveLogins(string[] itemIds) =>
         Change(itemIds, login => login with { ArchivedAt = null, ArchiveReason = "", ArchivedWith = null });
 
+    /// As the core does it: every login in the folder and those inside it that you can edit,
+    /// those archived on their own staying as they are, unless all already were.
+    public uint ArchiveFolder(string folder, string reason)
+    {
+        lock (gate)
+        {
+            var inside = logins.Where(login => Inside(login.Folder, folder)).ToList();
+            if (inside.Count == 0)
+            {
+                throw new CoreException.Failed($"“{folder}” has no logins to archive; delete it instead");
+            }
+            var allArchived = inside.All(login => login.ArchivedAt is not null);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return Change([.. inside.Where(login => login.Role != Role.View && (login.ArchivedAt is null || allArchived)).Select(login => login.Id)],
+                login => login.ArchivedAt is null
+                    ? login with { ArchivedAt = now, ArchiveReason = reason.Trim(), ArchivedWith = folder }
+                    : login with { ArchivedWith = folder });
+        }
+    }
+
+    public uint UnarchiveFolder(string folder)
+    {
+        lock (gate)
+        {
+            return Change([.. logins.Where(login => Inside(login.Folder, folder) && login.ArchivedWith == folder).Select(login => login.Id)],
+                login => login with { ArchivedAt = null, ArchiveReason = "", ArchivedWith = null });
+        }
+    }
+
+    private static bool Inside(string? name, string folder) =>
+        name is not null && (name == folder || name.StartsWith(folder + AppModel.FolderSeparator, StringComparison.Ordinal));
+
     /// The same made-up versions for every login: a password changed today, notes changed by
     /// Mo, a move, a version from before 0.7.0 with no date, and one from before it was
     /// shared with you.

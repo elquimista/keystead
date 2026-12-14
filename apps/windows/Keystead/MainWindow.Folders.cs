@@ -52,19 +52,40 @@ public partial class MainWindow
             menu.Items.Add(entryItem);
             return entryItem;
         }
-        if (entry is { Kind: NavKind.Folder, IsLevel: true, Folder: { } level })
+        if (entry is { Kind: NavKind.Folder, IsLevel: true, Archived: false, Folder: { } level })
         {
             // A level that's no folder of its own: a folder can be made inside it.
             Add("New folder inside…", () => NewFolderAsync(level));
         }
-        else if (entry is { Kind: NavKind.Folder, Folder: { } folder })
+        else if (entry is { Kind: NavKind.Folder, IsLevel: false, Folder: { } folder })
         {
             var manages = model.ManagesFolder(folder);
-            Add("New folder inside…", () => NewFolderAsync(folder));
+            if (model.ArchivedFolderContaining(folder) is { } archived)
+            {
+                // In Archive: nothing new goes in, which would bring it back; Unarchive does.
+                if (model.ManagesFolder(archived))
+                {
+                    Add(archived == folder ? "Unarchive folder" : $"Unarchive “{AppModel.LastPart(archived)}”",
+                        () => model.UnarchiveFolderAsync(archived));
+                    menu.Items.Add(new Separator());
+                }
+            }
+            else
+            {
+                Add("New folder inside…", () => NewFolderAsync(folder));
+            }
             Add(manages ? "Share…" : "Access…", () => ShowFolderShareAsync(folder));
-            menu.Items.Add(new Separator());
-            Add("Rename…", () => RenameFolderAsync(folder), manages);
-            Add("Delete folder…", () => AskToDeleteFolderAsync(folder), manages);
+            if (manages)
+            {
+                menu.Items.Add(new Separator());
+                Add("Rename…", () => RenameFolderAsync(folder));
+                if (model.ArchivedFolderContaining(folder) is null)
+                {
+                    // Something to archive: an empty folder is for deleting.
+                    Add("Archive folder…", () => ArchiveFolderAsync(folder), model.CanArchiveFolder(folder));
+                }
+                Add("Delete folder…", () => AskToDeleteFolderAsync(folder));
+            }
         }
         else if (entry.Kind == NavKind.NewFolder)
         {
@@ -117,6 +138,47 @@ public partial class MainWindow
         }
         var shareLike = AskOption.IsChecked == true;
         if (answer == 0 && await model.CreateFolderAsync(AskInput.Text, parent, shareLike) is { } problem)
+        {
+            model.Message = problem;
+        }
+    }
+
+    /// Archives a folder as a whole, with one reason for its logins, after saying what that
+    /// does, as the Mac's sheet does.
+    private async Task ArchiveFolderAsync(string folder)
+    {
+        if (!model.CanArchiveFolder(folder) || model.Editor is not null || asking is not null)
+        {
+            return;
+        }
+        if (!model.ServerTakesArchive)
+        {
+            model.Message = "Archiving needs your server on 0.27.0 or later.";
+            return;
+        }
+        var title = $"Archive “{AppModel.LastPart(folder)}”?";
+        var (text, takesReason, archives) = model.ArchiveFolderText(folder);
+        if (!archives)
+        {
+            await AskAsync(title, text, ["Close"]);
+            return;
+        }
+        var reason = "";
+        if (takesReason)
+        {
+            int answer;
+            (answer, reason) = await AskForTextAsync(title, text, "", "Why, such as Contract ended (optional)", "Archive",
+                optional: true);
+            if (answer != 0)
+            {
+                return;
+            }
+        }
+        else if (await AskAsync(title, text, ["Archive", "Cancel"]) != 0)
+        {
+            return;
+        }
+        if (await model.ArchiveFolderAsync(folder, reason) is { } problem)
         {
             model.Message = problem;
         }
@@ -198,6 +260,8 @@ public partial class MainWindow
     {
         string? Option(string name) =>
             options.FirstOrDefault(option => option.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
+        // The pane's rows, made again if a folder was just archived.
+        UpdateLayout();
         if (options.Contains("newfolder"))
         {
             _ = NewFolderAsync(parent: null);

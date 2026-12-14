@@ -203,9 +203,22 @@ public partial class MainWindow
 
     private void FoldClicked(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: NavEntry { Fold: { } fold, Folder: { } folder } })
+        if (sender is FrameworkElement { DataContext: NavEntry { Fold: { } fold } entry })
         {
-            model.SetFolderExpanded(folder, !fold.Expanded);
+            Fold(entry, !fold.Expanded);
+        }
+    }
+
+    /// Opens or closes a folder, or Archive over the archived folders.
+    private void Fold(NavEntry entry, bool open)
+    {
+        if (entry.Kind == NavKind.Archive)
+        {
+            model.ShowsArchivedFolders = open;
+        }
+        else if (entry.Folder is { } folder)
+        {
+            model.SetFolderExpanded(folder, open);
         }
     }
 
@@ -213,22 +226,23 @@ public partial class MainWindow
     /// inside, goes to the folder it's inside, as tree views do.
     private void SectionListKeyDown(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.None || model.Section is not { Kind: NavKind.Folder, Folder: { } folder } entry)
+        if (Keyboard.Modifiers != ModifierKeys.None || model.Section is not { } entry
+            || !(entry.Kind == NavKind.Folder || entry is { Kind: NavKind.Archive, Fold: not null }))
         {
             return;
         }
         if (e.Key == Key.Right && entry.Fold is { Expanded: false })
         {
-            model.SetFolderExpanded(folder, expanded: true);
+            Fold(entry, open: true);
             e.Handled = true;
         }
         else if (e.Key == Key.Left)
         {
             if (entry.Fold is { Expanded: true })
             {
-                model.SetFolderExpanded(folder, expanded: false);
+                Fold(entry, open: false);
             }
-            else
+            else if (entry.Folder is { } folder)
             {
                 model.ShowParentFolder(folder);
             }
@@ -253,10 +267,15 @@ public partial class MainWindow
     }
 
 #if DEBUG
-    /// For snapshots: `dropon=<folder>` (or `none` for No folder) shows a drag over one.
+    /// For snapshots: `dropon=<folder>` (or `none` for No folder) shows a drag over one;
+    /// `askarchive=<folder>` asks to archive one.
     internal void ShowDemoFolderTree(string[] options)
     {
         UpdateLayout();
+        if (options.FirstOrDefault(option => option.StartsWith("askarchive=", StringComparison.Ordinal)) is { } asked)
+        {
+            _ = ArchiveFolderAsync(asked["askarchive=".Length..]);
+        }
         if (options.FirstOrDefault(option => option.StartsWith("dropon=", StringComparison.Ordinal)) is { } dropOn)
         {
             var folder = dropOn["dropon=".Length..];

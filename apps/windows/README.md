@@ -110,8 +110,19 @@ details in a card. Spacing is compact.
   open after locking and restarting, kept in `settings.json` by folder ID, never by name.
   Showing a folder, such as one just made inside another, opens those it's inside. A level
   that's no folder of its own, as older imports left above the folders they made, shows
-  too, with New folder inside…. The list is titled with a folder's whole name. Archiving
-  a whole folder, and selecting several folders, aren't there yet: the Mac app does both.
+  too, with New folder inside…. The list is titled with a folder's whole name. Selecting
+  several folders isn't there yet: the Mac app does it.
+- **Archiving a folder**, as on the Mac (`AppModel.FolderArchive.cs`): Archive folder… in a
+  folder's right-click menu, for its managers, archives it as a whole, with its logins and
+  the folders inside it, after saying what that takes and asking once for why. It then
+  leaves Folders and shows under Archive, as Mail nests mailboxes, with the folders inside
+  it (Archive's chevron hides them), and lists its logins, in grey; Archive itself lists
+  only the logins archived on their own. Logins you can only view stay in use and keep the
+  folder in Folders; those already archived on their own keep when and why. Unarchive
+  folder in its menu brings it back with the logins archived with it. An empty folder
+  can't be archived, only deleted. Which folders are archived comes from the core
+  (`archived_folders`), from the logins themselves. Unlike the Mac, a folder's list
+  doesn't keep logins archived one at a time folded at its end: they're in Archive.
 - **Dragging to a folder**, as on the Mac (`MainWindow.Dragging.cs`): logins dragged from
   the list onto a folder in the navigation pane, or No folder, move there; a selected login
   brings the rest of the selection. The folder highlights while the drag is over it, and a
@@ -389,7 +400,8 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `panel` draws quick search or the notification icon's panel instead of the window, with
 `query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
-`none`) shows a drag over one. `several=<login>,<login>,…`
+`none`) shows a drag over one; `archivefolder=<folder>` archives one first, and
+`askarchive=<folder>` asks to. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

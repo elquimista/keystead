@@ -57,6 +57,11 @@ internal interface ILoginSource
     SaveOutcome MoveLogin(string itemId, string? folder);
     uint ArchiveLogins(string[] itemIds, string reason);
     uint UnarchiveLogins(string[] itemIds);
+    /// Archives a folder as a whole, with the folders inside it (managers); returns how many
+    /// logins were archived.
+    uint ArchiveFolder(string folder, string reason);
+    /// Brings an archived folder back, with the logins archived with it.
+    uint UnarchiveFolder(string folder);
     /// A login's versions, newest first, fetched fresh (editors and managers).
     HistoryEntry[] History(string itemId);
     /// A version from the history last fetched, every field as it was then.
@@ -237,6 +242,8 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public SaveOutcome MoveLogin(string itemId, string? folder) => vault.MoveLogin(itemId, folder);
     public uint ArchiveLogins(string[] itemIds, string reason) => vault.ArchiveLogins(itemIds, reason);
     public uint UnarchiveLogins(string[] itemIds) => vault.UnarchiveLogins(itemIds);
+    public uint ArchiveFolder(string folder, string reason) => vault.ArchiveFolder(folder, reason);
+    public uint UnarchiveFolder(string folder) => vault.UnarchiveFolder(folder);
     public HistoryEntry[] History(string itemId) => vault.History(itemId);
     public HistoryVersion HistoryVersion(string itemId, ulong version) => vault.HistoryVersion(itemId, version);
     public SaveOutcome RestoreVersion(string itemId, ulong version) => vault.RestoreVersion(itemId, version);

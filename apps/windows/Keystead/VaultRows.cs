@@ -37,7 +37,7 @@ internal enum NavKind
 /// another is titled by the last part of its name and steps in by its depth; a level is
 /// one that's no folder of its own, as older imports left above the folders they made.
 internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null,
-    int Depth = 0, NavFold? Fold = null, bool IsLevel = false)
+    int Depth = 0, NavFold? Fold = null, bool IsLevel = false, bool Archived = false)
 {
     public bool IsHeader => Kind == NavKind.Header;
     public Visibility EntryVisibility => IsHeader ? Visibility.Collapsed : Visibility.Visible;

@@ -242,6 +242,7 @@ internal sealed partial class AppModel
             return;
         }
         items = newItems;
+        FindArchivedFolders();
         searchIndex = null;
         ItemsRevision++;
         folderList = newFolders;
@@ -284,7 +285,19 @@ internal sealed partial class AppModel
         entries.Add(new(NavKind.NewFolder, "New folder", "\uE8F4"));
         if (items.Any(item => item.ArchivedAt is not null))
         {
-            entries.Add(new(NavKind.Archive, "Archive", "\uE7B8"));
+            // With the archived folders under it, as Mail nests mailboxes.
+            var archivedEntries = ArchivedEntries();
+            NavFold? archiveFold = null;
+            if (archivedEntries.Count > 0)
+            {
+                archiveFold = Fold(ArchiveFoldKey);
+                archiveFold.Expanded = Settings.ShowsArchivedFolders;
+            }
+            entries.Add(new(NavKind.Archive, "Archive", "\uE7B8", Fold: archiveFold));
+            if (archiveFold is { Expanded: true })
+            {
+                entries.AddRange(archivedEntries);
+            }
         }
         // Always there, as on the Mac: what's in it is known only once it's fetched.
         entries.Add(new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"));
@@ -320,7 +333,10 @@ internal sealed partial class AppModel
         var kind = section?.Kind ?? NavKind.AllLogins;
         IEnumerable<ItemSummary> shown = kind switch
         {
-            NavKind.Archive => items.Where(item => item.ArchivedAt is not null),
+            // Those archived on their own; an archived folder's are under it.
+            NavKind.Archive => items.Where(item => item.ArchivedAt is not null
+                && (item.Folder is null || ArchivedFolderContaining(item.Folder) is null)),
+            NavKind.Folder when section!.Archived => items.Where(item => item.Folder == section.Folder),
             NavKind.SharedWithMe => items.Where(item => item.ArchivedAt is null && item.Folder is null && item.SharedWithMe),
             NavKind.NoFolder => items.Where(item => item.ArchivedAt is null && item.Folder is null && !item.SharedWithMe),
             NavKind.Folder => items.Where(item => item.ArchivedAt is null && item.Folder == section!.Folder),
@@ -835,6 +851,7 @@ internal sealed partial class AppModel
         ForgetCopied();
         source = null;
         items = [];
+        archivedFolders = [];
         searchIndex = null;
         ItemsRevision++;
         folderList = [];

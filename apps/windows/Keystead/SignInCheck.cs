@@ -469,6 +469,31 @@ internal static class SignInCheck
                     report($"Made a folder and shared it with {joined.Name}, made one inside it shared alike, renamed both at once and "
                         + "made them an editor; they left it, then both were deleted and the login inside went to Recently deleted");
 
+                    step = "archiving a folder as a whole as its menu does";
+                    const string shelf = "Windows check shelf";
+                    source.CreateFolder(shelf);
+                    source.CreateFolderInside(shelf, "Old", shareLikeParent: false);
+                    var onShelf = source.AddLogin($"{shelf} / Old", TestLogin(password) with { Name = "Windows check on the shelf" });
+                    FolderLogin[] Places() => [.. source.Items().Select(item => new FolderLogin(item.Folder, item.ArchivedAt is not null, item.ArchivedWith))];
+                    var archivedCount = source.ArchiveFolder(shelf, "Windows check");
+                    var archivedNow = KeysteadFfiMethods.ArchivedFolders(Places());
+                    var withIt = source.Items().FirstOrDefault(item => item.Id == onShelf)?.ArchivedWith;
+                    var backCount = source.UnarchiveFolder(shelf);
+                    var archivedAfter = KeysteadFfiMethods.ArchivedFolders(Places());
+                    var shelfInUse = source.Items().FirstOrDefault(item => item.Id == onShelf)?.ArchivedAt is null;
+                    var shelfPlan = source.FolderDeletion([shelf]);
+                    source.DeleteFolders([.. shelfPlan.Folders.Concat(shelfPlan.Inside).Select(folder => new FolderToDelete(folder.Name, folder.Logins))],
+                        new JobRelay((_, _) => { }));
+                    if (archivedCount != 1 || !archivedNow.Contains(shelf) || withIt != shelf || backCount != 1
+                        || archivedAfter.Contains(shelf) || !shelfInUse)
+                    {
+                        report($"FAILED {step}: archived {archivedCount} (folders archived [{string.Join(", ", archivedNow)}], the login with "
+                            + $"“{withIt}”), unarchived {backCount} (still archived [{string.Join(", ", archivedAfter)}], in use {shelfInUse})");
+                        return false;
+                    }
+                    report("Archived a folder with the one inside it and its login, which then counted as archived with it, and "
+                        + "brought it back; then deleted it");
+
                     step = "exporting and importing as the account page does";
                     const string exportPassphrase = "a long passphrase for the Windows check";
                     var exportedFile = source.ExportLogins(exportPassphrase);

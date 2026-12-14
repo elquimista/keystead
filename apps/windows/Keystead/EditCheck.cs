@@ -604,6 +604,31 @@ internal static class EditCheck
             "a folder you can edit takes it, not the one it's in, one you can only view, a level or All logins; No folder does");
         tree.SelectRows([gitHubRow, tree.Rows.First(row => row.Name == "Cloudflare"), tree.Rows.First(row => row.Name == "Analytics")]);
         Check(tree.DraggedLogins(gitHubRow.Id).Count == 2, "a selected login brings the others selected that can move");
+
+        // Archiving a folder as a whole: under Archive with the folder inside it, its logins
+        // listed there, Archive itself keeping only those archived on their own, and back.
+        var (archiveText, takesReason, archives) = tree.ArchiveFolderText("Production");
+        Check(archives && takesReason && archiveText.StartsWith("The 5 logins in it and the folders inside it leave", StringComparison.Ordinal)
+            && archiveText.EndsWith("One already archived on its own stays as it is.", StringComparison.Ordinal),
+            "Archive folder… says what it takes, with the folders inside it, and what was archived on its own");
+        Check(await tree.ArchiveFolderAsync("Production", "Contract ended") is null
+            && !tree.Sections.Any(entry => entry is { Archived: false, Folder: "Production" })
+            && tree.Sections.SkipWhile(entry => entry.Kind != NavKind.Archive).Skip(1).FirstOrDefault() is { Archived: true, Folder: "Production", Depth: 1, Fold: not null }
+            && tree.Sections.First(entry => entry.Kind == NavKind.Archive).Fold is { Expanded: true },
+            "the folder leaves Folders for Archive, with the one inside it");
+        tree.Section = tree.Sections.First(entry => entry.Kind == NavKind.Archive);
+        Check(tree.Rows.Count == 0, "Archive itself lists only logins archived on their own");
+        tree.Section = tree.Sections.First(entry => entry is { Archived: true, Folder: "Production" });
+        Check(tree.Rows.Count == 5 && tree.Rows.All(row => row.Item.ArchivedAt is not null)
+            && tree.Rows.First(row => row.Name == "Old CI server").Item.ArchiveReason == "Replaced by GitHub Actions",
+            "the archived folder lists its logins, the one archived on its own keeping why");
+        await tree.UnarchiveFolderAsync("Production");
+        Check(tree.Sections.Any(entry => entry is { Archived: false, Folder: "Production" })
+            && tree.LoginsInside("Production").Count(item => item.ArchivedAt is not null) == 1,
+            "Unarchive folder brings it back, the one archived on its own staying archived");
+        await tree.CreateFolderAsync("Empty", null, shareLikeParent: false);
+        Check(!tree.CanArchiveFolder("Empty") && !tree.CanArchiveFolder("Finance") && tree.CanArchiveFolder("Production"),
+            "an empty folder is for deleting, and only its managers archive one");
         DemoLogins.Nested = false;
 
         // Locking drops the editor.
