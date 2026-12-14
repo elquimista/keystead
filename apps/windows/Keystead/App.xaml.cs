@@ -232,6 +232,10 @@ public partial class App : Application
         {
             await window.ShowDemoDeletedAsync(options);
         }
+        else if (model.IsPeoplePage || model.IsGroupsPage)
+        {
+            await window.ShowDemoTeamAsync(options);
+        }
         else
         {
             await window.ShowDemoEditingAsync(options);

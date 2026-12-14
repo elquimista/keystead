@@ -79,6 +79,12 @@
             <EventSetter Event="ContextMenuOpening" Handler="LoginMenuOpening" />
         </Style>
 
+        <!-- Someone in People, or a group in Groups. -->
+        <Style x:Key="TeamItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="0,1" />
+        </Style>
+
         <!-- A login in Recently deleted: recovering it or deleting it for good, as on the Mac. -->
         <ContextMenu x:Key="DeletedMenu">
             <MenuItem Header="Recover" Click="RecoverLoginClicked" />
@@ -95,6 +101,13 @@
             <Setter Property="Padding" Value="8,5" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Margin" Value="0,0,2,0" />
+            <!-- Greyed when it doesn't apply, as a toolbar's are, and still saying why. -->
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="CommandGlyph" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
@@ -1659,6 +1672,232 @@
                         </Grid>
                     </Grid>
 
+                    <!-- People, as on the Mac: the team and the invites nobody has used, then the
+                         one selected, with what can be done about them. -->
+                    <Grid x:Name="PeoplePane">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" MinWidth="300" />
+                        </Grid.ColumnDefinitions>
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
+                                <Button x:Name="InviteButton" HorizontalAlignment="Right" Width="32" Height="32"
+                                        MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
+                                        ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
+                                    <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                                </Button>
+                                <Grid Margin="0,0,40,0">
+                                    <TextBox x:Name="PeopleSearchBox" Padding="10,5,30,6" local:Hint.Text="Search people"
+                                             Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="Search people" />
+                                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Grid>
+                            <TextBlock DockPanel.Dock="Top" Text="People" FontWeight="SemiBold" Margin="14,2,14,4" />
+                            <TextBlock x:Name="PeopleEmpty" DockPanel.Dock="Top" Text="{Binding PeopleEmptyText}" TextWrapping="Wrap"
+                                       TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ListView x:Name="PeopleList" ItemsSource="{Binding PeopleRows}"
+                                     SelectedItem="{Binding SelectedPerson}"
+                                     ItemContainerStyle="{StaticResource TeamItem}"
+                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     AutomationProperties.Name="People">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4" MinHeight="36" Opacity="{Binding Opacity}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="28" Height="28" CornerRadius="14" VerticalAlignment="Center"
+                                                    Background="{DynamicResource ControlStrongFillColorDefaultBrush}">
+                                                <TextBlock Text="{Binding Initials}" FontSize="11" FontWeight="SemiBold" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Waiting}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </DockPanel>
+                        <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                        <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
+                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
+                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                        <Grid Grid.Column="2">
+                            <TextBlock x:Name="NoPersonSelected" Text="Select someone to see them here."
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <DockPanel x:Name="PersonPanel">
+                                <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="20" VerticalAlignment="Center"
+                                            Background="{DynamicResource ControlStrongFillColorDefaultBrush}">
+                                        <TextBlock x:Name="PersonInitials" FontSize="15" FontWeight="SemiBold" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PersonName" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="PersonStatus" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,0">
+                                        <Button x:Name="ApprovePersonButton" Style="{StaticResource CommandButton}" Click="ApprovePersonClicked">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE930;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Approve" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="SharePersonButton" Style="{StaticResource CommandButton}" Click="SharePersonFolderClicked">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE8F4;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Share a folder" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="PersonMoreButton" Style="{StaticResource CommandButton}" Click="PersonMoreClicked" ToolTip="More" AutomationProperties.Name="More">
+                                            <TextBlock Text="&#xE712;" Style="{StaticResource CommandGlyph}" Margin="0" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <StackPanel x:Name="PersonCards" Margin="20,14,20,20" />
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Grid>
+
+                    <!-- Groups, as on the Mac: the team's groups, then the one selected, with who's
+                         in it and who manages it. -->
+                    <Grid x:Name="GroupsPane">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" MinWidth="300" />
+                        </Grid.ColumnDefinitions>
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
+                                <Button x:Name="NewGroupButton" HorizontalAlignment="Right" Width="32" Height="32"
+                                        MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
+                                        ToolTip="New group" AutomationProperties.Name="New group">
+                                    <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                                </Button>
+                                <Grid Margin="0,0,40,0">
+                                    <TextBox x:Name="GroupsSearchBox" Padding="10,5,30,6" local:Hint.Text="Search groups"
+                                             Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="Search groups" />
+                                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Grid>
+                            <TextBlock DockPanel.Dock="Top" Text="Groups" FontWeight="SemiBold" Margin="14,2,14,4" />
+                            <TextBlock x:Name="GroupsEmpty" DockPanel.Dock="Top" Text="{Binding GroupsEmptyText}" TextWrapping="Wrap"
+                                       TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ListView x:Name="GroupList" ItemsSource="{Binding GroupRows}"
+                                     SelectedItem="{Binding SelectedGroup}"
+                                     ItemContainerStyle="{StaticResource TeamItem}"
+                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     AutomationProperties.Name="Groups">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4" MinHeight="36">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="28" Height="28" CornerRadius="4" VerticalAlignment="Center"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}">
+                                                <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                                                           Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Summary}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </DockPanel>
+                        <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                        <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
+                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
+                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                        <Grid Grid.Column="2">
+                            <TextBlock x:Name="NoGroupSelected" Text="Select a group to see it here."
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <DockPanel x:Name="GroupPanel">
+                                <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="6" VerticalAlignment="Center"
+                                            Background="{DynamicResource AccentFillColorDefaultBrush}">
+                                        <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
+                                                   Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="GroupName" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="GroupSummaryText" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,0">
+                                        <Button x:Name="AddToGroupButton" Style="{StaticResource CommandButton}" Click="AddToGroupClicked">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE8FA;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Add person" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ShareGroupButton" Style="{StaticResource CommandButton}" Click="ShareGroupFolderClicked">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE8F4;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Share a folder" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="GroupMoreButton" Style="{StaticResource CommandButton}" Click="GroupMoreClicked" ToolTip="More" AutomationProperties.Name="More">
+                                            <TextBlock Text="&#xE712;" Style="{StaticResource CommandGlyph}" Margin="0" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <StackPanel x:Name="GroupCards" Margin="20,14,20,20" />
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Grid>
+
                     <!-- Your account, as a settings page. -->
                     <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="28,20,28,28" MaxWidth="760" HorizontalAlignment="Stretch">
@@ -2229,6 +2468,107 @@
                                        Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                         </StackPanel>
                     </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Helping someone recover, approving their new Recovery Kit, or sending a new
+             invite: a line to send, waiting for it to be used, then a fingerprint to check. -->
+        <Grid x:Name="HelpOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="540" MaxHeight="640" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <Button x:Name="HelpCancelButton" DockPanel.Dock="Left" Padding="12,5" Click="HelpCancelClicked" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <ProgressBar x:Name="HelpBar" IsIndeterminate="True" Width="40" Margin="0,0,12,0"
+                                             VerticalAlignment="Center" Visibility="Collapsed" />
+                                <Button x:Name="HelpPrimaryButton" MinWidth="126" Padding="16,5"
+                                        Style="{DynamicResource AccentButtonStyle}" Click="HelpPrimaryClicked" />
+                                <Button x:Name="HelpCloseButton" Content="Close" Width="126" Margin="8,0,0,0" Click="HelpCloseClicked" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Top" Margin="24,22,24,0">
+                        <TextBlock x:Name="HelpTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="HelpText" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,20">
+                        <StackPanel Margin="24,0">
+                            <StackPanel x:Name="HelpLinePanel" Margin="0,14,0,0">
+                                <TextBlock x:Name="HelpLineHeading" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0" VerticalAlignment="Top"
+                                            Click="HelpCopyClicked" ToolTip="Copy the line, cleared from the clipboard after 30 seconds">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
+                                            <TextBlock Text="Copy" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBox x:Name="HelpLine" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas"
+                                             AutomationProperties.Name="The line to send" />
+                                </DockPanel>
+                                <TextBlock x:Name="HelpLineFoot" Style="{StaticResource SectionFoot}" />
+                            </StackPanel>
+                            <StackPanel x:Name="HelpWaiting" Orientation="Horizontal" Margin="0,14,0,0">
+                                <ProgressBar IsIndeterminate="True" Width="60" VerticalAlignment="Center" />
+                                <TextBlock x:Name="HelpWaitingText" Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel x:Name="HelpSignOutPanel" Margin="0,14,0,0">
+                                <CheckBox x:Name="HelpSignOut" />
+                                <TextBlock x:Name="HelpSignOutFoot" Style="{StaticResource SectionFoot}" />
+                            </StackPanel>
+                            <StackPanel x:Name="HelpFingerprintPanel" Margin="0,14,0,0">
+                                <TextBox x:Name="HelpFingerprint" FontFamily="Consolas" local:Hint.Text="Fingerprint"
+                                         KeyDown="HelpFingerprintKeyDown" AutomationProperties.Name="Fingerprint" />
+                                <TextBlock x:Name="HelpFingerprintFoot" Style="{StaticResource SectionFoot}" />
+                            </StackPanel>
+                            <TextBlock x:Name="HelpProblem" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- A new group: its name, and the approved people in it. -->
+        <Grid x:Name="GroupOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="480" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="GroupCreateButton" Content="Create" Width="126"
+                                    Style="{DynamicResource AccentButtonStyle}" Click="GroupCreateClicked" />
+                            <Button Content="Cancel" Width="126" Margin="8,0,0,0" Click="GroupCancelClicked" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel DockPanel.Dock="Top" Margin="24,22,24,0">
+                        <TextBlock Text="New group" FontSize="20" FontWeight="SemiBold" />
+                        <TextBox x:Name="GroupNameBox" Margin="0,16,0,0" local:Hint.Text="Name, such as Engineering"
+                                 TextChanged="GroupNameChanged" KeyDown="GroupNameKeyDown" AutomationProperties.Name="Name" />
+                        <TextBlock x:Name="GroupPeopleTitle" Text="In the group" FontWeight="SemiBold" Margin="0,16,0,6" />
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,24,20">
+                        <TextBlock x:Name="GroupNote" Style="{StaticResource SectionFoot}" />
+                    </StackPanel>
+                    <Border Style="{StaticResource Card}" Margin="24,0" x:Name="GroupPeopleCard">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="220" Focusable="False">
+                            <StackPanel x:Name="GroupPeople" Margin="14,8" />
+                        </ScrollViewer>
+                    </Border>
                 </DockPanel>
             </Border>
         </Grid>

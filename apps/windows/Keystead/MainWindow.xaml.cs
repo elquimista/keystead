@@ -137,6 +137,7 @@ public partial class MainWindow : Window
         ArchivedBar.Visibility = Visible(model.ArchivedNote.Length > 0);
         ShowHealth();
         ShowSeveral();
+        ShowTeam();
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);

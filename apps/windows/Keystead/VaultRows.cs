@@ -24,6 +24,10 @@ internal enum NavKind
     Header,
     /// "New folder", under them: makes one rather than going anywhere.
     NewFolder,
+    /// The team, and its invites.
+    People,
+    /// The team's groups.
+    Groups,
     Account,
 }
 

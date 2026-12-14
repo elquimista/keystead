@@ -364,6 +364,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 {
                     await ReloadDeletedAsync();
                 }
+                else if (IsPeoplePage || IsGroupsPage)
+                {
+                    await ReloadPeopleAsync();
+                }
                 await LoadKitDevicesAsync();
                 lastSynced = DateTime.Now;
                 SyncStatus = $"Synced at {lastSynced:t}";

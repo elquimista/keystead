@@ -18,7 +18,8 @@ namespace Keystead;
 /// new person's account with the owner's help; and in between, adding, editing, moving,
 /// archiving and deleting logins as the window does, checking their passwords as Password
 /// health does, sharing one and listing it on To change once it's taken away, changing
-/// several at once, managing folders, and exporting to a KeePass file and importing it. The account secrets stay in memory; the
+/// several at once, managing folders, exporting to a KeePass file and importing it, and
+/// managing invites and groups; and at the end, removing the new person from the team. The account secrets stay in memory; the
 /// keys, the profiles and their folder are deleted at the end. It says what each step did,
 /// never a password or a word.
 internal static class SignInCheck
@@ -506,6 +507,37 @@ internal static class SignInCheck
                     }
                     report($"Exported {exportedFile.Logins} logins to a KeePass file and read it back after a wrong passphrase was "
                         + $"refused: the owner's import would add none, as all are here, and {joined.Name} imported all {guestImport.Added}");
+
+                    step = "managing invites and groups as People and Groups do";
+                    var approvedListed = source.Users().Any(user => user.UserId == joined.UserId && user.Approved && !user.Removed);
+                    var newInvite = source.Invite("Windows check invitee");
+                    var inviteListed = (source.PendingInvites() ?? []).FirstOrDefault(invite => invite.Name == "Windows check invitee");
+                    if (inviteListed is not null)
+                    {
+                        source.RevokeInvite(inviteListed.Id);
+                    }
+                    var inviteGone = !(source.PendingInvites() ?? []).Any(invite => invite.Name == "Windows check invitee");
+                    source.CreateGroup("Windows check people", [joined.UserId]);
+                    var madeGroup = source.Groups().FirstOrDefault(group => group.Name == "Windows check people");
+                    source.SetGroupManager("Windows check people", joined.UserId, true);
+                    var theyManage = source.Groups().First(group => group.Name == "Windows check people").Members
+                        .First(member => member.UserId == joined.UserId).IsManager;
+                    source.RenameGroup("Windows check people", "Windows check team");
+                    source.RemoveFromGroup("Windows check team", joined.UserId);
+                    var takenOut = !source.Groups().First(group => group.Name == "Windows check team").Members
+                        .Any(member => member.UserId == joined.UserId);
+                    source.DeleteGroup("Windows check team");
+                    var groupGone = !source.Groups().Any(group => group.Name == "Windows check team");
+                    if (!approvedListed || newInvite.Command.Length == 0 || inviteListed is null || !inviteGone
+                        || madeGroup is not { CanManage: true, CanAdd: true } || madeGroup.Members.Length != 2 || !theyManage || !takenOut || !groupGone)
+                    {
+                        report($"FAILED {step}: {joined.Name} listed {approvedListed}, invite listed {inviteListed is not null} and "
+                            + $"revoked {inviteGone}, group made with {madeGroup?.Members.Length} people (manage {madeGroup?.CanManage}, add "
+                            + $"{madeGroup?.CanAdd}), they manage it {theyManage}, taken out {takenOut}, deleted {groupGone}");
+                        return false;
+                    }
+                    report($"Listed {joined.Name}, made and revoked an invite, made a group with them, made them its manager, "
+                        + "renamed it, took them out and deleted it");
                 }
 
                 step = "recovering with the Recovery Kit";
@@ -604,12 +636,12 @@ internal static class SignInCheck
 
                 step = "recovering with the owner's help";
                 watch.Restart();
-                var line = vault.StartRecovery(joined.UserId, false);
+                var line = source.StartRecovery(joined.UserId, false);
                 using var helpSigner = TpmSigner.Create(helpKeyName);
                 var claim = KeysteadFfiMethods.ClaimRecovery(line, helpSecret, helpDeviceId, Environment.MachineName, helpSigner);
                 var before = KeysteadFfiMethods.RecoveryProgress(line);
-                var request = vault.RecoveryRequest(joined.UserId);
-                vault.ApproveRecovery(claim.UserId, claim.Fingerprint);
+                var request = source.RecoveryRequest(joined.UserId);
+                source.ApproveRecovery(claim.UserId, claim.Fingerprint);
                 var after = KeysteadFfiMethods.RecoveryProgress(line);
                 using var helped = Vault.FinishRecovery(
                     helpProfile, line, helpSecret, helpDeviceId, Environment.MachineName, helpSigner);
@@ -633,8 +665,8 @@ internal static class SignInCheck
                 // As the app does: a sync after starting shows it waiting.
                 helped.Sync();
                 var changing = helped.KitChange();
-                var asked = vault.Users().Any(user => user.UserId == joined.UserId && user.KitChange);
-                vault.ApproveRecovery(joined.UserId, changeFingerprint);
+                var asked = source.Users().Any(user => user.UserId == joined.UserId && user.KitChange);
+                source.ApproveRecovery(joined.UserId, changeFingerprint);
                 var changed = helped.Sync().KitChanged;
                 var changedTo = helped.Identity().Fingerprint;
                 if (changing is not { Here: true } || !asked || !changed || changedTo != changeFingerprint)
@@ -645,6 +677,16 @@ internal static class SignInCheck
                 }
                 report($"Changed {helpedName}'s Recovery Kit in {Ms(watch)}: asked from their device, approved after "
                     + "the owner checked its fingerprint, and that device moved to the new keys");
+
+                step = "removing someone from the team as People does";
+                var removedName = source.RemoveUser(joined.UserId);
+                var shownRemoved = source.Users().Any(user => user.UserId == joined.UserId && user.Removed);
+                if (removedName != joined.Name || !shownRemoved)
+                {
+                    report($"FAILED {step}: removed “{removedName}”, listed as removed {shownRemoved}");
+                    return false;
+                }
+                report($"Removed {removedName} from the team: People lists them as removed");
             }
 
             report("PASSED");

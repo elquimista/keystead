@@ -74,6 +74,19 @@ details in a card. Spacing is compact.
   everyone else the button is Access, showing the same lists. Several selected share
   together (see Several at once). `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **People and Groups**, as on the Mac (`AppModel.People.cs`, `MainWindow.People.cs`), under
+  Team at the foot of the navigation pane. People lists the team, with who's waiting for
+  approval, recovering, changing their Recovery Kit or removed, and the invites nobody has
+  used. The owner invites someone (a line to send them, copied out of clipboard history),
+  revokes an invite, approves someone once the fingerprint they read out matches, helps
+  someone who lost everything recover (a line, then their new device's fingerprint,
+  checked every few seconds until it's ready), approves a changed Recovery Kit, and
+  removes someone. Anyone sees how many passwords someone who lost access could see, with
+  Keep all… and Show. Share a folder… shares one of yours with them. Groups lists the
+  team's groups: the owner makes them (New group, with who's in it), and their managers
+  add people, make managers, take people out, rename and delete them; anyone in one can
+  leave it. `--check` makes and revokes an invite, makes a group and changes it, helps
+  the guest recover and approves their new kit through the same calls, and removes them.
 - **Import and export**, as the Mac's File menu has them (`AppModel.ImportExport.cs`,
   `MainWindow.ImportExport.cs`), on the account page. Import… reads a KeePass file (.kdbx)
   from KeePass or KeePassXC, or a Passbolt export, with its passphrase, in memory; shows
@@ -324,7 +337,9 @@ foot), `changepassword` (as the warning bar's Change password opens it), `tilepi
 `sharefolder=<folder>` and `foldermenu=<folder>`. Import and export have `export`,
 `exported`, `import` (asking for the passphrase), `importwrong`, `importpreview`,
 `importunfiled` and `imported`, with a made-up file that opens with "correct horse battery
-staple". `several=<login>,<login>,…`
+staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`, `approve`,
+`help`, `helpline` or `personmenu`; Groups (`section=Groups`) has `group=<name>`, then
+`newgroup` or `groupmenu`. The demo's people read out "1234-5678". `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health
@@ -340,7 +355,8 @@ moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
 restores an earlier version from a login's history, changes several logins at once,
-makes, shares, renames and deletes folders, and exports and imports,
+makes, shares, renames and deletes folders, exports and imports, and goes through People
+and Groups,
 and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a

@@ -159,11 +159,44 @@ internal sealed class DemoLogins : ILoginSource
         ? new() { ["6"] = [HealthProblem.Weak] }
         : new() { ["2"] = [HealthProblem.Old] };
 
-    private static readonly Teammate[] Teammates =
+    /// The team: Mo is changing their Recovery Kit, Alex has joined and waits for approval,
+    /// and Pat was removed (To change lists what they could see).
+    private readonly List<User> users =
     [
-        new(1, "Sam Rivera"), new(2, "Mo Chen"), new(3, "Priya Patel"), new(4, "Jordan Lee"),
+        Person(1, "Sam Rivera", owner: true),
+        Person(2, "Mo Chen", escrow: true, recovering: true, kitChange: true),
+        Person(3, "Priya Patel"),
+        Person(4, "Jordan Lee"),
+        Person(6, "Alex Kim", approved: false),
+        Person(5, "Pat Morgan", removed: true),
     ];
-    private static readonly TeamGroup[] TeamGroups = [new("g1", "On-call"), new("g2", "Finance team")];
+
+    private static User Person(long id, string name, bool owner = false, bool approved = true, bool removed = false,
+        bool escrow = false, bool recovering = false, bool kitChange = false) =>
+        new(id, name, approved, owner, removed, escrow, recovering, kitChange, false, false, "");
+
+    /// The invite nobody has used yet.
+    private readonly List<PendingInvitation> invites =
+    [
+        new(1, "Taylor Brooks", DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds(),
+            DateTimeOffset.UtcNow.AddDays(6).ToUnixTimeSeconds()),
+    ];
+
+    /// Recoveries under way, by person: Mo's change of kit is ready to approve.
+    private readonly Dictionary<long, (bool Claimed, int Asked)> recoveries = new() { [2] = (true, 0) };
+
+    /// The groups, with who's in each and who manages it.
+    private readonly List<(string Id, string Name, List<(long UserId, bool Manager)> Members)> teamGroups =
+    [
+        ("g1", "On-call", [(1, true), (2, false)]),
+        ("g2", "Finance team", [(3, true)]),
+    ];
+
+    private IEnumerable<Teammate> Teammates => users
+        .Where(user => user.Approved && !user.Removed)
+        .Select(user => new Teammate(user.UserId, user.Name));
+
+    private IEnumerable<TeamGroup> TeamGroups => teamGroups.Select(group => new TeamGroup(group.Id, group.Name));
 
     /// Who has each login directly, and the groups it's shared with, as the server would say:
     /// whoever made one outside folders, then everyone it's shared with.
@@ -200,7 +233,211 @@ internal sealed class DemoLogins : ILoginSource
         return found;
     }
 
-    public Team TeamMembers() => new(Teammates, TeamGroups);
+    public Team TeamMembers()
+    {
+        lock (gate)
+        {
+            return new([.. Teammates], [.. TeamGroups]);
+        }
+    }
+
+    public User[] Users()
+    {
+        lock (gate)
+        {
+            return [.. users];
+        }
+    }
+
+    public PendingInvitation[]? PendingInvites()
+    {
+        lock (gate)
+        {
+            return [.. invites];
+        }
+    }
+
+    public Invitation Invite(string name)
+    {
+        lock (gate)
+        {
+            var expires = DateTimeOffset.UtcNow.AddDays(7).ToUnixTimeSeconds();
+            invites.Add(new(invites.Count + 1, name.Trim(), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), expires));
+            return new("https://keys.example.com", "demo-token", Me.OwnerFingerprint, "demo-key",
+                "keystead join https://keys.example.com#invite=demo-token&key=demo-key", expires);
+        }
+    }
+
+    public void RevokeInvite(long id)
+    {
+        lock (gate)
+        {
+            invites.RemoveAll(invite => invite.Id == id);
+        }
+    }
+
+    /// The demo's people read out "1234-5678": any other fingerprint is refused.
+    public string Approve(long userId, string fingerprint)
+    {
+        lock (gate)
+        {
+            if (fingerprint.Trim() != "1234-5678")
+            {
+                throw new CoreException.Failed("That fingerprint doesn't match the keys they joined with.");
+            }
+            var index = users.FindIndex(user => user.UserId == userId);
+            users[index] = users[index] with { Approved = true };
+            return users[index].Name;
+        }
+    }
+
+    public string RemoveUser(long userId)
+    {
+        lock (gate)
+        {
+            var index = users.FindIndex(user => user.UserId == userId);
+            users[index] = users[index] with { Removed = true };
+            foreach (var group in teamGroups)
+            {
+                group.Members.RemoveAll(member => member.UserId == userId);
+            }
+            return users[index].Name;
+        }
+    }
+
+    public string StartRecovery(long userId, bool signOutDevices)
+    {
+        lock (gate)
+        {
+            recoveries[userId] = (false, 0);
+            var index = users.FindIndex(user => user.UserId == userId);
+            users[index] = users[index] with { Recovering = true };
+            return $"keystead recover-with-help https://keys.example.com#recovery={userId}-demo";
+        }
+    }
+
+    /// Their new PC is ready the second time it's asked, as if they'd pasted the line.
+    public PendingRecovery? RecoveryRequest(long userId)
+    {
+        lock (gate)
+        {
+            if (!recoveries.TryGetValue(userId, out var recovery))
+            {
+                return null;
+            }
+            var claimed = recovery.Claimed || recovery.Asked >= 1;
+            recoveries[userId] = (claimed, recovery.Asked + 1);
+            var user = users.First(each => each.UserId == userId);
+            return new PendingRecovery(claimed, user.Escrow, user.KitChange);
+        }
+    }
+
+    public RecoveryApproval ApproveRecovery(long userId, string fingerprint)
+    {
+        lock (gate)
+        {
+            if (fingerprint.Trim() != "1234-5678")
+            {
+                throw new CoreException.Failed("That fingerprint doesn't match their new keys.");
+            }
+            recoveries.Remove(userId);
+            var index = users.FindIndex(user => user.UserId == userId);
+            users[index] = users[index] with { Recovering = false, KitChange = false };
+            return new RecoveryApproval(users[index].Name, users[index].Escrow);
+        }
+    }
+
+    public void CancelRecovery(long userId)
+    {
+        lock (gate)
+        {
+            recoveries.Remove(userId);
+            var index = users.FindIndex(user => user.UserId == userId);
+            users[index] = users[index] with { Recovering = false, KitChange = false };
+        }
+    }
+
+    public uint DismissAllToChange(long userId)
+    {
+        lock (gate)
+        {
+            return (uint)exposed.RemoveAll(entry => entry.UserId == userId);
+        }
+    }
+
+    public GroupSummary[] Groups()
+    {
+        lock (gate)
+        {
+            return [.. teamGroups.Select(group =>
+            {
+                var mine = group.Members.FirstOrDefault(member => member.UserId == Me.UserId);
+                var member = group.Members.Any(each => each.UserId == Me.UserId);
+                var manages = member && mine.Manager;
+                return new GroupSummary(group.Id, group.Name,
+                    [.. group.Members.Select(each => new GroupMember(
+                        each.UserId, users.First(user => user.UserId == each.UserId).Name, each.Manager, each.UserId == Me.UserId))],
+                    member, manages || Me.IsOwner, manages);
+            })];
+        }
+    }
+
+    public void CreateGroup(string name, long[] memberIds)
+    {
+        lock (gate)
+        {
+            name = name.Trim();
+            if (teamGroups.Any(group => group.Name == name))
+            {
+                throw new CoreException.Failed($"There's already a group called “{name}”.");
+            }
+            teamGroups.Add(($"g{nextId++}", name, [(Me.UserId, true), .. memberIds.Select(id => (id, false))]));
+        }
+    }
+
+    public string AddToGroup(string group, long userId)
+    {
+        lock (gate)
+        {
+            teamGroups.First(each => each.Name == group).Members.Add((userId, false));
+            return users.First(user => user.UserId == userId).Name;
+        }
+    }
+
+    public void RemoveFromGroup(string group, long userId)
+    {
+        lock (gate)
+        {
+            teamGroups.First(each => each.Name == group).Members.RemoveAll(member => member.UserId == userId);
+        }
+    }
+
+    public void RenameGroup(string group, string name)
+    {
+        lock (gate)
+        {
+            var index = teamGroups.FindIndex(each => each.Name == group);
+            teamGroups[index] = teamGroups[index] with { Name = name.Trim() };
+        }
+    }
+
+    public void SetGroupManager(string group, long userId, bool manager)
+    {
+        lock (gate)
+        {
+            var members = teamGroups.First(each => each.Name == group).Members;
+            var index = members.FindIndex(member => member.UserId == userId);
+            members[index] = (userId, manager);
+        }
+    }
+
+    public void DeleteGroup(string group)
+    {
+        lock (gate)
+        {
+            teamGroups.RemoveAll(each => each.Name == group);
+        }
+    }
 
     public Sharing LoginSharing(string itemId)
     {

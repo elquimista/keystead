@@ -18,7 +18,7 @@ internal sealed partial class AppModel
 
     public bool IsDeletedPage => section?.Kind == NavKind.RecentlyDeleted;
     /// The list and the selected login are shown: not the account page or Recently deleted.
-    public bool ShowsLogins => !IsAccountPage && !IsDeletedPage;
+    public bool ShowsLogins => !IsAccountPage && !IsDeletedPage && !IsPeoplePage && !IsGroupsPage;
 
     public ObservableCollection<DetailRow> DeletedDetails { get; } = [];
 

@@ -182,7 +182,7 @@ public partial class MainWindow
 
     /// Share… or Access… for a folder: who's in it and its groups, with their roles, which
     /// its managers change; anyone can leave it.
-    private async Task ShowFolderShareAsync(string folder)
+    private async Task ShowFolderShareAsync(string folder, ShareTarget? preselect = null)
     {
         ShareState? state;
         try
@@ -199,6 +199,13 @@ public partial class MainWindow
             return;
         }
         ShowShare(state, fresh: true);
+        // Shared from someone's page in People, or a group's: them, picked already.
+        if (preselect is not null
+            && ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget target && target.With == preselect.With) is { } chosen)
+        {
+            ShareWithBox.SelectedItem = chosen;
+            UpdateShareNote();
+        }
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
             if (SharePickPanel.Visibility == Visibility.Visible)

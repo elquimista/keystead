@@ -65,6 +65,11 @@ internal sealed partial class AppModel
             {
                 _ = ReloadDeletedAsync();
             }
+            else if (IsPeoplePage || IsGroupsPage)
+            {
+                // Groups name their people, and New group offers them: the team comes too.
+                _ = ReloadPeopleAsync();
+            }
             else if (IsHealthPage)
             {
                 // Shown at once from the last check; a fresh one follows behind it. With none
@@ -279,6 +284,10 @@ internal sealed partial class AppModel
         }
         // Always there, as on the Mac: what's in it is known only once it's fetched.
         entries.Add(new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"));
+        // The team, under its heading, as the Mac's sidebar ends.
+        entries.Add(new(NavKind.Header, "Team", ""));
+        entries.Add(new(NavKind.People, "People", "\uE716"));
+        entries.Add(new(NavKind.Groups, "Groups", "\uE902"));
 
         var place = section;
         if (!entries.SequenceEqual(Sections))
@@ -816,6 +825,7 @@ internal sealed partial class AppModel
         ForgetDeleted();
         ForgetHealth();
         ForgetSeveral();
+        ForgetPeople();
         Devices = [];
         KitDevices = [];
     }

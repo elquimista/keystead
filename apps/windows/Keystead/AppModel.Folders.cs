@@ -13,6 +13,9 @@ internal sealed partial class AppModel
 
     public bool FolderExists(string name) => folderList.Any(each => each.Name == name.Trim());
 
+    /// Your folders, by name.
+    public IEnumerable<string> FolderNames => folderList.Select(each => each.Name);
+
     /// How many folders are inside this one, "Folder / …".
     public int FoldersInside(string folder) => folderList.Count(each => each.Name.StartsWith(folder + " / ", StringComparison.Ordinal));
 

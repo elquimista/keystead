@@ -426,6 +426,63 @@ internal static class EditCheck
                 && model.FolderExists("Imported"), "it imports them, creating the folders they need");
         }
 
+        // People: the team, who's waiting, and an invite; inviting, approving, helping someone
+        // recover, approving a new kit and removing someone, as the owner.
+        model.Section = Place(NavKind.People);
+        await model.ReloadPeopleAsync();
+        PersonRow Person(string name) => model.PeopleRows.First(row => row.Name == name);
+        Check(model.PeopleRows.Any(row => row.IsMe && row.Status == "Owner") && Person("Alex Kim").Waiting
+            && Person("Mo Chen").Status == "Changing Recovery Kit" && Person("Pat Morgan").Status == "Removed"
+            && model.PeopleRows.Any(row => row.Invite is not null && row.Status == "Invited · hasn't joined yet"),
+            "People lists the team, who's waiting, who's changing their kit, who was removed, and the invite nobody has used");
+        var invitation = await model.InviteAsync("Casey Ward");
+        Check(invitation is { Command.Length: > 0 } && model.PeopleRows.Any(row => row.Invite?.Name == "Casey Ward"),
+            "Invite… makes a line to send, and lists the invite");
+        Check(await model.RevokeInviteAsync(Person("Casey Ward").Invite!) is null && model.PeopleRows.All(row => row.Name != "Casey Ward"),
+            "Revoke invite… takes it away");
+        Check(await model.ApproveAsync(Person("Alex Kim").User!, "0000-0000") is { } wrongFingerprint
+            && wrongFingerprint.Contains("doesn't match", StringComparison.Ordinal),
+            "a fingerprint that doesn't match approves no one");
+        Check(await model.ApproveAsync(Person("Alex Kim").User!, "1234-5678") is null && Person("Alex Kim").Status == "Approved",
+            "the one they read out approves them");
+        var helped = Person("Jordan Lee").User!;
+        var recoveryLine = await model.StartRecoveryAsync(helped, signOutDevices: true);
+        var waitingFor = await model.RecoveryRequestAsync(helped);
+        var ready = await model.RecoveryRequestAsync(helped);
+        Check(recoveryLine.Length > 0 && waitingFor is { Claimed: false } && ready is { Claimed: true } && Person("Jordan Lee").Status == "Recovering",
+            "Help recover… makes a line, and hears when their new device is ready");
+        Check((await model.ApproveRecoveryAsync(helped, "1234-5678")).Name == "Jordan Lee" && Person("Jordan Lee").Status == "Approved",
+            "approving its fingerprint gives them new keys");
+        var changingKit = Person("Mo Chen").User!;
+        Check(await model.RecoveryRequestAsync(changingKit) is { Claimed: true, KitChange: true }
+            && (await model.ApproveRecoveryAsync(changingKit, "1234-5678")).Name == "Mo Chen" && Person("Mo Chen").Status == "Approved",
+            "Mo's new Recovery Kit waits for approval, and is approved");
+        Check(await model.RemoveUserAsync(Person("Priya Patel").User!) is null && Person("Priya Patel").Status == "Removed",
+            "Remove from team… removes someone");
+
+        // Groups: made with someone in it, someone added and made a manager, someone taken
+        // out, renamed, deleted.
+        model.Section = Place(NavKind.Groups);
+        await model.ReloadGroupsAsync();
+        Check(model.GroupRows.Select(row => (row.Name, row.Summary)).SequenceEqual(
+            [("Finance team", "0 people"), ("On-call", "2 people · you manage it")]),
+            "Groups lists them, with how many are in each, and whether you manage it");
+        Check(await model.CreateGroupAsync("Engineering", [helped.UserId]) is null && model.SelectedGroup is { Name: "Engineering" } made
+            && made.Summary == "2 people · you manage it", "New group makes one with you as its manager");
+        Check(await model.AddToGroupAsync(model.SelectedGroup!.Group, Person("Alex Kim").User!) is null
+            && model.SelectedGroup!.Group.Members.Length == 3, "Add person… adds someone");
+        var alexInGroup = model.SelectedGroup.Group.Members.First(member => member.Name == "Alex Kim");
+        Check(await model.SetGroupManagerAsync(model.SelectedGroup.Group, alexInGroup, manager: true) is null
+            && model.SelectedGroup!.Group.Members.First(member => member.Name == "Alex Kim").IsManager, "Make manager makes them one");
+        Check(await model.RemoveFromGroupAsync(model.SelectedGroup.Group,
+                model.SelectedGroup.Group.Members.First(member => member.Name == "Jordan Lee")) is null
+            && model.SelectedGroup!.Group.Members.Length == 2, "Remove from group takes someone out");
+        Check(await model.RenameGroupAsync(model.SelectedGroup.Group, "Platform") is null && model.SelectedGroup?.Name == "Platform",
+            "Rename… renames it");
+        Check(await model.DeleteGroupAsync(model.SelectedGroup!.Group) is null && model.GroupRows.All(row => row.Name != "Platform"),
+            "Delete group… deletes it");
+        model.Section = model.Sections.First();
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

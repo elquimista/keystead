@@ -1182,7 +1182,7 @@ public partial class MainWindow
             }
             return true;
         }
-        return HistoryKeyPressed(e) || ShareKeyPressed(e) || PortKeyPressed(e);
+        return HistoryKeyPressed(e) || ShareKeyPressed(e) || PortKeyPressed(e) || HelpKeyPressed(e) || GroupKeyPressed(e);
     }
 
     /// Locking takes the questions and lists away, unanswered.
@@ -1199,6 +1199,11 @@ public partial class MainWindow
         CloseHistory();
         portBusy = false;
         ClosePort();
+        if (HelpOverlay.Visibility == Visibility.Visible)
+        {
+            CloseHelp();
+        }
+        GroupOverlay.Visibility = Visibility.Collapsed;
         TilePopup.IsOpen = false;
     }
 

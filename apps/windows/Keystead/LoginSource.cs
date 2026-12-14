@@ -85,6 +85,45 @@ internal interface ILoginSource
     /// or out of it changes who has it.
     HashSet<string> FolderOthers(string folder);
 
+    /// Everyone on the team, fetched fresh: approved, waiting and removed.
+    User[] Users();
+    /// The invites nobody has used yet (owner only), oldest first; null if the server is
+    /// older than 0.16.0 and doesn't list them.
+    PendingInvitation[]? PendingInvites();
+    /// A single-use invite (owner only); `name` is how the new person appears.
+    Invitation Invite(string name);
+    /// Stops an invite nobody has used working (owner only).
+    void RevokeInvite(long id);
+    /// Approves someone (owner only) if the fingerprint they read out matches their keys;
+    /// returns their name.
+    string Approve(long userId, string fingerprint);
+    /// Removes someone from the team (owner only); returns their name.
+    string RemoveUser(long userId);
+    /// Starts a recovery with the owner's help for someone who lost every device and their
+    /// Recovery Kit (owner only); returns the line to send them.
+    string StartRecovery(long userId, bool signOutDevices);
+    /// Someone's recovery, or change of their Recovery Kit, waiting for approval (owner only).
+    PendingRecovery? RecoveryRequest(long userId);
+    /// Approves someone's new keys once they read out the fingerprint (owner only).
+    RecoveryApproval ApproveRecovery(long userId, string fingerprint);
+    /// Cancels a recovery, or a change of a kit, that isn't approved yet.
+    void CancelRecovery(long userId);
+    /// Takes everything one person could see off To change; returns how many.
+    uint DismissAllToChange(long userId);
+    /// The team's groups, from the last sync.
+    GroupSummary[] Groups();
+    /// Makes a group (owner only) with you, its manager, and these people in it.
+    void CreateGroup(string name, long[] memberIds);
+    /// Adds someone to a group (its managers in it); returns their name.
+    string AddToGroup(string group, long userId);
+    /// Takes someone out of a group, or you, to leave it; it gets new keys.
+    void RemoveFromGroup(string group, long userId);
+    void RenameGroup(string group, string name);
+    /// Makes someone in a group one of its managers, or not.
+    void SetGroupManager(string group, long userId, bool manager);
+    /// Deletes a group (the owner, or a manager in it).
+    void DeleteGroup(string group);
+
     /// Reads a KeePass file (.kdbx) with the passphrase it was exported with, in memory;
     /// nothing is saved by reading. Throws `CoreException.WrongPassphrase` for one that
     /// doesn't open it.
@@ -217,6 +256,25 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
             .Concat(sharing.Groups.Select(group => $"group {group.GroupId}"))
             .ToHashSet();
     }
+
+    public User[] Users() => vault.Users();
+    public PendingInvitation[]? PendingInvites() => vault.PendingInvites();
+    public Invitation Invite(string name) => vault.Invite(name);
+    public void RevokeInvite(long id) => vault.RevokeInvite(id);
+    public string Approve(long userId, string fingerprint) => vault.Approve(userId, fingerprint);
+    public string RemoveUser(long userId) => vault.RemoveUser(userId);
+    public string StartRecovery(long userId, bool signOutDevices) => vault.StartRecovery(userId, signOutDevices);
+    public PendingRecovery? RecoveryRequest(long userId) => vault.RecoveryRequest(userId);
+    public RecoveryApproval ApproveRecovery(long userId, string fingerprint) => vault.ApproveRecovery(userId, fingerprint);
+    public void CancelRecovery(long userId) => vault.CancelRecovery(userId);
+    public uint DismissAllToChange(long userId) => vault.DismissAllToChange(userId);
+    public GroupSummary[] Groups() => vault.Groups();
+    public void CreateGroup(string name, long[] memberIds) => vault.CreateGroup(name, memberIds);
+    public string AddToGroup(string group, long userId) => vault.AddToGroup(group, userId);
+    public void RemoveFromGroup(string group, long userId) => vault.RemoveFromGroup(group, userId);
+    public void RenameGroup(string group, string name) => vault.RenameGroup(group, name);
+    public void SetGroupManager(string group, long userId, bool manager) => vault.SetGroupManager(group, userId, manager);
+    public void DeleteGroup(string group) => vault.DeleteGroup(group);
 
     public ImportFile ReadImport(string path, string passphrase)
     {

@@ -125,6 +125,12 @@ internal static class Tiles
     }
 
     /// The first letter or digit of the name, capitalised.
+    /// "SR" for "Sam Rivera": a person's first two initials, for their circle.
+    public static string Initials(string name) => string.Concat(name
+        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Take(2)
+        .Select(word => char.ToUpper(word[0], System.Globalization.CultureInfo.CurrentCulture)));
+
     public static string Initial(string name)
     {
         foreach (var rune in name.EnumerateRunes())
