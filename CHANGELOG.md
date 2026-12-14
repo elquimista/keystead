@@ -2,6 +2,17 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.42.0
+
+The Windows app reads one-time code QR codes and changes several logins at once, as the Mac app does. The server is the same as 0.41.0, so updating it is optional; its image is published again as 0.42.0. The Mac app and the CLI are unchanged.
+
+**Windows app**
+
+- Read QR code… beside a login's one-time code, while editing it, reads the secret from a screenshot or image of the site's QR code, opening where the Snipping Tool keeps screenshots. Keystead's core reads it, in memory, as Windows has no QR reader of its own: codes blurred by a display's scaling, small ones, JPEGs and dark mode's light-on-dark ones too. The link it holds is kept, settings and all.
+- Ctrl- and Shift-clicks (and Ctrl+A) select several logins. The pane beside the list then says how many, with Share…, Move to folder…, Archive… (Unarchive when they're all archived), Icon (Use site icons, Paste image, Reset icons) and Delete…; the right-click menu has them too, and the Delete key deletes them. Each acts on those it can and says which stayed, such as ones you can only view. Deleting, sharing and moving show how far they've got.
+- Recently deleted selects several too, to recover them or delete them for good, with Stop.
+- Not there yet: the owner's People and Groups pages, which approve recoveries and changed Recovery Kits. The Mac app and the CLI do those.
+
 ## 0.41.0
 
 The Windows app shares logins, keeps Recently deleted, shows a login's history, and has To change and Password health, as the Mac app does. The server and the CLI are the same as 0.40.0, so updating them is optional; the server image is published again as 0.41.0. The Mac app is unchanged.
