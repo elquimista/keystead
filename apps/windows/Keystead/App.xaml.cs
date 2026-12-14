@@ -133,6 +133,7 @@ public partial class App : Application
             // when passwords were set or to keep what you ignore.
             DemoLogins.HealthDelay = options.Contains("checking") ? TimeSpan.FromSeconds(10) : TimeSpan.Zero;
             DemoLogins.OldServer = options.Contains("oldserver");
+            DemoLogins.Nested = options.Contains("nested");
             await model.ShowDemoAsync();
         }
 #endif
@@ -215,6 +216,12 @@ public partial class App : Application
         if (Option("several") is { } several)
         {
             await window.ShowDemoSeveralAsync(options, several);
+        }
+        else if (options.Any(option => option == "newfolder" || option.StartsWith("newfolderin=", StringComparison.Ordinal)
+            || option.StartsWith("renamefolder=", StringComparison.Ordinal) || option.StartsWith("deletefolder=", StringComparison.Ordinal)
+            || option.StartsWith("sharefolder=", StringComparison.Ordinal) || option.StartsWith("foldermenu=", StringComparison.Ordinal)))
+        {
+            await window.ShowDemoFoldersAsync(options);
         }
         else if (model.IsDeletedPage)
         {

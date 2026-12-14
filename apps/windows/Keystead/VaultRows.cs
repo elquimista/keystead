@@ -22,6 +22,8 @@ internal enum NavKind
     RecentlyDeleted,
     /// "Folders", over the folders: not a place to go.
     Header,
+    /// "New folder", under them: makes one rather than going anywhere.
+    NewFolder,
     Account,
 }
 

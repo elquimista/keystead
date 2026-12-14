@@ -71,9 +71,21 @@ details in a card. Spacing is compact.
   without the rest of its folder. The dialog lists who has it directly and its groups;
   each row's role is a menu for the login's managers, to change it or remove them. Who
   made a login outside folders always manages it, so their row says "Made it". For
-  everyone else the button is Access, showing the same lists. Sharing several logins at
-  once isn't there yet: the list picks one at a time. `--check` shares a login with the
+  everyone else the button is Access, showing the same lists. Several selected share
+  together (see Several at once). `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **Folders**, as on the Mac (`AppModel.Folders.cs`, `MainWindow.Folders.cs`): New folder,
+  under the folders in the navigation pane (Ctrl+Shift+N), makes one only you can see
+  until you share it. A folder's right-click menu has New folder inside… (named "Parent /
+  Name", starting out shared like its parent unless that's unticked), Share… (Access… for
+  someone who doesn't manage it), Rename… (the folders inside it you manage follow) and
+  Delete folder… (its logins go to Recently deleted; a box deletes the folders inside it
+  you manage too, and the dialog says what's forgotten from To change). Share… lists who's
+  in it and its groups with their roles, which its managers change or take away; anyone
+  can leave. Folders inside folders show by their whole name in the navigation pane, not
+  as a tree yet, and archiving a whole folder isn't there yet: the Mac app does both.
+  `--check` makes a folder, shares it, makes one inside it, renames both, changes a role,
+  has the guest leave, and deletes both.
 - **Several at once**, as on the Mac (`AppModel.Several.cs`, `MainWindow.Several.cs`):
   Ctrl- and Shift-clicks (and Ctrl+A) select several logins, and the pane beside the list
   says how many, with Share…, Move to folder…, Archive… (Unarchive when they're all
@@ -107,8 +119,8 @@ details in a card. Spacing is compact.
   the selected login back for everyone who had it, as it was, and shows it in All logins
   (or the Archive); Delete… (also the Delete key) deletes it for good, and the bin beside
   the search, Delete all…, deletes everything there, in a dialog with how far it's got and
-  Stop. Both ask first, and Enter cancels. Selecting several isn't there yet, as in the
-  other lists. Needs a 0.9.0 server; with an older one, the list says so. `--check`
+  Stop. Both ask first, and Enter cancels. Several selected recover or delete together.
+  Needs a 0.9.0 server; with an older one, the list says so. `--check`
   recovers a deleted login, then deletes one for good and another as Delete all… does.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
@@ -298,7 +310,9 @@ foot), `changepassword` (as the warning bar's Change password opens it), `tilepi
 `share` opens the first role's menu). `history` opens the selected login's History, with
 `pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted
 (`section=Recently deleted`) has
-`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). `several=<login>,<login>,…`
+`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). Folders have `newfolder`,
+`newfolderin=<folder>`, `renamefolder=<folder>`, `deletefolder=<folder>`,
+`sharefolder=<folder>` and `foldermenu=<folder>`. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health
@@ -313,7 +327,8 @@ edits (reading a one-time code from a picture of a QR code that macOS drew among
 moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
-restores an earlier version from a login's history, and changes several logins at once,
+restores an earlier version from a login's history, changes several logins at once, and
+makes, shares, renames and deletes folders,
 and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a

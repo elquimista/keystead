@@ -47,7 +47,7 @@ internal sealed partial class AppModel
         set
         {
             // Null when the list can't show the place, as for the account page.
-            if (value is null or { IsHeader: true } || Equals(section, value))
+            if (value is null or { IsHeader: true } or { Kind: NavKind.NewFolder } || Equals(section, value))
             {
                 return;
             }
@@ -262,18 +262,17 @@ internal sealed partial class AppModel
         // Always there, as on the Mac, with how many logins need something done.
         entries.Add(new(NavKind.ToChange, "To change", "\uE7BA", Count: toChangeCount));
         entries.Add(new(NavKind.Health, "Password health", "\uE95E", Count: healthCount));
-        if (folderList.Length > 0)
+        // Always there, with New folder under them, as Microsoft To Do has New list.
+        entries.Add(new(NavKind.Header, "Folders", ""));
+        entries.AddRange(folderList
+            .Select(folder => folder.Name)
+            .Order(StringComparer.CurrentCultureIgnoreCase)
+            .Select(name => new NavEntry(NavKind.Folder, name, "\uE8B7", name)));
+        if (folderList.Length > 0 && live.Any(item => item.Folder is null && !item.SharedWithMe))
         {
-            entries.Add(new(NavKind.Header, "Folders", ""));
-            entries.AddRange(folderList
-                .Select(folder => folder.Name)
-                .Order(StringComparer.CurrentCultureIgnoreCase)
-                .Select(name => new NavEntry(NavKind.Folder, name, "\uE8B7", name)));
-            if (live.Any(item => item.Folder is null && !item.SharedWithMe))
-            {
-                entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
-            }
+            entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
         }
+        entries.Add(new(NavKind.NewFolder, "New folder", "\uE8F4"));
         if (items.Any(item => item.ArchivedAt is not null))
         {
             entries.Add(new(NavKind.Archive, "Archive", "\uE7B8"));

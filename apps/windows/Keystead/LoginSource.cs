@@ -84,6 +84,27 @@ internal interface ILoginSource
     /// or out of it changes who has it.
     HashSet<string> FolderOthers(string folder);
 
+    /// Creates a folder of yours; only you can see it until you share it.
+    void CreateFolder(string name);
+    /// Creates a folder inside another, "Parent / Name", shared like it if asked.
+    FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent);
+    /// Renames a folder, and the folders inside it you manage (managers).
+    FolderRenamed RenameFolder(string folder, string name);
+    /// What deleting folders would delete, fetched fresh.
+    FolderDeletion FolderDeletion(string[] folders);
+    /// Deletes folders for everyone, each with the number of its logins agreed to; they go
+    /// to Recently deleted. `progress` hears how many logins have gone.
+    SyncResult DeleteFolders(FolderToDelete[] folders, JobProgress progress);
+    /// Everyone in a folder and the groups it's shared with, with their roles.
+    Sharing FolderSharing(string folder);
+    /// Shares a folder with a person or a group (managers); returns their name.
+    string ShareFolder(string folder, ShareWith with, Role role);
+    /// Changes the role of someone, or a group, in a folder (managers).
+    void SetFolderRole(string folder, ShareWith with, Role role);
+    /// Takes a person or a group out of a folder (managers), or you, to leave it. The
+    /// folder then gets a new key.
+    void UnshareFolder(string folder, ShareWith with);
+
     /// Whom a login can be shared with: the team's approved people, you among them, and its
     /// groups, as of the last sync.
     Team TeamMembers();
@@ -172,6 +193,42 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
         return sharing.People.Where(person => !person.IsMe).Select(person => $"person {person.UserId}")
             .Concat(sharing.Groups.Select(group => $"group {group.GroupId}"))
             .ToHashSet();
+    }
+
+    public void CreateFolder(string name) => vault.CreateFolder(name);
+    public FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent) =>
+        vault.CreateFolderInside(parent, name, shareLikeParent);
+    public FolderRenamed RenameFolder(string folder, string name) => vault.RenameFolder(folder, name);
+    public FolderDeletion FolderDeletion(string[] folders) => vault.FolderDeletion(folders);
+    public SyncResult DeleteFolders(FolderToDelete[] folders, JobProgress progress) => vault.DeleteFolders(folders, progress);
+    public Sharing FolderSharing(string folder) => vault.FolderSharing(folder);
+
+    public string ShareFolder(string folder, ShareWith with, Role role) => with.UserId is { } userId
+        ? vault.ShareFolder(folder, userId, role)
+        : vault.ShareFolderWithGroup(folder, with.Group!, role);
+
+    public void SetFolderRole(string folder, ShareWith with, Role role)
+    {
+        if (with.UserId is { } userId)
+        {
+            vault.SetFolderRole(folder, userId, role);
+        }
+        else
+        {
+            vault.SetFolderGroupRole(folder, with.Group!, role);
+        }
+    }
+
+    public void UnshareFolder(string folder, ShareWith with)
+    {
+        if (with.UserId is { } userId)
+        {
+            vault.RemoveFromFolder(folder, userId);
+        }
+        else
+        {
+            vault.RemoveGroupFromFolder(folder, with.Group!);
+        }
     }
 
     public Team TeamMembers() => new(

@@ -1072,6 +1072,8 @@ public partial class MainWindow
             open.TrySetResult(askCancel);
         }
         askCancel = buttons.Length - 1;
+        AskOption.Visibility = Visibility.Collapsed;
+        askOptionChanged = null;
         AskTitle.Text = title;
         AskText.Text = text;
         AskText.Visibility = Visible(text.Length > 0);

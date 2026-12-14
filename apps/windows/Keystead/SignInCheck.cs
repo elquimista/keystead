@@ -433,6 +433,40 @@ internal static class SignInCheck
                         return false;
                     }
                     report($"Shared two logins with {joined.Name} at once, who opened both; sharing them again left both as they were");
+
+                    step = "managing folders as the window does";
+                    const string clients = "Windows check clients";
+                    var guestInFolder = ShareWith.Person(joined.UserId);
+                    source.CreateFolder(clients);
+                    var folderSharedWith = source.ShareFolder(clients, guestInFolder, Role.View);
+                    var acme = source.CreateFolderInside(clients, "Acme", shareLikeParent: true);
+                    var inAcme = source.AddLogin(acme.Name, TestLogin(password) with { Name = "Windows check in Acme" });
+                    var renamedFolder = source.RenameFolder(clients, "Windows check customers");
+                    var folderNames = source.FolderSummaries().Select(folder => folder.Name).ToList();
+                    source.SetFolderRole(renamedFolder.Name, guestInFolder, Role.Edit);
+                    var folderRole = source.FolderSharing(renamedFolder.Name).People.FirstOrDefault(person => person.UserId == joined.UserId)?.Role;
+                    guest.Sync();
+                    var theySee = guest.Folders().Contains(renamedFolder.Name) && guest.Items().Any(login => login.Id == inAcme);
+                    guest.RemoveFromFolder(renamedFolder.Name, joined.UserId);
+                    var theyLeft = !source.FolderSharing(renamedFolder.Name).People.Any(person => person.UserId == joined.UserId);
+                    var plan = source.FolderDeletion([renamedFolder.Name]);
+                    var folderHeard = 0;
+                    source.DeleteFolders([.. plan.Folders.Concat(plan.Inside).Select(folder => new FolderToDelete(folder.Name, folder.Logins))],
+                        new JobRelay((_, _) => folderHeard++));
+                    var foldersGone = source.FolderSummaries().All(folder => !folder.Name.StartsWith("Windows check customers", StringComparison.Ordinal));
+                    var loginDeleted = (source.DeletedLogins() ?? []).Any(login => login.ItemId == inAcme);
+                    if (folderSharedWith != joined.Name || !acme.SharedWith.Contains(joined.Name) || renamedFolder.Name != "Windows check customers"
+                        || !folderNames.Contains("Windows check customers / Acme") || folderRole != Role.Edit || !theySee || !theyLeft
+                        || plan.Inside.Length != 1 || plan.Inside[0].Logins != 1 || folderHeard == 0 || !foldersGone || !loginDeleted)
+                    {
+                        report($"FAILED {step}: shared with “{folderSharedWith}”, inside shared alike [{string.Join(", ", acme.SharedWith)}], "
+                            + $"renamed “{renamedFolder.Name}”, folders [{string.Join(", ", folderNames)}], their role {folderRole}, they see it "
+                            + $"{theySee}, left {theyLeft}, {plan.Inside.Length} inside with {plan.Inside.FirstOrDefault()?.Logins} logins, "
+                            + $"{folderHeard} reports, gone {foldersGone}, its login in Recently deleted {loginDeleted}");
+                        return false;
+                    }
+                    report($"Made a folder and shared it with {joined.Name}, made one inside it shared alike, renamed both at once and "
+                        + "made them an editor; they left it, then both were deleted and the login inside went to Recently deleted");
                 }
 
                 step = "recovering with the Recovery Kit";

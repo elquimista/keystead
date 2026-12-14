@@ -15,6 +15,13 @@
         <Style x:Key="NavItem" TargetType="ListViewItem" BasedOn="{StaticResource NavItemBase}">
             <Setter Property="ToolTip" Value="{Binding Title}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <!-- A folder's menu, made when it opens (see MainWindow.Folders.cs). -->
+            <Setter Property="ContextMenu">
+                <Setter.Value>
+                    <ContextMenu />
+                </Setter.Value>
+            </Setter>
+            <EventSetter Event="ContextMenuOpening" Handler="NavMenuOpening" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsHeader}" Value="True">
                     <Setter Property="IsEnabled" Value="False" />
@@ -2108,6 +2115,10 @@
                         <TextBlock x:Name="AskTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="AskText" Margin="0,12,0,0" TextWrapping="Wrap" />
                         <TextBox x:Name="AskInput" Margin="0,16,0,0" KeyDown="AskInputKeyDown" TextChanged="AskInputChanged" />
+                        <!-- A choice that goes with the answer, such as sharing a new folder like
+                             its parent; what it changes shows as it's ticked. -->
+                        <CheckBox x:Name="AskOption" Margin="0,14,0,0" Visibility="Collapsed"
+                                  Checked="AskOptionToggled" Unchecked="AskOptionToggled" />
                         <TextBlock x:Name="AskProblem" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                     </StackPanel>
@@ -2261,6 +2272,7 @@
                                 <ItemsControl x:Name="ShareGroups" Focusable="False"
                                               ItemTemplate="{StaticResource AccessRowTemplate}" />
                             </Border>
+                            <TextBlock x:Name="ShareFoot" Style="{StaticResource SectionFoot}" />
                             <TextBlock x:Name="ShareProblem" Margin="2,12,0,0" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                         </StackPanel>

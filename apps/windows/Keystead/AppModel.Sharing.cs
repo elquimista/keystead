@@ -2,10 +2,14 @@ using Keystead.Core;
 
 namespace Keystead;
 
-/// Who has a login and whom it could go to, as the Share dialog shows it: `Problem` when the
-/// server couldn't say who has it.
+/// Who has a login, or who's in a folder, and whom it could go to, as the Share dialog shows
+/// it: `Problem` when the server couldn't say who has it.
 internal sealed record ShareState(
-    ItemSummary Item, Sharing Sharing, IReadOnlyList<ShareTarget> Targets, bool AnyoneElse, string? Problem);
+    ItemSummary? Item, string? Folder, Sharing Sharing, IReadOnlyList<ShareTarget> Targets, bool AnyoneElse, string? Problem)
+{
+    /// The login's name, or the folder's.
+    public string Name => Item?.Name ?? Folder ?? "";
+}
 
 /// Someone or a group a login can be shared with.
 internal sealed record ShareTarget(ShareWith With, string Name, bool IsGroup);
@@ -55,7 +59,7 @@ internal sealed partial class AppModel
             .OrderBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(group => new ShareTarget(ShareWith.GroupNamed(group.Name), group.Name, IsGroup: true));
         return new ShareState(
-            item, sharing, [.. people, .. groups], team.People.Any(person => person.UserId != meId), problem);
+            item, null, sharing, [.. people, .. groups], team.People.Any(person => person.UserId != meId), problem);
     }
 
     /// Shares `item` with someone or a group; a problem to show, or null once it's shared.

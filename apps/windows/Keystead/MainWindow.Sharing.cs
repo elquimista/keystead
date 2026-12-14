@@ -109,21 +109,28 @@ public partial class MainWindow
     private void ShowShare(ShareState state, bool fresh)
     {
         var item = state.Item;
-        var manages = AppModel.Manages(item);
+        var folder = state.Folder;
+        var manages = ManagesShown(state);
         var picked = fresh ? null : (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
         var role = !fresh && ShareRoleBox.SelectedItem is ComboBoxItem { Tag: Role chosen } ? chosen : Role.Edit;
         shareShown = state;
         shareSeveral = null;
         ShareLoginsPanel.Visibility = Visibility.Collapsed;
 
-        ShareTitle.Text = manages ? $"Share “{item.Name}”" : $"Access to “{item.Name}”";
-        ShareText.Text = !manages
-            ? "Only people who manage this login can share it."
-            : state.Targets.Count > 0 ? ""
-            : state.AnyoneElse ? "Everyone approved, and every group, can already open this login."
+        ShareTitle.Text = manages ? $"Share “{state.Name}”" : $"Access to “{state.Name}”";
+        var texts = new List<string>();
+        if (folder is not null && model.FoldersInside(folder) > 0)
+        {
+            texts.Add("Folders inside it have their own access: sharing this one doesn't share them.");
+        }
+        texts.Add(!manages
+            ? folder is null ? "Only people who manage this login can share it." : "Only the folder's managers change who has access."
+            : state.Targets.Count > 0 || state.Problem is not null ? ""
+            : state.AnyoneElse ? $"Everyone approved, and every group, can already open this {(folder is null ? "login" : "folder")}."
             : "There's no one approved to share with yet. " + (model.Me?.IsOwner == true
                 ? "Invite people with the Mac app or the CLI, then approve them once they've joined."
-                : "The owner approves people as they join.");
+                : "The owner approves people as they join."));
+        ShareText.Text = string.Join(" ", texts.Where(text => text.Length > 0));
         ShareText.Visibility = Visible(ShareText.Text.Length > 0);
 
         FillShareChoices(state.Targets, picked, role);
@@ -131,16 +138,18 @@ public partial class MainWindow
 
         // Who has it directly, then the groups.
         var people = state.Sharing.People;
-        var maker = item.Folder is null ? item.Owner ?? model.Me?.Name : null;
+        var maker = item is { Folder: null } ? item.Owner ?? model.Me?.Name : null;
         SharePeople.ItemsSource = people.Select((person, index) =>
         {
             var made = person.Name == maker && person.Role == Role.Manage
                 ? person.IsMe ? "It's your login, so you always manage it." : $"It's {person.Name}'s login, so they always manage it."
                 : null;
+            // Anyone can leave a folder; only its managers change others.
             return new AccessRow(
                 ShareWith.Person(person.UserId), person.Name, person.Role, person.IsMe ? " (you)" : "", isGroup: false,
-                canChange: manages && made is null, made, first: index == 0);
+                canChange: (manages && made is null) || (folder is not null && person.IsMe), made, first: index == 0);
         }).ToList();
+        SharePeopleTitle.Text = folder is null ? "Has it directly" : people.Length == 1 ? "1 person" : $"{people.Length} people";
         SharePeopleTitle.Visibility = SharePeopleCard.Visibility = Visible(people.Length > 0);
         var groups = state.Sharing.Groups;
         ShareGroups.ItemsSource = groups.Select((group, index) => new AccessRow(
@@ -149,11 +158,58 @@ public partial class MainWindow
         ShareGroupsTitle.Text = groups.Length == 1 ? "1 group" : $"{groups.Length} groups";
         ShareGroupsTitle.Visibility = ShareGroupsCard.Visibility = Visible(groups.Length > 0);
 
+        // What each role can do in a folder, for whoever changes them.
+        ShareFoot.Text = folder is not null && manages
+            ? "Viewers can open and copy, editors can also change logins, and managers can also share and remove "
+                + "people. A group's role is everyone's in it. Removing someone gives the folder a new key, so they "
+                + "can't read what's saved afterwards."
+            : "";
+        ShareFoot.Visibility = Visible(ShareFoot.Text.Length > 0);
         ShowShareProblem(state.Problem);
         ShareDoneButton.Content = manages ? "Share" : "Done";
         ShareCancelButton.Visibility = Visible(manages);
         UpdateShareNote();
         ShareOverlay.Visibility = Visibility.Visible;
+    }
+
+    /// Whether you manage what the dialog shows: the login, or the folder.
+    private bool ManagesShown(ShareState? state) => state switch
+    {
+        { Item: { } item } => AppModel.Manages(item),
+        { Folder: { } folder } => model.ManagesFolder(folder),
+        _ => false,
+    };
+
+    /// Share… or Access… for a folder: who's in it and its groups, with their roles, which
+    /// its managers change; anyone can leave it.
+    private async Task ShowFolderShareAsync(string folder)
+    {
+        ShareState? state;
+        try
+        {
+            state = await model.FolderSharingAsync(folder);
+        }
+        catch (Exception error)
+        {
+            model.Message = AppModel.Describe(error);
+            return;
+        }
+        if (state is null || asking is not null || model.Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        ShowShare(state, fresh: true);
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (SharePickPanel.Visibility == Visibility.Visible)
+            {
+                ShareWithBox.Focus();
+            }
+            else
+            {
+                ShareDoneButton.Focus();
+            }
+        });
     }
 
     /// The With and Access boxes: people, then groups, headed when there are both.
@@ -224,6 +280,7 @@ public partial class MainWindow
         SharePeopleTitle.Visibility = SharePeopleCard.Visibility = Visibility.Collapsed;
         ShareGroupsTitle.Visibility = ShareGroupsCard.Visibility = Visibility.Collapsed;
         ShareLoginsPanel.Visibility = Visibility.Visible;
+        ShareFoot.Visibility = Visibility.Collapsed;
         ShowShareProblem(null);
         ShareCancelButton.Visibility = Visibility.Visible;
         UpdateShareNote();
@@ -260,11 +317,15 @@ public partial class MainWindow
             return;
         }
         var target = (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
+        var who = target is null ? "" : target.IsGroup ? $"Everyone in {target.Name}" : target.Name;
         ShareNote.Text = target is null ? ""
-            : (target.IsGroup ? $"Everyone in {target.Name}" : target.Name) + " will see this login"
-                + (state.Item.Folder is { } folder ? $", not the rest of “{folder}”." : ".");
+            : state.Folder is { } shared
+                ? target.IsGroup
+                    ? $"{who} will see every login in “{shared}”, including ones added later, and so will anyone who joins the group."
+                    : $"{who} will see every login in “{shared}”, including ones added later."
+            : who + " will see this login" + (state.Item?.Folder is { } folder ? $", not the rest of “{folder}”." : ".");
         ShareNote.Visibility = Visible(ShareNote.Text.Length > 0);
-        var manages = AppModel.Manages(state.Item);
+        var manages = ManagesShown(state);
         ShareDoneButton.IsEnabled = !shareBusy && (!manages || target is not null);
         ShareWithBox.IsEnabled = ShareRoleBox.IsEnabled = !shareBusy;
     }
@@ -312,7 +373,7 @@ public partial class MainWindow
         {
             return;
         }
-        if (!AppModel.Manages(state.Item))
+        if (!ManagesShown(state))
         {
             CloseShare();
             return;
@@ -325,7 +386,9 @@ public partial class MainWindow
         shareBusy = true;
         ShareBar.Visibility = Visibility.Visible;
         UpdateShareNote();
-        var problem = await model.ShareAsync(state.Item, target, role);
+        var problem = state.Item is { } item
+            ? await model.ShareAsync(item, target, role)
+            : await model.ShareFolderAsync(state.Folder!, target, role);
         shareBusy = false;
         ShareBar.Visibility = Visibility.Collapsed;
         if (shareShown != state)
@@ -368,13 +431,17 @@ public partial class MainWindow
             return;
         }
         var menu = new ContextMenu();
-        foreach (var (role, label) in Roles)
+        // Someone who doesn't manage a folder can only leave it.
+        if (ManagesShown(shareShown))
         {
-            var entry = new MenuItem { Header = label, IsCheckable = true, IsChecked = role == row.Role };
-            entry.Click += async (_, _) => await ChangeAccessAsync(row, role);
-            menu.Items.Add(entry);
+            foreach (var (role, label) in Roles)
+            {
+                var entry = new MenuItem { Header = label, IsCheckable = true, IsChecked = role == row.Role };
+                entry.Click += async (_, _) => await ChangeAccessAsync(row, role);
+                menu.Items.Add(entry);
+            }
+            menu.Items.Add(new Separator());
         }
-        menu.Items.Add(new Separator());
         var remove = new MenuItem { Header = Literal(row.RemoveTitle) };
         remove.Click += async (_, _) => await ChangeAccessAsync(row, role: null);
         menu.Items.Add(remove);
@@ -391,17 +458,39 @@ public partial class MainWindow
         shareBusy = true;
         row.Busy = true;
         UpdateShareNote();
+        if (state.Folder is { } folder)
+        {
+            var folderProblem = role is { } folderRole
+                ? await model.SetFolderShareRoleAsync(folder, row.With, folderRole)
+                : await model.UnshareFolderAsync(folder, row.With, row.Name);
+            // Leaving it takes it out of your list: nothing more to show.
+            if (folderProblem is null && !model.FolderExists(folder))
+            {
+                shareBusy = false;
+                CloseShare();
+                return;
+            }
+            var again = await model.FolderSharingAsync(folder);
+            shareBusy = false;
+            row.Busy = false;
+            if (shareShown == state && again is not null)
+            {
+                ShowShare(again with { Problem = folderProblem ?? again.Problem }, fresh: false);
+            }
+            return;
+        }
+        var shown = state.Item!;
         var problem = role is { } changed
-            ? await model.SetShareRoleAsync(state.Item, row.With, changed)
-            : await model.UnshareAsync(state.Item, row.With);
+            ? await model.SetShareRoleAsync(shown, row.With, changed)
+            : await model.UnshareAsync(shown, row.With);
         // Leaving it takes it out of your list: nothing more to show.
-        if (problem is null && model.Selected?.Id != state.Item.Id)
+        if (problem is null && model.Selected?.Id != shown.Id)
         {
             shareBusy = false;
             CloseShare();
             return;
         }
-        var item = model.Selected?.Item is { } now && now.Id == state.Item.Id ? now : state.Item;
+        var item = model.Selected?.Item is { } now && now.Id == shown.Id ? now : shown;
         var fresh = await model.SharingAsync(item);
         shareBusy = false;
         row.Busy = false;

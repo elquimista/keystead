@@ -402,6 +402,16 @@ public partial class MainWindow : Window
         {
             return;
         }
+        // Ctrl+Shift+N, as File Explorer makes a new folder.
+        if (e.Key == Key.N && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (model.Editor is null)
+            {
+                _ = NewFolderAsync(parent: null);
+            }
+            e.Handled = true;
+            return;
+        }
         if (control && e.Key == Key.N)
         {
             model.NewLogin();
@@ -762,10 +772,18 @@ public partial class MainWindow : Window
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!showingPlace && SectionList.SelectedItem is NavEntry entry)
+        if (showingPlace || SectionList.SelectedItem is not NavEntry entry)
         {
-            model.Section = entry;
+            return;
         }
+        if (entry.Kind == NavKind.NewFolder)
+        {
+            // Makes a folder rather than going anywhere: the place shown stays selected.
+            Update();
+            _ = NewFolderAsync(parent: null);
+            return;
+        }
+        model.Section = entry;
     }
 
     private void FooterChanged(object sender, SelectionChangedEventArgs e)

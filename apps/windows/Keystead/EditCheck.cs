@@ -359,6 +359,40 @@ internal static class EditCheck
         Check(model.DeletedRows.Count == 0 && model.Notice == "Deleted 2 logins for good.", "and Delete… deletes them all for good");
         model.Section = model.Sections.First();
 
+        // Folders: a new one, shared; one inside it shared alike; both renamed at once; then
+        // deleted together, the login inside going to Recently deleted.
+        NavEntry Folder(string name) => model.Sections.First(entry => entry.Folder == name);
+        Check(model.Sections.Any(entry => entry.Kind == NavKind.NewFolder), "New folder is under the folders");
+        Check(await model.CreateFolderAsync("Clients", null, shareLikeParent: false) is null && model.ShownFolder == "Clients"
+            && model.ManagesFolder("Clients"), "New folder makes one of yours, and shows it");
+        var folderTargets = (await model.FolderSharingAsync("Clients"))!.Targets;
+        Check(await model.ShareFolderAsync("Clients", folderTargets.First(target => target.Name == "Jordan Lee"), Role.View) is null
+            && (await model.FolderSharingAsync("Clients"))!.Sharing.People.Any(person => person.Name == "Jordan Lee" && person.Role == Role.View),
+            "Share… gives it to Jordan Lee, as a viewer");
+        Check(await model.CreateFolderAsync("Acme", "Clients", shareLikeParent: true) is null && model.ShownFolder == "Clients / Acme"
+            && model.Notice == "Created “Clients / Acme”, shared with Jordan Lee.", "a folder inside it starts out shared like it");
+        Check(await model.SetFolderShareRoleAsync("Clients / Acme", ShareWith.Person(4), Role.Edit) is null
+            && (await model.FolderSharingAsync("Clients / Acme"))!.Sharing.People.First(person => person.Name == "Jordan Lee").Role == Role.Edit
+            && (await model.FolderSharingAsync("Clients"))!.Sharing.People.First(person => person.Name == "Jordan Lee").Role == Role.View,
+            "a role changes in that folder alone");
+        model.Section = model.Sections.First();
+        model.Selected = Row("Hetzner Cloud");
+        await model.MoveSelectedAsync("Clients / Acme");
+        model.Section = Folder("Clients / Acme");
+        Check(await model.RenameFolderAsync("Clients", "Customers") is null && model.ShownFolder == "Customers / Acme"
+            && model.Rows.Any(row => row.Name == "Hetzner Cloud") && !model.FolderExists("Clients"),
+            "Rename… renames the folder inside it too, and keeps showing it");
+        var plan = (await model.FolderDeletionAsync("Customers"))!;
+        Check(plan.Folders[0].Logins == 0 && plan.Inside.Single().Name == "Customers / Acme" && plan.Inside[0].Logins == 1
+            && AppModel.DeleteFolderWords(plan, withInside: false).Action == "Delete folder"
+            && AppModel.DeleteFolderWords(plan, withInside: true).Action == "Delete 2 folders and 1 login",
+            "deleting it says what goes, with the folder inside if asked");
+        model.Section = Folder("Customers");
+        await model.DeleteFolderAsync("Customers", plan, withInside: true);
+        Check(!model.FolderExists("Customers") && !model.FolderExists("Customers / Acme") && model.Section?.Kind == NavKind.AllLogins
+            && model.Rows.All(row => row.Name != "Hetzner Cloud") && model.Notice == "Deleted “Customers” and 1 inside it.",
+            "Delete folder deletes both, and its login goes to Recently deleted");
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

@@ -17,12 +17,21 @@ internal sealed class DemoLogins : ILoginSource
         IsOwner: true, OwnerFingerprint: "1a2b-3c4d-5e6f-7a8b-9c0d-1e2f-3a4b-5c6d", Escrow: false, Recovering: false,
         PrivateConnection: true);
 
-    private static readonly FolderSummary[] Folders =
+    private readonly List<FolderSummary> folders =
     [
         new("f1", "Production", Role.Manage),
         new("f2", "Databases", Role.Edit),
         new("f3", "Finance", Role.Edit),
     ];
+
+    /// Who's in each folder, and its groups: Production is shared with Mo, the rest are
+    /// yours alone.
+    private readonly Dictionary<string, (List<Person> People, List<GroupShare> Groups)> folderShares = new()
+    {
+        ["Production"] = ([new(1, "Sam Rivera", Role.Manage, true), new(2, "Mo Chen", Role.Edit, false)], []),
+        ["Databases"] = ([new(1, "Sam Rivera", Role.Edit, true)], []),
+        ["Finance"] = ([new(1, "Sam Rivera", Role.Edit, true)], []),
+    };
 
     private readonly List<ItemSummary> logins =
     [
@@ -94,6 +103,21 @@ internal sealed class DemoLogins : ILoginSource
         ("6", true, [], null),
         ("7", true, ["4"], null),
     ];
+    /// A folder inside Production, "Production / Staging", with Postgres primary in it, for
+    /// snapshots of deleting a folder with another inside.
+    public static bool Nested { get; set; }
+
+    public DemoLogins()
+    {
+        if (Nested)
+        {
+            folders.Add(new("f4", "Production / Staging", Role.Manage));
+            folderShares["Production / Staging"] = ([new(1, "Sam Rivera", Role.Manage, true), new(2, "Mo Chen", Role.Edit, false)], []);
+            var index = logins.FindIndex(login => login.Id == "5");
+            logins[index] = logins[index] with { Folder = "Production / Staging" };
+        }
+    }
+
     /// How long each login takes in a job on several, for snapshots of its progress.
     public static TimeSpan JobDelay { get; set; } = TimeSpan.Zero;
     /// Pictures kept on logins' tiles, by login.
@@ -227,7 +251,191 @@ internal sealed class DemoLogins : ILoginSource
         return group.Name;
     }
 
-    public FolderSummary[] FolderSummaries() => Folders;
+    public FolderSummary[] FolderSummaries()
+    {
+        lock (gate)
+        {
+            return [.. folders];
+        }
+    }
+
+    public void CreateFolder(string name)
+    {
+        lock (gate)
+        {
+            name = name.Trim();
+            if (folders.Any(folder => folder.Name == name))
+            {
+                throw new InvalidOperationException($"There's already a folder called “{name}”.");
+            }
+            folders.Add(new($"f{nextId++}", name, Role.Manage));
+            folderShares[name] = ([new(Me.UserId, Me.Name, Role.Manage, true)], []);
+        }
+    }
+
+    public FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent)
+    {
+        lock (gate)
+        {
+            var full = $"{parent} / {name.Trim()}";
+            CreateFolder(full);
+            if (!shareLikeParent || !folderShares.TryGetValue(parent, out var like))
+            {
+                return new FolderCreated(full, [], []);
+            }
+            var (people, groups) = folderShares[full];
+            people.AddRange(like.People.Where(person => !person.IsMe));
+            groups.AddRange(like.Groups);
+            return new FolderCreated(full,
+                [.. like.People.Where(person => !person.IsMe).Select(person => person.Name),
+                 .. like.Groups.Select(group => $"{group.Name} (group)")], []);
+        }
+    }
+
+    public FolderRenamed RenameFolder(string folder, string name)
+    {
+        lock (gate)
+        {
+            name = name.Trim();
+            string Renamed(string old) => old == folder ? name : name + old[folder.Length..];
+            bool Moves(string? old) => old == folder || old?.StartsWith(folder + " / ", StringComparison.Ordinal) == true;
+            if (folders.Any(each => each.Name == name))
+            {
+                throw new InvalidOperationException($"There's already a folder called “{name}”.");
+            }
+            for (var index = 0; index < folders.Count; index++)
+            {
+                if (Moves(folders[index].Name))
+                {
+                    var old = folders[index].Name;
+                    folders[index] = folders[index] with { Name = Renamed(old) };
+                    folderShares[Renamed(old)] = folderShares[old];
+                    folderShares.Remove(old);
+                }
+            }
+            for (var index = 0; index < logins.Count; index++)
+            {
+                if (Moves(logins[index].Folder))
+                {
+                    logins[index] = logins[index] with { Folder = Renamed(logins[index].Folder!) };
+                }
+            }
+            return new FolderRenamed(name, [], []);
+        }
+    }
+
+    public FolderDeletion FolderDeletion(string[] asked)
+    {
+        lock (gate)
+        {
+            FolderContents Contents(string name)
+            {
+                var inIt = logins.Where(login => login.Folder == name).Select(login => login.Id).ToHashSet();
+                return new(name, (ulong)inIt.Count, 0, (ulong)exposed.Count(entry => inIt.Contains(entry.ItemId)),
+                    folders.First(folder => folder.Name == name).Role == Role.Manage);
+            }
+            return new([.. asked.Select(Contents)],
+                [.. folders.Select(folder => folder.Name)
+                    .Where(name => !asked.Contains(name) && asked.Any(parent => name.StartsWith(parent + " / ", StringComparison.Ordinal)))
+                    .Order(StringComparer.CurrentCultureIgnoreCase)
+                    .Select(Contents)]);
+        }
+    }
+
+    public SyncResult DeleteFolders(FolderToDelete[] chosen, JobProgress progress)
+    {
+        var total = chosen.Aggregate(0UL, (sum, folder) => sum + folder.Logins);
+        ulong done = 0;
+        foreach (var folder in chosen)
+        {
+            string[] inIt;
+            lock (gate)
+            {
+                inIt = [.. logins.Where(login => login.Folder == folder.Name).Select(login => login.Id)];
+            }
+            foreach (var itemId in inIt)
+            {
+                Thread.Sleep(JobDelay);
+                lock (gate)
+                {
+                    // To Recently deleted as yours, outside the folder.
+                    var index = logins.FindIndex(login => login.Id == itemId);
+                    logins[index] = logins[index] with { Folder = null };
+                    deleted.Insert(0, Gone(logins[index], Me.Name, daysAgo: 0));
+                    logins.RemoveAt(index);
+                }
+                progress.Advanced(++done, total);
+            }
+            lock (gate)
+            {
+                folders.RemoveAll(each => each.Name == folder.Name);
+                folderShares.Remove(folder.Name);
+            }
+        }
+        return new SyncResult(0, 0, [], 0, false, [], false, false, []);
+    }
+
+    public Sharing FolderSharing(string folder)
+    {
+        lock (gate)
+        {
+            var (people, groups) = folderShares[folder];
+            return new([.. people], [.. groups]);
+        }
+    }
+
+    public string ShareFolder(string folder, ShareWith with, Role role)
+    {
+        lock (gate)
+        {
+            var (people, groups) = folderShares[folder];
+            if (with.UserId is { } userId)
+            {
+                var mate = Teammates.First(mate => mate.UserId == userId);
+                people.Add(new(userId, mate.Name, role, false));
+                return mate.Name;
+            }
+            var group = TeamGroups.First(group => group.Name == with.Group);
+            groups.Add(new(group.Id, group.Name, role, false));
+            return group.Name;
+        }
+    }
+
+    public void SetFolderRole(string folder, ShareWith with, Role role)
+    {
+        lock (gate)
+        {
+            var (people, groups) = folderShares[folder];
+            if (with.UserId is { } userId)
+            {
+                var index = people.FindIndex(person => person.UserId == userId);
+                people[index] = people[index] with { Role = role };
+            }
+            else
+            {
+                var index = groups.FindIndex(group => group.Name == with.Group);
+                groups[index] = groups[index] with { Role = role };
+            }
+        }
+    }
+
+    /// Leaving a folder takes it, and its logins, out of your lists.
+    public void UnshareFolder(string folder, ShareWith with)
+    {
+        lock (gate)
+        {
+            var (people, groups) = folderShares[folder];
+            if (with.UserId == Me.UserId)
+            {
+                folders.RemoveAll(each => each.Name == folder);
+                folderShares.Remove(folder);
+                logins.RemoveAll(login => login.Folder == folder);
+                return;
+            }
+            people.RemoveAll(person => person.UserId == with.UserId);
+            groups.RemoveAll(group => with.UserId is null && group.Name == with.Group);
+        }
+    }
 
     public string Password(string itemId) => Details(itemId).Password;
 
@@ -632,8 +840,18 @@ internal sealed class DemoLogins : ILoginSource
 
     public byte[] WebsiteIcon(string url) => throw new InvalidOperationException("The demo fetches no website icons.");
 
-    /// Production is shared with Mo, the rest are yours alone.
-    public HashSet<string> FolderOthers(string folder) => folder == "Production" ? ["person 2"] : [];
+    public HashSet<string> FolderOthers(string folder)
+    {
+        lock (gate)
+        {
+            if (!folderShares.TryGetValue(folder, out var shares))
+            {
+                return [];
+            }
+            return [.. shares.People.Where(person => !person.IsMe).Select(person => $"person {person.UserId}"),
+                .. shares.Groups.Select(group => $"group {group.GroupId}")];
+        }
+    }
 
     private uint Change(string[] itemIds, Func<ItemSummary, ItemSummary> change)
     {
