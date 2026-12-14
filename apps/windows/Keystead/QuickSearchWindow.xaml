@@ -82,7 +82,6 @@
             </Grid>
         </Border>
 
-        <TextBlock x:Name="HintText" Grid.Row="2" FontSize="12" Margin="18,8,18,9" TextTrimming="CharacterEllipsis"
-                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <StackPanel x:Name="HintPanel" Grid.Row="2" Orientation="Horizontal" Margin="16,7,16,8" />
     </Grid>
 </Window>

@@ -72,7 +72,7 @@ internal static class Hint
             };
             // Where the box's own text starts: its border, padding and the text's margin.
             var left = box.BorderThickness.Left + box.Padding.Left + 2;
-            var top = box.AcceptsReturn
+            var top = box.AcceptsReturn || box.TextWrapping != TextWrapping.NoWrap
                 ? box.BorderThickness.Top + box.Padding.Top + 1
                 : (box.ActualHeight - formatted.Height) / 2;
             drawing.DrawText(formatted, new Point(left, top));

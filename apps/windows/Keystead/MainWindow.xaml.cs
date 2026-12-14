@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Keystead.Core;
 
 namespace Keystead;
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
         this.model = model;
         InitializeComponent();
         openUnderDrag.Tick += OpenUnderDrag;
+        WatchDialogs();
         DataContext = model;
         Title = AppIdentity.Name;
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
@@ -40,6 +42,8 @@ public partial class MainWindow : Window
         SecretBox.KeepSecret(NotesBox);
         if (autoUnlock)
         {
+            // Opens where you left it.
+            ReturnToWindowPlace();
             // Says when a device is added with the Recovery Kit, also while locked.
             kitAlerts = new KitAlerts(model, this);
             kitAlerts.Start();
@@ -106,6 +110,11 @@ public partial class MainWindow : Window
         LockedPage.Visibility = Shown(Phase.Locked);
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
+        if (model.Phase != shownPhase)
+        {
+            shownPhase = model.Phase;
+            FocusFirstField();
+        }
         WorkingStatus.Text = model.Status;
         // Whose account it is, from the profile, as the Mac's lock screen says.
         LockedGlyph.Visibility = Visible(model.LockedName is null);
@@ -132,6 +141,10 @@ public partial class MainWindow : Window
         showingPlace = false;
         NavColumn.Width = new GridLength(model.NavExpanded ? 220 : 48);
         EmptyList.Visibility = Visible(model.ListIsEmpty);
+        ShowEmptyList();
+        EaseInDetails();
+        // With the pane collapsed to icons, no scroll bar beside them; the wheel still scrolls.
+        ScrollViewer.SetVerticalScrollBarVisibility(SectionList, model.NavExpanded ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden);
         NoSelection.Visibility = Visible(model.Selected is null && model.Rows.Count > 0 && !model.HasSeveral);
         DetailsPanel.Visibility = Visible(model.Selected is not null);
         ArchivedBar.Visibility = Visible(model.ArchivedNote.Length > 0);
@@ -142,7 +155,9 @@ public partial class MainWindow : Window
         ShowPictureChoices();
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
-        OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);
+        AccountSubtitle.Text = model.Me is { } me
+            ? (me.IsOwner ? "The team's owner · " : "") + (Uri.TryCreate(me.Server, UriKind.Absolute, out var server) ? server.Host : me.Server)
+            : "";
         RecoveringBar.Visibility = Visible(model.Me?.Recovering == true);
         // The owner's own key has no one else to be kept by.
         EscrowCard.Visibility = Visible(model.Me is { IsOwner: false });
@@ -519,14 +534,12 @@ public partial class MainWindow : Window
     {
         model.Message = null;
         model.Phase = Phase.JoinTeam;
-        InviteText.Focus();
     }
 
     private void NewServerChoiceClicked(object sender, RoutedEventArgs e)
     {
         model.Message = null;
         model.Phase = Phase.NewServer;
-        ServerAddress.Focus();
     }
 
     private void BackClicked(object sender, RoutedEventArgs e)
@@ -541,7 +554,6 @@ public partial class MainWindow : Window
     {
         model.Message = null;
         model.Phase = Phase.AddThisPc;
-        SetupLine.Focus();
     }
 
     private void SetupLineChanged(object sender, TextChangedEventArgs e) =>
@@ -617,10 +629,13 @@ public partial class MainWindow : Window
             }
             catch (Exception error)
             {
-                InviteDetails.Text = AppModel.Describe(error);
+                // The core's words start in lower case, for joining onto others.
+                var problem = AppModel.Describe(error);
+                InviteDetails.Text = problem.Length > 0 ? char.ToUpper(problem[0], System.Globalization.CultureInfo.CurrentCulture) + problem[1..] : problem;
             }
         }
         JoinButton.IsEnabled = invite is not null;
+        InviteDetails.Visibility = Visible(InviteDetails.Text.Length > 0);
     }
 
     private async void JoinClicked(object sender, RoutedEventArgs e)
@@ -655,14 +670,12 @@ public partial class MainWindow : Window
     {
         model.Message = null;
         model.Phase = Phase.Recover;
-        RecoverServer.Focus();
     }
 
     private void RecoverWithHelpChoiceClicked(object sender, RoutedEventArgs e)
     {
         model.Message = null;
         model.Phase = Phase.RecoverWithHelp;
-        RecoveryLine.Focus();
     }
 
     /// Recover needs the server and all 24 words.
@@ -773,6 +786,37 @@ public partial class MainWindow : Window
     /// Set while the window shows the model's place, so that isn't taken as a choice.
     private bool showingPlace;
 
+    private Phase? shownPhase;
+
+    /// Each page starts with the keyboard where you'd type or press first: the first field, the
+    /// first choice, Unlock, or the search box once unlocked, ready to type a name. Done once the
+    /// page has laid out: a page just shown can't take the keyboard before then.
+    private void FocusFirstField()
+    {
+        IInputElement? first = model.Phase switch
+        {
+            Phase.Welcome => WelcomeJoinButton,
+            Phase.JoinTeam => InviteText,
+            Phase.NewServer => ServerAddress,
+            Phase.AddThisPc => SetupLine,
+            Phase.Recover => RecoverServer,
+            Phase.RecoverWithHelp => RecoveryLine,
+            Phase.Locked => UnlockButton,
+            Phase.Unlocked => SearchBox,
+            _ => null,
+        };
+        if (first is not null)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (first is UIElement { IsVisible: true })
+                {
+                    Keyboard.Focus(first);
+                }
+            });
+        }
+    }
+
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (showingPlace)
@@ -868,9 +912,21 @@ public partial class MainWindow : Window
 
     // MARK: The login
 
-    private void CopyPasswordClicked(object sender, RoutedEventArgs e) => _ = model.CopyPasswordAsync();
+    private async void CopyPasswordClicked(object sender, RoutedEventArgs e)
+    {
+        if (await model.CopyPasswordAsync() is null)
+        {
+            ShowCopied(sender);
+        }
+    }
 
-    private void CopyUsernameClicked(object sender, RoutedEventArgs e) => _ = model.CopyAsync(DetailKind.Username);
+    private async void CopyUsernameClicked(object sender, RoutedEventArgs e)
+    {
+        if (await model.CopyAsync(DetailKind.Username) is null)
+        {
+            ShowCopied(sender);
+        }
+    }
 
     private void CopyCodeClicked(object sender, RoutedEventArgs e) => _ = model.CopyAsync(DetailKind.OneTimeCode);
 
@@ -886,11 +942,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CopyRowClicked(object sender, RoutedEventArgs e)
+    private async void CopyRowClicked(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is DetailRow row)
+        if ((sender as FrameworkElement)?.DataContext is DetailRow row && await model.CopyAsync(row) is null)
         {
-            _ = model.CopyAsync(row);
+            ShowCopied(sender);
         }
     }
 

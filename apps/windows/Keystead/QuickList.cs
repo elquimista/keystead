@@ -211,3 +211,36 @@ internal static class Runs
         }
     }
 }
+
+/// What the keys do, drawn as keycaps, as PowerToys Run and Command Palette show them.
+internal static class KeyHints
+{
+    public static void Show(Panel panel, IEnumerable<(string[] Keys, string Label)> hints, double gap = 14)
+    {
+        panel.Children.Clear();
+        var first = true;
+        foreach (var (keys, label) in hints)
+        {
+            for (var index = 0; index < keys.Length; index++)
+            {
+                var cap = new Border
+                {
+                    CornerRadius = new CornerRadius(3),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(4, 0, 4, 1),
+                    Margin = new Thickness(index == 0 && !first ? gap : index == 0 ? 0 : 3, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock { Text = keys[index], FontSize = 11 },
+                };
+                cap.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
+                cap.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+                ((TextBlock)cap.Child).SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                panel.Children.Add(cap);
+            }
+            var text = new TextBlock { Text = label, FontSize = 11, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            panel.Children.Add(text);
+            first = false;
+        }
+    }
+}

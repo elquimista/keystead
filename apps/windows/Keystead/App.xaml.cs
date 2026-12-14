@@ -147,6 +147,7 @@ public partial class App : Application
     /// Draws a page of the window, set up as the options say, to a picture.
     private async Task SnapshotAsync(string file, string[] options)
     {
+        Keystead.MainWindow.Animations = false;
         var model = new AppModel();
         var page = model.Phase;
         string? Option(string name) =>
@@ -325,6 +326,13 @@ public partial class App : Application
         {
             window.ScrollAccountPageToEnd();
         }
+#if DEBUG
+        if (options.Contains("picturemenu"))
+        {
+            window.UpdateLayout();
+            window.OpenPictureMenu();
+        }
+#endif
 #if DEBUG
         if (options.Contains("adddevice"))
         {

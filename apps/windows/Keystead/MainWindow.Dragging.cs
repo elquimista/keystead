@@ -180,7 +180,11 @@ public partial class MainWindow
         }
         dropTarget?.ClearValue(BackgroundProperty);
         dropTarget = item;
-        item?.SetResourceReference(BackgroundProperty, "SubtleFillColorSecondaryBrush");
+        if (item is not null)
+        {
+            var accent = TryFindResource("SystemAccentColor") is Color color ? color : Color.FromRgb(0, 120, 212);
+            item.Background = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B));
+        }
     }
 
     private void OpenUnderDrag(object? sender, EventArgs e)

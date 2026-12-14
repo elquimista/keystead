@@ -29,6 +29,11 @@ internal sealed partial class AppModel
     /// Someone's picture, or null for their initials.
     public ImageSource? PictureOf(long userId) => pictures.GetValueOrDefault(userId).Image;
 
+    /// People by name, for what knows them only by name, as History's authors.
+    private Dictionary<string, long> peopleByName = [];
+
+    public ImageSource? PictureNamed(string name) => peopleByName.TryGetValue(name, out var userId) ? PictureOf(userId) : null;
+
     /// Your picture, or null for your initials.
     public ImageSource? MyPicture => Me is { } me ? PictureOf(me.UserId) : null;
 
@@ -41,7 +46,9 @@ internal sealed partial class AppModel
         }
         try
         {
-            var found = await Task.Run(() => from.Users()
+            var everyone = await Task.Run(from.Users);
+            peopleByName = everyone.GroupBy(user => user.Name).ToDictionary(same => same.Key, same => same.First().UserId);
+            var found = await Task.Run(() => everyone
                 .Select(user => (user.UserId, user.AvatarId,
                     Png: user.AvatarId.Length > 0 && pictures.GetValueOrDefault(user.UserId).Id != user.AvatarId ? from.Avatar(user.UserId) : null))
                 .ToList());

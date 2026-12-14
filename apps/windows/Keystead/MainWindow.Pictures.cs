@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
@@ -24,11 +25,9 @@ public partial class MainWindow
         }
         var takes = model.ServerTakesAvatars;
         PictureText.Text = takes
-            ? "Everyone in your team sees it next to your name, and on your lock screen. Drop a picture on it, or choose one below."
+            ? "Your team sees your picture beside your name, and on your lock screen."
             : "Pictures need your team's server on Keystead 0.28.0 or later.";
-        PictureChoices.IsEnabled = takes && !settingPicture;
-        WindowsPictureRow.Visibility = Visible(hasWindowsPicture.Value);
-        RemovePictureButton.IsEnabled = model.MyPicture is not null;
+        ChangePictureButton.IsEnabled = takes && !settingPicture;
         PictureProblem.Text = pictureProblem ?? "";
         PictureProblem.Visibility = Visible(pictureProblem is not null);
     }
@@ -57,6 +56,30 @@ public partial class MainWindow
             settingPicture = false;
             ShowPictureChoices();
         }
+    }
+
+    /// Change picture: Windows' ways to pick one, as Settings' Your info offers them.
+    private void ChangePictureClicked(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = ChangePictureButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Add(string header, RoutedEventHandler click, bool enabled = true)
+        {
+            var item = new MenuItem { Header = header, IsEnabled = enabled };
+            item.Click += click;
+            menu.Items.Add(item);
+        }
+        Add("Browse files…", ChoosePictureClicked);
+        Add("Paste a picture", PastePictureClicked, Clipboard.ContainsImage() || Clipboard.ContainsFileDropList());
+        if (hasWindowsPicture.Value)
+        {
+            Add("Use your Windows picture", UseWindowsPictureClicked);
+        }
+        menu.Items.Add(new Separator());
+        Add("Remove picture", RemovePictureClicked, model.MyPicture is not null);
+        menu.IsOpen = true;
+#if DEBUG
+        openMenu = menu;
+#endif
     }
 
     private async void ChoosePictureClicked(object sender, RoutedEventArgs e)
@@ -149,6 +172,9 @@ public partial class MainWindow
     }
 
 #if DEBUG
+    /// For snapshots: Change picture's menu, open.
+    internal void OpenPictureMenu() => ChangePictureClicked(ChangePictureButton, new RoutedEventArgs());
+
     /// For snapshots: your picture set to a made-up one.
     internal async Task SetDemoPictureAsync() =>
         await UsePictureAsync(DemoLogins.DemoPicture(System.Windows.Media.Color.FromRgb(46, 110, 170)));

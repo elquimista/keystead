@@ -236,6 +236,10 @@ public partial class MainWindow
             model.AfterEditing(Close);
             return;
         }
+        if (KeepsRunning)
+        {
+            KeepWindowPlace();
+        }
         // Keystead stays by the clock, as the Mac app keeps running with its window closed.
         if (KeepsRunning && !quitting && model.Settings.KeepRunning)
         {

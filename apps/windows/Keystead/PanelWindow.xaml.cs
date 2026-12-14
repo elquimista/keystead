@@ -145,7 +145,7 @@ internal partial class PanelWindow : Window
             : $"Set up {AppIdentity.Name} on this PC to get started: join your team with an invite, or set up a new server.";
         OtherBar.Visibility = phase == Phase.Working ? Visibility.Visible : Visibility.Collapsed;
         SyncButton.Visibility = LockButton.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
-        HintText.Text = Hint();
+        KeyHints.Show(HintPanel, Hint(), gap: 9);
 
         UpdateNotice.Visibility = model.Updates.ShowsNotice ? Visibility.Visible : Visibility.Collapsed;
         UpdateText.Text = model.Updates.NoticeText.TrimEnd('.');
@@ -155,13 +155,23 @@ internal partial class PanelWindow : Window
     }
 
     /// The keys, as quick search has them, shorter for room.
-    private string Hint()
+    /// The keys, as quick search has them, three at most for room: the field a login came up
+    /// by takes the one-time code's place, as it's the one asked for.
+    private List<(string[] Keys, string Label)> Hint()
     {
         var picked = list.PickedRow;
-        var field = picked?.Found.Field is not null ? "    Ctrl+Enter field" : "";
-        return picked?.Item.SignIn.Length > 0
-            ? $"Enter username    Alt+Enter code{field}"
-            : $"Enter {(picked is null ? "password" : QuickRow.PasswordWord(picked.Item))}    Shift+Enter username    Alt+Enter code{field}";
+        var hints = new List<(string[] Keys, string Label)>();
+        if (picked?.Item.SignIn.Length > 0)
+        {
+            hints.Add((["Enter"], "username"));
+        }
+        else
+        {
+            hints.Add((["Enter"], picked is null ? "password" : QuickRow.PasswordWord(picked.Item)));
+            hints.Add((["Shift", "Enter"], "username"));
+        }
+        hints.Add(picked?.Found.Field is not null ? (["Ctrl", "Enter"], "field") : (["Alt", "Enter"], "code"));
+        return hints;
     }
 
     private void ScrollToPicked()

@@ -171,6 +171,15 @@ details in a card. Spacing is compact.
   Stop. Both ask first, and Enter cancels. Several selected recover or delete together.
   Needs a 0.9.0 server; with an older one, the list says so. `--check`
   recovers a deleted login, then deletes one for good and another as Delete all… does.
+- **Finish** (`MainWindow.Polish.cs`), as Windows 11's own apps have it: each page starts
+  with the keyboard where you'd type first (the welcome page's first choice, each form's
+  first field, Unlock, and once unlocked the search box), and Enter presses each form's
+  main button; on Recover, Show comes after the 24 words in the Tab order. Dialogs ease in
+  and give the keyboard back where it was when they close. A login's details ease in as
+  it's picked, all following Windows' Animation effects setting. Copy buttons turn into a
+  checkmark for a moment. An empty list says why, with a way on (Clear search, New login).
+  The window opens where you left it, maximised or not, and unlocking brings you back to
+  the folder and login you were on. Quick search and the panel show their keys as keycaps.
 - **Quick search**, as on the Mac (`QuickSearchWindow`): Ctrl+Shift+Space (the account
   page's General section: Ctrl+Alt+K, Ctrl+Alt+Shift+K or off; it says so if another app
   has the shortcut) opens a search box over any app, a third of the way down the screen
@@ -198,10 +207,11 @@ details in a card. Spacing is compact.
   (the first time, a notification says so), unless the General section turns that off;
   starting Keystead again shows the window instead of a second copy (`SingleInstance`).
 - **Your picture**, as on the Mac (`AppModel.Pictures.cs`, `MainWindow.Pictures.cs`,
-  `PersonCircle.cs`): the account page's Your picture section, laid out as Windows
-  Settings' Your info, takes a file (Browse files…), a picture you copied (Paste) or dropped
-  on it, or your Windows account picture (where Windows keeps it, if Keystead can read it);
-  Remove brings back your initials. The core draws it 128 pixels square from its middle,
+  `PersonCircle.cs`): the account page opens with you, as Windows Settings' Accounts page
+  does: your picture, name, role and server. Change picture takes a file (Browse files…), a
+  picture you copied (Paste a picture), or your Windows account picture (where Windows keeps
+  it, if Keystead can read it); a picture dropped on yours works too, and Remove picture
+  brings back your initials. The core draws it 128 pixels square from its middle,
   keeping nothing else of the original, and signs it with your keys; everyone in the team
   sees it beside your name, in People, groups, sharing and the notification icon's panel,
   once their Keystead has checked it against your approved keys. The lock screen is laid
@@ -418,8 +428,9 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
 `none`) shows a drag over one; `archivefolder=<folder>` archives one first, and
 `askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `picture`
-sets a made-up picture of yours (with `locked`, the lock screen shows it), and `lockedme`
-shows the lock screen with your initials. `several=<login>,<login>,…`
+sets a made-up picture of yours (with `locked`, the lock screen shows it), `lockedme`
+shows the lock screen with your initials, and `picturemenu` opens Change picture's menu.
+Snapshots draw without motion. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

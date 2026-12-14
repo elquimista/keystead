@@ -352,11 +352,46 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         {
             return;
         }
+        KeepPlace();
         CloseVault();
         Message = null;
         // Your picture may have changed since.
         ReadLockedAccount();
         Phase = Phase.Locked;
+    }
+
+    /// Where you were when Keystead locked, by folder ID and login ID, never a name, so
+    /// unlocking brings you back there, as the Mac keeps your place.
+    private (NavKind Kind, string? FolderId, string? LoginId)? keptPlace;
+
+    private void KeepPlace() => keptPlace = section is { IsHeader: false } place
+        ? (place.Kind, place.Folder is { } name ? folderList.FirstOrDefault(folder => folder.Name == name)?.Id : null, selected?.Id)
+        : null;
+
+    private void ReturnToPlace()
+    {
+        if (keptPlace is not { } kept)
+        {
+            return;
+        }
+        keptPlace = null;
+        selectAfterReload = kept.LoginId;
+        if (kept.Kind == NavKind.Folder)
+        {
+            if (folderList.FirstOrDefault(folder => folder.Id == kept.FolderId)?.Name is { } name)
+            {
+                ShowFolder(name);
+            }
+        }
+        else if (Sections.FirstOrDefault(entry => entry.Kind == kept.Kind) is { } entry)
+        {
+            Section = entry;
+        }
+        // Back in the same place, the login picked again.
+        if (selectAfterReload is not null)
+        {
+            Refilter();
+        }
     }
 
     private void CloseVault()
@@ -376,6 +411,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         StartLogins(new VaultSource(opened));
         Me = await Task.Run(opened.Identity);
         await ReloadAsync();
+        ReturnToPlace();
         Phase = Phase.Unlocked;
         await SyncAsync();
     }

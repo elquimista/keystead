@@ -192,6 +192,11 @@ internal sealed partial class AppModel
 
     private string emptyText = "";
     /// What the list says when it's empty.
+    /// The empty list's icon, its line on what goes there, and its way on.
+    public string EmptyGlyph { get; private set; } = "";
+    public string EmptyHint { get; private set; } = "";
+    public EmptyActions EmptyAction { get; private set; }
+
     public string EmptyText
     {
         get => emptyText;
@@ -396,6 +401,19 @@ internal sealed partial class AppModel
             : kind == NavKind.Archive ? "No archived logins"
             : empty.Length > 0 ? empty
             : "No logins here yet";
+        // With an icon, a line on what goes here, and a way on, as Windows 11's own apps show
+        // an empty list.
+        var addsHere = kind is NavKind.AllLogins or NavKind.NoFolder
+            || (kind == NavKind.Folder && section is { Archived: false, IsLevel: false, Folder: { } here } && severalFolders.Count < 2
+                && folderList.Any(folder => folder.Name == here && folder.Role != Role.View));
+        (EmptyGlyph, EmptyHint, EmptyAction) = words.Length > 0
+            ? ("\uE721", "Check the spelling, or try fewer letters. Quick search finds letters spread out, too.", EmptyActions.ClearSearch)
+            : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
+            : empty.Length > 0 ? ("\uE73E", "", EmptyActions.None)
+            : kind == NavKind.Folder ? ("\uE8B7", addsHere ? "Add a login here, or drag logins onto the folder." : "", addsHere ? EmptyActions.NewLogin : EmptyActions.None)
+            : ("\uE8D7", addsHere ? "Add your first, or import them from a KeePass file on your account page." : "",
+                addsHere ? EmptyActions.NewLogin : EmptyActions.None);
+        Notify(nameof(EmptyGlyph));
         ListAbout = ListIsEmpty ? "" : about;
         // Several selected stay selected, those still listed, unless a login is edited.
         var still = editing is null && severalIds.Count > 1 ? newRows.Where(row => severalIds.Contains(row.Id)).ToList() : [];
@@ -702,17 +720,13 @@ internal sealed partial class AppModel
 
     /// Copies the selected login's password, cleared after 30 seconds. A login that signs in
     /// another way has none: its username, the address or account, is copied instead.
-    public Task CopyPasswordAsync() => CopyAsync(DetailKind.Password);
+    public Task<string?> CopyPasswordAsync() => CopyAsync(DetailKind.Password);
 
-    public Task CopyAsync(DetailRow row) => CopyAsync(row.Kind, row.FieldName);
+    public Task<string?> CopyAsync(DetailRow row) => CopyAsync(row.Kind, row.FieldName);
 
-    public async Task CopyAsync(DetailKind kind, string? field = null)
-    {
-        if (selected is { } login)
-        {
-            await CopyAsync(login.Item, kind, field);
-        }
-    }
+    /// Copies from the selected login; what went wrong, if something did.
+    public async Task<string?> CopyAsync(DetailKind kind, string? field = null) =>
+        selected is { } login ? await CopyAsync(login.Item, kind, field) : null;
 
     /// Copies from any login, as quick search and the notification-area panel do: the
     /// selected one's are copied the same way. Returns what went wrong, if something did, also
@@ -928,7 +942,17 @@ internal sealed partial class AppModel
         await ReloadAsync();
         lastSynced = DateTime.Now;
         SyncStatus = $"Synced at {lastSynced:t}";
+        // Back where it was when it locked, as unlocking brings you back.
+        ReturnToPlace();
         Phase = Phase.Unlocked;
     }
 #endif
+}
+
+/// What an empty list offers: nothing, clearing the search, or adding a login.
+internal enum EmptyActions
+{
+    None,
+    ClearSearch,
+    NewLogin,
 }

@@ -22,6 +22,8 @@ internal sealed class HistoryEntryRow(HistoryEntry entry)
         .Take(2)
         .Select(word => char.ToUpper(word[0], CultureInfo.CurrentCulture)));
     public string Tip => $"Saved by {Entry.Author}";
+    /// Their picture, or null for their initials.
+    public System.Windows.Media.ImageSource? Picture { get; init; }
 
     /// "12/11/2026", or its version number when the server didn't say (before 0.7.0).
     private static string Day(HistoryEntry entry) =>
@@ -147,7 +149,7 @@ public partial class MainWindow
         {
             return;
         }
-        historyRows = entries.Select(entry => new HistoryEntryRow(entry)).ToArray();
+        historyRows = entries.Select(entry => new HistoryEntryRow(entry) { Picture = model.PictureNamed(entry.Author) }).ToArray();
         HistoryLoading.Visibility = Visibility.Collapsed;
         HistoryBody.Visibility = Visibility.Visible;
         HistoryList.ItemsSource = historyRows;

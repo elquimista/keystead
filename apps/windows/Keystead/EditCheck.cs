@@ -662,6 +662,19 @@ internal static class EditCheck
             "Delete 2 folders… asks once for both");
         await tree.DeleteFolderAsync("Empty", bothPlan!, withInside: false);
         Check(!tree.FolderNames.Contains("Empty") && !tree.FolderNames.Contains("Clients / Beta"), "and deletes both");
+
+        // An empty list says why, with a way on; and locking keeps your place.
+        tree.Section = tree.Sections.First();
+        tree.Search = "zzzz";
+        Check(tree.ListIsEmpty && tree.EmptyAction == EmptyActions.ClearSearch && tree.EmptyGlyph == "\uE721"
+            && tree.EmptyHint.Length > 0, "a search that finds nothing offers to clear it");
+        tree.Search = "";
+        tree.Section = Live("Finance");
+        tree.SelectRows([tree.Rows.First(row => row.Name == "Payroll")]);
+        tree.Lock();
+        await tree.ShowDemoAsync();
+        Check(tree.Section is { Folder: "Finance" } && tree.Selected?.Name == "Payroll",
+            "unlocking brings you back to the folder and login you were on");
         DemoLogins.Nested = false;
 
         // Locking drops the editor.

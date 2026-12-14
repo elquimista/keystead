@@ -68,8 +68,7 @@
                 <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="12,0,12,6"
                          Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
                          local:Hint.Text="Search logins" AutomationProperties.Name="Search logins" />
-                <TextBlock x:Name="HintText" DockPanel.Dock="Bottom" FontSize="11" Margin="16,6,16,2"
-                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="HintPanel" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="14,6,14,2" />
                 <Grid>
                     <ScrollViewer x:Name="ResultsScroller" VerticalScrollBarVisibility="Auto" Focusable="False">
                         <ItemsControl x:Name="Results" ItemsSource="{Binding Rows}" Margin="6,0" Focusable="False">

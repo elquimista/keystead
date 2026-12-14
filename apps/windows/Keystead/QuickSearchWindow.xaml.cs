@@ -122,26 +122,44 @@ internal partial class QuickSearchWindow : Window
         OtherText.Visibility = !unlocked && phase != Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
         OtherText.Text = phase == Phase.Working ? model.Status : $"Set up {AppIdentity.Name} in its window first.";
         SearchBox.IsEnabled = unlocked;
-        HintText.Text = Hint();
+        KeyHints.Show(HintPanel, Hint());
         ScrollToPicked();
     }
 
     /// What the keys do, for the login picked: as the Mac's line under quick search.
-    private string Hint()
+    private List<(string[] Keys, string Label)> Hint()
     {
         switch (model.Phase)
         {
             case Phase.Unlocked:
                 var picked = list.PickedRow;
-                var field = picked?.Found.Field is { } name ? $"    Ctrl+Enter {name}" : "";
-                return picked?.Item.SignIn.Length > 0
-                    ? $"Enter username    Alt+Enter one-time code{field}    ↑↓ choose    Esc close"
-                    : $"Enter {(picked is null ? "password" : QuickRow.PasswordWord(picked.Item))}    Shift+Enter username    "
-                        + $"Alt+Enter one-time code{field}    ↑↓ choose    Esc close";
+                var hints = new List<(string[] Keys, string Label)>();
+                if (picked?.Item.SignIn.Length > 0)
+                {
+                    hints.Add((["Enter"], "username"));
+                }
+                else
+                {
+                    hints.Add((["Enter"], picked is null ? "password" : QuickRow.PasswordWord(picked.Item)));
+                    hints.Add((["Shift", "Enter"], "username"));
+                }
+                if (picked?.Found.Field is { } field)
+                {
+                    // The field takes the arrows' place, as on the Mac, for room.
+                    hints.Add((["Alt", "Enter"], "code"));
+                    hints.Add((["Ctrl", "Enter"], field));
+                }
+                else
+                {
+                    hints.Add((["Alt", "Enter"], "one-time code"));
+                    hints.Add((["↑", "↓"], "choose"));
+                }
+                hints.Add((["Esc"], "close"));
+                return hints;
             case Phase.Locked:
-                return "Enter unlock    Esc close";
+                return [(["Enter"], "unlock"), (["Esc"], "close")];
             default:
-                return "Esc close";
+                return [(["Esc"], "close")];
         }
     }
 

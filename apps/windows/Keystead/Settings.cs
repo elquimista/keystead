@@ -11,7 +11,8 @@ namespace Keystead;
 internal sealed class Settings : INotifyPropertyChanged
 {
     private sealed record Saved(int AutoLockMinutes, string? QuickSearch = null, bool? KeepRunning = null,
-        bool? ToldStillRunning = null, string[]? ExpandedFolders = null, bool? ShowsArchivedFolders = null);
+        bool? ToldStillRunning = null, string[]? ExpandedFolders = null, bool? ShowsArchivedFolders = null,
+        string? WindowPlace = null);
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static string SavedPath => Path.Combine(AppIdentity.Folder, "settings.json");
@@ -22,6 +23,7 @@ internal sealed class Settings : INotifyPropertyChanged
     private bool toldStillRunning;
     private string[] expandedFolders = [];
     private bool showsArchivedFolders = true;
+    private string windowPlace = "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -45,6 +47,7 @@ internal sealed class Settings : INotifyPropertyChanged
                 toldStillRunning = saved.ToldStillRunning ?? false;
                 expandedFolders = saved.ExpandedFolders ?? [];
                 showsArchivedFolders = saved.ShowsArchivedFolders ?? true;
+                windowPlace = saved.WindowPlace ?? "";
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -152,6 +155,21 @@ internal sealed class Settings : INotifyPropertyChanged
         }
     }
 
+    /// Where the window was: left, top, width and height, and whether maximised.
+    public string WindowPlace
+    {
+        get => windowPlace;
+        set
+        {
+            if (value == windowPlace)
+            {
+                return;
+            }
+            windowPlace = value;
+            Save();
+        }
+    }
+
     private void Save()
     {
         if (!Saves)
@@ -164,7 +182,7 @@ internal sealed class Settings : INotifyPropertyChanged
             var temporary = SavedPath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(
                 new Saved(autoLockMinutes, quickSearch.ToString(), keepRunning, toldStillRunning, expandedFolders,
-                    showsArchivedFolders), Json));
+                    showsArchivedFolders, windowPlace), Json));
             File.Move(temporary, SavedPath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
