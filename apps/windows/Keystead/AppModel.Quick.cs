@@ -119,7 +119,7 @@ internal sealed partial class AppModel
     private string? shortcutProblem;
 
     /// The account's name and server, for the panel's header: yours while unlocked.
-    public string HeaderName => Me?.Name ?? AppIdentity.Name;
+    public string HeaderName => Me?.Name ?? LockedName ?? AppIdentity.Name;
 
     public string HeaderServer => Me is { } me && Uri.TryCreate(me.Server, UriKind.Absolute, out var server) ? server.Host : Me?.Server ?? "";
 }

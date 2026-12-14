@@ -53,6 +53,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     public AppModel()
     {
         phase = store.IsEnrolled ? Phase.Locked : Phase.Welcome;
+        if (store.IsEnrolled)
+        {
+            ReadLockedAccount();
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -350,6 +354,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         }
         CloseVault();
         Message = null;
+        // Your picture may have changed since.
+        ReadLockedAccount();
         Phase = Phase.Locked;
     }
 

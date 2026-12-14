@@ -52,9 +52,7 @@
         <!-- You, as the lock screen shows you: your initials, name and server. -->
         <DockPanel Margin="14,12,14,8">
             <Grid Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center">
-                <Ellipse x:Name="MeCircle" Fill="{DynamicResource ControlStrongFillColorDefaultBrush}" />
-                <TextBlock x:Name="MeInitials" FontSize="11" FontWeight="SemiBold" Foreground="White"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <local:PersonCircle x:Name="MeCircle" />
                 <Image x:Name="AppIcon" Visibility="Collapsed" />
             </Grid>
             <StackPanel VerticalAlignment="Center">

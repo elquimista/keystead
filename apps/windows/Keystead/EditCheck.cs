@@ -560,6 +560,17 @@ internal static class EditCheck
             && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),
             "quick search opens with Ctrl+Shift+Space unless changed, and closing the window keeps Keystead running");
 
+        // Pictures: yours from any image, drawn 128 pixels square and signed by the core, and
+        // everyone's beside their names; something that isn't a picture turned down.
+        await model.RefreshPicturesAsync();
+        Check(model.PictureOf(2) is not null && model.MyPicture is null, "Mo's picture shows; you have only your initials");
+        var setProblem = await model.SetPictureAsync(DemoLogins.DemoPicture(System.Windows.Media.Colors.SteelBlue));
+        Check(setProblem is null && model.MyPicture is System.Windows.Media.Imaging.BitmapSource { PixelWidth: 128, PixelHeight: 128 },
+            "a picture you choose becomes yours, 128 pixels square");
+        Check(await model.SetPictureAsync([1, 2, 3, 4]) is { Length: > 0 } && model.MyPicture is not null,
+            "something that isn't a picture is turned down, and yours stays");
+        Check(await model.RemovePictureAsync() is null && model.MyPicture is null, "Remove takes it away, for your initials");
+
         // Folders inside folders: a tree in the pane, closed to start with, those opened kept
         // by folder ID, a level that's no folder, and which entries take dragged logins.
         DemoLogins.Nested = true;

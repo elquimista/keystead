@@ -533,6 +533,25 @@ internal static class SignInCheck
                     report($"Exported {exportedFile.Logins} logins to a KeePass file and read it back after a wrong passphrase was "
                         + $"refused: the owner's import would add none, as all are here, and {joined.Name} imported all {guestImport.Added}");
 
+                    step = "setting a picture as the account page does";
+                    var ownerId = vault.Identity().UserId;
+                    var drawn = KeysteadFfiMethods.AvatarPicture(CheckPicture());
+                    source.SetAvatar(drawn);
+                    guest.Sync();
+                    var guestSees = guest.Avatar(ownerId) is { Length: > 0 } seen && seen.AsSpan().SequenceEqual(drawn);
+                    var lockedShows = KeysteadFfiMethods.LockedAccount(profile)?.Avatar is { Length: > 0 };
+                    source.RemoveAvatar();
+                    guest.Sync();
+                    var pictureGone = guest.Avatar(ownerId) is null;
+                    if (!guestSees || !lockedShows || !pictureGone)
+                    {
+                        report($"FAILED {step}: {joined.Name} sees it {guestSees}, the lock screen has it {lockedShows}, "
+                            + $"gone after removing {pictureGone}");
+                        return false;
+                    }
+                    report($"Set the owner's picture, drawn 128 pixels square by the core: {joined.Name} saw it after a sync, as "
+                        + "did the lock screen, and it went when removed");
+
                     step = "managing invites and groups as People and Groups do";
                     var approvedListed = source.Users().Any(user => user.UserId == joined.UserId && user.Approved && !user.Removed);
                     var newInvite = source.Invite("Windows check invitee");
@@ -779,4 +798,22 @@ internal static class SignInCheck
     };
 
     private static string Ms(Stopwatch watch) => $"{watch.Elapsed.TotalMilliseconds:0} ms";
+
+    /// A picture someone might choose, wider than tall, for the core to crop square.
+    private static byte[] CheckPicture()
+    {
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawRectangle(Brushes.SteelBlue, null, new System.Windows.Rect(0, 0, 300, 200));
+            context.DrawEllipse(Brushes.White, null, new System.Windows.Point(150, 100), 50, 50);
+        }
+        var bitmap = new RenderTargetBitmap(300, 200, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
 }

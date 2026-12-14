@@ -107,7 +107,13 @@ public partial class MainWindow : Window
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
         WorkingStatus.Text = model.Status;
-        LockedTitle.Text = $"{AppIdentity.Name} is locked";
+        // Whose account it is, from the profile, as the Mac's lock screen says.
+        LockedGlyph.Visibility = Visible(model.LockedName is null);
+        LockedPicture.Visibility = Visible(model.LockedName is not null);
+        LockedPicture.PersonName = model.LockedName ?? "";
+        LockedPicture.Picture = model.LockedPicture;
+        LockedTitle.Text = model.LockedName ?? $"{AppIdentity.Name} is locked";
+        LockedServer.Text = model.LockedName is null ? "" : $"{AppIdentity.Name} is locked · {model.LockedServer}";
         MessageBar.Visibility = string.IsNullOrEmpty(model.Message) ? Visibility.Collapsed : Visibility.Visible;
         MessageText.Text = model.Message ?? "";
 
@@ -133,6 +139,7 @@ public partial class MainWindow : Window
         ShowSeveral();
         ShowTeam();
         ShortcutProblemPanel.Visibility = Visible(model.ShortcutProblem is not null);
+        ShowPictureChoices();
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);

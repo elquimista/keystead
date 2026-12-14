@@ -259,6 +259,8 @@ internal sealed partial class AppModel
         // What's wrong with which passwords, for each login's page as well as Password
         // health: a login just saved or synced may have a better one.
         _ = CheckHealthAsync(quietly: !IsHealthPage);
+        // And whose pictures changed.
+        _ = LoadPicturesAsync();
     }
 
     private void BuildSections()
@@ -888,6 +890,7 @@ internal sealed partial class AppModel
         ForgetPeople();
         ForgetFolderTree();
         ForgetSeveralFolders();
+        ForgetPictures();
         Devices = [];
         KitDevices = [];
     }

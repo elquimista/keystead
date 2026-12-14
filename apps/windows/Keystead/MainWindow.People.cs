@@ -43,12 +43,15 @@ public partial class MainWindow
         var group = model.SelectedGroup;
         NoGroupSelected.Visibility = Visible(group is null && model.GroupRows.Count > 0);
         GroupPanel.Visibility = Visible(group is not null);
-        if (group is not null && !ReferenceEquals(group, shownGroup))
+        if (group is not null && (!ReferenceEquals(group, shownGroup) || shownPictures != model.PicturesRevision))
         {
             ShowGroup(group);
         }
         shownGroup = group;
+        shownPictures = model.PicturesRevision;
     }
+
+    private int shownPictures = -1;
 
     // MARK: Cards
 
@@ -149,7 +152,8 @@ public partial class MainWindow
 
     private void ShowPerson(PersonRow row)
     {
-        PersonInitials.Text = row.Initials;
+        PersonPicture.PersonName = row.Name;
+        PersonPicture.Picture = row.Picture;
         PersonName.Text = row.Title;
         PersonStatus.Text = row.IsMe ? $"You · {row.Status}" : row.Status;
         var user = row.User;
@@ -759,17 +763,11 @@ public partial class MainWindow
             DockPanel.SetDock(tag, Dock.Right);
             row.Children.Add(tag);
         }
-        var circle = new Border
+        row.Children.Add(new PersonCircle
         {
-            Width = 24, Height = 24, CornerRadius = new CornerRadius(12), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = Tiles.Initials(member.Name), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        circle.SetResourceReference(Border.BackgroundProperty, "ControlStrongFillColorDefaultBrush");
-        row.Children.Add(circle);
+            Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center, PersonName = member.Name,
+            Picture = model.PictureOf(member.UserId),
+        });
         row.Children.Add(new TextBlock
         {
             Text = member.IsMe ? $"{member.Name} (you)" : member.Name, Margin = new Thickness(10, 0, 0, 0),

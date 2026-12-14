@@ -26,6 +26,8 @@ internal sealed class AccessRow(ShareWith with, string name, Role role, string n
         .Take(2)
         .Select(word => char.ToUpper(word[0], System.Globalization.CultureInfo.CurrentCulture)));
     public Visibility PersonVisibility => isGroup ? Visibility.Collapsed : Visibility.Visible;
+    /// Their picture, or null for their initials.
+    public System.Windows.Media.ImageSource? Picture { get; init; }
     public Visibility GroupVisibility => isGroup ? Visibility.Visible : Visibility.Collapsed;
 
     /// Who made a login outside folders always manages it, so their row says so instead.
@@ -147,7 +149,10 @@ public partial class MainWindow
             // Anyone can leave a folder; only its managers change others.
             return new AccessRow(
                 ShareWith.Person(person.UserId), person.Name, person.Role, person.IsMe ? " (you)" : "", isGroup: false,
-                canChange: (manages && made is null) || (folder is not null && person.IsMe), made, first: index == 0);
+                canChange: (manages && made is null) || (folder is not null && person.IsMe), made, first: index == 0)
+            {
+                Picture = model.PictureOf(person.UserId),
+            };
         }).ToList();
         SharePeopleTitle.Text = folder is null ? "Has it directly" : people.Length == 1 ? "1 person" : $"{people.Length} people";
         SharePeopleTitle.Visibility = SharePeopleCard.Visibility = Visible(people.Length > 0);

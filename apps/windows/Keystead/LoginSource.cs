@@ -92,6 +92,13 @@ internal interface ILoginSource
 
     /// Everyone on the team, fetched fresh: approved, waiting and removed.
     User[] Users();
+    /// Whether the server keeps people's pictures (0.28.0 and later).
+    bool ServerTakesAvatars();
+    /// Someone's picture, a PNG, once their signature checked out; null without one.
+    byte[]? Avatar(long userId);
+    /// Sets your picture for everyone in the team, as the core drew it.
+    void SetAvatar(byte[] png);
+    void RemoveAvatar();
     /// The invites nobody has used yet (owner only), oldest first; null if the server is
     /// older than 0.16.0 and doesn't list them.
     PendingInvitation[]? PendingInvites();
@@ -265,6 +272,10 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     }
 
     public User[] Users() => vault.Users();
+    public bool ServerTakesAvatars() => vault.ServerTakesAvatars();
+    public byte[]? Avatar(long userId) => vault.Avatar(userId);
+    public void SetAvatar(byte[] png) => vault.SetAvatar(png);
+    public void RemoveAvatar() => vault.RemoveAvatar();
     public PendingInvitation[]? PendingInvites() => vault.PendingInvites();
     public Invitation Invite(string name) => vault.Invite(name);
     public void RevokeInvite(long id) => vault.RevokeInvite(id);

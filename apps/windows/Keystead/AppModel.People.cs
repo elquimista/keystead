@@ -134,7 +134,7 @@ internal sealed partial class AppModel
         var rows = users
             .OrderBy(user => user.Removed ? 1 : 0)
             .ThenBy(user => user.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(user => new PersonRow(user, null, user.UserId == meId))
+            .Select(user => new PersonRow(user, null, user.UserId == meId) { Picture = PictureOf(user.UserId) })
             .Concat(invites.Select(invite => new PersonRow(null, invite, false)))
             .Where(Matches)
             .ToList();
@@ -415,6 +415,8 @@ internal sealed class PersonRow(User? user, PendingInvitation? invite, bool isMe
     public bool Waiting => User is { Approved: false, Removed: false };
     public string Initials => Tiles.Initials(Name);
     public double Opacity => User is null || User.Removed ? 0.5 : 1;
+    /// Their picture, or null for their initials.
+    public System.Windows.Media.ImageSource? Picture { get; init; }
 }
 
 /// One of the team's groups, as a row of Groups.

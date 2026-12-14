@@ -197,6 +197,18 @@ details in a card. Spacing is compact.
   keeps Keystead running by the clock, as the Mac app keeps running with its window closed
   (the first time, a notification says so), unless the General section turns that off;
   starting Keystead again shows the window instead of a second copy (`SingleInstance`).
+- **Your picture**, as on the Mac (`AppModel.Pictures.cs`, `MainWindow.Pictures.cs`,
+  `PersonCircle.cs`): the account page's Your picture section, laid out as Windows
+  Settings' Your info, takes a file (Browse files…), a picture you copied (Paste) or dropped
+  on it, or your Windows account picture (where Windows keeps it, if Keystead can read it);
+  Remove brings back your initials. The core draws it 128 pixels square from its middle,
+  keeping nothing else of the original, and signs it with your keys; everyone in the team
+  sees it beside your name, in People, groups, sharing and the notification icon's panel,
+  once their Keystead has checked it against your approved keys. The lock screen is laid
+  out as Windows' sign-in screen: your picture (your initials), name and "Keystead is
+  locked · your server", read from the profile, which keeps them unencrypted. Needs a
+  0.28.0 server; with an older one, the section says so. `--check` sets the owner's
+  picture, has the guest see it after a sync, and removes it.
 - **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a
   click, key press or scroll in its windows, whatever you do in other apps (the account
   page's Security section: 1 to 60 minutes, or never, kept in `settings.json` beside the
@@ -405,7 +417,9 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
 `none`) shows a drag over one; `archivefolder=<folder>` archives one first, and
-`askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `several=<login>,<login>,…`
+`askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `picture`
+sets a made-up picture of yours (with `locked`, the lock screen shows it), and `lockedme`
+shows the lock screen with your initials. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

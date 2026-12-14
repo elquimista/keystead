@@ -114,7 +114,8 @@ internal partial class PanelWindow : Window
                 }
                 ShowState();
                 break;
-            case nameof(AppModel.Status) or nameof(AppModel.Message) or nameof(AppModel.Me):
+            case nameof(AppModel.Status) or nameof(AppModel.Message) or nameof(AppModel.Me) or nameof(AppModel.MyPicture)
+                or nameof(AppModel.LockedName):
                 ShowState();
                 break;
         }
@@ -127,10 +128,13 @@ internal partial class PanelWindow : Window
         HeaderName.Text = model.HeaderName;
         HeaderServer.Text = unlocked ? model.HeaderServer : phase == Phase.Locked ? "Locked" : "";
         HeaderServer.Visibility = HeaderServer.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MeInitials.Text = model.Me is { } me ? Tiles.Initials(me.Name) : "";
-        MeCircle.Visibility = model.Me is null ? Visibility.Collapsed : Visibility.Visible;
+        // You, while unlocked; while locked, whose account it is, from the profile.
+        var name = model.Me?.Name ?? model.LockedName;
+        MeCircle.PersonName = name ?? "";
+        MeCircle.Picture = model.Me is not null ? model.MyPicture : model.LockedPicture;
+        MeCircle.Visibility = name is null ? Visibility.Collapsed : Visibility.Visible;
         AppIcon.Source ??= Tray.AppIcon();
-        AppIcon.Visibility = model.Me is null ? Visibility.Visible : Visibility.Collapsed;
+        AppIcon.Visibility = name is null ? Visibility.Visible : Visibility.Collapsed;
 
         UnlockedPanel.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Visibility = unlocked && list.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

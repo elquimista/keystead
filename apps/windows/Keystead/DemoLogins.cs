@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Keystead.Core;
@@ -167,7 +168,7 @@ internal sealed class DemoLogins : ILoginSource
     private readonly List<User> users =
     [
         Person(1, "Sam Rivera", owner: true),
-        Person(2, "Mo Chen", escrow: true, recovering: true, kitChange: true),
+        Person(2, "Mo Chen", escrow: true, recovering: true, kitChange: true) with { AvatarId = "demo-mo" },
         Person(3, "Priya Patel"),
         Person(4, "Jordan Lee"),
         Person(6, "Alex Kim", approved: false),
@@ -250,6 +251,59 @@ internal sealed class DemoLogins : ILoginSource
         {
             return [.. users];
         }
+    }
+
+    /// Pictures by person: Mo has one; yours is set from the account page.
+    private readonly Dictionary<long, byte[]> avatars = new() { [2] = DemoPicture(Color.FromRgb(196, 90, 60)) };
+
+    public bool ServerTakesAvatars() => true;
+
+    public byte[]? Avatar(long userId)
+    {
+        lock (gate)
+        {
+            return avatars.GetValueOrDefault(userId);
+        }
+    }
+
+    public void SetAvatar(byte[] png)
+    {
+        lock (gate)
+        {
+            avatars[Me.UserId] = png;
+            var index = users.FindIndex(user => user.UserId == Me.UserId);
+            users[index] = users[index] with { AvatarId = $"demo-{png.Length}-{png.Aggregate(0, (sum, value) => (sum * 31) + value)}" };
+        }
+    }
+
+    public void RemoveAvatar()
+    {
+        lock (gate)
+        {
+            avatars.Remove(Me.UserId);
+            var index = users.FindIndex(user => user.UserId == Me.UserId);
+            users[index] = users[index] with { AvatarId = "" };
+        }
+    }
+
+    /// A made-up picture someone might choose: head and shoulders, lighter, on a colour.
+    public static byte[] DemoPicture(Color color)
+    {
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawRectangle(new SolidColorBrush(color), null, new Rect(0, 0, 128, 128));
+            var light = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255));
+            context.DrawEllipse(light, null, new Point(64, 50), 24, 26);
+            context.DrawEllipse(light, null, new Point(64, 128), 46, 40);
+        }
+        var bitmap = new RenderTargetBitmap(128, 128, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new System.IO.MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
     }
 
     public PendingInvitation[]? PendingInvites()

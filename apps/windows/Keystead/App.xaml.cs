@@ -228,6 +228,14 @@ public partial class App : Application
             model.NavExpanded = false;
         }
 #if DEBUG
+        if (options.Contains("picture") && page == Phase.Unlocked)
+        {
+            await window.SetDemoPictureAsync();
+        }
+        if (page == Phase.Locked && (options.Contains("lockedme") || options.Contains("picture")))
+        {
+            model.ShowDemoLockedAccount(picture: options.Contains("picture"));
+        }
         if (Option("archivefolder") is { } archiving)
         {
             await model.ArchiveFolderAsync(archiving, "Contract ended");
