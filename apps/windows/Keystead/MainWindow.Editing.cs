@@ -225,15 +225,54 @@ public partial class MainWindow
         if (AskOverlay.Visibility == Visibility.Visible || PickOverlay.Visibility == Visibility.Visible)
         {
             e.Cancel = true;
+            quitting = false;
+            ShowAgain();
             return;
         }
         if (model.Editor is { Changed: true })
         {
             e.Cancel = true;
+            ShowAgain();
             model.AfterEditing(Close);
             return;
         }
+        // Keystead stays by the clock, as the Mac app keeps running with its window closed.
+        if (KeepsRunning && !quitting && model.Settings.KeepRunning)
+        {
+            e.Cancel = true;
+            Hide();
+            Hidden?.Invoke();
+            return;
+        }
         model.ClearClipboardBeforeQuitting();
+    }
+
+    /// Whether closing the window can keep Keystead running: with its notification icon.
+    internal bool KeepsRunning { get; set; }
+
+    /// The window closed with Keystead still running.
+    internal event Action? Hidden;
+
+    private bool quitting;
+
+    /// Quits Keystead, rather than closing its window: from the icon's menu, or as Windows
+    /// shuts down or signs out.
+    internal void Quit()
+    {
+        quitting = true;
+        Close();
+    }
+
+    internal void QuitWhenClosed() => quitting = true;
+
+    /// Something to answer first is in a window that's hidden: shown, so it can be.
+    private void ShowAgain()
+    {
+        if (!IsVisible)
+        {
+            Show();
+            Activate();
+        }
     }
 
     // MARK: Signing in

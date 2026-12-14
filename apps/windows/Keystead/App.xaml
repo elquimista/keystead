@@ -3,4 +3,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ThemeMode="System">
     <!-- ThemeMode: Windows 11's look (Fluent), light or dark as Windows is set. -->
+    <Application.Resources>
+        <!-- A login's tile: its website icon, or its letter, symbol or emoji on its colour; in
+             the window, quick search and the panel. -->
+        <DataTemplate x:Key="Tile">
+            <Grid Width="28" Height="28">
+                <Border CornerRadius="4" Background="{Binding TileFill}">
+                    <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="14"
+                               FontWeight="SemiBold" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <Border CornerRadius="4" Background="White" BorderBrush="#1F000000" BorderThickness="1"
+                        Visibility="{Binding ImageVisibility}">
+                    <Image Source="{Binding Image}" Margin="3" RenderOptions.BitmapScalingMode="HighQuality" />
+                </Border>
+            </Grid>
+        </DataTemplate>
+    </Application.Resources>
 </Application>

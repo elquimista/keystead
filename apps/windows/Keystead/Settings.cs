@@ -6,15 +6,20 @@ using System.Text.Json;
 namespace Keystead;
 
 /// Keystead's settings on this PC, in settings.json beside its other files, as the Mac keeps
-/// them in its preferences: for now, how long it may go unused before it locks.
+/// them in its preferences: how long it may go unused before it locks, quick search's
+/// shortcut, and whether closing the window keeps it running by the clock.
 internal sealed class Settings : INotifyPropertyChanged
 {
-    private sealed record Saved(int AutoLockMinutes);
+    private sealed record Saved(int AutoLockMinutes, string? QuickSearch = null, bool? KeepRunning = null,
+        bool? ToldStillRunning = null);
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static string SavedPath => Path.Combine(AppIdentity.Folder, "settings.json");
 
     private int autoLockMinutes = AutoLock.DefaultMinutes;
+    private QuickSearchShortcut quickSearch = QuickSearchShortcuts.Standard;
+    private bool keepRunning = true;
+    private bool toldStillRunning;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -23,11 +28,19 @@ internal sealed class Settings : INotifyPropertyChanged
         try
         {
             if (File.Exists(SavedPath)
-                && JsonSerializer.Deserialize<Saved>(File.ReadAllText(SavedPath), Json) is { } saved
-                // Checked as read: anything running as you can change the file.
-                && AutoLock.Choices.Contains(saved.AutoLockMinutes))
+                && JsonSerializer.Deserialize<Saved>(File.ReadAllText(SavedPath), Json) is { } saved)
             {
-                autoLockMinutes = saved.AutoLockMinutes;
+                // Checked as read: anything running as you can change the file.
+                if (AutoLock.Choices.Contains(saved.AutoLockMinutes))
+                {
+                    autoLockMinutes = saved.AutoLockMinutes;
+                }
+                if (Enum.TryParse<QuickSearchShortcut>(saved.QuickSearch, out var shortcut) && Enum.IsDefined(shortcut))
+                {
+                    quickSearch = shortcut;
+                }
+                keepRunning = saved.KeepRunning ?? keepRunning;
+                toldStillRunning = saved.ToldStillRunning ?? false;
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -55,6 +68,55 @@ internal sealed class Settings : INotifyPropertyChanged
         }
     }
 
+    /// The shortcut that opens quick search from any app.
+    public QuickSearchShortcut QuickSearch
+    {
+        get => quickSearch;
+        set
+        {
+            if (value == quickSearch || !Enum.IsDefined(value))
+            {
+                return;
+            }
+            quickSearch = value;
+            Notify();
+            Save();
+        }
+    }
+
+    /// Closing the window keeps Keystead running in the notification area, as the Mac app
+    /// keeps running with its window closed; quitting is in the icon's menu.
+    public bool KeepRunning
+    {
+        get => keepRunning;
+        set
+        {
+            if (value == keepRunning)
+            {
+                return;
+            }
+            keepRunning = value;
+            Notify();
+            Save();
+        }
+    }
+
+    /// Whether Windows has said, the first time the window closed, that Keystead is still
+    /// running.
+    public bool ToldStillRunning
+    {
+        get => toldStillRunning;
+        set
+        {
+            if (value == toldStillRunning)
+            {
+                return;
+            }
+            toldStillRunning = value;
+            Save();
+        }
+    }
+
     private void Save()
     {
         if (!Saves)
@@ -65,7 +127,8 @@ internal sealed class Settings : INotifyPropertyChanged
         {
             Directory.CreateDirectory(AppIdentity.Folder);
             var temporary = SavedPath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Saved(autoLockMinutes), Json));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(
+                new Saved(autoLockMinutes, quickSearch.ToString(), keepRunning, toldStillRunning), Json));
             File.Move(temporary, SavedPath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -75,4 +138,41 @@ internal sealed class Settings : INotifyPropertyChanged
     }
 
     private void Notify([CallerMemberName] string name = "") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// The shortcuts quick search can have, as the Mac's Settings › General offers ⇧⌘Space, ⌥⌘K
+/// and ⌃⌥⌘K: Ctrl in place of ⌘, as Windows has it.
+internal enum QuickSearchShortcut
+{
+    CtrlShiftSpace,
+    CtrlAltK,
+    CtrlAltShiftK,
+    Off,
+}
+
+internal static class QuickSearchShortcuts
+{
+    /// 1Password's choice for the same thing on Windows, as ⇧⌘Space is on the Mac.
+    public const QuickSearchShortcut Standard = QuickSearchShortcut.CtrlShiftSpace;
+
+    public static string Label(this QuickSearchShortcut shortcut) => shortcut switch
+    {
+        QuickSearchShortcut.CtrlShiftSpace => "Ctrl+Shift+Space",
+        QuickSearchShortcut.CtrlAltK => "Ctrl+Alt+K",
+        QuickSearchShortcut.CtrlAltShiftK => "Ctrl+Alt+Shift+K",
+        _ => "Off",
+    };
+
+    /// RegisterHotKey's modifiers and virtual key, or null when off.
+    public static (int Modifiers, int Key)? HotKey(this QuickSearchShortcut shortcut)
+    {
+        const int alt = 0x1, control = 0x2, shift = 0x4;
+        return shortcut switch
+        {
+            QuickSearchShortcut.CtrlShiftSpace => (control | shift, 0x20),
+            QuickSearchShortcut.CtrlAltK => (control | alt, 0x4B),
+            QuickSearchShortcut.CtrlAltShiftK => (control | alt | shift, 0x4B),
+            _ => null,
+        };
+    }
 }

@@ -152,21 +152,6 @@
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
 
-        <!-- A login's tile: its website icon, or its letter, symbol or emoji on its colour. -->
-        <DataTemplate x:Key="Tile">
-            <Grid Width="28" Height="28">
-                <Border CornerRadius="4" Background="{Binding TileFill}">
-                    <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="14"
-                               FontWeight="SemiBold" Foreground="White"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <Border CornerRadius="4" Background="White" BorderBrush="#1F000000" BorderThickness="1"
-                        Visibility="{Binding ImageVisibility}">
-                    <Image Source="{Binding Image}" Margin="3" RenderOptions.BitmapScalingMode="HighQuality" />
-                </Border>
-            </Grid>
-        </DataTemplate>
-
         <!-- The login being edited: its rows become fields where they stand. -->
         <Style x:Key="EditRow" TargetType="Grid">
             <Setter Property="MinHeight" Value="44" />
@@ -2068,6 +2053,44 @@
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    Text="The server forgets this PC, and its copy of your logins and its keys are deleted." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Quick search's shortcut and keeping Keystead by the clock, as the
+                                 Mac's Settings › General. -->
+                            <TextBlock Text="General" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                                <StackPanel Margin="16,10,12,10">
+                                    <DockPanel>
+                                        <ComboBox x:Name="ShortcutBox" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="170"
+                                                  ItemsSource="{Binding ShortcutChoices}" DisplayMemberPath="Text"
+                                                  SelectedValuePath="Shortcut" SelectedValue="{Binding Settings.QuickSearch}"
+                                                  AutomationProperties.Name="Quick search shortcut" />
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Text="Quick search" />
+                                            <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       Text="Opens a search box over any app: type, and Enter copies a login's password, ready to paste where you were. Shift+Enter copies its username, Alt+Enter its one-time code." />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DockPanel x:Name="ShortcutProblemPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                        <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13"
+                                                   Margin="0,1,8,0" VerticalAlignment="Top"
+                                                   Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                        <TextBlock Text="{Binding ShortcutProblem}" FontSize="12" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <DockPanel Margin="16,10,12,10">
+                                    <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Content="On" Margin="12,0,0,0"
+                                              IsChecked="{Binding Settings.KeepRunning}"
+                                              AutomationProperties.Name="Keep running in the notification area" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Keep running in the notification area" />
+                                        <TextBlock x:Name="KeepRunningText" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>

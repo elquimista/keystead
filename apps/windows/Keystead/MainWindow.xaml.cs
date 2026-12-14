@@ -21,6 +21,8 @@ public partial class MainWindow : Window
         DataContext = model;
         Title = AppIdentity.Name;
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
+        KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
+            + "search still work. Quit it from the icon's right-click menu.";
         RecoverWords.After = RecoverButton;
         model.PropertyChanged += ModelChanged;
         // Only the update notice and section: "checked 5 minutes ago" changes every 30 seconds.
@@ -125,6 +127,7 @@ public partial class MainWindow : Window
         ShowHealth();
         ShowSeveral();
         ShowTeam();
+        ShortcutProblemPanel.Visibility = Visible(model.ShortcutProblem is not null);
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);

@@ -242,6 +242,8 @@ internal sealed partial class AppModel
             return;
         }
         items = newItems;
+        searchIndex = null;
+        ItemsRevision++;
         folderList = newFolders;
         SetToChange(newToChange);
         var ids = newItems.Select(item => item.Id).ToHashSet();
@@ -377,6 +379,9 @@ internal sealed partial class AppModel
     /// Rows by login, kept while the login stays the same: a sync or a search then keeps the
     /// selected login's shown password and notes.
     private Dictionary<string, LoginRow> rowCache = [];
+
+    /// A login's row, for its tile in quick search and the panel.
+    public LoginRow RowFor(ItemSummary item) => Row(item);
 
     private LoginRow Row(ItemSummary item)
     {
@@ -668,11 +673,26 @@ internal sealed partial class AppModel
 
     public async Task CopyAsync(DetailKind kind, string? field = null)
     {
-        if (selected is not { } login || source is not { } from)
+        if (selected is { } login)
         {
-            return;
+            await CopyAsync(login.Item, kind, field);
         }
-        var item = login.Item;
+    }
+
+    /// Copies from any login, as quick search and the notification-area panel do: the
+    /// selected one's are copied the same way. Returns what went wrong, if something did, also
+    /// shown in the window.
+    public async Task<string?> CopyAsync(ItemSummary item, DetailKind kind, string? field = null)
+    {
+        if (source is not { } from)
+        {
+            return null;
+        }
+        string? Problem(string text)
+        {
+            Message = text;
+            return text;
+        }
         try
         {
             switch (kind)
@@ -681,43 +701,46 @@ internal sealed partial class AppModel
                 case DetailKind.Username:
                     if (item.Username.Length == 0)
                     {
-                        Message = $"{item.Name} has no username.";
-                        return;
+                        return Problem($"{item.Name} has no username.");
                     }
                     clipboard.CopyPlain(item.Username);
                     Noted($"Copied the username for {item.Name}.", secret: false);
+                    Copied(item, "username", secret: false);
                     break;
                 case DetailKind.Password:
-                    clipboard.Copy(await Task.Run(() => from.Password(login.Id)));
+                    clipboard.Copy(await Task.Run(() => from.Password(item.Id)));
                     Noted($"Copied the {PasswordWord(item)} for {item.Name}.", secret: true);
+                    Copied(item, PasswordWord(item), secret: true);
                     break;
                 case DetailKind.OneTimeCode:
-                    var code = await Task.Run(() => from.OneTimeCode(login.Id));
+                    var code = await Task.Run(() => from.OneTimeCode(item.Id));
                     if (code is null)
                     {
-                        Message = $"{item.Name} has no one-time codes.";
-                        return;
+                        return Problem($"{item.Name} has no one-time codes.");
                     }
                     clipboard.Copy(code.Code);
                     Noted($"Copied the one-time code for {item.Name}.", secret: true);
+                    Copied(item, "one-time code", secret: true);
                     break;
                 case DetailKind.Website:
                     if (item.Url.Length == 0)
                     {
-                        return;
+                        return null;
                     }
                     clipboard.CopyPlain(item.Url);
                     Noted($"Copied the website for {item.Name}.", secret: false);
                     break;
                 case DetailKind.Field when field is not null:
-                    clipboard.Copy(await Task.Run(() => from.FieldValue(login.Id, field)));
+                    clipboard.Copy(await Task.Run(() => from.FieldValue(item.Id, field)));
                     Noted($"Copied {field} for {item.Name}.", secret: true);
+                    Copied(item, field, secret: true);
                     break;
             }
+            return null;
         }
         catch (Exception error)
         {
-            Message = Describe(error);
+            return Problem(Describe(error));
         }
     }
 
@@ -803,8 +826,11 @@ internal sealed partial class AppModel
         keepsDeleted = null;
         selectAfterReload = null;
         clipboard.ClearNow();
+        ForgetCopied();
         source = null;
         items = [];
+        searchIndex = null;
+        ItemsRevision++;
         folderList = [];
         images.Clear();
         rowCache = [];

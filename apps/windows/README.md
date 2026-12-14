@@ -144,6 +144,32 @@ details in a card. Spacing is compact.
   Stop. Both ask first, and Enter cancels. Several selected recover or delete together.
   Needs a 0.9.0 server; with an older one, the list says so. `--check`
   recovers a deleted login, then deletes one for good and another as Delete all… does.
+- **Quick search**, as on the Mac (`QuickSearchWindow`): Ctrl+Shift+Space (the account
+  page's General section: Ctrl+Alt+K, Ctrl+Alt+Shift+K or off; it says so if another app
+  has the shortcut) opens a search box over any app, a third of the way down the screen
+  with the pointer. Before anything is typed, the logins you copied lately come first,
+  under Recent, then the rest, so Enter copies the last one again. Type, pick with the
+  arrows, and Enter copies the password (Shift+Enter the username, Alt+Enter the one-time
+  code, Ctrl+Enter the field it came up by) and closes it, giving the keyboard back to the
+  app you were in. It searches as the Mac's does (`FuzzyMatch.cs`, ported from the Mac's):
+  every word as typed first, then letters spread out ("gacc" finds Google account), then a
+  word running on from one place into another ("payoneer007" finds payo-007 at
+  login.payoneer.com), the letters typed in bold. Locked, Enter unlocks with Windows
+  Hello. The shortcut is `RegisterHotKey`'s, which needs no other permission.
+- **The notification area** (`Tray`, `PanelWindow`, `NotificationArea`), as the Mac's menu
+  bar icon: Keystead's icon by the clock opens a panel to search and copy without the
+  window, headed by you and your server. Windows 11 keeps a new icon in the overflow (the
+  ^ by the clock) until it's dragged out, or turned on in Settings › Personalization ›
+  Taskbar › Other system tray icons; the panel opens beside it either way. The arrows or the pointer pick a login, which
+  shows buttons to copy its username, password, one-time code and the field it came up
+  by; a click copies its password, and a right-click has every copy, every field and Open
+  in Keystead. Each copy closes it; opened again, the row of what was just copied says so,
+  with the seconds until the clipboard clears. Locked, it unlocks with Windows Hello. Its
+  foot opens the window, syncs, locks, opens the account page and quits. The icon's
+  right-click menu (Windows' own) has Open, Quick search, Lock and Quit. Closing the window
+  keeps Keystead running by the clock, as the Mac app keeps running with its window closed
+  (the first time, a notification says so), unless the General section turns that off;
+  starting Keystead again shows the window instead of a second copy (`SingleInstance`).
 - **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a
   click, key press or scroll in its windows, whatever you do in other apps (the account
   page's Security section: 1 to 60 minutes, or never, kept in `settings.json` beside the
@@ -347,7 +373,9 @@ foot), `changepassword` (as the warning bar's Change password opens it), `tilepi
 `importunfiled` and `imported`, with a made-up file that opens with "correct horse battery
 staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`, `approve`,
 `help`, `helpline` or `personmenu`; Groups (`section=Groups`) has `group=<name>`, then
-`newgroup` or `groupmenu`. The demo's people read out "1234-5678". `several=<login>,<login>,…`
+`newgroup` or `groupmenu`. The demo's people read out "1234-5678". `quicksearch` or
+`panel` draws quick search or the notification icon's panel instead of the window, with
+`query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health
@@ -369,7 +397,8 @@ and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
-the clipboard. What's added or changed there stays until the window closes. `--demo
+the clipboard. What's added or changed there stays until the window closes. It has the notification icon and quick search too,
+with its window's settings, so try them there. `--demo
 --autolocktest` writes the time since the window was last used to stderr every second and
 locks after 5 seconds of it, as the Mac's `-autoLockTest` does.
 

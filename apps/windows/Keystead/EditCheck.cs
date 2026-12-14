@@ -516,6 +516,50 @@ internal static class EditCheck
         model.Settings.AutoLockMinutes = minutesBefore;
         model.Section = model.Sections.First();
 
+        // Quick search and the panel: letters spread out, a word running on from one place
+        // into another, the letters in bold that say why, Recent, and what was just copied.
+        Check(FuzzyMatch.InOnePlace("gacc", ["google account", "accounts.google.com", "sam@example.com"])
+            is { Parts: [(0, [0, 7, 8, 9])] }, "“gacc” finds Google account, by the letters starting its words");
+        Check(FuzzyMatch.InOnePlace("payoneer007", ["payo-007", "login.payoneer.com", "sam"]) is null
+            && FuzzyMatch.RunningOn("payoneer007", ["payo-007", "login.payoneer.com", "sam"]) is { Parts: [(1, _), (0, _)] },
+            "“payoneer007” runs on from payo-007's website into its name");
+        string[] Names(string query) => [.. model.QuickSearch(query).Select(item => item.Name)];
+        Check(Names("cloud") is ["Cloudflare", "Hetzner Cloud", ..], "a name starting with what's typed comes first");
+        Check(Names("ghub") is ["GitHub", ..] && Names("figmasam") is ["Figma"],
+            "letters spread out find a login, and so does a word running on from its name into its username");
+        Check(Names("old ci").All(name => name != "Old CI server") && Names("").Length == Names("").Distinct().Count(),
+            "archived logins aren't searched");
+        var gitHub = model.QuickSearch("github")[0];
+        var found = new SearchHighlight(gitHub, "ghub");
+        Check(found.Name.Select(run => (run.Text, run.Bold)).SequenceEqual([("G", true), ("it", false), ("Hub", true)])
+            && string.Concat(found.Detail.Select(run => run.Text)) == "ops@example.com · Production",
+            "the letters typed are in bold, and the line under says its username and where it is");
+        var bankLogin = model.QuickSearch("bank pin")[0];
+        Check(new SearchHighlight(bankLogin, "bank pin") is { Field: "PIN" } pin
+            && string.Concat(pin.Detail.Select(run => run.Text)).StartsWith("Field: PIN", StringComparison.Ordinal),
+            "a login found by a field's name says so first, for Ctrl+Enter to copy it");
+        var cloudflare = model.QuickSearch("cloudflare")[0];
+        await model.CopyAsync(cloudflare, DetailKind.Password);
+        await model.CopyAsync(gitHub, DetailKind.Username);
+        var quick = new QuickList(model, limit: 50);
+        quick.Refresh(pickFirst: true);
+        Check(model.RecentItems.Select(item => item.Name).SequenceEqual(["GitHub", "Cloudflare"])
+            && quick.Rows is [{ Header: "Recent", Item.Name: "GitHub" }, { Header: null, Item.Name: "Cloudflare" }, { Header: "All logins" }, ..]
+            && quick.Rows.Count == quick.Rows.Select(row => row.Item.Id).Distinct().Count(),
+            "before anything is typed, what was copied lately comes first, under Recent, then the rest");
+        Check(model.CopiedText(gitHub) == "Username copied" && model.CopiedText(cloudflare) is null
+            && quick.Rows[0].Copied == "Username copied",
+            "the row of what was just copied says so");
+        await model.CopyAsync(cloudflare, DetailKind.Password);
+        Check(model.CopiedText(cloudflare) is { } clears && clears.StartsWith("Password copied · clears in ", StringComparison.Ordinal),
+            "with the seconds until a password clears");
+        quick.Query = "hetz";
+        Check(quick.Rows is [{ Header: null, Item.Name: "Hetzner Cloud", Picked: true }, ..], "typing searches, and picks the first");
+        model.Settings.QuickSearch = (QuickSearchShortcut)9;
+        Check(model.Settings.QuickSearch == QuickSearchShortcut.CtrlShiftSpace && model.Settings.KeepRunning
+            && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),
+            "quick search opens with Ctrl+Shift+Space unless changed, and closing the window keeps Keystead running");
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

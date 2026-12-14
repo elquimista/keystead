@@ -1,0 +1,88 @@
+<Window x:Class="Keystead.QuickSearchWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Keystead"
+        Title="Quick search" Width="640" Height="400"
+        WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual"
+        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <!-- No title bar, but still a window to Windows, with its shadow and round corners, as
+         PowerToys Run's box is; it can't be resized. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="16,14,16,12">
+            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
+                       VerticalAlignment="Center" Margin="2,0,14,0"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBox x:Name="SearchBox" FontSize="20" Padding="10,6"
+                     Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                     local:Hint.Text="Search logins" AutomationProperties.Name="Search logins" />
+        </DockPanel>
+
+        <Border Grid.Row="1" BorderThickness="0,1" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+            <Grid>
+                <ScrollViewer x:Name="ResultsScroller" VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <ItemsControl x:Name="Results" ItemsSource="{Binding Rows}" Margin="8" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Header}" Visibility="{Binding HeaderVisibility}" FontSize="12"
+                                               FontWeight="SemiBold" Margin="10,8,0,4"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <Grid x:Name="Row" Background="Transparent" MinHeight="44" Cursor="Hand"
+                                          MouseLeftButtonUp="RowClicked" ToolTip="{Binding CopyTip}">
+                                        <Border x:Name="RowFill" CornerRadius="4" Background="Transparent" />
+                                        <!-- The login picked: Windows 11's list selection, a pill on the left. -->
+                                        <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
+                                                Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                                        <DockPanel Margin="12,6,10,6">
+                                            <ContentControl Content="{Binding Login}" ContentTemplate="{StaticResource Tile}"
+                                                            Focusable="False" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock local:Runs.Text="{Binding Found.Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock local:Runs.Text="{Binding Found.Detail}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Grid>
+                                </StackPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Picked}" Value="True">
+                                        <Setter TargetName="RowFill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                        <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock x:Name="EmptyText" Text="{Binding EmptyText}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                <StackPanel x:Name="LockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="32"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="LockedTitle" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,12" HorizontalAlignment="Center" />
+                    <Button x:Name="UnlockButton" Content="Unlock with Windows Hello" HorizontalAlignment="Center" Padding="14,5"
+                            Click="UnlockClicked" />
+                </StackPanel>
+
+                <TextBlock x:Name="OtherText" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Margin="24" TextAlignment="Center" Visibility="Collapsed"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </Grid>
+        </Border>
+
+        <TextBlock x:Name="HintText" Grid.Row="2" FontSize="12" Margin="18,8,18,9" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+    </Grid>
+</Window>

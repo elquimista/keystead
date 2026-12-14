@@ -1,0 +1,213 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using Keystead.Core;
+
+namespace Keystead;
+
+/// What quick search and the panel copy of a login.
+internal enum QuickCopy
+{
+    Password,
+    Username,
+    OneTimeCode,
+    Field,
+}
+
+/// One login in quick search or the panel: its tile, its name and the line under it with the
+/// letters typed in bold, under Recent or All logins.
+internal sealed class QuickRow(ItemSummary item, LoginRow login, SearchHighlight found, string? header) : INotifyPropertyChanged
+{
+    private bool picked;
+    private string? copied;
+
+    public ItemSummary Item { get; } = item;
+    /// For its tile: its website icon, or its letter on its colour.
+    public LoginRow Login { get; } = login;
+    public SearchHighlight Found { get; } = found;
+    /// "Recent" over the first of those, "All logins" over the first of the rest.
+    public string? Header { get; } = header;
+    public Visibility HeaderVisibility => Header is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public bool Picked
+    {
+        get => picked;
+        set
+        {
+            if (picked == value)
+            {
+                return;
+            }
+            picked = value;
+            Notify(nameof(Picked));
+            Notify(nameof(ButtonsVisibility));
+        }
+    }
+
+    /// The panel's buttons show on the login picked.
+    public Visibility ButtonsVisibility => picked ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PasswordVisibility => Item.SignIn.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CodeVisibility => Item.HasOneTimeCode ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FieldVisibility => Found.Field is null ? Visibility.Collapsed : Visibility.Visible;
+    public bool HasUsername => Item.Username.Length > 0;
+    public string PasswordTip => $"Copy {PasswordWord(Item)}";
+    public string FieldTip => $"Copy {Found.Field}";
+    /// A login that signs in another way copies its username with a click or Enter.
+    public string CopyTip => Item.SignIn.Length > 0 ? "Copy username" : $"Copy {PasswordWord(Item)}";
+
+    /// "Password copied · clears in 24 s" in place of the line under the name, just after.
+    public string? Copied
+    {
+        get => copied;
+        set
+        {
+            if (copied == value)
+            {
+                return;
+            }
+            copied = value;
+            Notify(nameof(Copied));
+            Notify(nameof(CopiedVisibility));
+            Notify(nameof(DetailVisibility));
+        }
+    }
+
+    public Visibility CopiedVisibility => copied is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility DetailVisibility => copied is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public static string PasswordWord(ItemSummary item) =>
+        item.PasswordLabel.Length > 0 ? item.PasswordLabel.ToLower(System.Globalization.CultureInfo.CurrentCulture) : "password";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// What quick search and the panel show: what's typed, the logins found and which is
+/// picked, searched again as you type and when the logins change, as after unlocking from
+/// there.
+internal sealed class QuickList : INotifyPropertyChanged
+{
+    private readonly AppModel model;
+    private readonly int limit;
+    private string query = "";
+    private IReadOnlyList<QuickRow> rows = [];
+    private int picked;
+
+    public QuickList(AppModel model, int limit)
+    {
+        this.model = model;
+        this.limit = limit;
+    }
+
+    public string Query
+    {
+        get => query;
+        set
+        {
+            if (query == value)
+            {
+                return;
+            }
+            query = value;
+            Notify(nameof(Query));
+            Refresh(pickFirst: true);
+        }
+    }
+
+    public IReadOnlyList<QuickRow> Rows => rows;
+
+    public QuickRow? PickedRow => picked < rows.Count ? rows[picked] : null;
+
+    public int Picked
+    {
+        get => picked;
+        set
+        {
+            var next = rows.Count == 0 ? 0 : Math.Clamp(value, 0, rows.Count - 1);
+            if (picked < rows.Count)
+            {
+                rows[picked].Picked = false;
+            }
+            picked = next;
+            if (picked < rows.Count)
+            {
+                rows[picked].Picked = true;
+            }
+            Notify(nameof(Picked));
+            Notify(nameof(PickedRow));
+        }
+    }
+
+    /// What shows when nothing is listed.
+    public string EmptyText => model.Phase != Phase.Unlocked ? ""
+        : query.Trim().Length == 0 ? "No logins yet."
+        : "No logins match.";
+
+    public void Move(int step) => Picked = picked + step;
+
+    /// Starts afresh, as Spotlight does: nothing typed, the first login picked.
+    public void Reset()
+    {
+        query = "";
+        Notify(nameof(Query));
+        Refresh(pickFirst: true);
+    }
+
+    /// Searches again: before anything is typed, the logins copied lately come first, under
+    /// Recent, then the rest, so Enter copies the last one again.
+    public void Refresh(bool pickFirst = false)
+    {
+        var keep = PickedRow?.Item.Id;
+        var found = model.Phase == Phase.Unlocked ? model.QuickSearch(query, limit) : [];
+        var recent = model.Phase == Phase.Unlocked && query.Trim().Length == 0 ? model.RecentItems : [];
+        var recentIds = recent.Select(item => item.Id).ToHashSet();
+        var listed = recent.Concat(found.Where(item => !recentIds.Contains(item.Id))).ToList();
+        rows = [.. listed.Select((item, index) => new QuickRow(item, model.RowFor(item), new SearchHighlight(item, query),
+            recent.Count == 0 ? null : index == 0 ? "Recent" : index == recent.Count ? "All logins" : null))];
+        ShowCopied();
+        Notify(nameof(Rows));
+        Notify(nameof(EmptyText));
+        var index = pickFirst || keep is null ? 0 : Math.Max(0, rows.ToList().FindIndex(row => row.Item.Id == keep));
+        picked = rows.Count;
+        Picked = index;
+    }
+
+    /// The row of what was just copied says so, with the seconds until it clears.
+    public void ShowCopied()
+    {
+        foreach (var row in rows)
+        {
+            row.Copied = model.CopiedText(row.Item);
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// Text in runs, some bold, for a TextBlock: `local:Runs.Text="{Binding Found.Name}"`.
+internal static class Runs
+{
+    public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
+        "Text", typeof(IReadOnlyList<TextRun>), typeof(Runs), new PropertyMetadata(null, TextChanged));
+
+    public static IReadOnlyList<TextRun>? GetText(DependencyObject element) => (IReadOnlyList<TextRun>?)element.GetValue(TextProperty);
+
+    public static void SetText(DependencyObject element, IReadOnlyList<TextRun>? value) => element.SetValue(TextProperty, value);
+
+    private static void TextChanged(DependencyObject element, DependencyPropertyChangedEventArgs e)
+    {
+        if (element is not TextBlock block)
+        {
+            return;
+        }
+        block.Inlines.Clear();
+        foreach (var run in (IReadOnlyList<TextRun>?)e.NewValue ?? [])
+        {
+            block.Inlines.Add(new Run(run.Text) { FontWeight = run.Bold ? FontWeights.Bold : FontWeights.Normal });
+        }
+    }
+}

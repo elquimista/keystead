@@ -1,0 +1,193 @@
+<Window x:Class="Keystead.PanelWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Keystead"
+        Title="Keystead" Width="360" Height="480"
+        WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual"
+        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <!-- A flyout from the notification area, as Windows' own open from the taskbar: no title
+         bar, its shadow and round corners, not resizable. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <!-- Icon buttons, as the window's are: the glyph in the icon font, no frame until
+             pointed at. -->
+        <DataTemplate x:Key="Glyph">
+            <TextBlock Text="{Binding}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                       FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+        </DataTemplate>
+        <Style x:Key="FooterButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="ContentTemplate" Value="{StaticResource Glyph}" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        </Style>
+        <!-- The picked login's buttons: copy its username, password, one-time code or the
+             field it came up by. -->
+        <Style x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource FooterButton}">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- You, as the lock screen shows you: your initials, name and server. -->
+        <DockPanel Margin="14,12,14,8">
+            <Grid Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center">
+                <Ellipse x:Name="MeCircle" Fill="{DynamicResource ControlStrongFillColorDefaultBrush}" />
+                <TextBlock x:Name="MeInitials" FontSize="11" FontWeight="SemiBold" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Image x:Name="AppIcon" Visibility="Collapsed" />
+            </Grid>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="HeaderName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="HeaderServer" FontSize="12" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="1">
+            <!-- Unlocked: search, the logins, and what the keys do. -->
+            <DockPanel x:Name="UnlockedPanel">
+                <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Margin="12,0,12,6"
+                         Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                         local:Hint.Text="Search logins" AutomationProperties.Name="Search logins" />
+                <TextBlock x:Name="HintText" DockPanel.Dock="Bottom" FontSize="11" Margin="16,6,16,2"
+                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Grid>
+                    <ScrollViewer x:Name="ResultsScroller" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsControl x:Name="Results" ItemsSource="{Binding Rows}" Margin="6,0" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Header}" Visibility="{Binding HeaderVisibility}" FontSize="12"
+                                                   FontWeight="SemiBold" Margin="8,6,0,3"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Grid x:Name="Row" Background="Transparent" MinHeight="40"
+                                              MouseEnter="RowEntered" MouseLeftButtonUp="RowClicked"
+                                              ToolTip="{Binding CopyTip}" ContextMenuOpening="RowMenuOpening">
+                                            <Grid.ContextMenu>
+                                                <ContextMenu />
+                                            </Grid.ContextMenu>
+                                            <Border x:Name="RowFill" CornerRadius="4" Background="Transparent" />
+                                            <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                                            <DockPanel Margin="10,4,6,4">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                                            Visibility="{Binding ButtonsVisibility}">
+                                                    <Button Style="{StaticResource RowButton}" Content="&#xE77B;" ToolTip="Copy username"
+                                                            AutomationProperties.Name="Copy username" IsEnabled="{Binding HasUsername}"
+                                                            Click="CopyUsernameClicked" />
+                                                    <Button Style="{StaticResource RowButton}" Content="&#xE8D7;" ToolTip="{Binding PasswordTip}"
+                                                            AutomationProperties.Name="{Binding PasswordTip}"
+                                                            Visibility="{Binding PasswordVisibility}" Click="CopyPasswordClicked" />
+                                                    <Button Style="{StaticResource RowButton}" Content="&#xE916;" ToolTip="Copy one-time code"
+                                                            AutomationProperties.Name="Copy one-time code"
+                                                            Visibility="{Binding CodeVisibility}" Click="CopyCodeClicked" />
+                                                    <Button Style="{StaticResource RowButton}" Content="&#xE8EC;" ToolTip="{Binding FieldTip}"
+                                                            AutomationProperties.Name="{Binding FieldTip}"
+                                                            Visibility="{Binding FieldVisibility}" Click="CopyFieldClicked" />
+                                                </StackPanel>
+                                                <ContentControl Content="{Binding Login}" ContentTemplate="{StaticResource Tile}"
+                                                                Focusable="False" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock local:Runs.Text="{Binding Found.Name}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock local:Runs.Text="{Binding Found.Detail}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding DetailVisibility}"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <!-- Just copied: what, and the seconds until it clears. -->
+                                                    <StackPanel Orientation="Horizontal" Visibility="{Binding CopiedVisibility}">
+                                                        <TextBlock Text="&#xE73E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"
+                                                                   VerticalAlignment="Center" Margin="0,1,5,0"
+                                                                   Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                                                        <TextBlock Text="{Binding Copied}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Picked}" Value="True">
+                                            <Setter TargetName="RowFill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                            <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock x:Name="EmptyText" Text="{Binding EmptyText}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </DockPanel>
+
+            <!-- Locked: Windows Hello, as the lock screen has it. -->
+            <StackPanel x:Name="LockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="32"
+                           HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="LockedTitle" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,12" HorizontalAlignment="Center" />
+                <Button Content="Unlock with Windows Hello" HorizontalAlignment="Center" Padding="14,5"
+                        Style="{DynamicResource AccentButtonStyle}" Click="UnlockClicked" />
+            </StackPanel>
+
+            <!-- Not set up yet, or busy. -->
+            <StackPanel x:Name="OtherPanel" VerticalAlignment="Center" Margin="24" Visibility="Collapsed">
+                <TextBlock x:Name="OtherText" TextWrapping="Wrap" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <ProgressBar x:Name="OtherBar" IsIndeterminate="True" Margin="40,14,40,0" />
+            </StackPanel>
+        </Grid>
+
+        <!-- A newer Keystead, as the window's notice says. -->
+        <DockPanel x:Name="UpdateNotice" Grid.Row="2" Margin="14,8,12,0" Visibility="Collapsed">
+            <Button DockPanel.Dock="Right" Content="Download…" Padding="10,3" Click="DownloadClicked"
+                    ToolTip="Open its page, with the app and what changed" />
+            <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                       VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+
+        <!-- What went wrong, as the window says it. -->
+        <DockPanel x:Name="MessagePanel" Grid.Row="3" Margin="14,8,14,0" Visibility="Collapsed">
+            <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Margin="0,1,8,0"
+                       VerticalAlignment="Top" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+            <TextBlock x:Name="MessageText" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </DockPanel>
+
+        <Border Grid.Row="4" Margin="0,8,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+            <DockPanel Margin="10,6">
+                <Button x:Name="OpenButton" Padding="12,4" Click="OpenClicked" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="SyncButton" Style="{StaticResource FooterButton}" Content="&#xE72C;" ToolTip="Sync now"
+                            AutomationProperties.Name="Sync now" Click="SyncClicked" />
+                    <Button x:Name="LockButton" Style="{StaticResource FooterButton}" Content="&#xE72E;" ToolTip="Lock (Ctrl+L)"
+                            AutomationProperties.Name="Lock" Click="LockClicked" />
+                    <Button Style="{StaticResource FooterButton}" Content="&#xE713;" ToolTip="Settings"
+                            AutomationProperties.Name="Settings" Click="SettingsClicked" />
+                    <Button x:Name="QuitButton" Style="{StaticResource FooterButton}" Content="&#xE7E8;"
+                            Click="QuitClicked" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

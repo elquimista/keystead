@@ -51,6 +51,9 @@ namespace Keystead;
 /// `Start-Process -Wait -RedirectStandardOutput` does: the app has no console of its own.
 public partial class App : Application
 {
+    /// The icon by the clock and quick search, beside the window.
+    private NotificationArea? notificationArea;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -91,7 +94,9 @@ public partial class App : Application
                 break;
             case ["--demo"]:
                 var demo = new AppModel();
-                new MainWindow(demo, autoUnlock: false).Show();
+                var demoWindow = new MainWindow(demo, autoUnlock: false);
+                demoWindow.Show();
+                StartNotificationArea(demo, demoWindow);
                 _ = demo.ShowDemoAsync();
                 demo.Updates.ShowDemo();
                 break;
@@ -106,11 +111,37 @@ public partial class App : Application
                 break;
 #endif
             default:
+                // Already running, perhaps by the clock with its window closed: that one shows it.
+                if (!SingleInstance.Claim())
+                {
+                    Shutdown();
+                    return;
+                }
                 var model = new AppModel();
-                new MainWindow(model).Show();
+                var window = new MainWindow(model);
+                window.Show();
+                StartNotificationArea(model, window);
+                SingleInstance.Listen(() => notificationArea?.ShowWindow());
                 model.Updates.StartAutomaticChecks();
                 break;
         }
+    }
+
+    /// The icon by the clock and quick search's shortcut; closing the window then keeps
+    /// Keystead running, unless that's turned off, and quitting is in the icon's menu.
+    private void StartNotificationArea(AppModel model, MainWindow window)
+    {
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        notificationArea = new NotificationArea(model, window);
+        window.KeepsRunning = true;
+        // Windows shutting down or signing out quits, rather than closing the window.
+        SessionEnding += (_, _) => window.QuitWhenClosed();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        notificationArea?.Dispose();
+        base.OnExit(e);
     }
 
     /// Draws a page of the window, set up as the options say, to a picture.
@@ -325,6 +356,21 @@ public partial class App : Application
         }
         // Website icons and one-time codes load behind.
         await Task.Delay(300);
+#if DEBUG
+        // Quick search or the notification icon's panel, over the window, as they open.
+        if (options.FirstOrDefault(option => option is "quicksearch" or "panel") is { } beside)
+        {
+            if (Option("copied") is { } copied)
+            {
+                await model.CopyAsync(model.QuickSearch(copied, 1)[0], DetailKind.Password);
+            }
+            var shown = NotificationArea.ShowForSnapshot(model, beside, Option("query") ?? "");
+            await Task.Delay(300);
+            Snapshot(shown, file);
+            window.Close();
+            return;
+        }
+#endif
         Snapshot(window, file);
     }
 

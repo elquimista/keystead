@@ -1,0 +1,237 @@
+using System.ComponentModel;
+using System.Media;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+
+namespace Keystead;
+
+/// Quick search, as the Mac's: a box the shortcut opens over any app, a third of the way
+/// down the screen with the pointer. Type to find a login; Enter copies its password and
+/// closes the box, so the app you were in is in front again, ready to paste. Shift+Enter
+/// copies the username, Alt+Enter the one-time code, Ctrl+Enter the field it came up by.
+/// Clicking elsewhere closes it.
+internal partial class QuickSearchWindow : Window
+{
+    private readonly AppModel model;
+    private readonly QuickList list;
+    /// The window that had the keyboard before, given it back after copying.
+    private IntPtr cameFrom;
+    /// Snapshots draw it without it having the keyboard.
+    private bool stayOpen;
+
+    public QuickSearchWindow(AppModel model)
+    {
+        InitializeComponent();
+        this.model = model;
+        list = new QuickList(model, limit: 50);
+        DataContext = list;
+        Title = $"{AppIdentity.Name} quick search";
+        model.PropertyChanged += ModelChanged;
+        list.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(QuickList.Rows) or nameof(QuickList.Picked))
+            {
+                ShowState();
+            }
+        };
+        PreviewKeyDown += KeyPressed;
+        // Clicking anywhere else closes it, as Spotlight and PowerToys Run close.
+        Deactivated += (_, _) =>
+        {
+            if (!stayOpen)
+            {
+                Hide();
+            }
+        };
+    }
+
+    public void Toggle()
+    {
+        if (IsVisible)
+        {
+            Dismiss(giveBack: true);
+        }
+        else
+        {
+            Open();
+        }
+    }
+
+    /// Opens it afresh, with nothing typed and the first login picked.
+    public void Open(string query = "", bool forSnapshot = false)
+    {
+        stayOpen = forSnapshot;
+        cameFrom = forSnapshot ? IntPtr.Zero : Placement.Foreground();
+        list.Reset();
+        list.Query = query;
+        ShowState();
+        Placement.ThirdDown(this, Placement.Pointer());
+        ShowActivated = !forSnapshot;
+        Show();
+        if (!forSnapshot)
+        {
+            Activate();
+            Tray.SetForegroundWindow(new WindowInteropHelper(this).Handle);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                SearchBox.Focus();
+                Keyboard.Focus(SearchBox);
+            });
+        }
+    }
+
+    private void Dismiss(bool giveBack)
+    {
+        Hide();
+        if (giveBack)
+        {
+            Placement.GiveBack(cameFrom);
+        }
+    }
+
+    private void ModelChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.Invoke(() =>
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(AppModel.Phase) or nameof(AppModel.ItemsRevision):
+                // Unlocked from here, the logins come after it opened.
+                if (IsVisible)
+                {
+                    list.Refresh();
+                }
+                ShowState();
+                break;
+            case nameof(AppModel.Status):
+                ShowState();
+                break;
+        }
+    });
+
+    /// The logins, or why there are none: locked, not set up yet, or busy.
+    private void ShowState()
+    {
+        var phase = model.Phase;
+        var unlocked = phase == Phase.Unlocked;
+        ResultsScroller.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Visibility = unlocked && list.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LockedPanel.Visibility = phase == Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
+        LockedTitle.Text = $"{AppIdentity.Name} is locked";
+        OtherText.Visibility = !unlocked && phase != Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
+        OtherText.Text = phase == Phase.Working ? model.Status : $"Set up {AppIdentity.Name} in its window first.";
+        SearchBox.IsEnabled = unlocked;
+        HintText.Text = Hint();
+        ScrollToPicked();
+    }
+
+    /// What the keys do, for the login picked: as the Mac's line under quick search.
+    private string Hint()
+    {
+        switch (model.Phase)
+        {
+            case Phase.Unlocked:
+                var picked = list.PickedRow;
+                var field = picked?.Found.Field is { } name ? $"    Ctrl+Enter {name}" : "";
+                return picked?.Item.SignIn.Length > 0
+                    ? $"Enter username    Alt+Enter one-time code{field}    ↑↓ choose    Esc close"
+                    : $"Enter {(picked is null ? "password" : QuickRow.PasswordWord(picked.Item))}    Shift+Enter username    "
+                        + $"Alt+Enter one-time code{field}    ↑↓ choose    Esc close";
+            case Phase.Locked:
+                return "Enter unlock    Esc close";
+            default:
+                return "Esc close";
+        }
+    }
+
+    private void ScrollToPicked()
+    {
+        if (list.Picked < list.Rows.Count
+            && Results.ItemContainerGenerator.ContainerFromIndex(list.Picked) is FrameworkElement row)
+        {
+            row.BringIntoView();
+        }
+    }
+
+    private async void KeyPressed(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        switch (key)
+        {
+            case Key.Down:
+                list.Move(1);
+                break;
+            case Key.Up:
+                list.Move(-1);
+                break;
+            case Key.Escape:
+                Dismiss(giveBack: true);
+                break;
+            case Key.Enter:
+                e.Handled = true;
+                if (model.Phase == Phase.Locked)
+                {
+                    await model.UnlockAsync();
+                    return;
+                }
+                if (list.PickedRow is { } row)
+                {
+                    var modifiers = Keyboard.Modifiers;
+                    await CopyAsync(row, modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
+                        : modifiers.HasFlag(ModifierKeys.Shift) ? QuickCopy.Username
+                        : modifiers.HasFlag(ModifierKeys.Alt) ? QuickCopy.OneTimeCode
+                        : QuickCopy.Password);
+                }
+                return;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    private async void RowClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: QuickRow row })
+        {
+            await CopyAsync(row, QuickCopy.Password);
+        }
+    }
+
+    private async void UnlockClicked(object sender, RoutedEventArgs e) => await model.UnlockAsync();
+
+    /// Closes and copies, as the Mac's does: the app you were in is in front again.
+    private async Task CopyAsync(QuickRow row, QuickCopy what)
+    {
+        if (QuickCopies.Refused(row, what))
+        {
+            SystemSounds.Beep.Play();
+            return;
+        }
+        Dismiss(giveBack: true);
+        await QuickCopies.CopyAsync(model, row, what);
+    }
+}
+
+/// What quick search and the panel do when asked to copy.
+internal static class QuickCopies
+{
+    /// What can't be copied, with the alert sound instead, as the Mac does: a username a
+    /// login hasn't got, a one-time code it hasn't, or a field when it didn't come up by one.
+    public static bool Refused(QuickRow row, QuickCopy what) => what switch
+    {
+        QuickCopy.Username => !row.HasUsername,
+        QuickCopy.OneTimeCode => !row.Item.HasOneTimeCode,
+        QuickCopy.Field => row.Found.Field is null,
+        _ => row.Item.SignIn.Length > 0 && !row.HasUsername,
+    };
+
+    public static Task<string?> CopyAsync(AppModel model, QuickRow row, QuickCopy what, string? field = null) =>
+        model.CopyAsync(row.Item, what switch
+        {
+            QuickCopy.Username => DetailKind.Username,
+            QuickCopy.OneTimeCode => DetailKind.OneTimeCode,
+            QuickCopy.Field => DetailKind.Field,
+            _ => DetailKind.Password,
+        }, what == QuickCopy.Field ? field ?? row.Found.Field : null);
+}
