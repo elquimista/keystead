@@ -52,7 +52,13 @@ public partial class MainWindow
             menu.Items.Add(entryItem);
             return entryItem;
         }
-        if (entry is { Kind: NavKind.Folder, IsLevel: true, Archived: false, Folder: { } level })
+        if (entry is { Kind: NavKind.Folder, Folder: { } chosen } && model.SeveralFolders.Count > 1 && model.SeveralFolders.Contains(chosen))
+        {
+            // One of several selected together: they're deleted together, as on the Mac.
+            var several = model.SeveralFolders.ToArray();
+            Add($"Delete {several.Length} folders…", () => AskToDeleteFoldersAsync(several), several.All(model.ManagesFolder));
+        }
+        else if (entry is { Kind: NavKind.Folder, IsLevel: true, Archived: false, Folder: { } level })
         {
             // A level that's no folder of its own: a folder can be made inside it.
             Add("New folder inside…", () => NewFolderAsync(level));
@@ -213,26 +219,32 @@ public partial class MainWindow
 
     /// Asks before deleting a folder: what goes with it, and with a box to tick, the
     /// folders inside it you manage too. Enter cancels, as deleting a login does.
-    private async Task AskToDeleteFolderAsync(string folder)
+    private Task AskToDeleteFolderAsync(string folder) => AskToDeleteFoldersAsync([folder]);
+
+    /// Deletes one folder, or several selected together, asking once.
+    private async Task AskToDeleteFoldersAsync(string[] folders)
     {
-        if (!model.ManagesFolder(folder) || model.Editor is not null || asking is not null || model.Job is not null)
+        if (!folders.All(model.ManagesFolder) || model.Editor is not null || asking is not null || model.Job is not null)
         {
             return;
         }
-        if (await model.FolderDeletionAsync(folder) is not { } plan || asking is not null || model.Phase != Phase.Unlocked)
+        if (await model.FolderDeletionAsync(folders) is not { } plan || asking is not null || model.Phase != Phase.Unlocked)
         {
             return;
         }
+        var folder = folders[0];
+        var title = folders.Length > 1 ? $"Delete {folders.Length} folders?" : $"Delete “{folder}”?";
+        var them = folders.Length > 1 ? "them" : "it";
         var (action, text) = AppModel.DeleteFolderWords(plan, withInside: false);
         var managed = plan.Inside.Where(each => each.Manage).ToList();
         int answer;
         if (managed.Count > 0)
         {
             var logins = managed.Aggregate(0UL, (sum, each) => sum + each.Logins);
-            var option = $"Also delete the {(managed.Count == 1 ? "folder" : $"{managed.Count} folders")} inside it"
+            var option = $"Also delete the {(managed.Count == 1 ? "folder" : $"{managed.Count} folders")} inside {them}"
                 + (logins == 0 ? ""
                     : $", with {(managed.Count == 1 ? "its" : "their")} {(logins == 1 ? "1 login" : $"{logins:N0} logins")}");
-            answer = await AskWithOption($"Delete “{folder}”?", text, [action, "Cancel"], 1, input: null, check: null,
+            answer = await AskWithOption(title, text, [action, "Cancel"], 1, input: null, check: null,
                 option, ticked: false, with =>
                 {
                     var words = AppModel.DeleteFolderWords(plan, with);
@@ -245,7 +257,7 @@ public partial class MainWindow
         }
         else
         {
-            answer = await AskAsync($"Delete “{folder}”?", text, [action, "Cancel"], accent: 1);
+            answer = await AskAsync(title, text, [action, "Cancel"], accent: 1);
         }
         if (answer == 0)
         {

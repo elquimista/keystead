@@ -110,8 +110,12 @@ details in a card. Spacing is compact.
   open after locking and restarting, kept in `settings.json` by folder ID, never by name.
   Showing a folder, such as one just made inside another, opens those it's inside. A level
   that's no folder of its own, as older imports left above the folders they made, shows
-  too, with New folder inside…. The list is titled with a folder's whole name. Selecting
-  several folders isn't there yet: the Mac app does it.
+  too, with New folder inside…. The list is titled with a folder's whole name.
+- **Several folders at once**, as on the Mac: Ctrl- or Shift-click folders in the
+  navigation pane to select them together, as Mail's mailboxes; the list shows their
+  logins together, under "2 folders", and right-clicking one of them offers Delete 2
+  folders…, which asks once for all of them (their managers only). Any other row, or a
+  level, goes alone.
 - **Archiving a folder**, as on the Mac (`AppModel.FolderArchive.cs`): Archive folder… in a
   folder's right-click menu, for its managers, archives it as a whole, with its logins and
   the folders inside it, after saying what that takes and asking once for why. It then
@@ -401,7 +405,7 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
 `none`) shows a drag over one; `archivefolder=<folder>` archives one first, and
-`askarchive=<folder>` asks to. `several=<login>,<login>,…`
+`askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

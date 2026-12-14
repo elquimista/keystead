@@ -117,7 +117,11 @@ public partial class MainWindow : Window
         ShowDeleted();
         // One place is selected in the pane: a section, or your account at its foot.
         showingPlace = true;
-        SectionList.SelectedItem = model.IsAccountPage ? null : model.Section;
+        // Several folders selected together, or the one place.
+        ShowListSelection(SectionList, model.IsAccountPage ? []
+            : model.SeveralFolders.Count > 1
+                ? [.. model.Sections.Where(entry => entry is { Kind: NavKind.Folder, IsLevel: false } && model.SeveralFolders.Contains(entry.Folder!))]
+                : model.Section is { } place ? [place] : []);
         FooterList.SelectedItem = model.IsAccountPage ? AccountEntry : null;
         showingPlace = false;
         NavColumn.Width = new GridLength(model.NavExpanded ? 220 : 48);
@@ -764,18 +768,27 @@ public partial class MainWindow : Window
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (showingPlace || SectionList.SelectedItem is not NavEntry entry)
+        if (showingPlace)
         {
             return;
         }
-        if (entry.Kind == NavKind.NewFolder)
+        if (SectionList.SelectedItem is not NavEntry first)
+        {
+            // Nothing left selected, as after a Ctrl+click on the only one: the place stays.
+            Update();
+            return;
+        }
+        var clicked = e.AddedItems.OfType<NavEntry>().LastOrDefault() ?? first;
+        if (clicked.Kind == NavKind.NewFolder)
         {
             // Makes a folder rather than going anywhere: the place shown stays selected.
             Update();
             _ = NewFolderAsync(parent: null);
             return;
         }
-        model.Section = entry;
+        // Ctrl- and Shift-clicked folders go together; any other row goes alone.
+        model.ShowPlaces([.. SectionList.SelectedItems.OfType<NavEntry>()], clicked);
+        Update();
     }
 
     private void FooterChanged(object sender, SelectionChangedEventArgs e)

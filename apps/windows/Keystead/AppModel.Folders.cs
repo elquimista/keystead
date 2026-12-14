@@ -156,7 +156,7 @@ internal sealed partial class AppModel
     }
 
     /// What deleting a folder would delete, fetched fresh; null, saying why, if it can't be.
-    public async Task<FolderDeletion?> FolderDeletionAsync(string folder)
+    public async Task<FolderDeletion?> FolderDeletionAsync(params string[] folders)
     {
         if (source is not { } from)
         {
@@ -164,7 +164,7 @@ internal sealed partial class AppModel
         }
         try
         {
-            return await Task.Run(() => from.FolderDeletion([folder]));
+            return await Task.Run(() => from.FolderDeletion(folders));
         }
         catch (Exception error)
         {
@@ -213,18 +213,20 @@ internal sealed partial class AppModel
                 + "stay, change their passwords first.");
         }
         var inside = plan.Inside.Length;
+        // Inside "it", or "them" for several folders deleted at once.
+        var parent = plan.Folders.Length > 1 ? "them" : "it";
         if (inside > 0 && !plan.Inside.Any(each => each.Manage))
         {
-            parts.Add($"{(inside == 1 ? "The folder" : $"The {inside} folders")} inside it stay, with their logins: "
+            parts.Add($"{(inside == 1 ? "The folder" : $"The {inside} folders")} inside {parent} stay, with their logins: "
                 + $"you don't manage {(inside == 1 ? "it" : "them")}.");
         }
         else if (inside > 0 && !withInside)
         {
-            parts.Add(inside == 1 ? "The folder inside it stays, with its logins." : $"The {inside} folders inside it stay, with their logins.");
+            parts.Add(inside == 1 ? $"The folder inside {parent} stays, with its logins." : $"The {inside} folders inside {parent} stay, with their logins.");
         }
         else if (withInside && plan.Inside.Any(each => !each.Manage))
         {
-            parts.Add("Those inside it that you don't manage stay, with their logins.");
+            parts.Add($"Those inside {parent} that you don't manage stay, with their logins.");
         }
         var what = count == 1 ? "Delete folder" : $"Delete {count} folders";
         var action = logins switch
@@ -247,8 +249,9 @@ internal sealed partial class AppModel
         FolderToDelete[] chosen = [.. plan.Folders.Concat(withInside ? plan.Inside.Where(each => each.Manage) : [])
             .Select(each => new FolderToDelete(each.Name, each.Logins))];
         var total = chosen.Aggregate(0UL, (sum, each) => sum + each.Logins);
-        var (ran, _) = await RunJobAsync(from, $"Deleting “{folder}”", "Deleted", (int)total,
-            relay => from.DeleteFolders(chosen, relay));
+        var several = plan.Folders.Length > 1;
+        var (ran, _) = await RunJobAsync(from, several ? $"Deleting {plan.Folders.Length} folders" : $"Deleting “{folder}”",
+            "Deleted", (int)total, relay => from.DeleteFolders(chosen, relay));
         if (source != from)
         {
             return;
@@ -257,7 +260,9 @@ internal sealed partial class AppModel
         await ReloadAsync();
         if (ran)
         {
-            Noted(chosen.Length == 1 ? $"Deleted “{folder}”." : $"Deleted “{folder}” and {chosen.Length - 1} inside it.", secret: false);
+            var inside = chosen.Length - plan.Folders.Length;
+            Noted(several ? $"Deleted {plan.Folders.Length} folders{(inside > 0 ? $" and {inside} inside them" : "")}."
+                : chosen.Length == 1 ? $"Deleted “{folder}”." : $"Deleted “{folder}” and {chosen.Length - 1} inside it.", secret: false);
         }
     }
 

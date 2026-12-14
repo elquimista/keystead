@@ -264,6 +264,12 @@ public partial class App : Application
             }
         }
 #if DEBUG
+        // Folders selected together: `folders=<name>,<name>`.
+        if (Option("folders") is { } folders)
+        {
+            List<NavEntry> picked = [.. folders.Split(',').Select(name => model.Sections.First(entry => entry.Folder == name))];
+            model.ShowPlaces(picked, picked[^1]);
+        }
         if (Option("several") is { } several)
         {
             await window.ShowDemoSeveralAsync(options, several);

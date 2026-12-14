@@ -745,7 +745,7 @@
                         AutomationProperties.Name="Download the new version" />
                 <ListView x:Name="SectionList" ItemsSource="{Binding Sections}"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
-                         PreviewKeyDown="SectionListKeyDown"
+                         SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
                          Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListView.ItemTemplate>

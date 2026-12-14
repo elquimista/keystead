@@ -629,6 +629,28 @@ internal static class EditCheck
         await tree.CreateFolderAsync("Empty", null, shareLikeParent: false);
         Check(!tree.CanArchiveFolder("Empty") && !tree.CanArchiveFolder("Finance") && tree.CanArchiveFolder("Production"),
             "an empty folder is for deleting, and only its managers archive one");
+
+        // Several folders at once: selected together, their logins listed together, any
+        // other row (or a level) going alone, and deleted together, asked once.
+        NavEntry Live(string name) => tree.Sections.First(entry => entry is { Kind: NavKind.Folder, Archived: false } && entry.Folder == name);
+        tree.ShowPlaces([Live("Databases"), Live("Finance")], Live("Finance"));
+        Check(tree.SeveralFolders is ["Databases", "Finance"] && tree.ListTitle == "2 folders"
+            && tree.Rows.Select(row => row.Name).Order().SequenceEqual(["Bank of Example", "Payroll", "Redis"]),
+            "Ctrl-clicked folders go together, listing their logins together");
+        tree.ShowPlaces([Live("Finance")], Live("Finance"));
+        Check(tree.SeveralFolders.Count == 0 && tree.Section?.Folder == "Finance" && tree.Rows.Count == 2,
+            "a click on one of them shows it alone");
+        tree.ShowPlaces([Live("Databases"), tree.Sections.First()], tree.Sections.First());
+        var withLevel = tree.Sections.First(entry => entry.IsLevel);
+        var mixedAlone = tree.SeveralFolders.Count == 0 && tree.Section == tree.Sections.First();
+        tree.ShowPlaces([withLevel, Live("Databases")], Live("Databases"));
+        Check(mixedAlone && tree.SeveralFolders.Count == 0 && tree.Section?.Folder == "Databases",
+            "any other row, or a level, goes alone");
+        var bothPlan = await tree.FolderDeletionAsync("Empty", "Clients / Beta");
+        Check(bothPlan is { Folders.Length: 2 } && AppModel.DeleteFolderWords(bothPlan, withInside: false).Action == "Delete 2 folders",
+            "Delete 2 folders… asks once for both");
+        await tree.DeleteFolderAsync("Empty", bothPlan!, withInside: false);
+        Check(!tree.FolderNames.Contains("Empty") && !tree.FolderNames.Contains("Clients / Beta"), "and deletes both");
         DemoLogins.Nested = false;
 
         // Locking drops the editor.

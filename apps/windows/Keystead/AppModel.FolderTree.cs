@@ -212,6 +212,56 @@ internal sealed partial class AppModel
         SaveExpanded();
     }
 
+    // MARK: Several folders at once
+
+    /// Folders selected together in the pane, by name, as Mail's mailboxes: two or more, or
+    /// none. The list then shows their logins together.
+    private IReadOnlyList<string> severalFolders = [];
+
+    public IReadOnlyList<string> SeveralFolders => severalFolders;
+
+    /// Shows the entries picked in the pane: several folders together, or one place alone.
+    /// Any other row goes alone, as in Mail; so does a level, which is no folder.
+    public void ShowPlaces(IReadOnlyList<NavEntry> picked, NavEntry clicked)
+    {
+        var folders = picked.Where(entry => entry is { Kind: NavKind.Folder, IsLevel: false, Folder: not null }).ToList();
+        if (folders.Count > 1 && folders.Count == picked.Count)
+        {
+            if (editor is not null)
+            {
+                AfterEditing(() => ShowPlaces(picked, clicked), () => Notify(nameof(Section)));
+                return;
+            }
+            severalFolders = [.. folders.Select(entry => entry.Folder!)];
+            if (!folders.Contains(section!))
+            {
+                Set(ref section, folders.Contains(clicked) ? clicked : folders[^1], nameof(Section));
+                Notify(nameof(IsAccountPage));
+            }
+            Refilter();
+            Notify(nameof(SeveralFolders));
+            Notify(nameof(Section));
+            return;
+        }
+        var alone = severalFolders.Count > 0 && Equals(section, clicked);
+        ForgetSeveralFolders();
+        Section = clicked;
+        // The same place, now on its own: listed again for it alone.
+        if (alone)
+        {
+            Refilter();
+        }
+    }
+
+    private void ForgetSeveralFolders()
+    {
+        if (severalFolders.Count > 0)
+        {
+            severalFolders = [];
+            Notify(nameof(SeveralFolders));
+        }
+    }
+
     // MARK: Dragging logins onto folders
 
     /// What a drag from a login's row carries, by ID: the logins selected with it that can

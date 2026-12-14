@@ -58,6 +58,8 @@ internal sealed partial class AppModel
                 AfterEditing(() => Section = place, () => Notify(nameof(Section)));
                 return;
             }
+            // Going to another place alone.
+            ForgetSeveralFolders();
             Set(ref section, value);
             Notify(nameof(IsAccountPage));
             Refilter();
@@ -315,6 +317,13 @@ internal sealed partial class AppModel
                 Sections.Add(entry);
             }
         }
+        // Several folders stay selected together while two or more are still shown.
+        var stillShown = severalFolders.Where(name => entries.Any(entry => entry is { Kind: NavKind.Folder, IsLevel: false } && entry.Folder == name)).ToList();
+        if (stillShown.Count != severalFolders.Count)
+        {
+            severalFolders = stillShown.Count > 1 ? stillShown : [];
+            Notify(nameof(SeveralFolders));
+        }
         // The same place if it's still there, as the same entry or, for a folder that gained or
         // lost folders inside it, the one with its name; the account page isn't in this list.
         section = place is { Kind: NavKind.Account } ? place
@@ -336,6 +345,8 @@ internal sealed partial class AppModel
             // Those archived on their own; an archived folder's are under it.
             NavKind.Archive => items.Where(item => item.ArchivedAt is not null
                 && (item.Folder is null || ArchivedFolderContaining(item.Folder) is null)),
+            NavKind.Folder when severalFolders.Count > 1 => items.Where(item => item.Folder is { } folder
+                && severalFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null)),
             NavKind.Folder when section!.Archived => items.Where(item => item.Folder == section.Folder),
             NavKind.SharedWithMe => items.Where(item => item.ArchivedAt is null && item.Folder is null && item.SharedWithMe),
             NavKind.NoFolder => items.Where(item => item.ArchivedAt is null && item.Folder is null && !item.SharedWithMe),
@@ -371,7 +382,7 @@ internal sealed partial class AppModel
         }
         Rows = newRows;
         // A folder by its whole name, as two inside different ones may share the last part.
-        ListTitle = section?.Folder ?? section?.Title ?? "All logins";
+        ListTitle = severalFolders.Count > 1 ? $"{severalFolders.Count} folders" : section?.Folder ?? section?.Title ?? "All logins";
         // The logins in the list itself, outside Ignored.
         var count = newRows.Count(row => !row.IsIgnored) - (newRow is null ? 0 : 1);
         ListIsEmpty = count == 0 && newRow is null;
@@ -876,6 +887,7 @@ internal sealed partial class AppModel
         ForgetSeveral();
         ForgetPeople();
         ForgetFolderTree();
+        ForgetSeveralFolders();
         Devices = [];
         KitDevices = [];
     }
