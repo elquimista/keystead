@@ -271,10 +271,12 @@ internal sealed partial class AppModel
         entries.Add(new(NavKind.Health, "Password health", "\uE95E", Count: healthCount));
         // Always there, with New folder under them, as Microsoft To Do has New list.
         entries.Add(new(NavKind.Header, "Folders", ""));
-        entries.AddRange(folderList
-            .Select(folder => folder.Name)
-            .Order(StringComparer.CurrentCultureIgnoreCase)
-            .Select(name => new NavEntry(NavKind.Folder, name, "\uE8B7", name)));
+        // The folder shown stays shown, opening those it's inside if need be.
+        if (section is { Kind: NavKind.Folder, Folder: { } shownFolder })
+        {
+            Reveal(shownFolder);
+        }
+        entries.AddRange(FolderEntries());
         if (folderList.Length > 0 && live.Any(item => item.Folder is null && !item.SharedWithMe))
         {
             entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
@@ -300,10 +302,13 @@ internal sealed partial class AppModel
                 Sections.Add(entry);
             }
         }
-        // The same place if it's still there; the account page isn't in this list.
-        section = place is { Kind: NavKind.Account } || (place is not null && entries.Contains(place))
-            ? place
-            : entries[0];
+        // The same place if it's still there, as the same entry or, for a folder that gained or
+        // lost folders inside it, the one with its name; the account page isn't in this list.
+        section = place is { Kind: NavKind.Account } ? place
+            : place is null ? entries[0]
+            : entries.FirstOrDefault(entry => entry == place)
+                ?? entries.FirstOrDefault(entry => !entry.IsHeader && entry.Kind == place.Kind && entry.Folder == place.Folder)
+                ?? entries[0];
         Notify(nameof(Section));
         Notify(nameof(IsAccountPage));
     }
@@ -349,7 +354,8 @@ internal sealed partial class AppModel
             newRows.Insert(0, newRow);
         }
         Rows = newRows;
-        ListTitle = section?.Title ?? "All logins";
+        // A folder by its whole name, as two inside different ones may share the last part.
+        ListTitle = section?.Folder ?? section?.Title ?? "All logins";
         // The logins in the list itself, outside Ignored.
         var count = newRows.Count(row => !row.IsIgnored) - (newRow is null ? 0 : 1);
         ListIsEmpty = count == 0 && newRow is null;
@@ -852,6 +858,7 @@ internal sealed partial class AppModel
         ForgetHealth();
         ForgetSeveral();
         ForgetPeople();
+        ForgetFolderTree();
         Devices = [];
         KitDevices = [];
     }

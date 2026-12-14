@@ -33,12 +33,43 @@ internal enum NavKind
 
 /// An entry in the navigation pane. Records compare by value, so the same place is found
 /// again after a sync rebuilds the list; its count is the same object each time, so it
-/// changes without making the entry another.
-internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null)
+/// changes without making the entry another, and so is a folder's fold. A folder inside
+/// another is titled by the last part of its name and steps in by its depth; a level is
+/// one that's no folder of its own, as older imports left above the folders they made.
+internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null,
+    int Depth = 0, NavFold? Fold = null, bool IsLevel = false)
 {
     public bool IsHeader => Kind == NavKind.Header;
     public Visibility EntryVisibility => IsHeader ? Visibility.Collapsed : Visibility.Visible;
     public Visibility HeaderVisibility => IsHeader ? Visibility.Visible : Visibility.Collapsed;
+    /// Folders inside folders step in, as in File Explorer's navigation pane.
+    public double IndentWidth => Depth * 16;
+    public Visibility FoldVisibility => Fold is null ? Visibility.Collapsed : Visibility.Visible;
+    /// A folder's whole name, "Production / Staging", in its tooltip.
+    public string Tip => Folder ?? Title;
+}
+
+/// Whether a folder with folders inside it shows them, as Windows 11's navigation view
+/// opens an item with others under it: its chevron, down to open, up to close.
+internal sealed class NavFold : Observable
+{
+    private bool expanded;
+
+    public bool Expanded
+    {
+        get => expanded;
+        set
+        {
+            if (Set(ref expanded, value))
+            {
+                Notify(nameof(Glyph));
+                Notify(nameof(Name));
+            }
+        }
+    }
+
+    public string Glyph => expanded ? "\uE70E" : "\uE70D";
+    public string Name => expanded ? "Close folder" : "Open folder";
 }
 
 /// How many logins a navigation entry has that need something done, beside its name, as

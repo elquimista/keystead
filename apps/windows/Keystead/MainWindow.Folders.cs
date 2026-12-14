@@ -52,7 +52,12 @@ public partial class MainWindow
             menu.Items.Add(entryItem);
             return entryItem;
         }
-        if (entry is { Kind: NavKind.Folder, Folder: { } folder })
+        if (entry is { Kind: NavKind.Folder, IsLevel: true, Folder: { } level })
+        {
+            // A level that's no folder of its own: a folder can be made inside it.
+            Add("New folder inside…", () => NewFolderAsync(level));
+        }
+        else if (entry is { Kind: NavKind.Folder, Folder: { } folder })
         {
             var manages = model.ManagesFolder(folder);
             Add("New folder inside…", () => NewFolderAsync(folder));
@@ -83,7 +88,9 @@ public partial class MainWindow
         {
             return;
         }
-        var others = parent is null ? null : await model.FolderOthersTextAsync(parent);
+        // Inside a level that's no folder, there's nothing to share it like.
+        var level = parent is not null && !model.FolderExists(parent);
+        var others = parent is null || level ? null : await model.FolderOthersTextAsync(parent);
         string Text(bool like) =>
             parent is null || !like ? "Only you can see a new folder until you share it."
             : others is null ? "It starts out shared like its parent; after that, each has its own access."
@@ -99,7 +106,7 @@ public partial class MainWindow
         var title = parent is null ? "New folder" : $"New folder in “{parent}”";
         var hint = parent is null ? "Name, such as Production" : "Name, such as Databases";
         int answer;
-        if (parent is null)
+        if (parent is null || level)
         {
             answer = await Ask(title, Text(false), ["Create", "Cancel"], 0, ("", hint), Check);
         }

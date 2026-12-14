@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        openUnderDrag.Tick += OpenUnderDrag;
         DataContext = model;
         Title = AppIdentity.Name;
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";

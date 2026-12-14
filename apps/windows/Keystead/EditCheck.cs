@@ -560,6 +560,52 @@ internal static class EditCheck
             && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),
             "quick search opens with Ctrl+Shift+Space unless changed, and closing the window keeps Keystead running");
 
+        // Folders inside folders: a tree in the pane, closed to start with, those opened kept
+        // by folder ID, a level that's no folder, and which entries take dragged logins.
+        DemoLogins.Nested = true;
+        var tree = new AppModel();
+        await tree.ShowDemoAsync();
+        string[] Tree() => [.. tree.Sections.Where(entry => entry.Kind == NavKind.Folder)
+            .Select(entry => new string('-', entry.Depth) + entry.Title)];
+        NavEntry TreeEntry(string name) => tree.Sections.First(entry => entry.Folder == name);
+        Check(Tree() is ["Clients", "Databases", "Finance", "Production"] && TreeEntry("Clients") is { IsLevel: true, Fold.Expanded: false }
+            && TreeEntry("Production") is { IsLevel: false, Fold.Expanded: false } && TreeEntry("Databases").Fold is null,
+            "folders inside folders start closed, under the folder or level they're in");
+        tree.SetFolderExpanded("Production", expanded: true);
+        Check(Tree() is ["Clients", "Databases", "Finance", "Production", "-Staging"] && TreeEntry("Production").Fold!.Expanded
+            && tree.Settings.ExpandedFolders is ["f1#1"], "opening one shows those inside it, and it's kept by folder ID");
+        tree.Section = TreeEntry("Production / Staging");
+        Check(tree.ListTitle == "Production / Staging" && tree.Rows.Select(row => row.Name).SequenceEqual(["Postgres primary"]),
+            "a folder inside another lists its logins, under its whole name");
+        tree.SetFolderExpanded("Production", expanded: false);
+        Check(tree.Section?.Folder == "Production" && Tree() is ["Clients", "Databases", "Finance", "Production"]
+            && tree.Settings.ExpandedFolders.Length == 0, "closing it while showing one inside shows it instead");
+        tree.SetFolderExpanded("Production", expanded: true);
+        tree.Lock();
+        await tree.ShowDemoAsync();
+        Check(Tree().Contains("-Staging"), "what's open stays open after locking");
+        var levelProblem = await tree.CreateFolderAsync("Beta", "Clients", shareLikeParent: true);
+        Check(levelProblem is null && tree.Section?.Folder == "Clients / Beta" && Tree().Contains("-Acme") && Tree().Contains("-Beta"),
+            "New folder inside… a level makes one there, and shows it, opening the level");
+        await tree.CreateFolderAsync("Replicas", "Databases", shareLikeParent: true);
+        Check(tree.Section?.Folder == "Databases / Replicas" && Tree().Contains("-Replicas") && TreeEntry("Databases").Fold!.Expanded,
+            "a new folder inside a closed one opens it, to show the new one");
+        tree.Section = tree.Sections.First();
+        var gitHubRow = tree.Rows.First(row => row.Name == "GitHub");
+        tree.SelectRows([gitHubRow]);
+        Check(tree.DraggedLogins(gitHubRow.Id) is [var dragged] && dragged == gitHubRow.Id
+            && tree.DraggedLogins(tree.Rows.First(row => row.Name == "Analytics").Id).Count == 0,
+            "a login drags on its own, and one from someone else's doesn't drag");
+        string[] gitHubOnly = [gitHubRow.Id];
+        var noFolder = tree.Sections.FirstOrDefault(entry => entry.Kind == NavKind.NoFolder);
+        Check(tree.TakesLogins(TreeEntry("Databases"), gitHubOnly) && !tree.TakesLogins(TreeEntry("Production"), gitHubOnly)
+            && !tree.TakesLogins(TreeEntry("Clients / Acme"), gitHubOnly) && !tree.TakesLogins(TreeEntry("Clients"), gitHubOnly)
+            && !tree.TakesLogins(tree.Sections.First(), gitHubOnly) && noFolder is not null && tree.TakesLogins(noFolder, gitHubOnly),
+            "a folder you can edit takes it, not the one it's in, one you can only view, a level or All logins; No folder does");
+        tree.SelectRows([gitHubRow, tree.Rows.First(row => row.Name == "Cloudflare"), tree.Rows.First(row => row.Name == "Analytics")]);
+        Check(tree.DraggedLogins(gitHubRow.Id).Count == 2, "a selected login brings the others selected that can move");
+        DemoLogins.Nested = false;
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

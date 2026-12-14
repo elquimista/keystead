@@ -22,9 +22,13 @@ internal sealed partial class AppModel
     /// The folder the list shows, if it shows one.
     public string? ShownFolder => section is { Kind: NavKind.Folder } shown ? shown.Folder : null;
 
-    /// Goes to a folder in the navigation pane.
+    /// Goes to a folder in the navigation pane, opening those it's inside.
     private void ShowFolder(string name)
     {
+        if (Reveal(name))
+        {
+            BuildSections();
+        }
         if (Sections.FirstOrDefault(entry => entry.Kind == NavKind.Folder && entry.Folder == name) is { } entry)
         {
             Section = entry;
@@ -42,14 +46,17 @@ internal sealed partial class AppModel
         name = name.Trim();
         try
         {
+            // Inside a level that's no folder, there's nothing to share it like.
+            var level = parent is not null && !FolderExists(parent);
             var created = await Task.Run(() =>
             {
-                if (parent is not null)
+                if (parent is not null && !level)
                 {
                     return from.CreateFolderInside(parent, name, shareLikeParent);
                 }
-                from.CreateFolder(name);
-                return new FolderCreated(name, [], []);
+                var full = parent is null ? name : parent + FolderSeparator + name;
+                from.CreateFolder(full);
+                return new FolderCreated(full, [], []);
             });
             if (source != from)
             {

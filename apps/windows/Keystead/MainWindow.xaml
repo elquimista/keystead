@@ -13,8 +13,14 @@
             <Setter Property="Margin" Value="0,1" />
         </Style>
         <Style x:Key="NavItem" TargetType="ListViewItem" BasedOn="{StaticResource NavItemBase}">
-            <Setter Property="ToolTip" Value="{Binding Title}" />
+            <Setter Property="ToolTip" Value="{Binding Tip}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <!-- Logins dragged from the list drop on a folder, or No folder (MainWindow.Dragging.cs). -->
+            <Setter Property="AllowDrop" Value="True" />
+            <EventSetter Event="DragEnter" Handler="NavDragOver" />
+            <EventSetter Event="DragOver" Handler="NavDragOver" />
+            <EventSetter Event="DragLeave" Handler="NavDragLeave" />
+            <EventSetter Event="Drop" Handler="NavDrop" />
             <!-- A folder's menu, made when it opens (see MainWindow.Folders.cs). -->
             <Setter Property="ContextMenu">
                 <Setter.Value>
@@ -739,6 +745,7 @@
                         AutomationProperties.Name="Download the new version" />
                 <ListView x:Name="SectionList" ItemsSource="{Binding Sections}"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
+                         PreviewKeyDown="SectionListKeyDown"
                          Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListView.ItemTemplate>
@@ -749,11 +756,24 @@
                                          messages: To change's and Password health's. -->
                                     <Border DockPanel.Dock="Right"
                                             Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
-                                        <TextBlock Text="{Binding Count.Text}" FontSize="12" Margin="8,0,2,0"
-                                                   VerticalAlignment="Center"
-                                                   Visibility="{Binding Count.Visibility, FallbackValue=Collapsed}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Grid>
+                                            <TextBlock Text="{Binding Count.Text}" FontSize="12" Margin="8,0,2,0"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding Count.Visibility, FallbackValue=Collapsed}"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <!-- A folder with folders inside: its chevron, as Windows 11's
+                                                 navigation view opens an item with others under it. -->
+                                            <Button Style="{StaticResource IconButton}" Width="24" Height="24" Margin="4,0,-6,0"
+                                                    Visibility="{Binding FoldVisibility}" Click="FoldClicked"
+                                                    ToolTip="{Binding Fold.Name}" AutomationProperties.Name="{Binding Fold.Name}">
+                                                <TextBlock Text="{Binding Fold.Glyph}" FontSize="10"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                            </Button>
+                                        </Grid>
                                     </Border>
+                                    <!-- Folders inside folders step in; not with the pane collapsed to icons. -->
+                                    <Border Width="{Binding IndentWidth}"
+                                            Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
                                     <TextBlock Text="{Binding Glyph}" Style="{StaticResource NavGlyph}" />
                                     <TextBlock Text="{Binding Title}" Style="{StaticResource NavLabel}" />
                                 </DockPanel>
@@ -929,7 +949,9 @@
                                      VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                                      VirtualizingPanel.VirtualizationMode="Recycling"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     KeyDown="LoginListKeyDown" AutomationProperties.Name="Logins">
+                                     KeyDown="LoginListKeyDown" AutomationProperties.Name="Logins"
+                                     PreviewMouseLeftButtonDown="LoginListMouseDown" PreviewMouseMove="LoginListMouseMove"
+                                     PreviewMouseLeftButtonUp="LoginListMouseUp">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,4" MinHeight="36" Opacity="{Binding RowOpacity}">

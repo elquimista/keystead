@@ -104,8 +104,20 @@ details in a card. Spacing is compact.
   Delete folder… (its logins go to Recently deleted; a box deletes the folders inside it
   you manage too, and the dialog says what's forgotten from To change). Share… lists who's
   in it and its groups with their roles, which its managers change or take away; anyone
-  can leave. Folders inside folders show by their whole name in the navigation pane, not
-  as a tree yet, and archiving a whole folder isn't there yet: the Mac app does both.
+  can leave. Folders inside folders show as a tree (`AppModel.FolderTree.cs`), each inside
+  the one it's in, with a chevron to open it, as Windows 11's navigation view has; Right
+  and Left open and close the one selected. They start closed, and those you open stay
+  open after locking and restarting, kept in `settings.json` by folder ID, never by name.
+  Showing a folder, such as one just made inside another, opens those it's inside. A level
+  that's no folder of its own, as older imports left above the folders they made, shows
+  too, with New folder inside…. The list is titled with a folder's whole name. Archiving
+  a whole folder, and selecting several folders, aren't there yet: the Mac app does both.
+- **Dragging to a folder**, as on the Mac (`MainWindow.Dragging.cs`): logins dragged from
+  the list onto a folder in the navigation pane, or No folder, move there; a selected login
+  brings the rest of the selection. The folder highlights while the drag is over it, and a
+  closed one opens after a moment. When that changes who has them besides you, a drop asks
+  first, as Move to folder… does. Logins you can't move don't drag, and folders you can
+  only view, and levels, don't take them. The drag carries their IDs, never their names.
   `--check` makes a folder, shares it, makes one inside it, renames both, changes a role,
   has the guest leave, and deletes both.
 - **Several at once**, as on the Mac (`AppModel.Several.cs`, `MainWindow.Several.cs`):
@@ -375,7 +387,9 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `help`, `helpline` or `personmenu`; Groups (`section=Groups`) has `group=<name>`, then
 `newgroup` or `groupmenu`. The demo's people read out "1234-5678". `quicksearch` or
 `panel` draws quick search or the notification icon's panel instead of the window, with
-`query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked. `several=<login>,<login>,…`
+`query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
+`nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
+`none`) shows a drag over one. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

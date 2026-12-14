@@ -227,6 +227,13 @@ public partial class App : Application
         {
             model.NavExpanded = false;
         }
+#if DEBUG
+        // Folders opened first, so one inside another can be chosen.
+        foreach (var option in options.Where(option => option.StartsWith("expand=", StringComparison.Ordinal)))
+        {
+            model.SetFolderExpanded(option["expand=".Length..], expanded: true);
+        }
+#endif
         if (Option("section") is { } section)
         {
             model.Section = model.Sections.First(entry => entry.Title == section);
@@ -354,6 +361,12 @@ public partial class App : Application
 #endif
             model.KitWordsShown = options.Contains("words");
         }
+#if DEBUG
+        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal)))
+        {
+            window.ShowDemoFolderTree(options);
+        }
+#endif
         // Website icons and one-time codes load behind.
         await Task.Delay(300);
 #if DEBUG

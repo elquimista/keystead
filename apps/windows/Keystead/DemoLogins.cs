@@ -104,7 +104,8 @@ internal sealed class DemoLogins : ILoginSource
         ("7", true, ["4"], null),
     ];
     /// A folder inside Production, "Production / Staging", with Postgres primary in it, for
-    /// snapshots of deleting a folder with another inside.
+    /// snapshots of deleting a folder with another inside; and "Clients / Acme", shared with
+    /// you to view, under a level that's no folder, as older imports left.
     public static bool Nested { get; set; }
 
     public DemoLogins()
@@ -115,6 +116,8 @@ internal sealed class DemoLogins : ILoginSource
             folderShares["Production / Staging"] = ([new(1, "Sam Rivera", Role.Manage, true), new(2, "Mo Chen", Role.Edit, false)], []);
             var index = logins.FindIndex(login => login.Id == "5");
             logins[index] = logins[index] with { Folder = "Production / Staging" };
+            folders.Add(new("f5", "Clients / Acme", Role.View));
+            folderShares["Clients / Acme"] = ([new(2, "Mo Chen", Role.Manage, false), new(1, "Sam Rivera", Role.View, true)], []);
         }
     }
 
