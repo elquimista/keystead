@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Keystead.Core;
 
 namespace Keystead;
@@ -15,7 +17,8 @@ namespace Keystead;
 /// line and the code that device shows, after a wrong code is refused; and recovering the
 /// new person's account with the owner's help; and in between, adding, editing, moving,
 /// archiving and deleting logins as the window does, checking their passwords as Password
-/// health does, and sharing one and listing it on To change once it's taken away. The account secrets stay in memory; the
+/// health does, sharing one and listing it on To change once it's taken away, and changing
+/// several at once. The account secrets stay in memory; the
 /// keys, the profiles and their folder are deleted at the end. It says what each step did,
 /// never a password or a word.
 internal static class SignInCheck
@@ -288,6 +291,35 @@ internal static class SignInCheck
                         return false;
                     }
                     report("Deleted one for good, then the rest as Delete all… does; Recently deleted lists neither");
+
+                    step = "changing several logins at once as the pane does";
+                    string[] pair =
+                    [
+                        source.AddLogin(null, TestLogin(password) with { Name = "Windows check A", Url = "https://check.example.com" }),
+                        source.AddLogin(null, TestLogin(password) with { Name = "Windows check B", Url = "https://check.example.com/b" }),
+                    ];
+                    var picture = KeysteadFfiMethods.TilePicture(Disc());
+                    var pictured = source.SetTileImage(pair[0], picture) is SaveOutcome.Saved
+                        && source.Items().First(login => login.Id == pair[0]).TileImageId.Length > 0;
+                    var iconJobs = source.WebsiteIconJobs([pair[1]]);
+                    var reuses = iconJobs.Length == 1 && iconJobs[0].Saved is { Length: > 0 } && iconJobs[0].ItemIds.SequenceEqual([pair[1]]);
+                    source.ResetTile(pair[0]);
+                    var reset = source.Items().First(login => login.Id == pair[0]).TileImageId.Length == 0;
+                    var deletedHeard = 0;
+                    var deletedBoth = source.DeleteLogins(pair, new JobRelay((_, _) => deletedHeard++));
+                    var listedBoth = (source.DeletedLogins() ?? []).Count(login => pair.Contains(login.ItemId));
+                    var recoveredBoth = source.UndeleteLogins(pair, new JobRelay((_, _) => { }));
+                    var backBoth = pair.All(id => source.Items().Any(login => login.Id == id));
+                    if (!pictured || !reuses || !reset || deletedBoth.Deleted != 2 || deletedHeard == 0 || listedBoth != 2
+                        || recoveredBoth.BroughtBack != 2 || !backBoth)
+                    {
+                        report($"FAILED {step}: picture saved {pictured}, the other's site reuses it {reuses}, reset {reset}, "
+                            + $"deleted {deletedBoth.Deleted} ({deletedHeard} reports), listed {listedBoth}, recovered "
+                            + $"{recoveredBoth.BroughtBack}, back {backBoth}");
+                        return false;
+                    }
+                    report("Put a picture on one of two logins, which the other's site then reuses, and reset it; deleted "
+                        + "both at once and recovered both at once");
                 }
 
                 step = "inviting someone";
@@ -377,6 +409,30 @@ internal static class SignInCheck
                         return false;
                     }
                     report($"Having lost it, {joined.Name} is on its To change; Keep it takes it off, on the server too");
+
+                    step = "sharing several logins at once";
+                    string[] both =
+                    [
+                        source.AddLogin(null, TestLogin(password) with { Name = "Windows check shared A" }),
+                        source.AddLogin(null, TestLogin(password) with { Name = "Windows check shared B" }),
+                    ];
+                    var sharedHeard = 0;
+                    var sharedBoth = source.ShareLogins(both, ShareWith.Person(joined.UserId), Role.View,
+                        new JobRelay((_, _) => sharedHeard++));
+                    var again = source.ShareLogins(both, ShareWith.Person(joined.UserId), Role.View, new JobRelay((_, _) => { }));
+                    guest.Sync();
+                    var theyHave = both.All(id => guest.Items().Any(login => login.Id == id));
+                    foreach (var id in both)
+                    {
+                        source.UnshareLogin(id, ShareWith.Person(joined.UserId));
+                    }
+                    if (sharedBoth.Shared != 2 || sharedHeard == 0 || again.Already != 2 || !theyHave)
+                    {
+                        report($"FAILED {step}: shared {sharedBoth.Shared} ({sharedHeard} reports), again {again.Already} "
+                            + $"already had them, they open both {theyHave}");
+                        return false;
+                    }
+                    report($"Shared two logins with {joined.Name} at once, who opened both; sharing them again left both as they were");
                 }
 
                 step = "recovering with the Recovery Kit";
@@ -549,6 +605,24 @@ internal static class SignInCheck
                 Directory.Delete(folder, recursive: true);
             }
         }
+    }
+
+    /// A 64-pixel PNG of a disc, as a picture someone might put on a tile.
+    private static byte[] Disc()
+    {
+        const int side = 64;
+        var pixels = new byte[side * side * 4];
+        for (var at = 0; at < pixels.Length; at += 4)
+        {
+            var (x, y) = (at / 4 % side, at / 4 / side);
+            var inside = Math.Pow(x - 31.5, 2) + Math.Pow(y - 31.5, 2) <= 900;
+            (pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]) = inside ? ((byte)212, (byte)120, (byte)0, (byte)255) : ((byte)0, (byte)0, (byte)0, (byte)0);
+        }
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4)));
+        using var stream = new MemoryStream();
+        png.Save(stream);
+        return stream.ToArray();
     }
 
     private static LoginFields TestLogin(string password) => new(

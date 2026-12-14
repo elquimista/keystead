@@ -674,6 +674,8 @@ internal sealed partial class AppModel
         }
         AfterEditing(() =>
         {
+            // On its own, rather than among several.
+            Several = [];
             if (!ShowsLogins || !rows.Any(row => row.Id == id))
             {
                 var kind = item.ArchivedAt is null ? NavKind.AllLogins : NavKind.Archive;

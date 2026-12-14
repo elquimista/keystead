@@ -671,6 +671,11 @@ public partial class MainWindow
 
     private async Task AskToDeleteAsync()
     {
+        if (model.HasSeveral)
+        {
+            await AskToDeleteSeveralAsync();
+            return;
+        }
         if (model.IsEditing || model.Selected?.Item is not { } item || !AppModel.CanChange(item))
         {
             return;

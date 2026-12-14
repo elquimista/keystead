@@ -6,8 +6,8 @@ namespace Keystead;
 /// `Keystead.exe --editcheck` (Debug builds): drives the window's model through To change
 /// and Password health, then adding, editing, moving, archiving and deleting logins on the
 /// demo's made-up ones, recovering one and deleting the rest for good in Recently deleted,
-/// and restoring an earlier version from a login's history, as clicks would, and says what
-/// each step did. No window, server or Windows Hello.
+/// restoring an earlier version from a login's history, and changing several selected at
+/// once, as clicks would, and says what each step did. No window, server or Windows Hello.
 internal static class EditCheck
 {
     public static async Task<bool> RunAsync(Action<string> report)
@@ -289,6 +289,75 @@ internal static class EditCheck
         Check(editor.OneTimeSecret == "JBSWY3DPEHPK3PXP" && editor.OneTimeProblem is null && editor.CanSave,
             "it reads the secret from a picture of the site's QR code");
         Check(await model.SaveAsync() && Row("Redis").Item.HasOneTimeCode, "and the login has one-time codes once saved");
+
+        // Several at once: Ctrl- and Shift-clicks pick them, and the pane changes them all.
+        model.Section = model.Sections.First();
+        model.SelectRows([Row("Analytics"), Row("Cloudflare"), Row("GitHub"), Row("Hetzner Cloud")]);
+        Check(model.HasSeveral && model.Selected is null && model.SeveralTitle == "4 logins selected"
+            && model.DeleteSeveralTitle() == "Delete 3 logins…",
+            "Several selected: the pane says how many, and Delete leaves out the one you can only view");
+        var jordan = (await model.SeveralShareTargetsAsync()).Targets.First(target => target.Name == "Jordan Lee");
+        var toShare = model.SeveralToShare(jordan);
+        Check(toShare.Count(login => login.Stays is null) == 3
+            && toShare.First(login => login.Row.Name == "Analytics").Stays == "You can only view it",
+            "Share… lists them, saying why the one you can only view stays");
+        await model.ShareSeveralAsync(jordan, Role.View);
+        Check(model.Several.Count == 4 && Row("GitHub").Item.SharedWith.Contains("Jordan Lee")
+            && model.Notice == "Shared 3 logins with Jordan Lee.", "it shares the 3 you manage, and they stay selected");
+        Check(model.SeveralMoveTargets().Select(target => target.Name).SequenceEqual(["Databases", "Finance", "No folder"]),
+            "they can move anywhere but where they all are");
+        Check((await model.MoveSeveralQuestionAsync("Databases"))?.StartsWith("Whoever has them only through their folders",
+            StringComparison.Ordinal) == true, "out of Production, shared with Mo: asked first");
+        await model.MoveSeveralAsync("Databases");
+        Check(Row("GitHub").Item.Folder == "Databases" && Row("Cloudflare").Item.Folder == "Databases" && model.HasSeveral,
+            "Move to folder… moves those it can, and they stay selected");
+
+        // Their icons: each site's, once, and none from an internal site; then their letters back.
+        model.SelectRows([Row("GitHub"), Row("Cloudflare"), Row("Postgres primary")]);
+        model.Message = null;
+        await model.UseSiteIconsAsync();
+        Check(Row("GitHub").Item.TileImageId.Length > 0 && Row("Cloudflare").Item.TileImageId.Length > 0
+            && Row("Postgres primary").Item.TileImageId.Length == 0
+            && model.Message == "Got site icons for 2 logins, but none from db1.internal.example.com.",
+            "Use site icons gives each its site's icon, and says which site gave none");
+        await model.ResetIconsAsync();
+        Check(Row("GitHub").Item.TileImageId.Length == 0 && Row("Postgres primary").Item.TileIcon.Length == 0,
+            "Reset icons puts their letters back");
+
+        // Archived together, and brought back together from the Archive.
+        model.SelectRows([Row("Domain registrar"), Row("Figma")]);
+        await model.ArchiveSeveralAsync("Moved to the new registrar");
+        Check(!model.HasSeveral && model.Rows.All(row => row.Name is not ("Domain registrar" or "Figma")) && model.Selected is not null,
+            "Archive… archives them: they leave the list, and the next is selected");
+        model.Section = Place(NavKind.Archive);
+        model.SelectRows([Row("Domain registrar"), Row("Figma")]);
+        Check(model.UnarchivesSeveral && model.CanArchiveSeveral, "in the Archive, Archive is Unarchive");
+        await model.UnarchiveSeveralAsync();
+        Check(model.Rows.All(row => row.Name is not ("Domain registrar" or "Figma")), "Unarchive brings them back into use");
+
+        // Deleted together: the one you can only view stays, and it says so.
+        model.Section = model.Sections.First();
+        model.SelectRows([Row("Analytics"), Row("Conference room iPad"), Row("Office Wi-Fi")]);
+        Check(model.DeleteSeveralConsequence(keeps: true) == "Only you have them. Recently deleted can bring each back for 30 days. "
+            + "“Analytics” stays: you can only view it.", "deleting them says who loses them, and which stays");
+        await model.DeleteSeveralAsync();
+        Check(model.Rows.All(row => row.Name is not ("Conference room iPad" or "Office Wi-Fi")) && model.Rows.Any(row => row.Name == "Analytics")
+            && model.Message == "Deleted 2 logins. The one you can only view stayed.", "Delete… deletes them, and says which stayed");
+        model.Section = Place(NavKind.RecentlyDeleted);
+        await model.ReloadDeletedAsync();
+        model.SelectDeletedRows([.. model.DeletedRows.Where(row => row.Name is "Conference room iPad" or "Office Wi-Fi")]);
+        Check(model.SeveralDeleted.Count == 2 && model.SelectedDeleted is null, "Recently deleted selects several too");
+        await model.RecoverSeveralAsync();
+        Check(model.DeletedRows.Count == 0 && model.Notice == "Recovered 2 logins.", "Recover brings them all back");
+        model.Section = model.Sections.First();
+        model.SelectRows([Row("Conference room iPad"), Row("Office Wi-Fi")]);
+        await model.DeleteSeveralAsync();
+        model.Section = Place(NavKind.RecentlyDeleted);
+        await model.ReloadDeletedAsync();
+        model.SelectDeletedRows([.. model.DeletedRows]);
+        await model.PurgeSeveralAsync();
+        Check(model.DeletedRows.Count == 0 && model.Notice == "Deleted 2 logins for good.", "and Delete… deletes them all for good");
+        model.Section = model.Sections.First();
 
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");

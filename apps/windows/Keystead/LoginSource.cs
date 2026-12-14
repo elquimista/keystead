@@ -31,6 +31,24 @@ internal interface ILoginSource
     /// Deletes deleted logins for good, many to a request with a 0.23.0 server. `progress`
     /// hears how many have gone, and can stop it between requests. Returns how many went.
     ulong PurgeLogins(string[] itemIds, JobProgress progress);
+    /// Brings back several deleted logins, a batch at a time. `progress` hears how many are
+    /// done, and can stop it between batches.
+    UndeletedLogins UndeleteLogins(string[] itemIds, JobProgress progress);
+    /// Deletes several logins at once, for everyone who can open them. Ones you can only
+    /// view, and ones someone changed first, stay; the summary says how many.
+    DeletedLogins DeleteLogins(string[] itemIds, JobProgress progress);
+    /// Shares several logins with a person or a group. Ones you don't manage, or that they
+    /// have directly already, stay as they are; the summary says how many.
+    SharedLogins ShareLogins(string[] itemIds, ShareWith with, Role role, JobProgress progress);
+    /// Which of these logins can take their website's icon, by site, each to be fetched once
+    /// unless a login here keeps it already.
+    WebsiteIconJob[] WebsiteIconJobs(string[] itemIds);
+    /// A website's icon, fetched from the site itself, drawn as a login keeps it.
+    byte[] FetchWebsiteIcon(string url);
+    /// Puts a picture on a login's tile, as a login keeps it.
+    SaveOutcome SetTileImage(string itemId, byte[] png);
+    /// Puts a login's tile back to its letter on the automatic colour.
+    SaveOutcome ResetTile(string itemId);
     /// Adds a login to a folder, or with none as yours alone; returns its id.
     string AddLogin(string? folder, LoginFields fields);
     SaveOutcome UpdateLogin(string itemId, LoginFields fields);
@@ -120,6 +138,15 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public SaveOutcome UndeleteLogin(string itemId) => vault.UndeleteLogin(itemId);
     public void PurgeLogin(string itemId) => vault.PurgeLogin(itemId);
     public ulong PurgeLogins(string[] itemIds, JobProgress progress) => vault.PurgeLogins(itemIds, progress);
+
+    public UndeletedLogins UndeleteLogins(string[] itemIds, JobProgress progress) => vault.UndeleteLogins(itemIds, progress);
+    public DeletedLogins DeleteLogins(string[] itemIds, JobProgress progress) => vault.DeleteLogins(itemIds, progress);
+    public SharedLogins ShareLogins(string[] itemIds, ShareWith with, Role role, JobProgress progress) =>
+        vault.ShareLogins(itemIds, with.UserId, with.UserId is null ? with.Group : null, role, progress);
+    public WebsiteIconJob[] WebsiteIconJobs(string[] itemIds) => vault.WebsiteIconJobs(itemIds);
+    public byte[] FetchWebsiteIcon(string url) => KeysteadFfiMethods.FetchWebsiteIcon(url);
+    public SaveOutcome SetTileImage(string itemId, byte[] png) => vault.SetTileImage(itemId, png);
+    public SaveOutcome ResetTile(string itemId) => vault.ResetTile(itemId);
 
     public string AddLogin(string? folder, LoginFields fields) => vault.AddLogin(folder, fields);
     public SaveOutcome UpdateLogin(string itemId, LoginFields fields) => vault.UpdateLogin(itemId, fields);

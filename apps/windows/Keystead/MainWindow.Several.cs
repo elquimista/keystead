@@ -1,0 +1,368 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace Keystead;
+
+/// Several logins selected at once, as on the Mac: the list keeps the model's selection, the
+/// pane beside it shows what can be done to them all, and the right-click menu acts on them
+/// all. Recently deleted selects several too, to recover or delete them for good.
+public partial class MainWindow
+{
+    /// The list's selection is being put in step with the model: not a click.
+    private bool syncingSelection;
+
+    private void LoginListSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingSelection || !Clicked(LoginList, e))
+        {
+            return;
+        }
+        var picked = LoginList.SelectedItems.Cast<LoginRow>().ToHashSet();
+        model.SelectRows([.. model.Rows.Where(picked.Contains)]);
+    }
+
+    private void DeletedListSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingSelection || !Clicked(DeletedList, e))
+        {
+            return;
+        }
+        var picked = DeletedList.SelectedItems.Cast<DeletedRow>().ToHashSet();
+        model.SelectDeletedRows([.. model.DeletedRows.Where(picked.Contains)]);
+    }
+
+    /// Whether a change of selection came from a click or a key, rather than the list being
+    /// given new rows, which drops those it no longer has; the model then picks again.
+    private static bool Clicked(ListView list, SelectionChangedEventArgs e) =>
+        e.AddedItems.Count > 0 || e.RemovedItems.Cast<object>().Any(list.Items.Contains);
+
+    /// Puts the list's selection in step with the model's: one login, several, or none.
+    private void ShowListSelection(ListView list, IReadOnlyList<object> wanted)
+    {
+        var shown = list.SelectedItems.Cast<object>().ToHashSet();
+        if (shown.Count == wanted.Count && wanted.All(shown.Contains))
+        {
+            return;
+        }
+        syncingSelection = true;
+        try
+        {
+            if (wanted.Count == 1)
+            {
+                list.SelectedItem = wanted[0];
+            }
+            else
+            {
+                list.SelectedItems.Clear();
+                foreach (var item in wanted)
+                {
+                    list.SelectedItems.Add(item);
+                }
+            }
+        }
+        finally
+        {
+            syncingSelection = false;
+        }
+    }
+
+    /// The pane shown with several selected, and the list's selection.
+    private void ShowSeveral()
+    {
+        ShowListSelection(LoginList, model.HasSeveral ? [.. model.Several] : model.Selected is { } one ? [one] : []);
+        var several = model.HasSeveral && model.ShowsLogins;
+        SeveralPanel.Visibility = Visible(several);
+        if (!several)
+        {
+            return;
+        }
+        var icons = model.IconChanging;
+        SeveralText.Text = icons is not null ? $"{icons.Doing}… {icons.Done:N0} of {icons.Total:N0}"
+            : "Pick one to see it, or change them all at once.";
+        SeveralActions.Visibility = Visible(icons is null);
+        IconProgressPanel.Visibility = Visible(icons is not null);
+        if (icons is not null)
+        {
+            IconProgressBar.Maximum = Math.Max(1, icons.Total);
+            IconProgressBar.Value = icons.Done;
+            StopIconsButton.Content = icons.Stopping ? "Stopping…" : "Stop";
+            StopIconsButton.IsEnabled = !icons.Stopping;
+        }
+        ShareSeveralButton.IsEnabled = model.CanShareSeveral;
+        MoveSeveralButton.IsEnabled = model.CanMoveSeveral;
+        ArchiveSeveralButton.Content = model.UnarchivesSeveral ? "Unarchive" : "Archive…";
+        ArchiveSeveralButton.ToolTip = model.UnarchivesSeveral
+            ? "Bring these logins back into use"
+            : "Archive these logins: their accounts are no longer in use";
+        ArchiveSeveralButton.IsEnabled = model.CanArchiveSeveral;
+        IconSeveralButton.IsEnabled = model.CanChangeSeveralIcons;
+        DeleteSeveralButton.Content = model.DeleteSeveralTitle();
+        DeleteSeveralButton.ToolTip = "Delete these logins for everyone who can open them (Del)";
+        DeleteSeveralButton.IsEnabled = model.CanDeleteSeveral;
+    }
+
+    /// Recently deleted's selection, and its pane for several.
+    private void ShowSeveralDeleted()
+    {
+        ShowListSelection(DeletedList,
+            model.SeveralDeleted.Count > 1 ? [.. model.SeveralDeleted] : model.SelectedDeleted is { } one ? [one] : []);
+        var count = model.SeveralDeleted.Count;
+        SeveralDeletedPanel.Visibility = Visible(count > 1);
+        if (count > 1)
+        {
+            var free = !model.DeletedBusy && model.Job is null;
+            SeveralDeletedTitle.Text = $"{count:N0} logins selected";
+            RecoverSeveralButton.Content = $"Recover {count:N0} logins";
+            PurgeSeveralButton.Content = $"Delete {count:N0} for good…";
+            RecoverSeveralButton.IsEnabled = PurgeSeveralButton.IsEnabled = free;
+        }
+    }
+
+    // MARK: What can be done to them all
+
+    private async void ShareSeveralClicked(object sender, RoutedEventArgs e) => await ShowShareSeveralAsync();
+
+    private async void MoveSeveralClicked(object sender, RoutedEventArgs e)
+    {
+        if (!model.HasSeveral || !model.CanMoveSeveral)
+        {
+            return;
+        }
+        var count = model.Several.Count;
+        var targets = model.SeveralMoveTargets();
+        var picked = await PickAsync(
+            $"Move {count:N0} logins", "Where they go: a few letters of a folder's name find it.", "Move", "No folders match",
+            targets.Select(target => new PickItem(target.Folder ?? "", target.Name, "", Glyph: "")).ToList());
+        if (picked is null || !model.HasSeveral)
+        {
+            return;
+        }
+        var folder = targets.First(target => (target.Folder ?? "") == picked).Folder;
+        // Asked first when that changes who has them besides you.
+        if (await model.MoveSeveralQuestionAsync(folder) is { } question)
+        {
+            var to = folder is null ? "No folder" : $"“{folder}”";
+            if (await AskAsync($"Move {count:N0} logins to {to}?", question, ["Move", "Cancel"]) != 0 || !model.HasSeveral)
+            {
+                return;
+            }
+        }
+        await model.MoveSeveralAsync(folder);
+    }
+
+    private async void ArchiveSeveralClicked(object sender, RoutedEventArgs e)
+    {
+        if (!model.HasSeveral || !model.CanArchiveSeveral)
+        {
+            return;
+        }
+        if (model.UnarchivesSeveral)
+        {
+            await model.UnarchiveSeveralAsync();
+            return;
+        }
+        if (!model.ServerTakesArchive)
+        {
+            model.Message = "Archiving logins needs your server on 0.27.0 or later.";
+            return;
+        }
+        var archivable = model.Several.Where(row => AppModel.CanChange(row.Item) && row.Item.ArchivedAt is null).ToList();
+        var title = archivable.Count == 1 ? $"Archive “{archivable[0].Name}”?" : $"Archive {archivable.Count:N0} logins?";
+        var (answer, reason) = await AskForTextAsync(
+            title, model.ArchiveSeveralConsequence(), "", "Why, such as Account closed (optional)", "Archive", optional: true);
+        if (answer == 0 && model.HasSeveral)
+        {
+            await model.ArchiveSeveralAsync(reason);
+        }
+    }
+
+    private void IconSeveralClicked(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        foreach (var item in IconMenuItems())
+        {
+            menu.Items.Add(item);
+        }
+        Open(menu, IconSeveralButton);
+    }
+
+    /// Use site icons, Paste image and Reset icons, for the pane's Icon button and the
+    /// right-click menu, as the Mac's Icon menu has them.
+    private List<Control> IconMenuItems()
+    {
+        var free = model.IconChanging is null;
+        MenuItem Item(string header, string? tip, bool enabled, RoutedEventHandler click)
+        {
+            var item = new MenuItem { Header = header, ToolTip = tip, IsEnabled = free && enabled };
+            item.Click += click;
+            return item;
+        }
+        return
+        [
+            Item("Use site icons", AppModel.UseSiteIconsTip, model.CanUseSeveralSiteIcons,
+                async (_, _) => await model.UseSiteIconsAsync()),
+            Item("Paste image", "Puts the picture you copied on each of their tiles", model.CanChangeSeveralIcons,
+                async (_, _) => await PasteImageOnSeveralAsync()),
+            new Separator(),
+            Item("Reset icons", null, model.CanResetSeveralIcons, async (_, _) => await model.ResetIconsAsync()),
+        ];
+    }
+
+    private async Task PasteImageOnSeveralAsync()
+    {
+        if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } picture)
+        {
+            await model.PutPictureAsync(picture);
+        }
+        else
+        {
+            model.Message = "There's no picture to paste. Copy one first: from a web page, an image or a screenshot.";
+        }
+    }
+
+    private void StopIconsClicked(object sender, RoutedEventArgs e) => model.StopChangingIcons();
+
+    private async void DeleteSeveralClicked(object sender, RoutedEventArgs e) => await AskToDeleteSeveralAsync();
+
+    /// Asks before deleting them; Enter cancels, as deleting one does.
+    private async Task AskToDeleteSeveralAsync()
+    {
+        if (!model.HasSeveral || !model.CanDeleteSeveral || model.Job is not null)
+        {
+            return;
+        }
+        var keeps = await model.KeepsDeletedAsync();
+        if (asking is not null || !model.HasSeveral || model.Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        var answer = await AskAsync(model.DeleteSeveralTitle("?"), model.DeleteSeveralConsequence(keeps),
+            [model.DeleteSeveralTitle(""), "Cancel"], accent: 1);
+        if (answer == 0 && model.HasSeveral)
+        {
+            await model.DeleteSeveralAsync();
+        }
+    }
+
+    /// Right-clicking one of several selected: a menu for them all, as on the Mac.
+    private void LoginMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (!model.HasSeveral || sender is not ListViewItem { DataContext: LoginRow row } item || !model.Several.Contains(row))
+        {
+            return;
+        }
+        e.Handled = true;
+        OpenSeveralMenu(item, PlacementMode.MousePoint);
+    }
+
+    private void OpenSeveralMenu(ListViewItem item, PlacementMode placement)
+    {
+        var menu = new ContextMenu { PlacementTarget = item, Placement = placement };
+        MenuItem Add(string header, RoutedEventHandler click, bool enabled, string gesture = "")
+        {
+            var entry = new MenuItem { Header = header, IsEnabled = enabled, InputGestureText = gesture };
+            entry.Click += click;
+            menu.Items.Add(entry);
+            return entry;
+        }
+        Add("Share…", ShareSeveralClicked, model.CanShareSeveral);
+        Add("Move to folder…", MoveSeveralClicked, model.CanMoveSeveral);
+        Add(model.UnarchivesSeveral ? "Unarchive" : "Archive…", ArchiveSeveralClicked, model.CanArchiveSeveral);
+        var icon = new MenuItem { Header = "Icon", IsEnabled = model.CanChangeSeveralIcons };
+        foreach (var entry in IconMenuItems())
+        {
+            icon.Items.Add(entry);
+        }
+        menu.Items.Add(icon);
+        menu.Items.Add(new Separator());
+        Add(model.DeleteSeveralTitle(), DeleteSeveralClicked, model.CanDeleteSeveral, gesture: "Del");
+        menu.IsOpen = true;
+#if DEBUG
+        openMenu = menu;
+#endif
+    }
+
+    // MARK: Recently deleted
+
+    private async void RecoverSeveralClicked(object sender, RoutedEventArgs e) => await model.RecoverSeveralAsync();
+
+    private async void PurgeSeveralClicked(object sender, RoutedEventArgs e) => await AskToPurgeSeveralAsync();
+
+    /// Asks before deleting them for good; Enter cancels.
+    private async Task AskToPurgeSeveralAsync()
+    {
+        var count = model.SeveralDeleted.Count;
+        if (count < 2 || model.DeletedBusy || model.Job is not null)
+        {
+            return;
+        }
+        var answer = await AskAsync(
+            $"Delete {count:N0} logins for good?",
+            "They can't be recovered afterwards, by you or anyone they were shared with.",
+            [$"Delete {count:N0} for good", "Cancel"], accent: 1);
+        if (answer == 0 && model.SeveralDeleted.Count > 1)
+        {
+            await model.PurgeSeveralAsync();
+        }
+    }
+
+#if DEBUG
+    /// Several selected, for `--snapshot`: `several=<login>,<login>,…` selects them, then
+    /// `ask=deleteseveral` or `ask=archiveseveral` asks, `severalmenu` opens the right-click
+    /// menu, `iconmenu` the Icon button's, `sharing` the Share dialog, `icons` their icons
+    /// changing part way, and `job` a job's dialog part way.
+    internal async Task ShowDemoSeveralAsync(string[] options, string names)
+    {
+        var wanted = names.Split(',').Select(name => name.Trim()).ToHashSet();
+        if (model.IsDeletedPage)
+        {
+            await model.ReloadDeletedAsync();
+            model.SelectDeletedRows([.. model.DeletedRows.Where(row => wanted.Contains(row.Name))]);
+        }
+        else
+        {
+            model.SelectRows([.. model.Rows.Where(row => wanted.Contains(row.Name))]);
+        }
+        Update();
+        UpdateLayout();
+        if (options.Contains("ask=deleteseveral"))
+        {
+            _ = model.IsDeletedPage ? AskToPurgeSeveralAsync() : AskToDeleteSeveralAsync();
+        }
+        else if (options.Contains("ask=archiveseveral"))
+        {
+            ArchiveSeveralClicked(this, new RoutedEventArgs());
+        }
+        else if (options.Contains("iconmenu"))
+        {
+            IconSeveralClicked(this, new RoutedEventArgs());
+        }
+        else if (options.Contains("severalmenu")
+            && LoginList.ItemContainerGenerator.ContainerFromItem(model.Several[0]) is ListViewItem item)
+        {
+            OpenSeveralMenu(item, PlacementMode.Bottom);
+        }
+        else if (options.Contains("sharing"))
+        {
+            await ShowShareSeveralAsync();
+        }
+        else if (options.Contains("icons"))
+        {
+            model.ShowDemoIconChange();
+        }
+        else if (options.Contains("job"))
+        {
+            model.ShowDemoJob(canStop: false);
+        }
+        await Task.Delay(200);
+        UpdateLayout();
+    }
+#endif
+}
+
+/// A login in the Share dialog for several: greyed, with why, if it stays as it is.
+internal sealed record ShareLoginRow(LoginRow Row, string? Stays)
+{
+    public double Opacity => Stays is null ? 1 : 0.5;
+}

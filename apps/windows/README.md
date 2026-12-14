@@ -74,6 +74,17 @@ details in a card. Spacing is compact.
   everyone else the button is Access, showing the same lists. Sharing several logins at
   once isn't there yet: the list picks one at a time. `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **Several at once**, as on the Mac (`AppModel.Several.cs`, `MainWindow.Several.cs`):
+  Ctrl- and Shift-clicks (and Ctrl+A) select several logins, and the pane beside the list
+  says how many, with Share…, Move to folder…, Archive… (Unarchive when they're all
+  archived), Icon (Use site icons, Paste image, Reset icons) and Delete…, one under
+  another; the right-click menu has them too, and the Delete key deletes them. Each acts on
+  those it can and says which stayed (ones you can only view, or that someone changed
+  first). Share… lists the logins, saying why any stays; Move to folder… asks first when
+  that changes who has them; deleting, sharing and moving show how far they've got, and
+  icons change in the pane, with Stop. Recently deleted selects several too, to recover
+  them or delete them for good. `--check` shares two logins at once, deletes and recovers
+  two at once, and puts a picture on one that the other's site reuses.
 - **To change** and **Password health**, as on the Mac (`AppModel.Health.cs`,
   `MainWindow.Health.cs`): always near the top of the navigation pane, each with how
   many logins need something done beside its name. To change lists the logins you can
@@ -287,7 +298,10 @@ foot), `changepassword` (as the warning bar's Change password opens it), `tilepi
 `share` opens the first role's menu). `history` opens the selected login's History, with
 `pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted
 (`section=Recently deleted`) has
-`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). Password health
+`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). `several=<login>,<login>,…`
+selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
+`severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
+job's dialog part way). Password health
 (`section=Password health`) has `ignoredopen` (Ignored opened), `checking` (its first check
 still running) and `oldserver` (a server before 0.13.0 and 0.24.0). It draws what's inside
 the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
@@ -299,7 +313,8 @@ edits (reading a one-time code from a picture of a QR code that macOS drew among
 moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
-and restores an earlier version from a login's history, and prints each step: `ok`, or `FAILED` (exit code 1).
+restores an earlier version from a login's history, and changes several logins at once,
+and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on

@@ -1,4 +1,7 @@
 #if DEBUG
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Keystead.Core;
 
 namespace Keystead;
@@ -91,6 +94,37 @@ internal sealed class DemoLogins : ILoginSource
         ("6", true, [], null),
         ("7", true, ["4"], null),
     ];
+    /// How long each login takes in a job on several, for snapshots of its progress.
+    public static TimeSpan JobDelay { get; set; } = TimeSpan.Zero;
+    /// Pictures kept on logins' tiles, by login.
+    private readonly Dictionary<string, byte[]> tileImages = [];
+    /// Made-up site icons, drawn when the demo opens: a disc in each of three colours.
+    private readonly byte[][] siteIcons =
+        [Disc(Color.FromRgb(36, 41, 47)), Disc(Color.FromRgb(243, 128, 32)), Disc(Color.FromRgb(0, 120, 212))];
+
+    /// A 64-pixel PNG of a disc, as a site's icon might be.
+    private static byte[] Disc(Color color)
+    {
+        const int side = 64;
+        var pixels = new byte[side * side * 4];
+        for (var y = 0; y < side; y++)
+        {
+            for (var x = 0; x < side; x++)
+            {
+                var inside = Math.Pow(x - 31.5, 2) + Math.Pow(y - 31.5, 2) <= 30 * 30;
+                var at = (y * side + x) * 4;
+                (pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]) =
+                    inside ? (color.B, color.G, color.R, (byte)255) : ((byte)0, (byte)0, (byte)0, (byte)0);
+            }
+        }
+        var image = BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(image));
+        using var stream = new MemoryStream();
+        png.Save(stream);
+        return stream.ToArray();
+    }
+
     /// How long the check takes, for snapshots of Password health while it runs.
     public static TimeSpan HealthDelay { get; set; } = TimeSpan.Zero;
     /// As a server older than 0.13.0, which doesn't say when passwords were set, and than
@@ -234,7 +268,13 @@ internal sealed class DemoLogins : ILoginSource
         return new OneTimeCode("492039", 30, 30 - now % 30);
     }
 
-    public byte[] TileImage(string itemId) => [];
+    public byte[] TileImage(string itemId)
+    {
+        lock (gate)
+        {
+            return tileImages.GetValueOrDefault(itemId, []);
+        }
+    }
 
     public ServerAbilities Abilities() => ServerAbilities.All;
 
@@ -291,6 +331,139 @@ internal sealed class DemoLogins : ILoginSource
     }
 
     public void PurgeLogin(string itemId) => deleted.RemoveAll(entry => entry.Login.Id == itemId);
+
+    public UndeletedLogins UndeleteLogins(string[] itemIds, JobProgress progress)
+    {
+        uint back = 0, gone = 0;
+        ulong done = 0;
+        foreach (var itemId in itemIds)
+        {
+            Thread.Sleep(JobDelay);
+            lock (gate)
+            {
+                if (deleted.Any(entry => entry.Login.Id == itemId))
+                {
+                    UndeleteLogin(itemId);
+                    back++;
+                }
+                else
+                {
+                    gone++;
+                }
+            }
+            if (!progress.Advanced(++done, (ulong)itemIds.Length))
+            {
+                break;
+            }
+        }
+        return new UndeletedLogins(back, 0, gone);
+    }
+
+    public DeletedLogins DeleteLogins(string[] itemIds, JobProgress progress)
+    {
+        var deletable = itemIds.Where(itemId => Find(itemId).Role != Role.View).ToArray();
+        uint went = 0;
+        foreach (var itemId in deletable)
+        {
+            Thread.Sleep(JobDelay);
+            DeleteLogin(itemId);
+            progress.Advanced(++went, (ulong)deletable.Length);
+        }
+        return new DeletedLogins(went, 0, (uint)(itemIds.Length - deletable.Length));
+    }
+
+    public SharedLogins ShareLogins(string[] itemIds, ShareWith with, Role role, JobProgress progress)
+    {
+        uint shared = 0, notManaged = 0, already = 0;
+        var name = with.UserId is { } userId ? Teammates.First(mate => mate.UserId == userId).Name : with.Group!;
+        var shareable = new List<string>();
+        lock (gate)
+        {
+            foreach (var itemId in itemIds)
+            {
+                var login = Find(itemId);
+                var (people, groups) = Shares(login);
+                if (login.Role != Role.Manage)
+                {
+                    notManaged++;
+                }
+                else if (with.UserId is { } id ? people.Any(person => person.UserId == id) || login.Owner == name
+                    : groups.Any(group => group.Name == with.Group))
+                {
+                    already++;
+                }
+                else
+                {
+                    shareable.Add(itemId);
+                }
+            }
+        }
+        foreach (var itemId in shareable)
+        {
+            Thread.Sleep(JobDelay);
+            lock (gate)
+            {
+                ShareLogin(itemId, with, role);
+            }
+            progress.Advanced(++shared, (ulong)shareable.Count);
+        }
+        return new SharedLogins(shared, notManaged, already, 0);
+    }
+
+    /// By site, as the core finds them: logins you can change with a website and no picture
+    /// on their tile. A site another login keeps a picture for needn't be fetched.
+    public WebsiteIconJob[] WebsiteIconJobs(string[] itemIds)
+    {
+        lock (gate)
+        {
+            static string Site(string url) =>
+                Uri.TryCreate(url.Contains("://") ? url : "https://" + url, UriKind.Absolute, out var uri)
+                    ? uri.Host.StartsWith("www.", StringComparison.Ordinal) ? uri.Host[4..] : uri.Host
+                    : url;
+            return [.. itemIds
+                .Select(Find)
+                .Where(login => login.Role != Role.View && login.Url.Length > 0 && login.TileImageId.Length == 0)
+                .GroupBy(login => Site(login.Url))
+                .Select(site => new WebsiteIconJob(
+                    site.Key, site.First().Url,
+                    logins.Where(other => other.TileImageId.Length > 0 && Site(other.Url) == site.Key)
+                        .Select(other => tileImages.GetValueOrDefault(other.Id)).FirstOrDefault(png => png is not null),
+                    [.. site.Select(login => login.Id)]))];
+        }
+    }
+
+    /// Made up, slowly enough to watch: an internal site, as a database's, gives none.
+    public byte[] FetchWebsiteIcon(string url)
+    {
+        Thread.Sleep(JobDelay);
+        if (url.Contains("internal", StringComparison.Ordinal) || url.Contains(':') && !url.Contains("://"))
+        {
+            throw new InvalidOperationException("The site has no icon.");
+        }
+        return siteIcons[(url.GetHashCode() & 0x7fffffff) % siteIcons.Length];
+    }
+
+    public SaveOutcome SetTileImage(string itemId, byte[] png)
+    {
+        lock (gate)
+        {
+            var index = logins.FindIndex(login => login.Id == itemId);
+            tileImages[itemId] = png;
+            logins[index] = logins[index] with { TileImageId = KeysteadFfiMethods.TileImageId(png), TileIcon = "" };
+            return new SaveOutcome.Saved(5);
+        }
+    }
+
+    public SaveOutcome ResetTile(string itemId)
+    {
+        lock (gate)
+        {
+            var index = logins.FindIndex(login => login.Id == itemId);
+            tileImages.Remove(itemId);
+            logins[index] = logins[index] with { TileImageId = "", TileIcon = "", TileColor = "" };
+            return new SaveOutcome.Saved(5);
+        }
+    }
 
     /// One at a time, slowly enough to see the dialog's bar move.
     public ulong PurgeLogins(string[] itemIds, JobProgress progress)

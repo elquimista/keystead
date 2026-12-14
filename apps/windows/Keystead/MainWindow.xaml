@@ -68,6 +68,8 @@
             <Setter Property="Margin" Value="0,1" />
             <Setter Property="ContextMenu" Value="{StaticResource LoginMenu}" />
             <EventSetter Event="MouseDoubleClick" Handler="LoginDoubleClicked" />
+            <!-- With several selected, the menu acts on them all. -->
+            <EventSetter Event="ContextMenuOpening" Handler="LoginMenuOpening" />
         </Style>
 
         <!-- A login in Recently deleted: recovering it or deleting it for good, as on the Mac. -->
@@ -912,8 +914,10 @@
                             <TextBlock x:Name="EmptyList" DockPanel.Dock="Top" Text="{Binding EmptyText}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <!-- Ctrl- and Shift-clicks select several, as Windows lists do; what's
+                                 selected is kept in step with the model in code. -->
                             <ListView x:Name="LoginList" ItemsSource="{Binding Rows}"
-                                     SelectedItem="{Binding Selected}"
+                                     SelectionMode="Extended" SelectionChanged="LoginListSelectionChanged"
                                      ItemContainerStyle="{StaticResource LoginItem}"
                                      Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
                                      VirtualizingPanel.IsVirtualizing="True"
@@ -1041,6 +1045,42 @@
                             <TextBlock x:Name="NoSelection" Text="Select a login to see it here."
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <!-- Several selected: how many, and what can be done to them all, one
+                                 button under another as on the Mac, each as wide as the widest. -->
+                            <StackPanel x:Name="SeveralPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Margin="20">
+                                <TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="36"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{Binding SeveralTitle}" FontSize="20" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,12,0,0" />
+                                <TextBlock x:Name="SeveralText" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320"
+                                           Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <StackPanel x:Name="SeveralActions" Width="200" Margin="0,18,0,0">
+                                    <Button x:Name="ShareSeveralButton" Content="Share…" HorizontalAlignment="Stretch"
+                                            Click="ShareSeveralClicked" ToolTip="Share these logins with someone or a group" />
+                                    <Button x:Name="MoveSeveralButton" Content="Move to folder…" HorizontalAlignment="Stretch"
+                                            Margin="0,8,0,0" Click="MoveSeveralClicked" ToolTip="Move these logins to another folder" />
+                                    <Button x:Name="ArchiveSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
+                                            Click="ArchiveSeveralClicked" />
+                                    <Button x:Name="IconSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
+                                            Click="IconSeveralClicked" ToolTip="Change their tiles' icons">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Icon" />
+                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                       FontSize="10" Margin="8,2,0,0" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="DeleteSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
+                                            Click="DeleteSeveralClicked" />
+                                </StackPanel>
+                                <!-- Their icons changing: how far it's got, with Stop. -->
+                                <StackPanel x:Name="IconProgressPanel" Width="220" Margin="0,18,0,0">
+                                    <ProgressBar x:Name="IconProgressBar" Height="4" />
+                                    <Button x:Name="StopIconsButton" Content="Stop" Width="120" Margin="0,14,0,0"
+                                            HorizontalAlignment="Center" Click="StopIconsClicked" />
+                                </StackPanel>
+                            </StackPanel>
                             <DockPanel x:Name="DetailsPanel">
                                 <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
                                     <Grid.ColumnDefinitions>
@@ -1497,7 +1537,7 @@
                             </Grid>
                             <Grid>
                                 <ListView x:Name="DeletedList" ItemsSource="{Binding DeletedRows}"
-                                         SelectedItem="{Binding SelectedDeleted}"
+                                         SelectionMode="Extended" SelectionChanged="DeletedListSelectionChanged"
                                          ItemContainerStyle="{StaticResource DeletedItem}"
                                          Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
                                          VirtualizingPanel.IsVirtualizing="True"
@@ -1540,6 +1580,24 @@
                             <TextBlock x:Name="NoDeletedSelection" Text="Select a login to see it here."
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <!-- Several selected: recover them all, or delete them for good. -->
+                            <StackPanel x:Name="SeveralDeletedPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Margin="20">
+                                <TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="36"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SeveralDeletedTitle" FontSize="20" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,12,0,0" />
+                                <TextBlock Text="Pick one to see it, or recover or delete them all at once." TextWrapping="Wrap"
+                                           TextAlignment="Center" MaxWidth="320" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Width="200" Margin="0,18,0,0">
+                                    <Button x:Name="RecoverSeveralButton" HorizontalAlignment="Stretch"
+                                            Click="RecoverSeveralClicked" ToolTip="Recover them for everyone who had them" />
+                                    <Button x:Name="PurgeSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
+                                            Click="PurgeSeveralClicked" ToolTip="Delete them for good now (Del)" />
+                                </StackPanel>
+                            </StackPanel>
                             <DockPanel x:Name="DeletedDetailsPanel">
                                 <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
                                     <Grid.ColumnDefinitions>
@@ -2067,13 +2125,13 @@
                     Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
                 <DockPanel>
-                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                    <Border x:Name="JobFooter" DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
                             BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
                         <Button x:Name="StopJobButton" Content="Stop" Width="120" HorizontalAlignment="Right"
                                 Click="StopJobClicked" />
                     </Border>
                     <StackPanel Margin="24,22,24,20">
-                        <TextBlock Text="Deleting logins for good" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="JobTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <ProgressBar x:Name="JobBar" Margin="0,16,0,0" Height="4" />
                         <TextBlock x:Name="JobText" Margin="0,8,0,0" FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -2169,6 +2227,29 @@
                                     </StackPanel>
                                 </Border>
                                 <TextBlock x:Name="ShareNote" Style="{StaticResource SectionFoot}" />
+                            </StackPanel>
+                            <!-- Several logins: each, greyed with why if it stays as it is. -->
+                            <StackPanel x:Name="ShareLoginsPanel">
+                                <TextBlock Text="Logins" Style="{StaticResource SectionTitle}" />
+                                <Border Style="{StaticResource Card}" Padding="0,2">
+                                    <ItemsControl x:Name="ShareLoginsList" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel MinHeight="40" Margin="14,0,14,0">
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Stays}" FontSize="12"
+                                                               VerticalAlignment="Center" Margin="12,0,0,0"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <Viewbox Width="24" Height="24" Opacity="{Binding Opacity}">
+                                                        <ContentControl Content="{Binding Row}" Focusable="False"
+                                                                        ContentTemplate="{StaticResource Tile}" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="{Binding Row.Name}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" Opacity="{Binding Opacity}" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
                             </StackPanel>
                             <TextBlock x:Name="SharePeopleTitle" Text="Has it directly" Style="{StaticResource SectionTitle}" />
                             <Border x:Name="SharePeopleCard" Style="{StaticResource Card}">

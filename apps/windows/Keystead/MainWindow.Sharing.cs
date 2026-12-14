@@ -58,6 +58,8 @@ public partial class MainWindow
 {
     private ShareState? shareShown;
     private bool shareBusy;
+    /// Whom the logins selected together can go to, while the dialog shares several.
+    private IReadOnlyList<ShareTarget>? shareSeveral;
 
     private static readonly (Role Role, string Label)[] Roles =
         [(Role.View, "Can view"), (Role.Edit, "Can edit"), (Role.Manage, "Can manage")];
@@ -111,6 +113,8 @@ public partial class MainWindow
         var picked = fresh ? null : (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
         var role = !fresh && ShareRoleBox.SelectedItem is ComboBoxItem { Tag: Role chosen } ? chosen : Role.Edit;
         shareShown = state;
+        shareSeveral = null;
+        ShareLoginsPanel.Visibility = Visibility.Collapsed;
 
         ShareTitle.Text = manages ? $"Share “{item.Name}”" : $"Access to “{item.Name}”";
         ShareText.Text = !manages
@@ -122,33 +126,7 @@ public partial class MainWindow
                 : "The owner approves people as they join.");
         ShareText.Visibility = Visible(ShareText.Text.Length > 0);
 
-        fillingChoices = true;
-        ShareWithBox.Items.Clear();
-        var bothKinds = state.Targets.Any(target => target.IsGroup) && state.Targets.Any(target => !target.IsGroup);
-        foreach (var group in state.Targets.GroupBy(target => target.IsGroup))
-        {
-            if (bothKinds)
-            {
-                ShareWithBox.Items.Add(new ComboBoxItem
-                {
-                    Content = group.Key ? "Groups" : "People", IsEnabled = false, FontWeight = FontWeights.SemiBold,
-                    FontSize = 12, Focusable = false,
-                });
-            }
-            foreach (var target in group)
-            {
-                ShareWithBox.Items.Add(new ComboBoxItem { Content = target.Name, Tag = target });
-            }
-        }
-        ShareWithBox.SelectedItem = ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget target && target == picked)
-            ?? ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget);
-        ShareRoleBox.Items.Clear();
-        foreach (var (each, label) in Roles)
-        {
-            ShareRoleBox.Items.Add(new ComboBoxItem { Content = label, Tag = each });
-        }
-        ShareRoleBox.SelectedItem = ShareRoleBox.Items.OfType<ComboBoxItem>().First(entry => (Role)entry.Tag == role);
-        fillingChoices = false;
+        FillShareChoices(state.Targets, picked, role);
         SharePickPanel.Visibility = Visible(manages && state.Targets.Count > 0);
 
         // Who has it directly, then the groups.
@@ -178,6 +156,91 @@ public partial class MainWindow
         ShareOverlay.Visibility = Visibility.Visible;
     }
 
+    /// The With and Access boxes: people, then groups, headed when there are both.
+    private void FillShareChoices(IReadOnlyList<ShareTarget> targets, ShareTarget? picked, Role role)
+    {
+        fillingChoices = true;
+        ShareWithBox.Items.Clear();
+        var bothKinds = targets.Any(target => target.IsGroup) && targets.Any(target => !target.IsGroup);
+        foreach (var group in targets.GroupBy(target => target.IsGroup))
+        {
+            if (bothKinds)
+            {
+                ShareWithBox.Items.Add(new ComboBoxItem
+                {
+                    Content = group.Key ? "Groups" : "People", IsEnabled = false, FontWeight = FontWeights.SemiBold,
+                    FontSize = 12, Focusable = false,
+                });
+            }
+            foreach (var target in group)
+            {
+                ShareWithBox.Items.Add(new ComboBoxItem { Content = target.Name, Tag = target });
+            }
+        }
+        ShareWithBox.SelectedItem = ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget target && target == picked)
+            ?? ShareWithBox.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => entry.Tag is ShareTarget);
+        ShareRoleBox.Items.Clear();
+        foreach (var (each, label) in Roles)
+        {
+            ShareRoleBox.Items.Add(new ComboBoxItem { Content = label, Tag = each });
+        }
+        ShareRoleBox.SelectedItem = ShareRoleBox.Items.OfType<ComboBoxItem>().First(entry => (Role)entry.Tag == role);
+        fillingChoices = false;
+    }
+
+    /// Share… with several selected: whom with and which role, as for one, and each login,
+    /// saying why any stays as it is. Who already has each one stays as they are, as on the
+    /// Mac: that's in each login's own dialog.
+    private async Task ShowShareSeveralAsync()
+    {
+        if (!model.HasSeveral || !model.CanShareSeveral || model.Job is not null)
+        {
+            return;
+        }
+        (IReadOnlyList<ShareTarget> Targets, bool AnyoneElse) team;
+        try
+        {
+            team = await model.SeveralShareTargetsAsync();
+        }
+        catch (Exception error)
+        {
+            model.Message = AppModel.Describe(error);
+            return;
+        }
+        if (asking is not null || !model.HasSeveral || model.Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        shareShown = null;
+        shareSeveral = team.Targets;
+        ShareTitle.Text = $"Share {model.Several.Count:N0} logins";
+        ShareText.Text = team.Targets.Count > 0 ? ""
+            : "There's no one approved to share with yet. " + (model.Me?.IsOwner == true
+                ? "Invite people with the Mac app or the CLI, then approve them once they've joined."
+                : "The owner approves people as they join.");
+        ShareText.Visibility = Visible(ShareText.Text.Length > 0);
+        FillShareChoices(team.Targets, picked: null, Role.Edit);
+        SharePickPanel.Visibility = Visible(team.Targets.Count > 0);
+        SharePeopleTitle.Visibility = SharePeopleCard.Visibility = Visibility.Collapsed;
+        ShareGroupsTitle.Visibility = ShareGroupsCard.Visibility = Visibility.Collapsed;
+        ShareLoginsPanel.Visibility = Visibility.Visible;
+        ShowShareProblem(null);
+        ShareCancelButton.Visibility = Visibility.Visible;
+        UpdateShareNote();
+        ShareOverlay.Visibility = Visibility.Visible;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (SharePickPanel.Visibility == Visibility.Visible)
+            {
+                ShareWithBox.Focus();
+            }
+            else
+            {
+                ShareCancelButton.Focus();
+            }
+        });
+    }
+
     private void ShowShareProblem(string? problem)
     {
         ShareProblem.Text = problem ?? "";
@@ -187,6 +250,11 @@ public partial class MainWindow
     /// Who will see it, under the pickers, and whether Share can go ahead.
     private void UpdateShareNote()
     {
+        if (shareSeveral is not null)
+        {
+            UpdateShareSeveralNote();
+            return;
+        }
         if (shareShown is not { } state)
         {
             return;
@@ -198,6 +266,22 @@ public partial class MainWindow
         ShareNote.Visibility = Visible(ShareNote.Text.Length > 0);
         var manages = AppModel.Manages(state.Item);
         ShareDoneButton.IsEnabled = !shareBusy && (!manages || target is not null);
+        ShareWithBox.IsEnabled = ShareRoleBox.IsEnabled = !shareBusy;
+    }
+
+    /// Who will see them, which stay as they are, and how many Share shares.
+    private void UpdateShareSeveralNote()
+    {
+        var target = (ShareWithBox.SelectedItem as ComboBoxItem)?.Tag as ShareTarget;
+        ShareNote.Text = target is null ? ""
+            : (target.IsGroup ? $"Everyone in {target.Name}" : target.Name)
+                + " will see these logins, not the rest of their folders. Who already has each one stays as it is.";
+        ShareNote.Visibility = Visible(ShareNote.Text.Length > 0);
+        var logins = model.SeveralToShare(target);
+        ShareLoginsList.ItemsSource = logins.Select(login => new ShareLoginRow(login.Row, login.Stays)).ToList();
+        var shareable = logins.Count(login => login.Stays is null);
+        ShareDoneButton.Content = shareable == 1 ? "Share 1 login" : $"Share {shareable:N0} logins";
+        ShareDoneButton.IsEnabled = !shareBusy && target is not null && shareable > 0;
         ShareWithBox.IsEnabled = ShareRoleBox.IsEnabled = !shareBusy;
     }
 
@@ -213,6 +297,17 @@ public partial class MainWindow
 
     private async Task ShareChosenAsync()
     {
+        if (shareSeveral is not null)
+        {
+            if ((ShareWithBox.SelectedItem as ComboBoxItem)?.Tag is ShareTarget chosen
+                && ShareRoleBox.SelectedItem is ComboBoxItem { Tag: Role chosenRole } && ShareDoneButton.IsEnabled)
+            {
+                // Its progress shows in a dialog of its own.
+                CloseShare();
+                await model.ShareSeveralAsync(chosen, chosenRole);
+            }
+            return;
+        }
         if (shareShown is not { } state || shareBusy)
         {
             return;
@@ -257,9 +352,11 @@ public partial class MainWindow
             return;
         }
         shareShown = null;
+        shareSeveral = null;
         ShareOverlay.Visibility = Visibility.Collapsed;
         SharePeople.ItemsSource = null;
         ShareGroups.ItemsSource = null;
+        ShareLoginsList.ItemsSource = null;
         LoginList.Focus();
     }
 

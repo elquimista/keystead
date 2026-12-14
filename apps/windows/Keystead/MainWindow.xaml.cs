@@ -132,10 +132,11 @@ public partial class MainWindow : Window
         showingPlace = false;
         NavColumn.Width = new GridLength(model.NavExpanded ? 220 : 48);
         EmptyList.Visibility = Visible(model.ListIsEmpty);
-        NoSelection.Visibility = Visible(model.Selected is null && model.Rows.Count > 0);
+        NoSelection.Visibility = Visible(model.Selected is null && model.Rows.Count > 0 && !model.HasSeveral);
         DetailsPanel.Visibility = Visible(model.Selected is not null);
         ArchivedBar.Visibility = Visible(model.ArchivedNote.Length > 0);
         ShowHealth();
+        ShowSeveral();
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);

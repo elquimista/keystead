@@ -318,6 +318,7 @@ internal sealed partial class AppModel
         var editing = editor?.Item.Id;
         var keep = editing ?? selectAfterReload ?? selected?.Id;
         selectAfterReload = null;
+        var severalIds = several.Select(row => row.Id).ToHashSet();
         // On Password health, logins whose every problem you ignore go at the end, in their
         // folded group, as the Mac keeps them.
         bool Ignored(ItemSummary item) => kind == NavKind.Health
@@ -351,7 +352,18 @@ internal sealed partial class AppModel
             : empty.Length > 0 ? empty
             : "No logins here yet";
         ListAbout = ListIsEmpty ? "" : about;
-        Selected = newRows.FirstOrDefault(row => row.Id == keep) ?? newRows.FirstOrDefault();
+        // Several selected stay selected, those still listed, unless a login is edited.
+        var still = editing is null && severalIds.Count > 1 ? newRows.Where(row => severalIds.Contains(row.Id)).ToList() : [];
+        if (still.Count > 1)
+        {
+            ShowSeveral(still);
+            return;
+        }
+        if (several.Count > 0)
+        {
+            Several = [];
+        }
+        Selected = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep)) ?? newRows.FirstOrDefault();
     }
 
     /// Rows by login, kept while the login stays the same: a sync or a search then keeps the
@@ -804,6 +816,7 @@ internal sealed partial class AppModel
         ForgetAddingDevice();
         ForgetDeleted();
         ForgetHealth();
+        ForgetSeveral();
         Devices = [];
         KitDevices = [];
     }

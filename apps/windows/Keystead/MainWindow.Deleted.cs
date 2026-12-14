@@ -12,7 +12,8 @@ public partial class MainWindow
     {
         DeletedPane.Visibility = Visible(model.IsDeletedPage);
         DeletedEmpty.Visibility = Visible(model.DeletedRows.Count == 0);
-        NoDeletedSelection.Visibility = Visible(model.SelectedDeleted is null && model.DeletedRows.Count > 0);
+        NoDeletedSelection.Visibility = Visible(model.SelectedDeleted is null && model.DeletedRows.Count > 0
+            && model.SeveralDeleted.Count < 2);
         DeletedDetailsPanel.Visibility = Visible(model.SelectedDeleted is not null);
         var free = !model.DeletedBusy && model.Job is null;
         DeletedBar.Visibility = Visible(model.DeletedBusy);
@@ -20,24 +21,35 @@ public partial class MainWindow
         PurgeButton.IsEnabled = free;
         PurgeAllButton.IsEnabled = free && model.HasDeleted;
 
+        ShowSeveralDeleted();
+
         var job = model.Job;
         var wasShown = JobOverlay.Visibility == Visibility.Visible;
         JobOverlay.Visibility = Visible(job is not null);
         if (job is not null)
         {
+            JobTitle.Text = job.Title;
             JobBar.Maximum = Math.Max(1, job.Total);
             JobBar.Value = job.Done;
-            JobText.Text = $"Deleted {job.Done:N0} of {job.Total:N0} {(job.Total == 1 ? "login" : "logins")}";
+            JobText.Text = $"{job.Past} {job.Done:N0} of {job.Total:N0} {(job.Total == 1 ? "login" : "logins")}";
+            JobFooter.Visibility = Visible(job.CanStop);
             StopJobButton.Content = job.Stopping ? "Stopping…" : "Stop";
             StopJobButton.IsEnabled = !job.Stopping;
-            if (!wasShown)
+            if (!wasShown && job.CanStop)
             {
                 Dispatcher.BeginInvoke(() => StopJobButton.Focus());
             }
         }
-        else if (wasShown && model.IsDeletedPage)
+        else if (wasShown)
         {
-            DeletedList.Focus();
+            if (model.IsDeletedPage)
+            {
+                DeletedList.Focus();
+            }
+            else if (model.ShowsLogins)
+            {
+                LoginList.Focus();
+            }
         }
     }
 
@@ -81,6 +93,11 @@ public partial class MainWindow
     /// Asks before deleting the selected login for good; Enter cancels, as deleting a login does.
     private async Task AskToPurgeAsync()
     {
+        if (model.SeveralDeleted.Count > 1)
+        {
+            await AskToPurgeSeveralAsync();
+            return;
+        }
         if (model.SelectedDeleted is not { } row || model.DeletedBusy || model.Job is not null)
         {
             return;
@@ -117,7 +134,7 @@ public partial class MainWindow
 
     private void StopJobClicked(object sender, RoutedEventArgs e) => model.StopJob();
 
-    /// Delete all…'s dialog takes every key: Escape is Stop.
+    /// A job's dialog takes every key: Escape is Stop, for a job that can stop.
     private bool JobKeyPressed(KeyEventArgs e)
     {
         if (JobOverlay.Visibility != Visibility.Visible)

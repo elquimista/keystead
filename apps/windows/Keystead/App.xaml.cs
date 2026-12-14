@@ -212,7 +212,11 @@ public partial class App : Application
             }
         }
 #if DEBUG
-        if (model.IsDeletedPage)
+        if (Option("several") is { } several)
+        {
+            await window.ShowDemoSeveralAsync(options, several);
+        }
+        else if (model.IsDeletedPage)
         {
             await window.ShowDemoDeletedAsync(options);
         }
