@@ -144,6 +144,14 @@ details in a card. Spacing is compact.
   Stop. Both ask first, and Enter cancels. Several selected recover or delete together.
   Needs a 0.9.0 server; with an older one, the list says so. `--check`
   recovers a deleted login, then deletes one for good and another as Delete all… does.
+- **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a
+  click, key press or scroll in its windows, whatever you do in other apps (the account
+  page's Security section: 1 to 60 minutes, or never, kept in `settings.json` beside the
+  account's files), and at once when Windows locks, the PC sleeps, its display turns off,
+  another user is switched to, or a remote session is left. Locking clears the clipboard
+  if it still holds a password Keystead copied. Input after the time was up locks rather
+  than reaching the window, and stepping away while Windows Hello asks locks as soon as
+  unlocking finishes.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
@@ -361,7 +369,9 @@ and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
-the clipboard. What's added or changed there stays until the window closes.
+the clipboard. What's added or changed there stays until the window closes. `--demo
+--autolocktest` writes the time since the window was last used to stderr every second and
+locks after 5 seconds of it, as the Mac's `-autoLockTest` does.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R
 18090:127.0.0.1:18090 <user>@<pc>` makes it `127.0.0.1:18090` on the PC for that

@@ -95,6 +95,15 @@ public partial class App : Application
                 _ = demo.ShowDemoAsync();
                 demo.Updates.ShowDemo();
                 break;
+            case ["--demo", "--autolocktest"]:
+                // As the Mac's -autoLockTest: the time since Keystead was last used, every
+                // second on stderr, and locking after 5 seconds of it.
+                var watched = new AppModel();
+                var watchedWindow = new MainWindow(watched, autoUnlock: false);
+                watchedWindow.Show();
+                watchedWindow.StartAutoLock(testing: true);
+                _ = watched.ShowDemoAsync();
+                break;
 #endif
             default:
                 var model = new AppModel();

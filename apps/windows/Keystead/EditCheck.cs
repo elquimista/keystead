@@ -483,6 +483,39 @@ internal static class EditCheck
             "Delete group… deletes it");
         model.Section = model.Sections.First();
 
+        // Auto-lock, on a clock of its own: locking after the minutes chosen without using
+        // Keystead, input counting as using it, and never with Never.
+        var minutesBefore = model.Settings.AutoLockMinutes;
+        var now = TimeSpan.Zero;
+        var autoLock = new AutoLock(model, clock: () => now);
+        now = TimeSpan.FromMinutes(4.9);
+        autoLock.Check();
+        Check(model.Phase == Phase.Unlocked && minutesBefore == AutoLock.DefaultMinutes,
+            "auto-lock waits 5 minutes unless changed");
+        Check(autoLock.Used(), "a click or key press passes on, and counts as using Keystead");
+        now += TimeSpan.FromMinutes(4.9);
+        autoLock.Check();
+        Check(model.Phase == Phase.Unlocked, "so it starts counting again");
+        model.Settings.AutoLockMinutes = 7;
+        Check(model.Settings.AutoLockMinutes == AutoLock.DefaultMinutes, "only the listed choices can be set");
+        model.Settings.AutoLockMinutes = 0;
+        now += TimeSpan.FromHours(3);
+        autoLock.Check();
+        Check(model.Phase == Phase.Unlocked && model.LockChoices[^1] is { Minutes: 0, Text: "Never" }, "Never never locks");
+        model.Settings.AutoLockMinutes = 1;
+        Check(!autoLock.Used() && model.Phase == Phase.Locked,
+            "input after the time was up locks, as the check would have, and goes nowhere");
+        await model.ShowDemoAsync();
+        now += TimeSpan.FromMinutes(0.5);
+        autoLock.Check();
+        Check(model.Phase == Phase.Unlocked, "unlocking counts as using it");
+        now += TimeSpan.FromMinutes(1);
+        autoLock.Check();
+        Check(model.Phase == Phase.Locked, "a minute unused locks with 1 minute chosen");
+        await model.ShowDemoAsync();
+        model.Settings.AutoLockMinutes = minutesBefore;
+        model.Section = model.Sections.First();
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

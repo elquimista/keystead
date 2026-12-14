@@ -2072,6 +2072,24 @@
                                 </DockPanel>
                             </Border>
 
+                            <!-- How long Keystead may go unused before it locks, as the Mac's
+                                 Settings › Security (AutoLock). -->
+                            <TextBlock Text="Security" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <Border Style="{StaticResource Card}">
+                                <DockPanel Margin="16,10,12,10">
+                                    <ComboBox x:Name="AutoLockBox" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="140"
+                                              ItemsSource="{Binding LockChoices}" DisplayMemberPath="Text"
+                                              SelectedValuePath="Minutes" SelectedValue="{Binding Settings.AutoLockMinutes}"
+                                              AutomationProperties.Name="Lock after not using Keystead for" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Lock after not using Keystead for" />
+                                        <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="Counted from your last click or key press in Keystead, whatever you do in other apps, so its keys don't stay in memory while you work elsewhere. It also locks as soon as Windows locks, the PC sleeps or its display turns off, and clears the clipboard if it still holds a password Keystead copied." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
                             <!-- Which version this is and whether a newer one is out, as the Mac's
                                  Settings › Updates. -->
                             <TextBlock Text="Updates" FontWeight="SemiBold" Margin="2,20,0,8" />

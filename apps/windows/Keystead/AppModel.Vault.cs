@@ -857,6 +857,7 @@ internal sealed partial class AppModel
     public async Task ShowDemoAsync()
     {
         isDemo = true;
+        Settings.Saves = false;
         StartLogins(new DemoLogins());
         Me = DemoLogins.Me;
         await ReloadAsync();

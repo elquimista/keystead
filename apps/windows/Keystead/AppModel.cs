@@ -42,6 +42,14 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     /// Whether a newer Keystead is out, apart from any account: it checks while locked too.
     public Updates Updates { get; } = new();
 
+    /// This PC's settings: how long Keystead may go unused before it locks.
+    public Settings Settings { get; } = new();
+
+    /// The account page's choices for that, as the Mac's Settings › Security lists them.
+    public IReadOnlyList<LockChoice> LockChoices { get; } =
+        [.. AutoLock.Choices.Select(minutes => new LockChoice(minutes,
+            minutes == 0 ? "Never" : minutes == 1 ? "1 minute" : $"{minutes} minutes"))];
+
     public AppModel()
     {
         phase = store.IsEnrolled ? Phase.Locked : Phase.Welcome;
@@ -226,6 +234,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Message = null;
         byte[]? secret = null;
         byte[]? newSecret = null;
+        unlocking = true;
+        awayWhileUnlocking = false;
         try
         {
             var device = store.Load();
@@ -245,6 +255,11 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 opened.ResumeKitChange(next);
             }
             await OpenedAsync(opened, keySigner);
+            // Windows locked, or the PC slept, while Windows Hello asked or the vault opened.
+            if (awayWhileUnlocking)
+            {
+                LockBecauseAway();
+            }
         }
         catch (Exception error)
         {
@@ -254,6 +269,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         }
         finally
         {
+            unlocking = false;
             if (secret is not null)
             {
                 CryptographicOperations.ZeroMemory(secret);
@@ -309,7 +325,23 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         }
     }
 
-    /// Drops the unlocked vault; its keys are freed with it.
+    private bool unlocking;
+    private bool awayWhileUnlocking;
+
+    /// Locks because you stepped away (AutoLock): Windows locked, the PC slept, or Keystead
+    /// went unused. While unlocking, it locks as soon as that's done instead.
+    public void LockBecauseAway()
+    {
+        if (Phase != Phase.Unlocked)
+        {
+            awayWhileUnlocking |= unlocking;
+            return;
+        }
+        Lock();
+    }
+
+    /// Drops the unlocked vault and clears a password copied from it; its keys are freed
+    /// with it.
     public void Lock()
     {
         if (Phase != Phase.Unlocked)
@@ -455,3 +487,6 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
+
+/// One of the account page's choices for how long Keystead may go unused before it locks.
+internal sealed record LockChoice(int Minutes, string Text);

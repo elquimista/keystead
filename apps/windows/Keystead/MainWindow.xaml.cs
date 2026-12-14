@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Keystead.Core;
-using Microsoft.Win32;
 
 namespace Keystead;
 
@@ -43,31 +42,19 @@ public partial class MainWindow : Window
             kitAlerts.Start();
             // Asks as soon as the window shows, as the Mac app does on opening.
             Loaded += async (_, _) => await model.UnlockAsync();
-            // Locks when you step away: the screen locks or the PC sleeps.
-            SystemEvents.SessionSwitch += SessionSwitched;
-            SystemEvents.PowerModeChanged += PowerModeChanged;
-            Closed += (_, _) =>
-            {
-                SystemEvents.SessionSwitch -= SessionSwitched;
-                SystemEvents.PowerModeChanged -= PowerModeChanged;
-            };
+            // Locks when you step away: Keystead goes unused, Windows locks, the PC sleeps.
+            // Once the window has its handle, which hears when the display turns off.
+            SourceInitialized += (_, _) => StartAutoLock(testing: false);
         }
     }
 
-    private void SessionSwitched(object? sender, SessionSwitchEventArgs e)
-    {
-        if (e.Reason == SessionSwitchReason.SessionLock)
-        {
-            Dispatcher.Invoke(model.Lock);
-        }
-    }
+    private AutoLock? autoLock;
 
-    private void PowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    internal void StartAutoLock(bool testing)
     {
-        if (e.Mode == PowerModes.Suspend)
-        {
-            Dispatcher.Invoke(model.Lock);
-        }
+        autoLock = new AutoLock(model, testing);
+        autoLock.Start(this);
+        Closed += (_, _) => autoLock.Stop();
     }
 
     private void ModelChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.Invoke(Update);
