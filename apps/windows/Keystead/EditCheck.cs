@@ -684,6 +684,40 @@ internal static class EditCheck
         model.Lock();
         Check(model.Editor is null, "locking ends editing, unsaved");
 
+        // Choosing how this PC unlocks, after a setup form, as the window's buttons do.
+        var setting = new AppModel { Phase = Phase.NewServer };
+        var setUp = 0;
+        Task StopsSettingUp()
+        {
+            setUp++;
+            setting.Message = "Couldn't reach the server.";
+            return Task.CompletedTask;
+        }
+        await setting.ChooseUnlockAsync("Set up", StopsSettingUp);
+        Check(setting.Phase == Phase.ChooseUnlock && setting.UnlockActionName == "Set up" && setUp == 0,
+            "a setup form goes on to choosing how to unlock, whose button says what the form does");
+        setting.LeaveUnlockChoice();
+        Check(setting.Phase == Phase.NewServer && setUp == 0, "Back goes from the choice to the form, setting up nothing");
+        await setting.ChooseUnlockAsync("Set up", StopsSettingUp);
+        await setting.FinishChoosingUnlockAsync("a Keystead password");
+        Check(setUp == 1 && setting.Phase == Phase.NewServer && setting.Message == "Couldn't reach the server.",
+            "setting up that stops goes back to the form it came from, which says why");
+
+        // The account page's Security row, in the demo.
+        var unlocking = new AppModel();
+        await unlocking.ShowDemoAsync();
+        Check(unlocking.UnlockWays == "Windows Hello" && unlocking.ApprovalTip == "Windows Hello asks first",
+            "the account page says Windows Hello unlocks, and approvals say it asks");
+        var tooShort = await unlocking.SetPasswordAsync("short");
+        var set = await unlocking.SetPasswordAsync("long enough");
+        Check(!tooShort && set && unlocking.UnlocksWithPassword
+            && unlocking.UnlockWays == "Windows Hello or your Keystead password"
+            && unlocking.ApprovalTip == "Asks for your Keystead password first",
+            "a Keystead password shorter than 8 characters won't do; one that will unlocks beside Windows Hello");
+        await unlocking.StopPasswordAsync();
+        Check(!unlocking.UnlocksWithPassword && unlocking.UnlockWays == "Windows Hello",
+            "Use Windows Hello only goes back to Windows Hello alone");
+
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
     }

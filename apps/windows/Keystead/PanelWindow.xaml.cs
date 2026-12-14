@@ -35,6 +35,7 @@ internal partial class PanelWindow : Window
     public PanelWindow(AppModel model, Action openWindow, Action openSettings, Action quit)
     {
         InitializeComponent();
+        LockUnlock.Model = model;
         this.model = model;
         this.openWindow = openWindow;
         this.openSettings = openSettings;
@@ -84,7 +85,11 @@ internal partial class PanelWindow : Window
             Tray.SetForegroundWindow(new WindowInteropHelper(this).Handle);
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
-                if (SearchBox.IsVisible)
+                if (model.Phase == Phase.Locked && LockUnlock.AsksPassword)
+                {
+                    LockUnlock.FocusField();
+                }
+                else if (SearchBox.IsVisible)
                 {
                     SearchBox.Focus();
                     Keyboard.Focus(SearchBox);
@@ -118,6 +123,10 @@ internal partial class PanelWindow : Window
                 or nameof(AppModel.LockedName):
                 ShowState();
                 break;
+            case nameof(AppModel.PasswordProblem) or nameof(AppModel.CheckingPassword)
+                or nameof(AppModel.UnlocksWithPassword) or nameof(AppModel.UnlocksWithHello):
+                LockUnlock.Refresh();
+                break;
         }
     });
 
@@ -139,6 +148,7 @@ internal partial class PanelWindow : Window
         UnlockedPanel.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Visibility = unlocked && list.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LockedPanel.Visibility = phase == Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
+        LockUnlock.Refresh();
         LockedTitle.Text = $"{AppIdentity.Name} is locked";
         OtherPanel.Visibility = !unlocked && phase != Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
         OtherText.Text = phase == Phase.Working ? model.Status
@@ -209,7 +219,7 @@ internal partial class PanelWindow : Window
                 e.Handled = true;
                 if (model.Phase == Phase.Locked)
                 {
-                    await model.UnlockAsync();
+                    await LockUnlock.UnlockAsync();
                     return;
                 }
                 if (list.PickedRow is { } row)
@@ -330,7 +340,6 @@ internal partial class PanelWindow : Window
         await QuickCopies.CopyAsync(model, row, what, field);
     }
 
-    private async void UnlockClicked(object sender, RoutedEventArgs e) => await model.UnlockAsync();
 
     private void DownloadClicked(object sender, RoutedEventArgs e)
     {

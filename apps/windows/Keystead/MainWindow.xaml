@@ -515,14 +515,14 @@
             <TextBlock Text="Join a team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Paste the invite your team's owner sent you. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+                       Text="Paste the invite your team's owner sent you." />
             <TextBox x:Name="InviteText" AcceptsReturn="False" TextWrapping="Wrap" MinHeight="64"
                      FontFamily="Consolas" TextChanged="InviteChanged" local:Hint.Text="Paste the invite here"
                      AutomationProperties.Name="The invite" />
             <TextBlock x:Name="InviteDetails" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
-                <Button x:Name="JoinButton" Content="Join" Padding="16,6" Margin="8,0,0,0"
+                <Button x:Name="JoinButton" Content="Continue" Padding="16,6" Margin="8,0,0,0"
                         Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" IsDefault="True"
                         Click="JoinClicked" />
             </StackPanel>
@@ -534,7 +534,7 @@
             <TextBlock Text="Set up a new team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="The server printed a setup code when it first started. Using it makes you the team's owner. Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+                       Text="The server printed a setup code when it first started. Using it makes you the team's owner." />
             <Label Content="Server address" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,4" />
             <TextBox x:Name="ServerAddress" local:Hint.Text="https://keys.example.com" />
             <Label Content="Setup code" Target="{Binding ElementName=SetupCode}" Padding="0,12,0,4" />
@@ -543,7 +543,7 @@
             <TextBox x:Name="OwnerName" local:Hint.Text="Your name, as your team will see it" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
-                <Button Content="Set up" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
+                <Button Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
                         Style="{DynamicResource AccentButtonStyle}" Click="SetUpClicked" />
             </StackPanel>
         </StackPanel>
@@ -554,7 +554,7 @@
             <TextBlock Text="Add this PC" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="On your other device, choose Add a device on your own page, then paste the line it shows here. Once your account arrives, Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+                       Text="On your other device, choose Add a device on your own page, then paste the line it shows here." />
             <TextBox x:Name="SetupLine" AcceptsReturn="False" TextWrapping="Wrap" MinHeight="64"
                      FontFamily="Consolas" TextChanged="SetupLineChanged" local:Hint.Text="Paste the line here"
                      AutomationProperties.Name="The line your other device shows" />
@@ -574,7 +574,7 @@
                 <TextBlock Text="Recover your account" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="Windows Hello asks twice: to make Keystead's key on this PC, then to use it." />
+                           Text="Your Recovery Kit has the server, the owner's fingerprint and your 24 words." />
                 <Label Content="Server address" Target="{Binding ElementName=RecoverServer}" Padding="0,0,0,4" />
                 <TextBox x:Name="RecoverServer" TextChanged="RecoverFormChanged" local:Hint.Text="https://keys.example.com" />
                 <Label Content="Owner's fingerprint" Target="{Binding ElementName=RecoverOwner}" Padding="0,12,0,4" />
@@ -608,7 +608,7 @@
                 </TextBlock>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                     <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
-                    <Button x:Name="RecoverButton" Content="Recover" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
+                    <Button x:Name="RecoverButton" Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
                             Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="RecoverClicked" />
                 </StackPanel>
             </StackPanel>
@@ -627,6 +627,36 @@
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="RecoverChoiceClicked" />
                 <Button Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
                         Style="{DynamicResource AccentButtonStyle}" Click="RecoverWithHelpClicked" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- How this PC will unlock, after each setup form, as the Mac's Choose How to Unlock:
+             Windows Hello, or a Keystead password with it, or alone where Windows Hello isn't
+             set up or can't be used, as over Remote Desktop. -->
+        <StackPanel x:Name="UnlockChoicePage" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Width="460">
+            <TextBlock Text="Choose how to unlock Keystead" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock x:Name="UnlockChoiceNote" Margin="0,4,0,12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Border Style="{StaticResource Card}" Padding="16,12">
+                <StackPanel>
+                    <RadioButton x:Name="ChooseHello" Content="Windows Hello" GroupName="UnlockChoice" IsChecked="True"
+                                 Checked="UnlockChoiceChanged" />
+                    <RadioButton x:Name="ChoosePassword" Content="Windows Hello or a Keystead password"
+                                 GroupName="UnlockChoice" Margin="0,6,0,0" Checked="UnlockChoiceChanged" />
+                    <StackPanel x:Name="ChoicePasswordFields" Margin="28,10,0,4">
+                        <local:SecretBox x:Name="ChoicePassword" What="the password"
+                                         Placeholder="Password, at least 8 characters" />
+                        <local:SecretBox x:Name="ChoiceAgain" Margin="0,8,0,0" What="the password"
+                                         Placeholder="The same password again" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="UnlockChoiceFoot" Margin="2,8,0,0" FontSize="12" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Content="Back" Padding="16,6" IsCancel="True" Click="UnlockChoiceBackClicked" />
+                <Button x:Name="UnlockChoiceButton" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
+                        Style="{DynamicResource AccentButtonStyle}" Click="UnlockChoiceClicked" />
             </StackPanel>
         </StackPanel>
 
@@ -668,7 +698,7 @@
                            TextWrapping="Wrap" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="Finish recovering to keep them on this PC. Windows Hello asks twice: to make Keystead's key, then to use it." />
+                           x:Name="FinishNote" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                     <Button Content="Start over" Padding="16,6" Click="CancelWaitingClicked"
                             ToolTip="Forget the approved keys; your team's owner has to start the recovery again" />
@@ -678,7 +708,7 @@
             </StackPanel>
         </Grid>
 
-        <!-- Locked: Windows Hello unlocks. -->
+        <!-- Locked: Windows Hello unlocks, or the Keystead password. -->
         <!-- As Windows' own sign-in screen lays it out: your picture (your initials), your name,
              and the way in; Keystead and your server under it, as the Mac's has them. -->
         <StackPanel x:Name="LockedPage" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -690,9 +720,7 @@
                        FontWeight="SemiBold" Margin="0,12,0,4" HorizontalAlignment="Center" />
             <TextBlock x:Name="LockedServer" HorizontalAlignment="Center" Margin="0,0,0,20"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Button x:Name="UnlockButton" Content="Unlock" Padding="28,8" IsDefault="True"
-                    Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Center"
-                    Click="UnlockClicked" />
+            <local:PasswordUnlock x:Name="LockUnlock" Width="280" ButtonPadding="28,8" IsDefault="True" />
         </StackPanel>
 
         <!-- Setting up, joining or unlocking. -->
@@ -852,7 +880,7 @@
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="12,0,0,0">
                             <Button x:Name="ShowNewKitButton" Content="Show new kit…" Padding="12,4"
-                                    Click="ShowNewKitClicked" ToolTip="Windows Hello asks first" />
+                                    Click="ShowNewKitClicked" ToolTip="{Binding ApprovalTip}" />
                             <Button Content="Cancel change…" Padding="12,4" Margin="8,0,0,0" Click="CancelKitChangeClicked" />
                         </StackPanel>
                         <TextBlock x:Name="KitChangeGlyph" DockPanel.Dock="Left" Text="&#xE8D7;" FontSize="16" Margin="0,1,10,0"
@@ -868,7 +896,7 @@
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="12,0,0,0">
                             <Button Content="Show new kit…" Padding="12,4" Click="ShowKitClicked"
-                                    ToolTip="Windows Hello asks first" />
+                                    ToolTip="{Binding ApprovalTip}" />
                             <Button Padding="8,4" Margin="8,0,0,0" Click="KitChangedDismissClicked" ToolTip="Dismiss"
                                     AutomationProperties.Name="Dismiss">
                                 <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
@@ -887,7 +915,7 @@
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="12,0,0,0">
                             <Button Content="Print kit…" Padding="12,4" Click="ShowKitClicked"
-                                    ToolTip="Windows Hello asks first" />
+                                    ToolTip="{Binding ApprovalTip}" />
                             <Button Padding="8,4" Margin="8,0,0,0" Click="OwnerChangedDismissClicked" ToolTip="Dismiss"
                                     AutomationProperties.Name="Dismiss">
                                 <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
@@ -2022,7 +2050,7 @@
                                     <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
                                         <DockPanel Margin="16,10,12,10">
                                             <Button DockPanel.Dock="Right" Content="Export…" Padding="14,5" MinWidth="96"
-                                                    VerticalAlignment="Center" Click="ExportClicked" ToolTip="Windows Hello asks first" />
+                                                    VerticalAlignment="Center" Click="ExportClicked" ToolTip="{Binding ApprovalTip}" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                                 <TextBlock Text="Export to a KeePass file" />
                                                 <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2039,7 +2067,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Show…" Padding="14,5"
                                             VerticalAlignment="Center" Click="ShowKitClicked"
-                                            ToolTip="Windows Hello asks first" />
+                                            ToolTip="{Binding ApprovalTip}" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Recovery Kit" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2052,7 +2080,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button x:Name="ChangeKitButton" DockPanel.Dock="Right" Content="Change…" Padding="14,5"
                                             VerticalAlignment="Center" Click="ChangeKitClicked"
-                                            ToolTip="Windows Hello asks first" />
+                                            ToolTip="{Binding ApprovalTip}" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock x:Name="ChangeKitTitle" Text="Change Recovery Kit" />
                                         <TextBlock x:Name="ChangeKitDetail" FontSize="12" TextWrapping="Wrap"
@@ -2166,6 +2194,26 @@
                             <!-- How long Keystead may go unused before it locks, as the Mac's
                                  Settings › Security (AutoLock). -->
                             <TextBlock Text="Security" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <!-- What unlocks this PC, as the Mac's Settings › Security › Unlock with. -->
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                                <DockPanel Margin="16,10,12,10">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="UsePasswordButton" Content="Use a Keystead password…" Padding="14,5"
+                                                Click="UsePasswordClicked" ToolTip="{Binding ApprovalTip}" />
+                                        <Button x:Name="ChangePasswordButton" Content="Change password…" Padding="14,5"
+                                                Click="UsePasswordClicked" ToolTip="{Binding ApprovalTip}" />
+                                        <Button x:Name="HelloOnlyButton" Content="Use Windows Hello only…" Padding="14,5"
+                                                Margin="8,0,0,0" Click="HelloOnlyClicked" />
+                                        <Button x:Name="AddHelloButton" Content="Use Windows Hello too…" Padding="14,5"
+                                                Margin="8,0,0,0" Click="AddHelloClicked" ToolTip="{Binding ApprovalTip}" />
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock x:Name="UnlockWaysTitle" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="UnlockWaysText" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
                             <Border Style="{StaticResource Card}">
                                 <DockPanel Margin="16,10,12,10">
                                     <ComboBox x:Name="AutoLockBox" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="140"
@@ -2334,7 +2382,7 @@
                                     HorizontalAlignment="Stretch" Click="AddDeviceCancelClicked" />
                             <Button x:Name="SendButton" Content="Send" Margin="4,0,0,0" HorizontalAlignment="Stretch"
                                     Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="SendClicked"
-                                    ToolTip="Windows Hello asks first" />
+                                    ToolTip="{Binding ApprovalTip}" />
                         </UniformGrid>
                     </Border>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
@@ -2831,6 +2879,75 @@
                                        Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                         </StackPanel>
                     </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Setting the Keystead password, or changing it, as the Mac's KeysteadPasswordSheet:
+             the password twice; saving asks as this PC unlocks now. -->
+        <Grid x:Name="SetPasswordOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="460" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="SetPasswordButton" MinWidth="126" Padding="16,5"
+                                        Style="{DynamicResource AccentButtonStyle}" Click="SetPasswordClicked" />
+                                <Button Content="Cancel" Width="126" Margin="8,0,0,0" Click="SetPasswordCancelClicked" />
+                            </StackPanel>
+                            <ProgressBar x:Name="SetPasswordBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                                         VerticalAlignment="Center" Visibility="Collapsed" />
+                        </DockPanel>
+                    </Border>
+                    <StackPanel Margin="24,22,24,20">
+                        <TextBlock x:Name="SetPasswordTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SetPasswordText" Margin="0,8,0,12" TextWrapping="Wrap" />
+                        <local:SecretBox x:Name="NewPassword" What="the password" Placeholder="Password, at least 8 characters"
+                                         KeyDown="SetPasswordFieldKeyDown" />
+                        <local:SecretBox x:Name="NewPasswordAgain" Margin="0,8,0,0" What="the password"
+                                         Placeholder="The same password again" KeyDown="SetPasswordFieldKeyDown" />
+                        <TextBlock x:Name="SetPasswordFoot" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- The Keystead password, asked for what needs the account secret while unlocked, as the
+             Mac's PasswordPrompt: it stays up until the password is right or it's cancelled. -->
+        <Grid x:Name="PasswordOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="440" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <Button x:Name="PasswordHelloButton" DockPanel.Dock="Left" Content="Use Windows Hello"
+                                    Padding="12,5" Click="PasswordHelloClicked" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="PasswordOkButton" Content="OK" Width="96"
+                                        Style="{DynamicResource AccentButtonStyle}" Click="PasswordOkClicked" />
+                                <Button Content="Cancel" Width="96" Margin="8,0,0,0" Click="PasswordCancelClicked" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <StackPanel Margin="24,22,24,20">
+                        <TextBlock Text="Enter your Keystead password" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="PasswordWhy" Margin="0,8,0,12" TextWrapping="Wrap" />
+                        <local:SecretBox x:Name="PasswordAsked" What="the password" Placeholder="Keystead password"
+                                         KeyDown="PasswordFieldKeyDown" />
+                        <TextBlock x:Name="PasswordAskedProblem" Margin="2,8,0,0" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    </StackPanel>
                 </DockPanel>
             </Border>
         </Grid>

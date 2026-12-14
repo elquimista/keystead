@@ -126,6 +126,19 @@ the public key stay on that PC; the signature is never stored. Resetting Windows
 ("I forgot my PIN") deletes the key, and the PC goes through adding a new device again.
 `keystead-core` has a known answer for it (`windows_hello_wrapping_matches_its_known_answer`).
 
+**For a Keystead password on Windows** (0.44.0 and later), the account secret is also
+wrapped, or only wrapped on a PC without Windows Hello, with
+`windows-password-hkdf-sha256-xchacha20poly1305`: the same construction, with
+`info = "keystead/windows-password-unlock/v1"`, and the signature of another key: RSA-2048
+in the PC's TPM, made through Windows' Platform Crypto Provider with the password as its
+usage authorisation, so the TPM checks the password itself and its dictionary-attack
+protection stops guessing. It signs the same challenge (PKCS#1 v1.5, SHA-256) only with the
+password, and its public key (SubjectPublicKeyInfo) is the associated data's. The password
+is never stored, nor anything made from it. Neither wrapping opens as the other. While a
+change of the Recovery Kit started on that PC waits, its new secret is wrapped both ways
+too. `keystead-core` has a known answer for it
+(`windows_password_wrapping_matches_its_known_answer`).
+
 ### Recovery kit
 
 The recovery kit is the account secret written as words, so a user can bring their account

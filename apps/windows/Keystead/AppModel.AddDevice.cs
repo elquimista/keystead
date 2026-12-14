@@ -215,7 +215,7 @@ internal sealed partial class AppModel
                 {
                     return;
                 }
-                secret = await OpenSecretAsync(store.Load());
+                secret = await OpenSecretAsync(store.Load(), "send your account to your new device");
                 if (secret is null)
                 {
                     // Why, in the dialog, which covers the window's message bar.

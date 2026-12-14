@@ -46,6 +46,7 @@ const PERSONAL_KEY_INFO: &[u8] = b"keystead/personal-key/v1";
 /// Names a signature `CheckedSignatures` remembers; never signed or sent.
 const CHECKED_SIGNATURE: &str = "keystead/checked-signature/v1";
 const WINDOWS_HELLO_INFO: &[u8] = b"keystead/windows-hello-unlock/v1";
+const WINDOWS_PASSWORD_INFO: &[u8] = b"keystead/windows-password-unlock/v1";
 const ACCOUNT_SECRET_DOMAIN: &str = "keystead/account-secret/v1";
 
 /// The 32 random bytes every account key comes from. Devices store it wrapped by their
@@ -766,6 +767,10 @@ pub enum WrapScheme {
     /// by Windows to wrap the account secret (see [`WindowsHello`]).
     #[serde(rename = "windows-hello-hkdf-sha256-xchacha20poly1305")]
     WindowsHelloHkdfSha256XChaCha20Poly1305,
+    /// The same, with the signature of a TPM key a Keystead password opens. Used by Windows
+    /// to wrap the account secret for that password (see [`WindowsPassword`]).
+    #[serde(rename = "windows-password-hkdf-sha256-xchacha20poly1305")]
+    WindowsPasswordHkdfSha256XChaCha20Poly1305,
 }
 
 impl WrapScheme {
@@ -776,6 +781,9 @@ impl WrapScheme {
             Self::HpkeP256Sha256Aes256Gcm => "hpke-p256-sha256-aes256gcm",
             Self::WindowsHelloHkdfSha256XChaCha20Poly1305 => {
                 "windows-hello-hkdf-sha256-xchacha20poly1305"
+            }
+            Self::WindowsPasswordHkdfSha256XChaCha20Poly1305 => {
+                "windows-password-hkdf-sha256-xchacha20poly1305"
             }
         }
     }
@@ -798,13 +806,13 @@ pub struct WindowsHello<'a> {
 }
 
 impl WindowsHello<'_> {
-    fn cipher(&self) -> Result<XChaCha20Poly1305, Error> {
+    fn cipher(&self, info: &[u8]) -> Result<XChaCha20Poly1305, Error> {
         if self.challenge.len() != 32 || self.signature.is_empty() || self.public_key.is_empty() {
             return Err(Error::InvalidKey);
         }
         let mut key = Zeroizing::new([0u8; 32]);
         Hkdf::<Sha256>::new(Some(self.challenge), self.signature)
-            .expand(WINDOWS_HELLO_INFO, key.as_mut_slice())
+            .expand(info, key.as_mut_slice())
             .expect("32 bytes is a valid HKDF-SHA256 output length");
         Ok(XChaCha20Poly1305::new(Key::from_slice(key.as_slice())))
     }
@@ -814,21 +822,77 @@ impl WindowsHello<'_> {
     }
 }
 
+/// What opens the account secret on Windows for a Keystead password: the signature, over
+/// the same kind of random challenge, of an RSA key in the PC's TPM that the TPM uses only
+/// with that password, checking it itself and refusing more tries after too many wrong
+/// ones. Its PKCS#1 v1.5 signatures are the same every time too, so the wrapping is
+/// [`WindowsHello`]'s, with its own scheme name and HKDF info, and the TPM key's public key
+/// as associated data. See docs/format.md.
+pub type WindowsPassword<'a> = WindowsHello<'a>;
+
+/// Which of Windows' two wrappings: its scheme and HKDF info.
+#[derive(Clone, Copy)]
+enum WindowsWrap {
+    Hello,
+    Password,
+}
+
+impl WindowsWrap {
+    fn scheme(self) -> WrapScheme {
+        match self {
+            Self::Hello => WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305,
+            Self::Password => WrapScheme::WindowsPasswordHkdfSha256XChaCha20Poly1305,
+        }
+    }
+
+    fn info(self) -> &'static [u8] {
+        match self {
+            Self::Hello => WINDOWS_HELLO_INFO,
+            Self::Password => WINDOWS_PASSWORD_INFO,
+        }
+    }
+}
+
 impl AccountSecret {
     /// Wraps the secret for Windows Hello, with
     /// `windows-hello-hkdf-sha256-xchacha20poly1305` and a random nonce.
     pub fn wrap_for_windows_hello(&self, hello: &WindowsHello) -> Result<WrappedKey, Error> {
-        self.wrap_for_windows_hello_with(hello, &XChaCha20Poly1305::generate_nonce(&mut OsRng))
+        self.wrap_for_windows(
+            WindowsWrap::Hello,
+            hello,
+            &XChaCha20Poly1305::generate_nonce(&mut OsRng),
+        )
     }
 
+    /// Wraps the secret for a Keystead password on Windows, with
+    /// `windows-password-hkdf-sha256-xchacha20poly1305` and a random nonce: `key` holds the
+    /// TPM password key's signature over the challenge, and its public key.
+    pub fn wrap_for_windows_password(&self, key: &WindowsPassword) -> Result<WrappedKey, Error> {
+        self.wrap_for_windows(
+            WindowsWrap::Password,
+            key,
+            &XChaCha20Poly1305::generate_nonce(&mut OsRng),
+        )
+    }
+
+    #[cfg(test)]
     fn wrap_for_windows_hello_with(
         &self,
         hello: &WindowsHello,
         nonce: &XNonce,
     ) -> Result<WrappedKey, Error> {
+        self.wrap_for_windows(WindowsWrap::Hello, hello, nonce)
+    }
+
+    fn wrap_for_windows(
+        &self,
+        wrap: WindowsWrap,
+        hello: &WindowsHello,
+        nonce: &XNonce,
+    ) -> Result<WrappedKey, Error> {
         let aad = hello.associated_data();
         let ciphertext = hello
-            .cipher()?
+            .cipher(wrap.info())?
             .encrypt(
                 nonce,
                 Payload {
@@ -838,7 +902,7 @@ impl AccountSecret {
             )
             .map_err(|_| Error::Decrypt)?;
         Ok(WrappedKey {
-            scheme: WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305,
+            scheme: wrap.scheme(),
             encapsulated_key: Bytes(nonce.to_vec()),
             ciphertext: Bytes(ciphertext),
         })
@@ -850,7 +914,24 @@ impl AccountSecret {
         wrapped: &WrappedKey,
         hello: &WindowsHello,
     ) -> Result<Self, Error> {
-        if wrapped.scheme != WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305 {
+        Self::unwrap_for_windows(WindowsWrap::Hello, wrapped, hello)
+    }
+
+    /// Opens a secret wrapped by [`Self::wrap_for_windows_password`]: only with the same TPM
+    /// key's signature over the same challenge, which the TPM gives only for the password.
+    pub fn unwrap_for_windows_password(
+        wrapped: &WrappedKey,
+        key: &WindowsPassword,
+    ) -> Result<Self, Error> {
+        Self::unwrap_for_windows(WindowsWrap::Password, wrapped, key)
+    }
+
+    fn unwrap_for_windows(
+        wrap: WindowsWrap,
+        wrapped: &WrappedKey,
+        hello: &WindowsHello,
+    ) -> Result<Self, Error> {
+        if wrapped.scheme != wrap.scheme() {
             return Err(Error::UnsupportedScheme(wrapped.scheme));
         }
         let nonce = wrapped.encapsulated_key.as_slice();
@@ -860,7 +941,7 @@ impl AccountSecret {
         let aad = hello.associated_data();
         let opened = Zeroizing::new(
             hello
-                .cipher()?
+                .cipher(wrap.info())?
                 .decrypt(
                     XNonce::from_slice(nonce),
                     Payload {
@@ -1260,6 +1341,7 @@ mod tests {
             WrapScheme::HpkeX25519Sha256ChaCha20Poly1305,
             WrapScheme::HpkeP256Sha256Aes256Gcm,
             WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305,
+            WrapScheme::WindowsPasswordHkdfSha256XChaCha20Poly1305,
         ] {
             assert_eq!(
                 serde_json::to_string(&scheme).unwrap(),
@@ -1364,6 +1446,57 @@ mod tests {
             "{\"scheme\":\"windows-hello-hkdf-sha256-xchacha20poly1305\",\
              \"encapsulated_key\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\",\
              \"ciphertext\":\"tUKzXLSc0vxK1el3QovPe5b8aDo_mQ7bUYk2wf6MoHB49oiMe2LMXBGztneaHRr1\"}"
+        );
+    }
+
+    #[test]
+    fn the_account_secret_opens_for_a_windows_password_only_with_its_own_wrapping() {
+        let secret = AccountSecret::generate();
+        let (signature, challenge, public_key) = ([4u8; 256], [5u8; 32], [6u8; 294]);
+        let key = hello(&signature, &challenge, &public_key);
+        let wrapped = secret.wrap_for_windows_password(&key).unwrap();
+        assert_eq!(
+            wrapped.scheme,
+            WrapScheme::WindowsPasswordHkdfSha256XChaCha20Poly1305
+        );
+        let opened = AccountSecret::unwrap_for_windows_password(&wrapped, &key).unwrap();
+        assert_eq!(opened.as_bytes(), secret.as_bytes());
+        // Another signature, as from another password's key, doesn't open it.
+        let other = [7u8; 256];
+        assert!(
+            AccountSecret::unwrap_for_windows_password(
+                &wrapped,
+                &hello(&other, &challenge, &public_key)
+            )
+            .is_err()
+        );
+        // Neither wrapping opens as the other, even with the same signature and key: the
+        // scheme names differ, and so do the keys they come from.
+        assert!(matches!(
+            AccountSecret::unwrap_for_windows_hello(&wrapped, &key),
+            Err(Error::UnsupportedScheme(_))
+        ));
+        let mut relabelled = wrapped.clone();
+        relabelled.scheme = WrapScheme::WindowsHelloHkdfSha256XChaCha20Poly1305;
+        assert!(AccountSecret::unwrap_for_windows_hello(&relabelled, &key).is_err());
+    }
+
+    #[test]
+    fn windows_password_wrapping_matches_its_known_answer() {
+        let secret = AccountSecret::from_bytes([7u8; 32]);
+        let wrapped = secret
+            .wrap_for_windows(
+                WindowsWrap::Password,
+                &hello(&[1u8; 256], &[2u8; 32], b"public key"),
+                XNonce::from_slice(&[3u8; 24]),
+            )
+            .unwrap();
+        // Also checked against an implementation of its own, outside this crate.
+        assert_eq!(
+            serde_json::to_string(&wrapped).unwrap(),
+            "{\"scheme\":\"windows-password-hkdf-sha256-xchacha20poly1305\",\
+             \"encapsulated_key\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\",\
+             \"ciphertext\":\"AX69O7BsM4hZl9q7KIhXWmVrlfe2rsSbfiNLANHU1tsDjlF4f4tBcWJJJ7cwF6hC\"}"
         );
     }
 

@@ -41,6 +41,9 @@ namespace Keystead;
 ///   Keystead.exe --editcheck                     adds, edits, moves, archives and deletes
 ///                                                the demo's logins as the window would,
 ///                                                printing each step (Debug builds only)
+///   Keystead.exe --nohello                       runs as on a PC without Windows Hello,
+///                                                to try the Keystead password alone
+///                                                (Debug builds only)
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
@@ -88,6 +91,12 @@ public partial class App : Application
                 testWindow.Show();
                 testWindow.ShowKitAlertTest();
                 break;
+            case ["--passwordtest"]:
+                // The TPM key a Keystead password opens: made, used with the right password
+                // and a wrong one, then deleted.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Shutdown(PasswordKeyTest(Console.WriteLine) ? 0 : 1);
+                break;
             case ["--editcheck"]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 Dispatcher.InvokeAsync(async () => Shutdown(await EditCheck.RunAsync(Console.WriteLine) ? 0 : 1));
@@ -99,6 +108,20 @@ public partial class App : Application
                 StartNotificationArea(demo, demoWindow);
                 _ = demo.ShowDemoAsync();
                 demo.Updates.ShowDemo();
+                break;
+            case ["--nohello"]:
+                // As on a PC without Windows Hello: setting up offers the Keystead password
+                // alone. For trying it with a throwaway server.
+                if (!SingleInstance.Claim())
+                {
+                    Shutdown();
+                    return;
+                }
+                var withoutHello = new AppModel { pretendsNoHello = true };
+                var withoutHelloWindow = new MainWindow(withoutHello);
+                withoutHelloWindow.Show();
+                StartNotificationArea(withoutHello, withoutHelloWindow);
+                SingleInstance.Listen(() => notificationArea?.ShowWindow());
                 break;
             case ["--demo", "--autolocktest"]:
                 // As the Mac's -autoLockTest: the time since Keystead was last used, every
@@ -178,8 +201,22 @@ public partial class App : Application
             await model.ShowDemoAsync();
         }
 #endif
+#if DEBUG
+        // How this PC unlocks: unlock=password (with Windows Hello) or unlock=passwordonly
+        // (where Windows Hello isn't set up); wrongpassword, and askpassword for the dialog.
+        if (Option("unlock") is { } unlockWays)
+        {
+            model.ShowDemoUnlockWays(password: true, hello: unlockWays != "passwordonly",
+                problem: options.Contains("wrongpassword") ? "The password is incorrect. Try again." : null,
+                asking: options.Contains("askpassword") ? "show your Recovery Kit" : null);
+        }
+#endif
         model.ShowForSnapshot(page);
 #if DEBUG
+        if (page == Phase.ChooseUnlock)
+        {
+            model.ShowDemoUnlockAction("Join");
+        }
         if (page == Phase.WaitingForOwner)
         {
             model.ShowDemoClaim(approved: options.Contains("approved"));
@@ -327,6 +364,14 @@ public partial class App : Application
             window.ScrollAccountPageToEnd();
         }
 #if DEBUG
+        if (options.Contains("setpassword"))
+        {
+            window.OpenSetPassword();
+        }
+        if (options.Contains("choosepassword"))
+        {
+            window.ChoosePasswordForSnapshot();
+        }
         if (options.Contains("picturemenu"))
         {
             window.UpdateLayout();
@@ -453,4 +498,66 @@ public partial class App : Application
         }
         window.Close();
     }
+
+#if DEBUG
+    private static bool PasswordKeyTest(Action<string> report)
+    {
+        const string name = "Keystead Dev password test";
+        var challenge = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using (var made = TpmPasswordKey.Create(name, "correct horse"))
+            {
+                report($"made an RSA key in the TPM in {watch.ElapsedMilliseconds} ms, public key {made.PublicKey().Length} bytes");
+            }
+            using var key = TpmPasswordKey.Open(name);
+            watch.Restart();
+            var first = key.Sign(challenge, "correct horse");
+            report($"signed with the password in {watch.ElapsedMilliseconds} ms: {first.Length} bytes");
+            using var again = TpmPasswordKey.Open(name);
+            var second = again.Sign(challenge, "correct horse");
+            report($"signed again, opened afresh: the same signature {first.AsSpan().SequenceEqual(second)}");
+            try
+            {
+                using var wrong = TpmPasswordKey.Open(name);
+                wrong.Sign(challenge, "wrong horse");
+                report("FAILED: a wrong password signed");
+                return false;
+            }
+            catch (Exception error)
+            {
+                report($"a wrong password: {error.GetType().Name}: {error.Message} ({error.HResult:X8} {error.InnerException?.HResult:X8})");
+            }
+            try
+            {
+                // The key opened silently, without the password: Windows can't ask for it.
+                using var rsa = new System.Security.Cryptography.RSACng(System.Security.Cryptography.CngKey.Open(name,
+                    new System.Security.Cryptography.CngProvider("Microsoft Platform Crypto Provider"), System.Security.Cryptography.CngKeyOpenOptions.Silent));
+                rsa.SignData(challenge, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+                report("FAILED: it signed with no password at all");
+                return false;
+            }
+            catch (System.Security.Cryptography.CryptographicException error)
+            {
+                report($"no password: refused ({error.HResult:X8}: {error.Message.Trim()})");
+            }
+            using var after = TpmPasswordKey.Open(name);
+            var third = after.Sign(challenge, "correct horse");
+            report($"the right password still works after those: {first.AsSpan().SequenceEqual(third)}");
+            return first.AsSpan().SequenceEqual(second) && first.AsSpan().SequenceEqual(third);
+        }
+        catch (Exception error)
+        {
+            report($"FAILED: {error.GetType().Name}: {error.Message} ({error.HResult:X8})");
+            return false;
+        }
+        finally
+        {
+            TpmPasswordKey.Delete(name);
+            report($"deleted it: gone {!TpmPasswordKey.Exists(name)}");
+        }
+    }
+#endif
+
 }

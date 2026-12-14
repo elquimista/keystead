@@ -12,7 +12,9 @@ namespace Keystead;
 /// in the TPM, the Rust core through its C# bindings, claiming the server, adding a login,
 /// then opening the vault again with the same key, syncing and reading the login back; then
 /// joining with an invite as the join page does, read from the line the owner sends, and
-/// the owner's app approving the new person on its own; then recovering the owner's account
+/// the owner's app approving the new person on its own; wrapping the account secret for a
+/// Keystead password's TPM key and opening the vault with it, after a wrong password is
+/// refused; then recovering the owner's account
 /// on a new device from its Recovery Kit's 24 words; adding another device to it with a
 /// line and the code that device shows, after a wrong code is refused; and recovering the
 /// new person's account with the owner's help; and in between, adding, editing, moving,
@@ -86,6 +88,8 @@ internal static class SignInCheck
         byte[]? fromWords = null;
         byte[]? received = null;
         var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
+        var passwordKeyName = $"Keystead check password key {deviceId}";
+        var unlockPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(12));
         var step = "making the sign-in key";
         try
         {
@@ -109,12 +113,72 @@ internal static class SignInCheck
                 report($"Added a login in {Ms(watch)}");
             }
 
+            // As a PC set up with a Keystead password: the account secret wrapped for a TPM key
+            // the TPM uses only with that password; then opened with it, as the lock screen does.
+            step = "making the Keystead password's key";
+            watch.Restart();
+            var passwordChallenge = RandomNumberGenerator.GetBytes(32);
+            string wrappedForPassword;
+            byte[] passwordPublicKey;
+            using (var key = TpmPasswordKey.Create(passwordKeyName, unlockPassword))
+            {
+                passwordPublicKey = key.PublicKey();
+                var signature = key.Sign(passwordChallenge, unlockPassword);
+                wrappedForPassword = KeysteadFfiMethods.WrapForWindowsPassword(
+                    secret, signature, passwordChallenge, passwordPublicKey);
+                CryptographicOperations.ZeroMemory(signature);
+            }
+            report($"Made a Keystead password's RSA key in the TPM and wrapped the account secret for it, in {Ms(watch)}");
+            step = "trying a wrong Keystead password";
+            var wrongPasswordRefused = false;
+            try
+            {
+                using var key = TpmPasswordKey.Open(passwordKeyName);
+                key.Sign(passwordChallenge, unlockPassword + "x");
+            }
+            catch (TpmPasswordKey.WrongPassword)
+            {
+                wrongPasswordRefused = true;
+            }
+            if (!wrongPasswordRefused)
+            {
+                report("FAILED: the TPM didn't refuse a wrong Keystead password as one");
+                return false;
+            }
+            step = "unlocking with the Keystead password";
+            byte[] passwordSecret;
+            using (var key = TpmPasswordKey.Open(passwordKeyName))
+            {
+                var signature = key.Sign(passwordChallenge, unlockPassword);
+                passwordSecret = KeysteadFfiMethods.UnwrapForWindowsPassword(
+                    wrappedForPassword, signature, passwordChallenge, passwordPublicKey);
+                var asHello = false;
+                try
+                {
+                    KeysteadFfiMethods.UnwrapForWindowsHello(wrappedForPassword, signature, passwordChallenge, passwordPublicKey);
+                }
+                catch (CoreException)
+                {
+                    asHello = true;
+                }
+                CryptographicOperations.ZeroMemory(signature);
+                if (!asHello || !passwordSecret.AsSpan().SequenceEqual(secret))
+                {
+                    report($"FAILED: the password's wrapping opened as Windows Hello's {!asHello}, "
+                        + $"gave the account secret {passwordSecret.AsSpan().SequenceEqual(secret)}");
+                    return false;
+                }
+            }
+            report("A wrong Keystead password was refused by the TPM; the right one opened the account secret, "
+                + "and Windows Hello's unwrapping doesn't take its wrapping");
+
             step = "opening the vault again";
             watch.Restart();
             using (var signer = TpmSigner.Open(keyName))
-            using (var vault = Vault.Open(profile, secret, signer))
+            using (var vault = Vault.Open(profile, passwordSecret, signer))
             {
-                report($"Opened the vault again with the same TPM key in {Ms(watch)}");
+                CryptographicOperations.ZeroMemory(passwordSecret);
+                report($"Opened the vault again with the same TPM key and the Keystead password, in {Ms(watch)}");
 
                 step = "syncing";
                 watch.Restart();
@@ -759,6 +823,7 @@ internal static class SignInCheck
             TpmSigner.Delete(kitKeyName);
             TpmSigner.Delete(helpKeyName);
             TpmSigner.Delete(addedKeyName);
+            TpmPasswordKey.Delete(passwordKeyName);
             if (Directory.Exists(folder))
             {
                 Directory.Delete(folder, recursive: true);

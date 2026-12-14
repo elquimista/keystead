@@ -30,7 +30,7 @@ internal sealed partial class AppModel
 #endif
         {
             // It's every password you have: Windows Hello asks first, as the Mac asks for Touch ID.
-            var secret = await VerifiedSecretAsync();
+            var secret = await VerifiedSecretAsync("export your logins");
             if (secret is null)
             {
                 return null;

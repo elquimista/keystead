@@ -21,7 +21,7 @@ use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{CustomField, Details, Overview, Related, SignIn};
 use keystead_core::keys::{
-    AccountSecret, DeviceKeyScheme, DevicePublicKey, WindowsHello, WrappedKey,
+    AccountSecret, DeviceKeyScheme, DevicePublicKey, WindowsHello, WindowsPassword, WrappedKey,
 };
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
 
@@ -2804,6 +2804,60 @@ pub fn unwrap_for_windows_hello(
     Ok(secret.as_bytes().to_vec())
 }
 
+/// Wraps the account secret for a Keystead password on Windows: `signature` is the TPM
+/// password key's over `challenge`, and `public_key` that key's. The same as
+/// `wrap_for_windows_hello`, with its own scheme
+/// (`windows-password-hkdf-sha256-xchacha20poly1305`).
+#[uniffi::export]
+pub fn wrap_for_windows_password(
+    account_secret: Vec<u8>,
+    signature: Vec<u8>,
+    challenge: Vec<u8>,
+    public_key: Vec<u8>,
+) -> Result<String, CoreError> {
+    let secret = account_secret_from(account_secret)?;
+    let key = WindowsPassword {
+        signature: &signature,
+        challenge: &challenge,
+        public_key: &public_key,
+    };
+    let wrapped = secret.wrap_for_windows_password(&key).map_err(|_| {
+        invalid("the password key's signature, a 32-byte challenge and a public key are needed")
+    })?;
+    serde_json::to_string(&wrapped).map_err(|error| CoreError::Failed {
+        message: error.to_string(),
+    })
+}
+
+/// Opens the account secret wrapped by `wrap_for_windows_password`, with the same TPM key's
+/// signature over the same challenge.
+#[uniffi::export]
+pub fn unwrap_for_windows_password(
+    wrapped: String,
+    signature: Vec<u8>,
+    challenge: Vec<u8>,
+    public_key: Vec<u8>,
+) -> Result<Vec<u8>, CoreError> {
+    let wrapped: WrappedKey =
+        serde_json::from_str(&wrapped).map_err(|_| invalid("that isn't a wrapped key"))?;
+    let key = WindowsPassword {
+        signature: &signature,
+        challenge: &challenge,
+        public_key: &public_key,
+    };
+    let secret = AccountSecret::unwrap_for_windows_password(&wrapped, &key).map_err(|error| {
+        CoreError::Failed {
+            message: match error {
+                keystead_core::Error::Decrypt => {
+                    "The Keystead password's key doesn't open this PC's account secret".to_owned()
+                }
+                other => other.to_string(),
+            },
+        }
+    })?;
+    Ok(secret.as_bytes().to_vec())
+}
+
 /// Reads the 24 words of a recovery kit back into the account secret. Spacing, case and
 /// numbering don't matter; a mistyped word is reported.
 #[uniffi::export]
@@ -3084,6 +3138,44 @@ fn invalid(message: &str) -> CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_secret_comes_back_for_a_windows_password_only_with_the_same_signature() {
+        let secret = vec![5u8; 32];
+        let (signature, challenge, public_key) = (vec![1u8; 256], vec![2u8; 32], vec![3u8; 294]);
+        let wrapped = wrap_for_windows_password(
+            secret.clone(),
+            signature.clone(),
+            challenge.clone(),
+            public_key.clone(),
+        )
+        .unwrap();
+        assert!(wrapped.contains("\"scheme\":\"windows-password-hkdf-sha256-xchacha20poly1305\""));
+        assert_eq!(
+            unwrap_for_windows_password(
+                wrapped.clone(),
+                signature.clone(),
+                challenge.clone(),
+                public_key.clone()
+            )
+            .unwrap(),
+            secret
+        );
+        match unwrap_for_windows_password(
+            wrapped.clone(),
+            vec![9u8; 256],
+            challenge.clone(),
+            public_key.clone(),
+        ) {
+            Err(CoreError::Failed { message }) => assert_eq!(
+                message,
+                "The Keystead password's key doesn't open this PC's account secret"
+            ),
+            other => panic!("expected a failure, got {:?}", other.map(|_| ())),
+        }
+        // Windows Hello's unwrapping doesn't take it.
+        assert!(unwrap_for_windows_hello(wrapped, signature, challenge, public_key).is_err());
+    }
 
     #[test]
     fn the_account_secret_comes_back_from_windows_hello_only_with_the_same_signature() {

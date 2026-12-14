@@ -20,7 +20,7 @@ public partial class MainWindow
     private static bool Animates => Animations && SystemParameters.ClientAreaAnimation;
 
     private FrameworkElement[] Dialogs => [AskOverlay, PickOverlay, KitOverlay, AddDeviceOverlay, ShareOverlay,
-        JobOverlay, HistoryOverlay, PortOverlay, HelpOverlay, GroupOverlay];
+        JobOverlay, HistoryOverlay, PortOverlay, HelpOverlay, GroupOverlay, SetPasswordOverlay, PasswordOverlay];
 
     /// Where the keyboard was before a dialog opened, for when they've all closed.
     private IInputElement? focusBeforeDialog;
@@ -68,8 +68,22 @@ public partial class MainWindow
 
     private void DialogClosed()
     {
-        if (Dialogs.Any(each => each.IsVisible) || !IsVisible)
+        if (!IsVisible)
         {
+            return;
+        }
+        if (Dialogs.Any(each => each.IsVisible))
+        {
+            // One over another closed, as the password dialog over Change password: the
+            // keyboard goes back into the one still open.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (Dialogs.LastOrDefault(each => each.IsVisible) is { } open
+                    && !(Keyboard.FocusedElement is DependencyObject focused && open.IsAncestorOf(focused)))
+                {
+                    open.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                }
+            });
             return;
         }
         var back = focusBeforeDialog;

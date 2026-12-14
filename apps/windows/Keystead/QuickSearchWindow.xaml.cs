@@ -25,6 +25,7 @@ internal partial class QuickSearchWindow : Window
     public QuickSearchWindow(AppModel model)
     {
         InitializeComponent();
+        LockUnlock.Model = model;
         this.model = model;
         list = new QuickList(model, limit: 50);
         DataContext = list;
@@ -77,6 +78,11 @@ internal partial class QuickSearchWindow : Window
             Tray.SetForegroundWindow(new WindowInteropHelper(this).Handle);
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
+                if (model.Phase == Phase.Locked && LockUnlock.AsksPassword)
+                {
+                    LockUnlock.FocusField();
+                    return;
+                }
                 SearchBox.Focus();
                 Keyboard.Focus(SearchBox);
             });
@@ -107,6 +113,10 @@ internal partial class QuickSearchWindow : Window
             case nameof(AppModel.Status):
                 ShowState();
                 break;
+            case nameof(AppModel.PasswordProblem) or nameof(AppModel.CheckingPassword)
+                or nameof(AppModel.UnlocksWithPassword) or nameof(AppModel.UnlocksWithHello):
+                LockUnlock.Refresh();
+                break;
         }
     });
 
@@ -118,6 +128,7 @@ internal partial class QuickSearchWindow : Window
         ResultsScroller.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Visibility = unlocked && list.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LockedPanel.Visibility = phase == Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
+        LockUnlock.Refresh();
         LockedTitle.Text = $"{AppIdentity.Name} is locked";
         OtherText.Visibility = !unlocked && phase != Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
         OtherText.Text = phase == Phase.Working ? model.Status : $"Set up {AppIdentity.Name} in its window first.";
@@ -190,7 +201,7 @@ internal partial class QuickSearchWindow : Window
                 e.Handled = true;
                 if (model.Phase == Phase.Locked)
                 {
-                    await model.UnlockAsync();
+                    await LockUnlock.UnlockAsync();
                     return;
                 }
                 if (list.PickedRow is { } row)
@@ -216,7 +227,6 @@ internal partial class QuickSearchWindow : Window
         }
     }
 
-    private async void UnlockClicked(object sender, RoutedEventArgs e) => await model.UnlockAsync();
 
     /// Closes and copies, as the Mac's does: the app you were in is in front again.
     private async Task CopyAsync(QuickRow row, QuickCopy what)

@@ -5,7 +5,8 @@ using Keystead.Core;
 namespace Keystead;
 
 /// Changing this account's Recovery Kit (0.40.0 and later), as on the Mac: a new secret,
-/// wrapped for Windows Hello beside the account's before the server hears of it, until a
+/// wrapped for Windows Hello and the Keystead password, as the account's is, beside it
+/// before the server hears of it, until a
 /// sync says the change is done (it takes the old one's place) or ended (it's dropped). A
 /// member's change waits for the owner to approve its fingerprint, the owner's for 72 hours.
 /// The owner approves members' changes on the Mac or with the CLI.
@@ -100,9 +101,9 @@ internal sealed partial class AppModel
         $"These invites stopped working with your old kit: {string.Join(", ", RevokedInvites)}. Invite "
         + (RevokedInvites.Count == 1 ? "them" : "each of them") + " again.";
 
-    /// Starts changing this account's Recovery Kit, after Windows Hello: the new secret is
-    /// kept, wrapped as the account's is, before the server hears of it. Then shows the new
-    /// kit to save.
+    /// Starts changing this account's Recovery Kit, after Windows Hello or the Keystead
+    /// password; with both, after each, as the new secret is wrapped for each: it's kept
+    /// so before the server hears of it. Then shows the new kit to save.
     public async Task StartKitChangeAsync()
     {
         if (vault is not { } open || Me is null)
@@ -122,29 +123,42 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
-            var hello = await WindowsHello.OpenAsync(device.HelloKey);
-            var publicKey = hello is null ? null : WindowsHello.PublicKey(hello);
-            if (hello is null || publicKey is null || !publicKey.AsSpan().SequenceEqual(device.HelloPublicKey))
+            secret = RandomNumberGenerator.GetBytes(32);
+            var next = secret;
+            var updated = device;
+            if (device.HasPassword)
             {
-                Message = "Windows Hello no longer has Keystead's key, as after its PIN was reset.";
-                return;
+                // The password's key opens the account's secret, so it's you; then wraps the new one.
+                var (typed, wrapped) = await AskPasswordAsync("change your Recovery Kit", offerHello: false,
+                    password => WithPasswordSignatureAsync(device, password, (signature, publicKey) =>
+                    {
+                        CryptographicOperations.ZeroMemory(KeysteadFfiMethods.UnwrapForWindowsPassword(
+                            device.PasswordSecret!.ToJsonString(), signature, device.Challenge, publicKey));
+                        return Wrapped(KeysteadFfiMethods.WrapForWindowsPassword(next, signature, device.Challenge, publicKey));
+                    }));
+                if (!typed)
+                {
+                    return;
+                }
+                updated = updated with { NewPasswordSecret = wrapped };
             }
-            var signature = await WindowsHello.SignAsync(hello, device.Challenge);
-            try
+            if (device.HasHello)
             {
                 // The same Windows Hello key as the account's: it opens it, so it's yours.
-                var current = KeysteadFfiMethods.UnwrapForWindowsHello(
-                    device.AccountSecret.ToJsonString(), signature, device.Challenge, publicKey);
-                CryptographicOperations.ZeroMemory(current);
-                secret = RandomNumberGenerator.GetBytes(32);
-                var wrapped = KeysteadFfiMethods.WrapForWindowsHello(secret, signature, device.Challenge, publicKey);
-                store.Save(device with { NewAccountSecret = JsonNode.Parse(wrapped)!.AsObject() });
-                kept = true;
+                var (signed, wrapped) = await WithHelloSignatureAsync(device, (signature, publicKey) =>
+                {
+                    CryptographicOperations.ZeroMemory(KeysteadFfiMethods.UnwrapForWindowsHello(
+                        device.AccountSecret!.ToJsonString(), signature, device.Challenge, publicKey));
+                    return Wrapped(KeysteadFfiMethods.WrapForWindowsHello(next, signature, device.Challenge, publicKey));
+                });
+                if (!signed)
+                {
+                    return;
+                }
+                updated = updated with { NewAccountSecret = wrapped };
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(signature);
-            }
+            store.Save(updated);
+            kept = true;
             var bytes = secret;
             await Task.Run(() => open.StartKitChange(bytes));
             var words = KeysteadFfiMethods.RecoveryWords(secret);
@@ -178,7 +192,7 @@ internal sealed partial class AppModel
         Message = null;
         try
         {
-            var opened = await OpenSecretsAsync(store.Load());
+            var opened = await OpenSecretsAsync(store.Load(), "show your new Recovery Kit");
             if (opened is not { } secrets)
             {
                 return;
@@ -273,9 +287,15 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
-            if (device.NewAccountSecret is { } next)
+            if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
             {
-                store.Save(device with { AccountSecret = next, NewAccountSecret = null });
+                store.Save(device with
+                {
+                    AccountSecret = device.NewAccountSecret ?? device.AccountSecret,
+                    NewAccountSecret = null,
+                    PasswordSecret = device.NewPasswordSecret ?? device.PasswordSecret,
+                    NewPasswordSecret = null,
+                });
             }
         }
         catch (Exception error)
@@ -291,9 +311,9 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
-            if (device.NewAccountSecret is not null)
+            if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
             {
-                store.Save(device with { NewAccountSecret = null });
+                store.Save(device with { NewAccountSecret = null, NewPasswordSecret = null });
             }
         }
         catch (Exception)

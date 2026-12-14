@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
             + "search still work. Quit it from the icon's right-click menu.";
         RecoverWords.After = RecoverButton;
+        StartPasswordPieces();
         model.PropertyChanged += ModelChanged;
         // Only the update notice and section: "checked 5 minutes ago" changes every 30 seconds.
         model.Updates.PropertyChanged += (_, _) => Dispatcher.Invoke(ShowUpdates);
@@ -47,8 +48,9 @@ public partial class MainWindow : Window
             // Says when a device is added with the Recovery Kit, also while locked.
             kitAlerts = new KitAlerts(model, this);
             kitAlerts.Start();
-            // Asks as soon as the window shows, as the Mac app does on opening.
-            Loaded += async (_, _) => await model.UnlockAsync();
+            // Asks as soon as the window shows, as the Mac app does on opening; with a
+            // Keystead password, its field waits instead.
+            Loaded += async (_, _) => await model.UnlockOnOpenAsync();
             // Locks when you step away: Keystead goes unused, Windows locks, the PC sleeps.
             // Once the window has its handle, which hears when the display turns off.
             SourceInitialized += (_, _) => StartAutoLock(testing: false);
@@ -73,8 +75,9 @@ public partial class MainWindow : Window
         JoinPage.Visibility = Shown(Phase.JoinTeam);
         NewServerPage.Visibility = Shown(Phase.NewServer);
         RecoverPage.Visibility = Shown(Phase.Recover);
-        // The words don't stay in the boxes once you leave the page, recovered or not.
-        if (model.Phase != Phase.Recover && !RecoverWords.IsClear)
+        // The words don't stay in the boxes once you leave the page, recovered or not; they wait
+        // while you choose how to unlock, and while setting up, to come back to if it stops.
+        if (model.Phase is not (Phase.Recover or Phase.ChooseUnlock or Phase.Working) && !RecoverWords.IsClear)
         {
             RecoverWords.Clear();
             ShowRecoverToggle();
@@ -90,7 +93,7 @@ public partial class MainWindow : Window
         {
             WaitingTitle.Text = "Type this code on your other device";
             WaitingNote.Text = "It checks that your account goes to this PC and nowhere else. Once you've typed it "
-                + "there, this PC adds itself, and Windows Hello asks twice.";
+                + (model.HelloAvailable ? "there, this PC adds itself, and Windows Hello asks twice." : "there, this PC adds itself.");
             WaitingCode.Text = model.JoiningCode ?? "";
             WaitingStatus.Text = "Waiting for your other device…";
             CopyCodeButton.Visibility = Visibility.Visible;
@@ -107,12 +110,20 @@ public partial class MainWindow : Window
             }
             WaitingStatus.Text = model.OwnerUnreachable ? "Can't reach the server; still trying…" : "Waiting for the owner…";
         }
+        FinishNote.Text = model.HelloAvailable
+            ? "Finish recovering to keep them on this PC. Windows Hello asks twice: to make Keystead's key, then to use it."
+            : "Finish recovering to keep them on this PC.";
         LockedPage.Visibility = Shown(Phase.Locked);
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
+        ShowPassword();
         if (model.Phase != shownPhase)
         {
             shownPhase = model.Phase;
+            if (model.Phase == Phase.ChooseUnlock)
+            {
+                OpenUnlockChoice();
+            }
             FocusFirstField();
         }
         WorkingStatus.Text = model.Status;
@@ -559,7 +570,11 @@ public partial class MainWindow : Window
     private void SetupLineChanged(object sender, TextChangedEventArgs e) =>
         AddThisPcButton.IsEnabled = SetupLine.Text.Trim().Length > 0;
 
-    private async void AddThisPcClicked(object sender, RoutedEventArgs e) => await model.AddThisPcAsync(SetupLine.Text);
+    private async void AddThisPcClicked(object sender, RoutedEventArgs e)
+    {
+        var line = SetupLine.Text;
+        await model.ChooseUnlockAsync("Continue", () => model.AddThisPcAsync(line));
+    }
 
     private async void AddDeviceClicked(object sender, RoutedEventArgs e) => await model.StartAddingDeviceAsync();
 
@@ -644,21 +659,25 @@ public partial class MainWindow : Window
         {
             return;
         }
-        await model.JoinAsync(chosen);
-        if (model.Phase == Phase.Unlocked && model.Me is { } me)
+        await model.ChooseUnlockAsync("Join", async () =>
         {
-            model.Message = chosen.Key is null
-                ? $"Joined. Read your fingerprint to the team's owner, who approves you: {me.Fingerprint}"
-                : "Joined. Your team owner's Keystead approves you on its own.";
-        }
+            await model.JoinAsync(chosen);
+            if (model.Phase == Phase.Unlocked && model.Me is { } me)
+            {
+                model.Message = chosen.Key is null
+                    ? $"Joined. Read your fingerprint to the team's owner, who approves you: {me.Fingerprint}"
+                    : "Joined. Your team owner's Keystead approves you on its own.";
+            }
+        });
     }
 
-    private async void SetUpClicked(object sender, RoutedEventArgs e) =>
-        await model.SetUpAsync(ServerAddress.Text.Trim(), SetupCode.Text.Trim(), OwnerName.Text.Trim());
+    private async void SetUpClicked(object sender, RoutedEventArgs e)
+    {
+        var (server, code, name) = (ServerAddress.Text.Trim(), SetupCode.Text.Trim(), OwnerName.Text.Trim());
+        await model.ChooseUnlockAsync("Set up", () => model.SetUpAsync(server, code, name));
+    }
 
     // MARK: Locked and unlocked
-
-    private async void UnlockClicked(object sender, RoutedEventArgs e) => await model.UnlockAsync();
 
     private void LockClicked(object sender, RoutedEventArgs e) => model.Lock();
 
@@ -694,11 +713,23 @@ public partial class MainWindow : Window
         RecoverShowText.Text = RecoverWords.Shown ? "Hide" : "Show";
     }
 
-    private async void RecoverClicked(object sender, RoutedEventArgs e) =>
-        await model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words);
+    private async void RecoverClicked(object sender, RoutedEventArgs e)
+    {
+        // Words that aren't a kit's say so here, before choosing how to unlock.
+        if (!model.ReadsAsRecoveryWords(RecoverWords.Words))
+        {
+            return;
+        }
+        // The words stay in their boxes until it's done (`Update`), read only then.
+        await model.ChooseUnlockAsync("Recover",
+            () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words));
+    }
 
-    private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e) =>
-        await model.RecoverWithHelpAsync(RecoveryLine.Text);
+    private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e)
+    {
+        var line = RecoveryLine.Text;
+        await model.ChooseUnlockAsync("Continue", () => model.RecoverWithHelpAsync(line));
+    }
 
     private void CancelWaitingClicked(object sender, RoutedEventArgs e)
     {
@@ -801,10 +832,15 @@ public partial class MainWindow : Window
             Phase.AddThisPc => SetupLine,
             Phase.Recover => RecoverServer,
             Phase.RecoverWithHelp => RecoveryLine,
-            Phase.Locked => UnlockButton,
+            Phase.Locked => LockUnlock.AsksPassword ? null : LockUnlock.Button,
+            Phase.ChooseUnlock => model.HelloAvailable ? ChooseHello : ChoicePassword.Box,
             Phase.Unlocked => SearchBox,
             _ => null,
         };
+        if (model.Phase == Phase.Locked && LockUnlock.AsksPassword)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, LockUnlock.FocusField);
+        }
         if (first is not null)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>

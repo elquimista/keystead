@@ -1198,7 +1198,7 @@ public partial class MainWindow
     /// them acts. False when none is open.
     private bool DialogKeyPressed(KeyEventArgs e)
     {
-        if (JobKeyPressed(e))
+        if (PasswordKeyPressed(e) || JobKeyPressed(e))
         {
             return true;
         }
@@ -1231,6 +1231,11 @@ public partial class MainWindow
     /// Locking takes the questions and lists away, unanswered.
     private void CloseDialogs()
     {
+        model.CancelPassword();
+        if (SetPasswordOverlay.Visibility == Visibility.Visible)
+        {
+            CloseSetPassword();
+        }
         if (asking is { } waiting)
         {
             asking = null;

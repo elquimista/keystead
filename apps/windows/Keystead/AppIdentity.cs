@@ -23,4 +23,8 @@ internal static class AppIdentity
 
     /// The name of a device's sign-in key in the TPM.
     public static string SignInKeyName(string deviceId) => $"{Name} sign-in key {deviceId}";
+
+    /// A new name for the TPM key a Keystead password opens: each password has its own key, so
+    /// changing it keeps the old one until the new one is saved.
+    public static string PasswordKeyName() => $"{Name} password key {Guid.NewGuid():N}";
 }

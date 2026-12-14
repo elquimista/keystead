@@ -25,7 +25,8 @@ internal sealed partial class AppModel
     /// The keys this PC sends the owner, kept while waiting for their approval and, once
     /// they've approved, until finishing works (Windows Hello cancelled, say), so the owner
     /// needn't start over.
-    private sealed record NewKeys(string Line, byte[] Secret, string DeviceId, string KeyName, TpmSigner Signer);
+    private sealed record NewKeys(
+        string Line, byte[] Secret, string DeviceId, string KeyName, TpmSigner Signer, string? Password);
 
     private NewKeys? waitingKeys;
     private bool ownerApproved;
@@ -98,7 +99,7 @@ internal sealed partial class AppModel
             // Claiming takes only the sign-in key's public half: no Windows Hello yet.
             Claim = await Task.Run(() => KeysteadFfiMethods.ClaimRecovery(
                 line, secret, deviceId, Environment.MachineName, publicSigner));
-            waitingKeys = new(line, secret, deviceId, keyName, signer);
+            waitingKeys = new(line, secret, deviceId, keyName, signer, setupPassword);
             Phase = Phase.WaitingForOwner;
             await WaitForOwnerAsync(line, wait.Token);
             ownerApproved = true;
@@ -132,6 +133,7 @@ internal sealed partial class AppModel
             {
                 _ = WindowsHello.DeleteAsync(AppIdentity.HelloKeyName);
             }
+            setupPassword = null;
             Message = null;
             Phase = Phase.RecoverWithHelp;
             return;
@@ -181,8 +183,8 @@ internal sealed partial class AppModel
         }
     }
 
-    /// The owner approved this PC's new keys: wraps the new account secret with Windows
-    /// Hello, which asks twice, keeps the keys and signs in; then shows the new Recovery
+    /// The owner approved this PC's new keys: wraps the new account secret as chosen, with
+    /// Windows Hello, which asks twice, or the Keystead password, keeps the keys and signs in; then shows the new Recovery
     /// Kit, as the old one no longer works. If that doesn't work out, the approval stays
     /// here to try again.
     public async Task FinishRecoveringWithHelpAsync()
@@ -195,10 +197,14 @@ internal sealed partial class AppModel
         var saved = false;
         try
         {
-            var (challenge, publicKey, wrapped) = await WrapWithHelloAsync(keys.Secret);
+            await CheckHelloAsync();
+            if (keys.Password is not null)
+            {
+                Show("Making your Keystead password's key…");
+            }
+            var made = await MakeUnlockKeysAsync(keys.DeviceId, keys.KeyName, keys.Secret, keys.Password);
             Show("Recovering your account…");
-            store.Save(new DeviceStore.Device(
-                keys.DeviceId, keys.KeyName, AppIdentity.HelloKeyName, challenge, publicKey, wrapped));
+            store.Save(made);
             Vault opened;
             try
             {
@@ -208,9 +214,11 @@ internal sealed partial class AppModel
             catch (Exception)
             {
                 store.ForgetAccount();
+                await DeleteUnlockKeysAsync(made);
                 throw;
             }
             saved = true;
+            ReadUnlockWays();
             var words = KeysteadFfiMethods.RecoveryWords(keys.Secret);
             CryptographicOperations.ZeroMemory(keys.Secret);
             waitingKeys = null;
@@ -295,7 +303,7 @@ internal sealed partial class AppModel
             return;
         }
 #endif
-        var secret = await VerifiedSecretAsync();
+        var secret = await VerifiedSecretAsync("show your Recovery Kit");
         if (secret is null)
         {
             return;
@@ -327,9 +335,10 @@ internal sealed partial class AppModel
         }
     }
 
-    /// The account secret after Windows Hello asks, to check it's you; null if it didn't
-    /// work out, with a message unless you cancelled.
-    private async Task<byte[]?> VerifiedSecretAsync()
+    /// The account secret after Windows Hello or the Keystead password asks, to check it's
+    /// you, for `reason` (as "show your Recovery Kit"); null if it didn't work out, with a
+    /// message unless you cancelled.
+    private async Task<byte[]?> VerifiedSecretAsync(string reason)
     {
         if (Phase != Phase.Unlocked)
         {
@@ -337,7 +346,7 @@ internal sealed partial class AppModel
         }
         try
         {
-            return await OpenSecretAsync(store.Load());
+            return await OpenSecretAsync(store.Load(), reason);
         }
         catch (Exception error)
         {
@@ -359,7 +368,7 @@ internal sealed partial class AppModel
         Message = null;
         if (on)
         {
-            var secret = await VerifiedSecretAsync();
+            var secret = await VerifiedSecretAsync("let the owner recover your own logins and folders");
             if (secret is null)
             {
                 Notify(nameof(Me));

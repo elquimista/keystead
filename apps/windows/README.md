@@ -3,7 +3,7 @@
 The Windows app: WPF on .NET 10, with the same Rust core as the Mac app and the CLI,
 through UniFFI's C# bindings. It sets a PC up with an account (joining a team with an
 invite, claiming a new server, adding this PC from another device, or recovering an
-account), unlocks with Windows Hello and locks when you step away.
+account), unlocks with Windows Hello or a Keystead password, and locks when you step away.
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
@@ -227,6 +227,28 @@ details in a card. Spacing is compact.
   if it still holds a password Keystead copied. Input after the time was up locks rather
   than reaching the window, and stepping away while Windows Hello asks locks as soon as
   unlocking finishes.
+- **Unlocking with a Keystead password** (0.44.0 and later), as the Mac's Settings ›
+  Security › Use a Keystead Password: for Remote Desktop, where Windows Hello can't be
+  used, and PCs without Windows Hello (`AppModel.Password.cs`). Every page that sets up a
+  PC (Set up, Join, Add this PC, Recover and Recover with help) continues to Choose how to
+  unlock Keystead: Windows Hello, or Windows Hello or a Keystead password; where Windows
+  Hello isn't set up, or can't be used, the password alone. The account secret is then also
+  wrapped (or only, without Windows Hello) for an RSA key in the TPM made with the
+  password as its usage authorisation (`TpmPasswordKey`, Windows' Platform Crypto
+  Provider): the TPM checks the password and its dictionary-attack protection stops
+  guessing; nothing made from the password is stored (docs/format.md). The lock screen,
+  quick search and the panel ask for it, with Use Windows Hello where that unlocks too;
+  exporting, the Recovery Kit, sending your account to a new device and letting the owner
+  keep your key ask in a dialog, as the Mac's does. A wrong one clears the field and says
+  so; from the fifth in a row, each try waits longer (30 seconds, doubling, up to 15
+  minutes), since the TPM counts wrong passwords for the Windows Hello PIN too. The account
+  page's Security section sets it (at least 8 characters, asking first as the PC unlocks
+  now), changes it (a new key, the old one deleted once the new one is saved), goes back
+  to Windows Hello only, or, on a PC set up without it, adds Windows Hello. Changing the
+  Recovery Kit asks for the password, then Windows Hello, as its new secret is wrapped for
+  each. Forgot it? Windows Hello still unlocks, and the Recovery Kit brings the account
+  back. `--check` makes such a key, has a wrong password refused and opens the vault with
+  the right one.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
@@ -243,14 +265,16 @@ Recovering works as on the Mac:
 - **The Recovery Kit** is the account secret as 24 words, with the server and the owner's
   fingerprint. It shows after setting up a new server, since the owner's account then
   exists only on that PC, and after recovering with help, since the old kit stops
-  working; and on the account page, after Windows Hello. Its words stay hidden until
+  working; and on the account page, after Windows Hello or the Keystead password. Its
+  words stay hidden until
   shown, copy the way passwords do, and print through Windows' print dialog, where
   Microsoft Print to PDF saves it, on the same page the Mac app prints. Nothing keeps
   them, and they close when Keystead locks.
 - **Changing the Recovery Kit** (0.40.0 servers and later), as on the Mac: Change… on the
-  account page asks first, then Windows Hello, and shows the new kit. The new secret is
-  wrapped for Windows Hello beside the account's in `device.json` (`new_account_secret`),
-  with the same signature, before the server hears of it; unlocking opens both. Bars over
+  account page asks first, then Windows Hello (and the Keystead password, if it unlocks),
+  and shows the new kit. The new secret is wrapped for Windows Hello beside the account's
+  in `device.json` (`new_account_secret`, and `new_password_secret` for the password), with
+  the same signature, before the server hears of it; unlocking opens both. Bars over
   every page say what's next, that a change was started elsewhere (to cancel it), that it's
   done, that the owner changed theirs, and which invites that stopped. The owner approves a
   member's change on the Mac or with the CLI.
@@ -430,6 +454,12 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `picture`
 sets a made-up picture of yours (with `locked`, the lock screen shows it), `lockedme`
 shows the lock screen with your initials, and `picturemenu` opens Change picture's menu.
+`unlock=password` unlocks with a Keystead password beside Windows Hello, and
+`unlock=passwordonly` with it alone, on the lock screen, quick search, the panel and the
+account page's Security section, with `wrongpassword` (a wrong one typed) and
+`askpassword` (its dialog); `setpassword` opens Use a Keystead password's dialog. The page
+`chooseunlock` is Choose how to unlock Keystead, with `choosepassword` choosing the
+password.
 Snapshots draw without motion. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
@@ -455,7 +485,10 @@ server or Windows Hello, with a made-up newer version found, to try it by hand. 
 the clipboard. What's added or changed there stays until the window closes. It has the notification icon and quick search too,
 with its window's settings, so try them there. `--demo
 --autolocktest` writes the time since the window was last used to stderr every second and
-locks after 5 seconds of it, as the Mac's `-autoLockTest` does.
+locks after 5 seconds of it, as the Mac's `-autoLockTest` does. `--nohello` runs the app as
+on a PC without Windows Hello, so setting up with a throwaway server offers the Keystead
+password alone, and nothing shows Windows Hello's prompts. `--passwordtest` makes a
+Keystead password's TPM key, signs with the right password and a wrong one, and deletes it.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R
 18090:127.0.0.1:18090 <user>@<pc>` makes it `127.0.0.1:18090` on the PC for that

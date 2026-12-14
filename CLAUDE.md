@@ -58,7 +58,9 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   `dotnet build apps\windows\Keystead\Keystead.csproj`; `Keystead.exe --check <server>
   <setup code>` checks the chain against a throwaway server without the window or Windows
   Hello (see `apps/windows/README.md`). Setting up and unlocking show Windows Hello's
-  prompts, so a person runs them, on the PC's desktop. `scripts\package.ps1` makes a
+  prompts, so a person runs them, on the PC's desktop; a Debug build with `--nohello` sets
+  up and unlocks with a Keystead password instead, so it can be tried without them.
+  `scripts\package.ps1` makes a
   release's zip for the PC's processor; its version comes from the root `Cargo.toml`
 
 ## Rules
