@@ -67,6 +67,17 @@
             <EventSetter Event="MouseDoubleClick" Handler="LoginDoubleClicked" />
         </Style>
 
+        <!-- A login in Recently deleted: recovering it or deleting it for good, as on the Mac. -->
+        <ContextMenu x:Key="DeletedMenu">
+            <MenuItem Header="Recover" Click="RecoverLoginClicked" />
+            <MenuItem Header="Delete…" InputGestureText="Del" Click="PurgeClicked" />
+        </ContextMenu>
+        <Style x:Key="DeletedItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="ContextMenu" Value="{StaticResource DeletedMenu}" />
+        </Style>
+
         <!-- Flat buttons, as on a command bar. -->
         <Style x:Key="CommandButton" TargetType="Button" BasedOn="{StaticResource {x:Static ToolBar.ButtonStyleKey}}">
             <Setter Property="Padding" Value="8,5" />
@@ -1240,6 +1251,144 @@
                         </Grid>
                     </Grid>
 
+                    <!-- Recently deleted, laid out as the list and the login are: logins deleted in
+                         the last 30 days, searched on their own, and the one selected, to recover
+                         or delete for good. -->
+                    <Grid x:Name="DeletedPane">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" MinWidth="300" />
+                        </Grid.ColumnDefinitions>
+
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
+                                <Button x:Name="PurgeAllButton" HorizontalAlignment="Right" Width="32" Height="32"
+                                        MinWidth="0" MinHeight="0" Padding="0" Click="PurgeAllClicked"
+                                        ToolTip="Delete everything here for good now"
+                                        AutomationProperties.Name="Delete all">
+                                    <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                                </Button>
+                                <Grid Margin="0,0,40,0">
+                                <TextBox x:Name="DeletedSearchBox" Padding="10,5,30,6"
+                                         Text="{Binding DeletedSearch, UpdateSourceTrigger=PropertyChanged}"
+                                         TextChanged="DeletedSearchChanged" PreviewKeyDown="DeletedSearchKeyDown"
+                                         AutomationProperties.Name="Search deleted logins" />
+                                <TextBlock x:Name="DeletedSearchHint" Text="Search deleted logins" IsHitTestVisible="False"
+                                           Margin="12,0,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" Margin="0,0,10,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Grid>
+                            <Grid DockPanel.Dock="Top" Margin="14,2,14,4">
+                                <TextBlock Text="Recently deleted" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" Margin="0,0,64,0" />
+                                <TextBlock Text="{Binding DeletedCountText}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                            <Grid>
+                                <ListView x:Name="DeletedList" ItemsSource="{Binding DeletedRows}"
+                                         SelectedItem="{Binding SelectedDeleted}"
+                                         ItemContainerStyle="{StaticResource DeletedItem}"
+                                         Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                         VirtualizingPanel.IsVirtualizing="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         AutomationProperties.Name="Deleted logins">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,4" MinHeight="36">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="28" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <ContentControl Content="{Binding}" Focusable="False"
+                                                                ContentTemplate="{StaticResource Tile}"
+                                                                VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" Margin="10,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Detail}" FontSize="12"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock x:Name="DeletedEmpty" Text="{Binding DeletedEmptyText}" TextWrapping="Wrap"
+                                           TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </DockPanel>
+
+                        <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                        <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
+                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
+                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+
+                        <Grid Grid.Column="2">
+                            <TextBlock x:Name="NoDeletedSelection" Text="Select a login to see it here."
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <DockPanel x:Name="DeletedDetailsPanel">
+                                <Grid DockPanel.Dock="Top" Margin="20,16,20,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Viewbox Width="40" Height="40" VerticalAlignment="Center">
+                                        <ContentControl Content="{Binding SelectedDeleted}" Focusable="False"
+                                                        ContentTemplate="{StaticResource Tile}" />
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding SelectedDeleted.Name}" FontSize="20"
+                                                   FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding SelectedDeleted.Deleted}" FontSize="12"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <!-- Recover, a counter-clockwise arrow rather than an undo arrow, as
+                                         on the Mac, and Delete…, beside the name. -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                                                Margin="8,0,-6,0">
+                                        <ProgressBar x:Name="DeletedBar" IsIndeterminate="True" Width="40"
+                                                     Margin="0,0,10,0" VerticalAlignment="Center" />
+                                        <Button x:Name="RecoverLoginButton" Style="{StaticResource CommandButton}"
+                                                Click="RecoverLoginClicked" ToolTip="Recover it for everyone who had it">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE777;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Recover" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="PurgeButton" Style="{StaticResource CommandButton}"
+                                                Click="PurgeClicked" ToolTip="Delete it for good now (Del)">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE74D;" Style="{StaticResource CommandGlyph}" />
+                                                <TextBlock Text="Delete…" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <StackPanel Margin="20,16,20,20">
+                                        <Border Style="{StaticResource Card}">
+                                            <ItemsControl ItemsSource="{Binding DeletedDetails}" Focusable="False"
+                                                          ItemTemplate="{StaticResource DetailRowTemplate}" />
+                                        </Border>
+                                        <TextBlock Style="{StaticResource SectionFoot}"
+                                                   Text="Recovering it gives it to everyone who had it before it was deleted, as it was then. After the date above it's gone for good." />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Grid>
+
                     <!-- Your account, as a settings page. -->
                     <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="28,20,28,28" MaxWidth="760" HorizontalAlignment="Stretch">
@@ -1607,6 +1756,31 @@
                         <TextBox x:Name="AskInput" Margin="0,16,0,0" KeyDown="AskInputKeyDown" TextChanged="AskInputChanged" />
                         <TextBlock x:Name="AskProblem" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Delete all… under way, as Finder's Empty Trash shows it on the Mac: how far it's got,
+             and Stop. -->
+        <Grid x:Name="JobOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <Button x:Name="StopJobButton" Content="Stop" Width="120" HorizontalAlignment="Right"
+                                Click="StopJobClicked" />
+                    </Border>
+                    <StackPanel Margin="24,22,24,20">
+                        <TextBlock Text="Deleting logins for good" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <ProgressBar x:Name="JobBar" Margin="0,16,0,0" Height="4" />
+                        <TextBlock x:Name="JobText" Margin="0,8,0,0" FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </DockPanel>
             </Border>

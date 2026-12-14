@@ -360,6 +360,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 Me = await Task.Run(open.Identity);
                 await AfterSyncAsync(open, result);
                 await ReloadAsync();
+                if (IsDeletedPage)
+                {
+                    await ReloadDeletedAsync();
+                }
                 await LoadKitDevicesAsync();
                 lastSynced = DateTime.Now;
                 SyncStatus = $"Synced at {lastSynced:t}";

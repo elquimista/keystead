@@ -49,7 +49,8 @@ details in a card. Spacing is compact.
   not installed from a package do. `Keystead.exe --kitalerttest` (Debug) shows one.
 - More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,
   asking first when that changes who has it besides you; archive it, with why, or bring
-  it back; and delete it (Delete), saying who loses it. Viewing shows the logins one goes
+  it back; and delete it (Delete), saying who loses it; Recently deleted keeps it for 30
+  days. Viewing shows the logins one goes
   with and the one it signs in through, a click away. Not there yet: its history, and
   reading a one-time code's secret from a QR code; the Mac app does those.
 - **Sharing a login**, as the Mac's Share sheet (`MainWindow.Sharing.cs`,
@@ -61,6 +62,16 @@ details in a card. Spacing is compact.
   everyone else the button is Access, showing the same lists. Sharing several logins at
   once isn't there yet: the list picks one at a time. `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **Recently deleted**, as on the Mac (`AppModel.Deleted.cs`, `MainWindow.Deleted.cs`):
+  always last in the navigation pane, it lists the logins deleted in the last 30 days that
+  you could edit, with who deleted each and when, fetched from the server when it's shown
+  and after each sync while it is. It searches its own list (Ctrl+F there). Recover brings
+  the selected login back for everyone who had it, as it was, and shows it in All logins
+  (or the Archive); Delete… (also the Delete key) deletes it for good, and the bin beside
+  the search, Delete all…, deletes everything there, in a dialog with how far it's got and
+  Stop. Both ask first, and Enter cancels. Selecting several isn't there yet, as in the
+  other lists. Needs a 0.9.0 server; with an older one, the list says so. `--check`
+  recovers a deleted login, then deletes one for good and another as Delete all… does.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
@@ -218,7 +229,8 @@ fourth device to it with a line and the code that device shows, after checking a
 code is refused; recovers the new person's account with the owner's help (claim,
 approval by fingerprint, finishing); and changes that account's Recovery Kit (asked from
 its device, approved by the owner, finished by a sync). In between, it adds, edits, moves, archives and
-deletes logins through the calls the window makes. It prints each step and `PASSED`, or
+deletes logins through the calls the window makes, recovers one from Recently deleted and
+deletes two there for good. It prints each step and `PASSED`, or
 `FAILED` and why (exit code 1). It keeps nothing: its keys have their own names, and it
 deletes them, the profiles and their folder afterwards. The server stays claimed, so use a
 throwaway one.
@@ -242,13 +254,16 @@ owner's change heard), `end` (the account page scrolled to its foot), and
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `editend` (scrolled to the
 foot), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
-`ask=<delete, archive, move or leave>` (the dialog that asks first). It draws what's inside
+`ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
+`share` opens the first role's menu). Recently deleted (`section=Recently deleted`) has
+`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). It draws what's inside
 the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
 where it shows; the title bar and Mica need a screen capture.
 
 `Keystead.exe --editcheck` (Debug builds) adds, edits, moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
-about unsaved changes, and prints each step: `ok`, or `FAILED` (exit code 1).
+about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
+and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on

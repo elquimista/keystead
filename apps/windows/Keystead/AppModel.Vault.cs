@@ -61,6 +61,10 @@ internal sealed partial class AppModel
             Set(ref section, value);
             Notify(nameof(IsAccountPage));
             Refilter();
+            if (IsDeletedPage)
+            {
+                _ = ReloadDeletedAsync();
+            }
         }
     }
 
@@ -251,6 +255,8 @@ internal sealed partial class AppModel
         {
             entries.Add(new(NavKind.Archive, "Archive", "\uE7B8"));
         }
+        // Always there, as on the Mac: what's in it is known only once it's fetched.
+        entries.Add(new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"));
 
         var place = section;
         if (!entries.SequenceEqual(Sections))
@@ -754,6 +760,7 @@ internal sealed partial class AppModel
         Kit = null;
         KitCopied = false;
         ForgetAddingDevice();
+        ForgetDeleted();
         Devices = [];
         KitDevices = [];
     }

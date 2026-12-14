@@ -122,8 +122,9 @@ public partial class MainWindow : Window
         MessageText.Text = model.Message ?? "";
 
         // The unlocked window.
-        LoginsPane.Visibility = Visible(!model.IsAccountPage);
+        LoginsPane.Visibility = Visible(model.ShowsLogins);
         AccountPage.Visibility = Visible(model.IsAccountPage);
+        ShowDeleted();
         // One place is selected in the pane: a section, or your account at its foot.
         showingPlace = true;
         SectionList.SelectedItem = model.IsAccountPage ? null : model.Section;
@@ -427,7 +428,7 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (control && e.Key == Key.E && !model.IsAccountPage)
+        if (control && e.Key == Key.E && model.ShowsLogins)
         {
             _ = model.EditAsync();
             e.Handled = true;
@@ -436,11 +437,18 @@ public partial class MainWindow : Window
         if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None && !model.IsAccountPage
             && Keyboard.FocusedElement is not TextBox)
         {
-            _ = AskToDeleteAsync();
+            _ = model.IsDeletedPage ? AskToPurgeAsync() : AskToDeleteAsync();
             e.Handled = true;
             return;
         }
-        if (control && e.Key == Key.F)
+        if (control && e.Key == Key.F && model.IsDeletedPage)
+        {
+            // Recently deleted searches its own list, as on the Mac.
+            DeletedSearchBox.Focus();
+            DeletedSearchBox.SelectAll();
+            e.Handled = true;
+        }
+        else if (control && e.Key == Key.F)
         {
             if (model.IsAccountPage)
             {
@@ -455,7 +463,7 @@ public partial class MainWindow : Window
             _ = model.SyncAsync();
             e.Handled = true;
         }
-        else if (control && !model.IsAccountPage && model.Selected is not null)
+        else if (control && model.ShowsLogins && model.Selected is not null)
         {
             // Text selected in a box copies as text does.
             if (e.Key == Key.C && Keyboard.FocusedElement is TextBox { SelectionLength: > 0 })

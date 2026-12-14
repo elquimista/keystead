@@ -425,7 +425,7 @@ internal sealed partial class AppModel
     {
         var shared = item.SharedWith.Concat(item.SharedWithGroups.Select(group => $"everyone in {group}")).ToList();
         var people = Joined(shared);
-        const string back = " For 30 days, Recently Deleted in the Mac app can bring it back.";
+        const string back = " Recently deleted can bring it back for 30 days.";
         string whoLoses;
         if (item.Folder is { } folder)
         {
@@ -602,8 +602,9 @@ internal sealed partial class AppModel
 
     // MARK: Related logins
 
-    /// Shows another login, from a related one or the one it signs in with: in the list shown
-    /// if it's there, else in All logins, or the Archive for an archived one.
+    /// Shows another login, from a related one or the one it signs in with, or one just
+    /// recovered: in the list shown if it's there, else in All logins, or the Archive for an
+    /// archived one.
     public void ShowLogin(string id)
     {
         if (Find(id) is not { } item)
@@ -612,7 +613,7 @@ internal sealed partial class AppModel
         }
         AfterEditing(() =>
         {
-            if (!rows.Any(row => row.Id == id))
+            if (!ShowsLogins || !rows.Any(row => row.Id == id))
             {
                 var kind = item.ArchivedAt is null ? NavKind.AllLogins : NavKind.Archive;
                 section = Sections.FirstOrDefault(entry => entry.Kind == kind) ?? Sections.FirstOrDefault();

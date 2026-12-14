@@ -21,6 +21,16 @@ internal interface ILoginSource
     ServerAbilities Abilities();
     /// Whether the server keeps deleted logins for 30 days (0.9.0 and later): asks it.
     bool KeepsDeleted();
+    /// Logins deleted in the last 30 days that you can bring back, newest first: asks the
+    /// server. Null if it's older than 0.9.0 and keeps none.
+    DeletedLogin[]? DeletedLogins();
+    /// Brings a deleted login back, for everyone who had it.
+    SaveOutcome UndeleteLogin(string itemId);
+    /// Deletes a deleted login for good now, instead of after 30 days.
+    void PurgeLogin(string itemId);
+    /// Deletes deleted logins for good, many to a request with a 0.23.0 server. `progress`
+    /// hears how many have gone, and can stop it between requests. Returns how many went.
+    ulong PurgeLogins(string[] itemIds, JobProgress progress);
     /// Adds a login to a folder, or with none as yours alone; returns its id.
     string AddLogin(string? folder, LoginFields fields);
     SaveOutcome UpdateLogin(string itemId, LoginFields fields);
@@ -87,6 +97,10 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
         Related: vault.ServerTakesRelated(), Archive: vault.ServerTakesArchive());
 
     public bool KeepsDeleted() => vault.DeletedLogins() is not null;
+    public DeletedLogin[]? DeletedLogins() => vault.DeletedLogins();
+    public SaveOutcome UndeleteLogin(string itemId) => vault.UndeleteLogin(itemId);
+    public void PurgeLogin(string itemId) => vault.PurgeLogin(itemId);
+    public ulong PurgeLogins(string[] itemIds, JobProgress progress) => vault.PurgeLogins(itemIds, progress);
 
     public string AddLogin(string? folder, LoginFields fields) => vault.AddLogin(folder, fields);
     public SaveOutcome UpdateLogin(string itemId, LoginFields fields) => vault.UpdateLogin(itemId, fields);

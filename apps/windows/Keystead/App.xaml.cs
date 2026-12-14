@@ -31,8 +31,9 @@ namespace Keystead;
 ///                                                scrolled to its foot), update=<available,
 ///                                                uptodate, failed, checking or
 ///                                                unchecked>, and editing's options (see
-///                                                MainWindow.ShowDemoEditingAsync), in Debug
-///                                                builds
+///                                                MainWindow.ShowDemoEditingAsync) or
+///                                                Recently deleted's (ShowDemoDeletedAsync),
+///                                                in Debug builds
 ///   Keystead.exe --kitalerttest                  shows a made-up notification about a
 ///                                                device added with the Recovery Kit (Debug
 ///                                                builds only)
@@ -190,10 +191,25 @@ public partial class App : Application
         }
         if (Option("select") is { } login)
         {
-            model.Selected = model.Rows.First(row => row.Name == login);
+            if (model.IsDeletedPage)
+            {
+                await model.ReloadDeletedAsync();
+                model.SelectedDeleted = model.DeletedRows.First(row => row.Name == login);
+            }
+            else
+            {
+                model.Selected = model.Rows.First(row => row.Name == login);
+            }
         }
 #if DEBUG
-        await window.ShowDemoEditingAsync(options);
+        if (model.IsDeletedPage)
+        {
+            await window.ShowDemoDeletedAsync(options);
+        }
+        else
+        {
+            await window.ShowDemoEditingAsync(options);
+        }
 #endif
         if (options.Contains("reveal"))
         {

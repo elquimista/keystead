@@ -50,6 +50,21 @@ internal sealed class DemoLogins : ILoginSource
         Login("15", "Google", "sam@example.com", "accounts.google.com"),
     ];
 
+    /// Recently deleted: each login as it was, with who deleted it and when, newest first.
+    private readonly List<(ItemSummary Login, DeletedLogin Deleted)> deleted =
+    [
+        Gone(Login("20", "Old VPN", "sam", "vpn.example.com", folder: "Production"), "Mo Chen", daysAgo: 2),
+        Gone(Login("21", "Staging database", "keystead", "db-staging.internal.example.com", folder: "Databases",
+            tileIcon: "symbol:key", tileColor: "indigo"), Me.Name, daysAgo: 9),
+        Gone(Login("22", "Conference Wi-Fi", "", "", tileIcon: "symbol:wifi", tileColor: "teal"), Me.Name, daysAgo: 26),
+    ];
+
+    private static (ItemSummary, DeletedLogin) Gone(ItemSummary login, string by, double daysAgo)
+    {
+        var at = DateTimeOffset.UtcNow.AddDays(-daysAgo).ToUnixTimeSeconds();
+        return (login, new DeletedLogin(login.Id, login.Name, login.Username, login.Folder, by, at, at + 30 * 86_400));
+    }
+
     /// What was saved here, by login: its password, notes and the rest.
     private readonly Dictionary<string, LoginDetails> saved = [];
     private int nextId = 100;
@@ -202,8 +217,38 @@ internal sealed class DemoLogins : ILoginSource
 
     public SaveOutcome DeleteLogin(string itemId)
     {
+        deleted.Insert(0, Gone(Find(itemId), Me.Name, daysAgo: 0));
         logins.RemoveAll(login => login.Id == itemId);
         return new SaveOutcome.Saved(3);
+    }
+
+    public DeletedLogin[]? DeletedLogins() => [.. deleted.Select(entry => entry.Deleted)];
+
+    public SaveOutcome UndeleteLogin(string itemId)
+    {
+        var entry = deleted.First(entry => entry.Login.Id == itemId);
+        deleted.Remove(entry);
+        logins.Add(entry.Login);
+        return new SaveOutcome.Saved(4);
+    }
+
+    public void PurgeLogin(string itemId) => deleted.RemoveAll(entry => entry.Login.Id == itemId);
+
+    /// One at a time, slowly enough to see the dialog's bar move.
+    public ulong PurgeLogins(string[] itemIds, JobProgress progress)
+    {
+        ulong went = 0;
+        foreach (var itemId in itemIds)
+        {
+            Thread.Sleep(400);
+            deleted.RemoveAll(entry => entry.Login.Id == itemId);
+            went++;
+            if (!progress.Advanced(went, (ulong)itemIds.Length))
+            {
+                break;
+            }
+        }
+        return went;
     }
 
     public SaveOutcome MoveLogin(string itemId, string? folder)

@@ -14,6 +14,8 @@ internal enum NavKind
     NoFolder,
     Folder,
     Archive,
+    /// Logins deleted in the last 30 days, a list of its own.
+    RecentlyDeleted,
     /// "Folders", over the folders: not a place to go.
     Header,
     Account,
@@ -248,4 +250,21 @@ internal sealed class RelatedRow(string id, string label, ItemSummary? target)
         SharedWithMe: true, Role: Role.View, HasOneTimeCode: false, Fields: [], Description: "", PasswordLabel: "",
         TileColor: "gray", TileIcon: "", TileImageId: "", SignIn: "", SignInName: "", SignInLogin: "",
         ArchivedAt: null, ArchiveReason: "", ArchivedWith: null, Related: []);
+}
+
+/// A login in Recently deleted, grey as an archived one is: what it was, who deleted it and
+/// when, and its folder.
+internal sealed class DeletedRow(DeletedLogin login)
+{
+    public DeletedLogin Login { get; } = login;
+    public string Id => Login.ItemId;
+    public string Name => Login.Name;
+    public string Deleted => $"Deleted by {Login.DeletedBy} on {AppModel.Day(Login.DeletedAt)}";
+    public string Detail => Login.Folder is { } folder ? $"{Deleted} · {folder}" : Deleted;
+    public Visibility DetailVisibility => Visibility.Visible;
+    public Brush TileFill => Tiles.Gray;
+    public string TileText => Tiles.Initial(Login.Name);
+    public FontFamily TileFont => Tiles.LetterFont;
+    public ImageSource? Image => null;
+    public Visibility ImageVisibility => Visibility.Collapsed;
 }

@@ -1041,7 +1041,9 @@ public partial class MainWindow
         askCheck = check;
         askDefault = accent;
         AskButtons.Children.Clear();
-        AskButtons.Width = buttons.Length * 130;
+        // As wide as Windows' own dialogs make them, and wider for a longer label: they share
+        // the width evenly.
+        AskButtons.MinWidth = buttons.Length * 130;
         for (var index = 0; index < buttons.Length; index++)
         {
             var answer = index;
@@ -1109,6 +1111,10 @@ public partial class MainWindow
     /// them acts. False when none is open.
     private bool DialogKeyPressed(KeyEventArgs e)
     {
+        if (JobKeyPressed(e))
+        {
+            return true;
+        }
         if (AskOverlay.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape)

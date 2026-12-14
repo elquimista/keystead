@@ -95,6 +95,9 @@ internal static class Tiles
         return Brush(color);
     }
 
+    /// An archived or deleted login's grey.
+    public static Brush Gray => Brush(Named["gray"]);
+
     private static Brush Brush(Color color)
     {
         if (!Brushes.TryGetValue(color, out var brush))

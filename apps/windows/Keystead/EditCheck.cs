@@ -4,8 +4,9 @@ using Keystead.Core;
 namespace Keystead;
 
 /// `Keystead.exe --editcheck` (Debug builds): drives the window's model through adding,
-/// editing, moving, archiving and deleting logins on the demo's made-up ones, as clicks
-/// would, and says what each step did. No window, server or Windows Hello.
+/// editing, moving, archiving and deleting logins on the demo's made-up ones, then
+/// recovering one and deleting the rest for good in Recently deleted, as clicks would, and
+/// says what each step did. No window, server or Windows Hello.
 internal static class EditCheck
 {
     public static async Task<bool> RunAsync(Action<string> report)
@@ -151,10 +152,39 @@ internal static class EditCheck
         model.Section = model.Sections.First();
         model.Selected = Row("Office router");
         Check(AppModel.DeleteConsequence(model.Selected.Item, keeps: true)
-            == "It's deleted for everyone in “Finance”. For 30 days, Recently Deleted in the Mac app can bring it back.",
+            == "It's deleted for everyone in “Finance”. Recently deleted can bring it back for 30 days.",
             "deleting asks, saying who loses it");
         await model.DeleteSelectedAsync();
         Check(model.Rows.All(row => row.Name != "Office router") && model.Selected is not null, "deleted, and another selected");
+
+        // Recently deleted lists it; Recover brings it back where it was; Delete… deletes one
+        // for good, and Delete all… the rest.
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.RecentlyDeleted);
+        await model.ReloadDeletedAsync();
+        Check(model.IsDeletedPage && !model.ShowsLogins && model.DeletedRows.FirstOrDefault()?.Name == "Office router"
+            && model.SelectedDeleted == model.DeletedRows[0], "Recently deleted lists it first, selected");
+        Check(model.DeletedDetails.Any(row => row.Label == "Folder" && row.Value == "Finance")
+            && model.SelectedDeleted!.Deleted.StartsWith($"Deleted by {DemoLogins.Me.Name} on ", StringComparison.Ordinal),
+            "with its folder, and who deleted it when");
+        model.DeletedSearch = "vpn";
+        Check(model.DeletedRows.Count == 1 && model.DeletedRows[0].Name == "Old VPN", "it searches its own list");
+        model.DeletedSearch = "";
+        model.SelectedDeleted = model.DeletedRows.First(row => row.Name == "Office router");
+        await model.RecoverSelectedAsync();
+        Check(model.ShowsLogins && model.Selected?.Name == "Office router" && model.Selected.Item.Folder == "Finance",
+            "Recover brings it back to its folder, and shows it");
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.RecentlyDeleted);
+        await model.ReloadDeletedAsync();
+        var left = model.DeletedRows.Count;
+        model.SelectedDeleted = model.DeletedRows.First(row => row.Name == "Old VPN");
+        await model.PurgeSelectedAsync();
+        Check(model.DeletedRows.Count == left - 1 && model.DeletedRows.All(row => row.Name != "Old VPN")
+            && model.SelectedDeleted?.Name == "Staging database", "Delete… deletes one for good, and the next is selected");
+        await model.PurgeAllAsync();
+        Check(model.DeletedRows.Count == 0 && model.Job is null && !model.HasDeleted
+            && model.DeletedEmptyText.StartsWith("Logins deleted in the last 30 days", StringComparison.Ordinal),
+            "Delete all… deletes the rest, and the list says what it's for");
+        model.Section = model.Sections.First();
 
         // One you can only view can't be changed.
         model.Selected = Row("Analytics");

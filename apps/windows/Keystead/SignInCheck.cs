@@ -205,6 +205,42 @@ internal static class SignInCheck
                 }
                 report($"Deleted the mailbox's login; the server {(keeps ? "keeps it 30 days" : "keeps no deleted logins")}");
 
+                if (keeps)
+                {
+                    step = "recovering a login as Recently deleted does";
+                    var entry = (source.DeletedLogins() ?? []).FirstOrDefault(login => login.ItemId == mailbox);
+                    var undeleted = entry is null ? null : source.UndeleteLogin(mailbox);
+                    var isBack = source.Items().Any(login => login.Id == mailbox);
+                    var stillListed = (source.DeletedLogins() ?? []).Any(login => login.ItemId == mailbox);
+                    if (entry is null || entry.DeletedBy != name || entry.KeptUntil - entry.DeletedAt != 30 * 86_400
+                        || undeleted is not SaveOutcome.Saved || !isBack || stillListed)
+                    {
+                        report($"FAILED {step}: listed {entry is not null}, deleted by “{entry?.DeletedBy}”, kept "
+                            + $"{(entry is null ? 0 : entry.KeptUntil - entry.DeletedAt)} s, recovered "
+                            + $"{undeleted is SaveOutcome.Saved}, back {isBack}, still listed {stillListed}");
+                        return false;
+                    }
+                    report($"Found it in Recently deleted, deleted by {entry.DeletedBy}, kept until "
+                        + $"{AppModel.Day(entry.KeptUntil)}; recovered it, and it's back in the list");
+
+                    step = "deleting logins for good";
+                    source.DeleteLogin(mailbox);
+                    source.DeleteLogin(editedId);
+                    source.PurgeLogin(mailbox);
+                    var afterOne = (source.DeletedLogins() ?? []).Select(login => login.ItemId).ToList();
+                    var heard = 0;
+                    var went = source.PurgeLogins([editedId], new JobRelay((_, _) => heard++));
+                    var afterAll = (source.DeletedLogins() ?? []).Select(login => login.ItemId).ToList();
+                    if (afterOne.Contains(mailbox) || !afterOne.Contains(editedId) || went != 1 || heard == 0
+                        || afterAll.Contains(editedId))
+                    {
+                        report($"FAILED {step}: after one, listed [{string.Join(", ", afterOne)}]; then {went} went "
+                            + $"({heard} reports), listed [{string.Join(", ", afterAll)}]");
+                        return false;
+                    }
+                    report("Deleted one for good, then the rest as Delete all… does; Recently deleted lists neither");
+                }
+
                 step = "inviting someone";
                 var made = vault.Invite("Windows guest");
                 var invite = KeysteadFfiMethods.ParseInvite(made.Command);
