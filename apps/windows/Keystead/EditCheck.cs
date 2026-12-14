@@ -5,8 +5,8 @@ namespace Keystead;
 
 /// `Keystead.exe --editcheck` (Debug builds): drives the window's model through adding,
 /// editing, moving, archiving and deleting logins on the demo's made-up ones, then
-/// recovering one and deleting the rest for good in Recently deleted, as clicks would, and
-/// says what each step did. No window, server or Windows Hello.
+/// recovering one and deleting the rest for good in Recently deleted, and restoring an
+/// earlier version from a login's history, as clicks would, and says what each step did. No window, server or Windows Hello.
 internal static class EditCheck
 {
     public static async Task<bool> RunAsync(Action<string> report)
@@ -197,6 +197,22 @@ internal static class EditCheck
         Check(model.RelatedRows.Any(row => row.Title == "Domain registrar"), "and the other way round, as linking to it");
         model.ShowLogin(model.RelatedRows.First(row => row.Title == "Domain registrar").Id);
         Check(model.Selected?.Name == "Domain registrar", "a click shows it");
+
+        // History: the versions, an earlier one's fields, and restoring it.
+        Check(!AppModel.CanSeeHistory(Row("Analytics").Item), "a login you can only view has no History");
+        model.Selected = Row("GitHub");
+        var github = model.Selected.Item;
+        var history = await model.HistoryAsync(github);
+        Check(history.Length == 5 && history[0].Current && !history[^1].Readable
+            && HistoryEntryRow.Changes(history[0]) == "Changed the password"
+            && HistoryEntryRow.Changes(history[2]) == "Shared or moved"
+            && HistoryEntryRow.Changes(history[3]) == "Changed the password and one-time code"
+            && HistoryEntryRow.Changes(history[4]) == "From before it was shared with you",
+            "History lists its versions, newest first, saying what each changed");
+        var older = await model.HistoryVersionAsync(github, 4);
+        Check(older.Name == "GitHub" && older.Password == "older-password-4", "an earlier version opens with its fields");
+        Check(await model.RestoreVersionAsync(github, 4) is null && model.Notice == "Restored version 4 of “GitHub”."
+            && model.Selected?.Id == github.Id, "restoring it saves it as a new version, and the login stays selected");
 
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");

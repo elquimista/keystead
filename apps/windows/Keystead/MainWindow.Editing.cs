@@ -627,8 +627,8 @@ public partial class MainWindow
 
     // MARK: More: moving, archiving, deleting
 
-    /// More, beside Edit: Move to folder…, Archive… or Unarchive, then Delete…, as the
-    /// list's right-click menu has them.
+    /// More, beside Edit: History…, Move to folder…, Archive… or Unarchive, then Delete…, as
+    /// the list's right-click menu has them.
     private void MoreClicked(object sender, RoutedEventArgs e)
     {
         if (model.Selected?.Item is not { } item)
@@ -643,6 +643,8 @@ public partial class MainWindow
             menu.Items.Add(entry);
             return entry;
         }
+        Add("History…", HistoryClicked, AppModel.CanSeeHistory(item), gesture: "Ctrl+H");
+        menu.Items.Add(new Separator());
         Add("Move to folder…", MoveClicked, AppModel.CanMove(item));
         if (item.ArchivedAt is null)
         {
@@ -1138,7 +1140,7 @@ public partial class MainWindow
             }
             return true;
         }
-        return ShareKeyPressed(e);
+        return HistoryKeyPressed(e) || ShareKeyPressed(e);
     }
 
     /// Locking takes the questions and lists away, unanswered.
@@ -1152,6 +1154,7 @@ public partial class MainWindow
         }
         Picked(null);
         CloseShare();
+        CloseHistory();
         TilePopup.IsOpen = false;
     }
 

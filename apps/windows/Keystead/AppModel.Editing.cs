@@ -448,7 +448,7 @@ internal sealed partial class AppModel
     }
 
     /// "Mo, Ana and everyone in Ops".
-    private static string Joined(IReadOnlyList<string> names) => names.Count switch
+    internal static string Joined(IReadOnlyList<string> names) => names.Count switch
     {
         0 => "",
         1 => names[0],

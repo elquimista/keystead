@@ -38,6 +38,12 @@ internal interface ILoginSource
     SaveOutcome MoveLogin(string itemId, string? folder);
     uint ArchiveLogins(string[] itemIds, string reason);
     uint UnarchiveLogins(string[] itemIds);
+    /// A login's versions, newest first, fetched fresh (editors and managers).
+    HistoryEntry[] History(string itemId);
+    /// A version from the history last fetched, every field as it was then.
+    HistoryVersion HistoryVersion(string itemId, ulong version);
+    /// Brings back a version from the history last fetched, as a new version.
+    SaveOutcome RestoreVersion(string itemId, ulong version);
     /// The logins that may hold the mailbox or account a login signs in with.
     string[] SignInCandidates(string with, string username, string itemId);
     /// The icon of the website `url` is on: one another login keeps for the site, or else
@@ -108,6 +114,9 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public SaveOutcome MoveLogin(string itemId, string? folder) => vault.MoveLogin(itemId, folder);
     public uint ArchiveLogins(string[] itemIds, string reason) => vault.ArchiveLogins(itemIds, reason);
     public uint UnarchiveLogins(string[] itemIds) => vault.UnarchiveLogins(itemIds);
+    public HistoryEntry[] History(string itemId) => vault.History(itemId);
+    public HistoryVersion HistoryVersion(string itemId, ulong version) => vault.HistoryVersion(itemId, version);
+    public SaveOutcome RestoreVersion(string itemId, ulong version) => vault.RestoreVersion(itemId, version);
     public string[] SignInCandidates(string with, string username, string itemId) =>
         vault.SignInCandidates(with, username, itemId);
     public byte[] WebsiteIcon(string url) => vault.WebsiteIcon(url);

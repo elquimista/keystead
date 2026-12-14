@@ -31,9 +31,10 @@ namespace Keystead;
 ///                                                scrolled to its foot), update=<available,
 ///                                                uptodate, failed, checking or
 ///                                                unchecked>, and editing's options (see
-///                                                MainWindow.ShowDemoEditingAsync) or
-///                                                Recently deleted's (ShowDemoDeletedAsync),
-///                                                in Debug builds
+///                                                MainWindow.ShowDemoEditingAsync), History's
+///                                                (ShowDemoHistoryAsync) or Recently
+///                                                deleted's (ShowDemoDeletedAsync), in Debug
+///                                                builds
 ///   Keystead.exe --kitalerttest                  shows a made-up notification about a
 ///                                                device added with the Recovery Kit (Debug
 ///                                                builds only)
@@ -209,6 +210,10 @@ public partial class App : Application
         else
         {
             await window.ShowDemoEditingAsync(options);
+            if (options.Contains("history"))
+            {
+                await window.ShowDemoHistoryAsync(options);
+            }
         }
 #endif
         if (options.Contains("reveal"))

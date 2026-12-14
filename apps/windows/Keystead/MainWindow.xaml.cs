@@ -428,6 +428,12 @@ public partial class MainWindow : Window
             }
             return;
         }
+        if (control && e.Key == Key.H && model.ShowsLogins)
+        {
+            _ = ShowHistoryAsync();
+            e.Handled = true;
+            return;
+        }
         if (control && e.Key == Key.E && model.ShowsLogins)
         {
             _ = model.EditAsync();

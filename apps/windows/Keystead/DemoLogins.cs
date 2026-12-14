@@ -267,6 +267,42 @@ internal sealed class DemoLogins : ILoginSource
     public uint UnarchiveLogins(string[] itemIds) =>
         Change(itemIds, login => login with { ArchivedAt = null, ArchiveReason = "", ArchivedWith = null });
 
+    /// The same made-up versions for every login: a password changed today, notes changed by
+    /// Mo, a move, a version from before 0.7.0 with no date, and one from before it was
+    /// shared with you.
+    public HistoryEntry[] History(string itemId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return
+        [
+            new(5, Me.Name, now.AddHours(-3).ToUnixTimeSeconds(), Current: true, Readable: true, ["password"]),
+            new(4, "Mo Chen", now.AddDays(-3).ToUnixTimeSeconds(), Current: false, Readable: true, ["notes"]),
+            new(3, Me.Name, now.AddDays(-8).ToUnixTimeSeconds(), Current: false, Readable: true, []),
+            new(2, Me.Name, null, Current: false, Readable: true, ["password", "one-time code"]),
+            new(1, "Mo Chen", null, Current: false, Readable: false, []),
+        ];
+    }
+
+    public HistoryVersion HistoryVersion(string itemId, ulong version)
+    {
+        var login = Find(itemId);
+        var details = Details(itemId);
+        return new(
+            Name: login.Name, Username: login.Username, Url: login.Url, Description: login.Description,
+            PasswordLabel: login.PasswordLabel, Password: version == 5 ? details.Password : $"older-password-{version}",
+            SignIn: login.SignIn, SignInName: login.SignInName, Archived: false, ArchiveReason: "",
+            Notes: version >= 4 ? details.Notes : "Recovery codes are in the safe.",
+            HasOneTimeCode: version >= 2 && login.HasOneTimeCode, Fields: details.Fields);
+    }
+
+    public SaveOutcome RestoreVersion(string itemId, ulong version)
+    {
+        var restored = HistoryVersion(itemId, version);
+        var details = Details(itemId);
+        saved[itemId] = details with { Password = restored.Password, Notes = restored.Notes };
+        return new SaveOutcome.Saved(6);
+    }
+
     public string[] SignInCandidates(string with, string username, string itemId) => logins
         .Where(login => login.Id != itemId && login.SignIn.Length == 0 && login.Url.Contains("google.com")
             && (username.Length == 0 || login.Username == username))

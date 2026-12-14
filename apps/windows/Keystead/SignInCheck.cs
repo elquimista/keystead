@@ -194,6 +194,30 @@ internal static class SignInCheck
                 }
                 report("Archived it, then brought it back into use");
 
+                step = "restoring a login's first version from its history";
+                var history = source.History(editedId);
+                var oldest = history.LastOrDefault();
+                var first = oldest is null ? null : source.HistoryVersion(editedId, oldest.Version);
+                var restored = oldest is null ? null : source.RestoreVersion(editedId, oldest.Version);
+                var afterRestore = source.History(editedId);
+                var restoredItem = source.Items().First(login => login.Id == editedId);
+                var restoredPassword = source.Password(editedId);
+                if (history.Length < 3 || !history[0].Current || oldest is not { Version: 1 }
+                    || !oldest.Changes.SequenceEqual(["created"]) || first is null || first.Name != "Windows check edit"
+                    || first.Password != password || restored is not SaveOutcome.Saved
+                    || afterRestore.Length == 0 || afterRestore[0].Version != history[0].Version + 1
+                    || restoredItem.Name != "Windows check edit" || restoredPassword != password)
+                {
+                    report($"FAILED {step}: {history.Length} versions, current first {history.FirstOrDefault()?.Current}, "
+                        + $"oldest {oldest?.Version} changed [{string.Join(", ", oldest?.Changes ?? [])}], its name "
+                        + $"“{first?.Name}”, password as added {first?.Password == password}, restored "
+                        + $"{restored is SaveOutcome.Saved}, now version {afterRestore.FirstOrDefault()?.Version}, "
+                        + $"name “{restoredItem.Name}”, password as added {restoredPassword == password}");
+                    return false;
+                }
+                report($"Listed its {history.Length} versions, newest first, opened the first as it was added and "
+                    + $"restored it as version {afterRestore[0].Version}: its name and password are back");
+
                 step = "deleting a login";
                 var deleted = source.DeleteLogin(mailbox);
                 var gone = source.Items().All(login => login.Id != mailbox);

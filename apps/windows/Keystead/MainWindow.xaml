@@ -53,6 +53,8 @@
             <MenuItem Header="Edit" InputGestureText="Ctrl+E" Click="EditClicked"
                       Visibility="{Binding ChangeVisibility}" />
             <MenuItem Header="{Binding ShareHeader}" Click="ShareLoginClicked" />
+            <MenuItem Header="History…" InputGestureText="Ctrl+H" Click="HistoryClicked"
+                      Visibility="{Binding ChangeVisibility}" />
             <MenuItem Header="Move to folder…" Click="MoveClicked" Visibility="{Binding MoveVisibility}" />
             <MenuItem Header="Archive…" Click="ArchiveClicked" Visibility="{Binding ArchiveVisibility}" />
             <MenuItem Header="Unarchive" Click="UnarchiveClicked" Visibility="{Binding UnarchiveVisibility}" />
@@ -361,6 +363,64 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </Grid>
+        </DataTemplate>
+
+        <!-- A version in History: who saved it, when, and what it changed. -->
+        <Style x:Key="HistoryItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Margin" Value="0,1" />
+        </Style>
+        <DataTemplate x:Key="HistoryEntryTemplate">
+            <Grid Margin="0,6" Opacity="{Binding Opacity}" ToolTip="{Binding Tip}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="24" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Width="24" Height="24" CornerRadius="12" VerticalAlignment="Top"
+                        Background="{DynamicResource ControlStrongFillColorDefaultBrush}">
+                    <TextBlock Text="{Binding Initials}" FontSize="10" FontWeight="SemiBold" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <!-- A field of the version picked, as the login's page shows it, marked if it changed. -->
+        <DataTemplate x:Key="HistoryRowTemplate">
+            <Border BorderThickness="{Binding DividerThickness}"
+                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                <Grid MinHeight="40" Margin="14,0,4,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Label}" Margin="0,10,12,10" VerticalAlignment="Top"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="1" Margin="0,10,8,10" VerticalAlignment="Top"
+                               Text="{Binding ShownValue}" FontFamily="{Binding ValueFont}" Opacity="{Binding ValueOpacity}"
+                               TextWrapping="{Binding Wrapping}" TextTrimming="{Binding Trimming}" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4">
+                        <Border Height="20" Margin="0,0,6,0" Padding="6,0" CornerRadius="4" VerticalAlignment="Center"
+                                Visibility="{Binding ChangedVisibility}"
+                                Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                                BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                            <TextBlock Text="Changed" FontSize="11" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        </Border>
+                        <Button Style="{StaticResource IconButton}" Content="{Binding RevealGlyph}"
+                                ToolTip="{Binding RevealTip}" Visibility="{Binding RevealVisibility}"
+                                Click="HistoryRevealClicked" AutomationProperties.Name="{Binding RevealTip}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE8C8;"
+                                ToolTip="{Binding CopyTip}" Visibility="{Binding CopyVisibility}"
+                                Click="HistoryCopyClicked" AutomationProperties.Name="{Binding CopyTip}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </DataTemplate>
 
         <!-- A row of the login's details: what it is, its value, and its buttons. -->
@@ -1731,6 +1791,97 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- History…, as the Mac's History sheet: the login's versions, newest first, and every
+             field of the one picked, with what it changed marked. Before the question dialog,
+             which asks over it before restoring. -->
+        <Grid x:Name="HistoryOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+              Visibility="Collapsed">
+            <Border Width="780" MaxHeight="680" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
+                    CornerRadius="8" BorderThickness="1" Margin="24"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
+                            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="HistoryRestoreButton" Content="Restore this version…" Padding="14,5"
+                                        Click="HistoryRestoreClicked"
+                                        ToolTip="Save it as the login's current version" />
+                                <Button x:Name="HistoryDoneButton" Content="Done" Width="126" Margin="8,0,0,0"
+                                        Style="{DynamicResource AccentButtonStyle}" Click="HistoryDoneClicked" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ProgressBar x:Name="HistoryBar" IsIndeterminate="True" Width="40" VerticalAlignment="Center" />
+                                <TextBlock x:Name="HistoryStatus" Margin="10,0,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <TextBlock x:Name="HistoryTitle" DockPanel.Dock="Top" Margin="24,22,24,0" FontSize="20"
+                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,24,16">
+                        <TextBlock x:Name="HistoryProblem" Margin="2,8,0,0" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    </StackPanel>
+                    <Grid Margin="24,14,24,0">
+                        <ProgressBar x:Name="HistoryLoading" IsIndeterminate="True" Width="80" Margin="0,60" />
+                        <TextBlock x:Name="HistoryLoadProblem" TextWrapping="Wrap" Margin="2,8,0,40"
+                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        <DockPanel x:Name="HistoryBody">
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource SectionFoot}"
+                                       Text="The server keeps the last 10 earlier versions. Restoring one saves it as a new version; if its password differs, change it at the website too." />
+                            <Border Height="400" CornerRadius="8" BorderThickness="1"
+                                    Background="{DynamicResource LayerFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="240" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ListView x:Name="HistoryList" Background="Transparent" BorderThickness="0"
+                                              Padding="4" ItemContainerStyle="{StaticResource HistoryItem}"
+                                              ItemTemplate="{StaticResource HistoryEntryTemplate}"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              SelectionChanged="HistoryVersionPicked" AutomationProperties.Name="Versions" />
+                                    <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                    <Grid Grid.Column="2">
+                                        <ProgressBar x:Name="HistoryOpening" IsIndeterminate="True" Width="60"
+                                                     VerticalAlignment="Center" />
+                                        <TextBlock x:Name="HistoryOpenProblem" TextWrapping="Wrap" Margin="16"
+                                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                        <StackPanel x:Name="HistoryLocked" VerticalAlignment="Center" Margin="24">
+                                            <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="28"
+                                                       HorizontalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="Can't be opened here" FontWeight="SemiBold" Margin="0,10,0,0"
+                                                       HorizontalAlignment="Center" />
+                                            <TextBlock Text="This version is from before this login was shared with you."
+                                                       Margin="0,4,0,0" TextWrapping="Wrap" TextAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <ScrollViewer x:Name="HistoryFieldsScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                            <StackPanel Margin="16,14,16,16">
+                                                <TextBlock x:Name="HistoryHeading" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="HistorySaved" FontSize="12" Margin="0,2,0,12" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Border Style="{StaticResource Card}">
+                                                    <ItemsControl x:Name="HistoryFields" Focusable="False"
+                                                                  ItemTemplate="{StaticResource HistoryRowTemplate}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DockPanel>
+                    </Grid>
                 </DockPanel>
             </Border>
         </Grid>

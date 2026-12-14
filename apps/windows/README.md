@@ -47,12 +47,22 @@ details in a card. Spacing is compact.
   takes it) and which opens nothing else. To show its notifications, the
   app names itself to Windows under the current user's classes (`AppUserModelId`), as apps
   not installed from a package do. `Keystead.exe --kitalerttest` (Debug) shows one.
-- More (⋯) beside Edit, and the list's right-click menu, move a login to another folder,
-  asking first when that changes who has it besides you; archive it, with why, or bring
-  it back; and delete it (Delete), saying who loses it; Recently deleted keeps it for 30
-  days. Viewing shows the logins one goes
-  with and the one it signs in through, a click away. Not there yet: its history, and
-  reading a one-time code's secret from a QR code; the Mac app does those.
+- More (⋯) beside Edit, and the list's right-click menu, show a login's History…, move it
+  to another folder, asking first when that changes who has it besides you; archive it,
+  with why, or bring it back; and delete it (Delete), saying who loses it; Recently
+  deleted keeps it for 30 days. Viewing shows the logins one goes with and the one it
+  signs in through, a click away. Not there yet: reading a one-time code's secret from a
+  QR code; the Mac app does that.
+- **History** (`MainWindow.History.cs`, `AppModel.History.cs`), as the Mac's History sheet:
+  History… in More or the right-click menu (Ctrl+H) shows a login's versions on the left,
+  newest first, with who saved each, when and what it changed (the server keeps the last
+  10 earlier ones); on the right, every field of the one picked, in the order the login's
+  page shows them and hidden as there, with what it changed marked "Changed" and scrolled
+  to. Its secrets can be shown or copied, cleared after 30 seconds as the page's are, and
+  are forgotten when another version is picked or the dialog closes. A version from before
+  the login was shared with you can't be opened. Restore this version… asks, then saves it
+  as a new version and closes; the login's page shows it, its secrets hidden again.
+  Editors and managers only. `--check` restores a login's first version.
 - **Sharing a login**, as the Mac's Share sheet (`MainWindow.Sharing.cs`,
   `AppModel.Sharing.cs`): Share beside Edit, and Share… in the list's right-click menu,
   share it with an approved person or a group, as Can view, Can edit or Can manage,
@@ -229,8 +239,8 @@ fourth device to it with a line and the code that device shows, after checking a
 code is refused; recovers the new person's account with the owner's help (claim,
 approval by fingerprint, finishing); and changes that account's Recovery Kit (asked from
 its device, approved by the owner, finished by a sync). In between, it adds, edits, moves, archives and
-deletes logins through the calls the window makes, recovers one from Recently deleted and
-deletes two there for good. It prints each step and `PASSED`, or
+deletes logins through the calls the window makes, restores one's first version from its
+history, recovers one from Recently deleted and deletes two there for good. It prints each step and `PASSED`, or
 `FAILED` and why (exit code 1). It keeps nothing: its keys have their own names, and it
 deletes them, the profiles and their folder afterwards. The server stays claimed, so use a
 throwaway one.
@@ -255,7 +265,9 @@ selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin
 (such as `google`), `showpassword`, `shownotes`, `related`, `editend` (scrolled to the
 foot), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
-`share` opens the first role's menu). Recently deleted (`section=Recently deleted`) has
+`share` opens the first role's menu). `history` opens the selected login's History, with
+`pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted
+(`section=Recently deleted`) has
 `ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). It draws what's inside
 the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
 where it shows; the title bar and Mica need a screen capture.
@@ -263,7 +275,7 @@ where it shows; the title bar and Mica need a screen capture.
 `Keystead.exe --editcheck` (Debug builds) adds, edits, moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
-and prints each step: `ok`, or `FAILED` (exit code 1).
+and restores an earlier version from a login's history, and prints each step: `ok`, or `FAILED` (exit code 1).
 
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
