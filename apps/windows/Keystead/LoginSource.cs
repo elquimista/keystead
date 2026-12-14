@@ -44,6 +44,19 @@ internal interface ILoginSource
     HistoryVersion HistoryVersion(string itemId, ulong version);
     /// Brings back a version from the history last fetched, as a new version.
     SaveOutcome RestoreVersion(string itemId, ulong version);
+    /// Checks the passwords of the logins you can change: weak, reused or set over a year
+    /// ago. They're opened in memory only.
+    PasswordHealth PasswordHealth();
+    /// Ignores these Password Health findings for a login, on each of your devices,
+    /// whatever its password is from then on.
+    SettingsSaved IgnoreHealth(string itemId, HealthProblem[] problems);
+    /// Warns about everything wrong with a login's password again.
+    SettingsSaved StopIgnoringHealth(string itemId);
+    /// Passwords to change, from the last sync: logins you can change that someone could
+    /// open before losing access, most recent first.
+    ToChange[] ToChange();
+    /// Takes a login off To change for one person, without changing its password.
+    void DismissToChange(string itemId, long userId);
     /// The logins that may hold the mailbox or account a login signs in with.
     string[] SignInCandidates(string with, string username, string itemId);
     /// The icon of the website `url` is on: one another login keeps for the site, or else
@@ -117,6 +130,11 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public HistoryEntry[] History(string itemId) => vault.History(itemId);
     public HistoryVersion HistoryVersion(string itemId, ulong version) => vault.HistoryVersion(itemId, version);
     public SaveOutcome RestoreVersion(string itemId, ulong version) => vault.RestoreVersion(itemId, version);
+    public PasswordHealth PasswordHealth() => vault.PasswordHealth();
+    public SettingsSaved IgnoreHealth(string itemId, HealthProblem[] problems) => vault.IgnoreHealth(itemId, problems);
+    public SettingsSaved StopIgnoringHealth(string itemId) => vault.StopIgnoringHealth(itemId);
+    public ToChange[] ToChange() => vault.ToChange();
+    public void DismissToChange(string itemId, long userId) => vault.DismissToChange(itemId, userId);
     public string[] SignInCandidates(string with, string username, string itemId) =>
         vault.SignInCandidates(with, username, itemId);
     public byte[] WebsiteIcon(string url) => vault.WebsiteIcon(url);

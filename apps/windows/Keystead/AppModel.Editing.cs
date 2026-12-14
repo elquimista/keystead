@@ -92,7 +92,7 @@ internal sealed partial class AppModel
     // MARK: Editing
 
     /// Edits the selected login in place.
-    public async Task EditAsync()
+    public async Task EditAsync(bool focusPassword = false)
     {
         if (!CanEditSelected || changing || selected is not { } row || source is not { } from)
         {
@@ -106,7 +106,7 @@ internal sealed partial class AppModel
             {
                 return;
             }
-            var editing = new LoginEditor(row.Item, details, known, Find);
+            var editing = new LoginEditor(row.Item, details, known, Find) { FocusPassword = focusPassword };
             Editor = editing;
             if (row.Item.TileImageId.Length > 0)
             {

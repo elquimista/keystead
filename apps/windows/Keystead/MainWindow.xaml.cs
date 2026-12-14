@@ -131,10 +131,11 @@ public partial class MainWindow : Window
         FooterList.SelectedItem = model.IsAccountPage ? AccountEntry : null;
         showingPlace = false;
         NavColumn.Width = new GridLength(model.NavExpanded ? 220 : 48);
-        EmptyList.Visibility = Visible(model.Rows.Count == 0);
+        EmptyList.Visibility = Visible(model.ListIsEmpty);
         NoSelection.Visibility = Visible(model.Selected is null && model.Rows.Count > 0);
         DetailsPanel.Visibility = Visible(model.Selected is not null);
         ArchivedBar.Visibility = Visible(model.ArchivedNote.Length > 0);
+        ShowHealth();
         SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         OwnerRow.Visibility = Visible(model.Me?.IsOwner == true);

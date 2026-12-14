@@ -13,6 +13,10 @@ internal enum NavKind
     SharedWithMe,
     NoFolder,
     Folder,
+    /// Logins whose passwords someone who lost access may still know.
+    ToChange,
+    /// Logins you can change whose password is weak, reused or over a year old.
+    Health,
     Archive,
     /// Logins deleted in the last 30 days, a list of its own.
     RecentlyDeleted,
@@ -22,12 +26,35 @@ internal enum NavKind
 }
 
 /// An entry in the navigation pane. Records compare by value, so the same place is found
-/// again after a sync rebuilds the list.
-internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null)
+/// again after a sync rebuilds the list; its count is the same object each time, so it
+/// changes without making the entry another.
+internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null)
 {
     public bool IsHeader => Kind == NavKind.Header;
     public Visibility EntryVisibility => IsHeader ? Visibility.Collapsed : Visibility.Visible;
     public Visibility HeaderVisibility => IsHeader ? Visibility.Visible : Visibility.Collapsed;
+}
+
+/// How many logins a navigation entry has that need something done, beside its name, as
+/// Mail counts unread messages: To change's and Password health's. None shows nothing.
+internal sealed class NavCount : Observable
+{
+    private int value;
+    public int Value
+    {
+        get => value;
+        set
+        {
+            if (Set(ref this.value, value))
+            {
+                Notify(nameof(Text));
+                Notify(nameof(Visibility));
+            }
+        }
+    }
+
+    public string Text => value.ToString("N0", System.Globalization.CultureInfo.CurrentCulture);
+    public Visibility Visibility => value > 0 ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// A login in the list, with its tile. The website icon loads when the row first asks.
@@ -66,10 +93,47 @@ internal sealed class LoginRow : INotifyPropertyChanged
         }
     }
 
-    /// The username, or for a login that signs in another way, how: "Google · sam@…".
-    public string Detail => Item.SignIn.Length > 0
+    /// The username, or for a login that signs in another way, how: "Google · sam@…". On
+    /// To change, who lost access instead.
+    public string Detail => shownDetail ?? (Item.SignIn.Length > 0
         ? string.Join(" · ", new[] { Item.SignInName, Item.Username }.Where(part => part.Length > 0))
-        : Item.Username;
+        : Item.Username);
+
+    private string? shownDetail;
+    /// On Password health, what's wrong with its password, beside its name: "Weak, reused".
+    public string Note { get; private set; } = "";
+    /// The note in a sentence or two, for its tooltip.
+    public string? NoteTip { get; private set; }
+    /// Under Ignored on Password health: greyed, with what you ignore.
+    public bool IsIgnored { get; private set; }
+    /// Which part of the list it's in: "" for the list itself, or the folded group at its
+    /// end, which only Password health has.
+    public string Group => IsIgnored ? "Ignored" : "";
+
+    public Visibility NoteVisibility => Shown(Note.Length > 0);
+    public double RowOpacity => IsIgnored ? 0.6 : 1;
+
+    /// What its row says in the list shown: on To change, who lost access in place of the
+    /// username; on Password health, what's wrong; elsewhere, nothing more.
+    public void ShowFor(string? detail, string note, string? noteTip, bool ignored)
+    {
+        if (shownDetail == detail && Note == note && NoteTip == noteTip && IsIgnored == ignored)
+        {
+            return;
+        }
+        shownDetail = detail;
+        Note = note;
+        NoteTip = noteTip;
+        IsIgnored = ignored;
+        foreach (var property in new[]
+        {
+            nameof(Detail), nameof(DetailVisibility), nameof(Note), nameof(NoteTip), nameof(NoteVisibility),
+            nameof(IsIgnored), nameof(Group), nameof(RowOpacity),
+        })
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+        }
+    }
 
     /// Which of its commands apply: a login that signs in another way has no password.
     public Visibility PasswordVisibility => Shown(Item.SignIn.Length == 0);

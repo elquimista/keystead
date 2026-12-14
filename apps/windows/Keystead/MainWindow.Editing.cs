@@ -100,11 +100,19 @@ public partial class MainWindow
         ShowEditorState(editing);
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (model.Editor == editing)
+            if (model.Editor != editing)
             {
-                EditName.Focus();
-                EditName.CaretIndex = EditName.Text.Length;
+                return;
             }
+            // Change password: ready to type over or generate, as on the Mac.
+            if (editing.FocusPassword && editing.SignIn.Length == 0)
+            {
+                PasswordSecret.Focus();
+                PasswordSecret.BringIntoView();
+                return;
+            }
+            EditName.Focus();
+            EditName.CaretIndex = EditName.Text.Length;
         });
     }
 
@@ -1357,6 +1365,10 @@ public partial class MainWindow
         if (options.Contains("edit"))
         {
             await model.EditAsync();
+        }
+        if (options.Contains("changepassword"))
+        {
+            await model.ChangePasswordAsync();
         }
         Update();
         UpdateLayout();

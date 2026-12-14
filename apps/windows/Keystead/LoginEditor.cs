@@ -46,6 +46,9 @@ internal sealed class LoginEditor : Observable
     private readonly LoginDetails original;
     private readonly Func<string, ItemSummary?> find;
 
+    /// Opened by Change password: the password takes the focus, not the name.
+    public bool FocusPassword { get; init; }
+
     public LoginEditor(ItemSummary item, LoginDetails details, ServerAbilities abilities, Func<string, ItemSummary?> find)
     {
         Item = item;

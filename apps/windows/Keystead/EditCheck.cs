@@ -3,10 +3,11 @@ using Keystead.Core;
 
 namespace Keystead;
 
-/// `Keystead.exe --editcheck` (Debug builds): drives the window's model through adding,
-/// editing, moving, archiving and deleting logins on the demo's made-up ones, then
-/// recovering one and deleting the rest for good in Recently deleted, and restoring an
-/// earlier version from a login's history, as clicks would, and says what each step did. No window, server or Windows Hello.
+/// `Keystead.exe --editcheck` (Debug builds): drives the window's model through To change
+/// and Password health, then adding, editing, moving, archiving and deleting logins on the
+/// demo's made-up ones, recovering one and deleting the rest for good in Recently deleted,
+/// and restoring an earlier version from a login's history, as clicks would, and says what
+/// each step did. No window, server or Windows Hello.
 internal static class EditCheck
 {
     public static async Task<bool> RunAsync(Action<string> report)
@@ -20,6 +21,68 @@ internal static class EditCheck
             failed |= !passed;
         }
         LoginRow Row(string name) => model.Rows.First(row => row.Name == name);
+        NavEntry Place(NavKind kind) => model.Sections.First(entry => entry.Kind == kind);
+        string Said(PasswordWarning? warning) => string.Concat(warning?.Details.Select(part => part.Text) ?? []);
+
+        // To change: Pat Morgan, removed from the team, could see AWS root and Postgres primary.
+        await model.CheckHealthAsync(quietly: true);
+        Check(model.ToChangeCount == 2 && model.HealthCount == 3, "To change counts 2 logins and Password health 3, beside their names");
+        model.Section = Place(NavKind.ToChange);
+        Check(model.Rows.Select(row => row.Name).SequenceEqual(["AWS root", "Postgres primary"])
+            && model.Rows.All(row => row.Detail.StartsWith("Pat Morgan lost access on ", StringComparison.Ordinal))
+            && model.ListAbout == "People who lost access may still know these passwords.",
+            "To change lists the logins Pat Morgan could see, saying when they lost access");
+        model.Selected = Row("AWS root");
+        Check(model.Warning is { Title: "Pat Morgan may still know this password", CanKeep: true, CanIgnore: true }
+            && Said(model.Warning).StartsWith("Pat Morgan could see it until losing access on ", StringComparison.Ordinal)
+            && Said(model.Warning).Contains("It's also reused and over a year old. Same password as Bank of Example. Set on ")
+            && Said(model.Warning).EndsWith("Change it at the website, then save it here.", StringComparison.Ordinal),
+            "its page says who may still know the password, and what else is wrong with it");
+        var link = model.Warning?.Details.FirstOrDefault(part => part.Login is not null);
+        Check(link is { Text: "Bank of Example", Login: "7" }, "the login sharing its password is a link");
+        model.ShowLogin(link!.Login!);
+        Check(model.Section?.Kind == NavKind.AllLogins && model.Selected?.Name == "Bank of Example",
+            "which shows that login, in All logins as it isn't on To change");
+        model.Section = Place(NavKind.ToChange);
+        model.Selected = Row("AWS root");
+        await model.KeepPasswordAsync();
+        Check(model.Rows.All(row => row.Name != "AWS root") && model.ToChangeCount == 1 && model.Selected?.Name == "Postgres primary",
+            "Keep it takes it off To change");
+        await model.ChangePasswordAsync();
+        Check(model.Editor is { FocusPassword: true, IsNew: false }, "Change password edits it, ready for a new password");
+        model.Editor!.Password = PasswordGenerator.Generate();
+        Check(await model.SaveAsync() && model.ToChangeCount == 0 && model.ListIsEmpty
+            && model.EmptyText.StartsWith("All clear.", StringComparison.Ordinal),
+            "a new password takes it off, and To change is all clear");
+
+        // Password health: what's wrong, beside each login; Cloudflare's ignored, folded at the end.
+        model.Section = Place(NavKind.Health);
+        await model.CheckHealthAsync(quietly: true);
+        Check(model.Rows.Select(row => (row.Name, row.Note, row.IsIgnored)).SequenceEqual(
+            [("AWS root", "Reused, old", false), ("Bank of Example", "Weak, reused", false), ("Redis", "Weak", false),
+             ("Cloudflare", "Ignored: old", true)])
+            && model.CountText == "3 logins" && !model.ShowsIgnoredHealth,
+            "Password health says what's wrong beside each login, the ignored one folded at the end");
+        Check(Row("AWS root").NoteTip?.StartsWith("Same as Bank of Example. Set on ", StringComparison.Ordinal) == true,
+            "its tooltip says more");
+        model.Selected = Row("AWS root");
+        Check(model.Warning is { Title: "This password is reused and over a year old", CanKeep: false, CanIgnore: true }
+            && model.IgnoredHealthNote.Length == 0, "AWS root's page says its password is reused and old");
+        await model.IgnoreHealthAsync();
+        Check(model.HealthCount == 2 && Row("AWS root").IsIgnored && model.Warning is null && model.Selected?.Name == "AWS root"
+            && model.IgnoredHealthNote == "You’re ignoring that this password is reused and over a year old."
+            && model.Rows.Select(row => row.Name).SequenceEqual(["Bank of Example", "Redis", "AWS root", "Cloudflare"]),
+            "Ignore folds it away with Cloudflare, and its page says you ignore it");
+        await model.StopIgnoringHealthAsync();
+        Check(model.HealthCount == 3 && !Row("AWS root").IsIgnored && model.Warning is not null && model.IgnoredHealthNote.Length == 0,
+            "Stop ignoring brings the warning back");
+        model.Selected = Row("Redis");
+        await model.ChangePasswordAsync();
+        model.Editor!.Password = PasswordGenerator.Generate();
+        await model.SaveAsync();
+        await model.CheckHealthAsync(quietly: true);
+        Check(model.HealthCount == 2 && model.Rows.All(row => row.Name != "Redis"), "a new password takes Redis off Password health");
+        model.Section = model.Sections.First();
 
         // A new login: at the top, selected, edited in place; Save adds it, selected.
         var count = model.Rows.Count;

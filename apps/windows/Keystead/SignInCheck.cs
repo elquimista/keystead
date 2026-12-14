@@ -14,7 +14,8 @@ namespace Keystead;
 /// on a new device from its Recovery Kit's 24 words; adding another device to it with a
 /// line and the code that device shows, after a wrong code is refused; and recovering the
 /// new person's account with the owner's help; and in between, adding, editing, moving,
-/// archiving and deleting logins as the window does. The account secrets stay in memory; the
+/// archiving and deleting logins as the window does, checking their passwords as Password
+/// health does, and sharing one and listing it on To change once it's taken away. The account secrets stay in memory; the
 /// keys, the profiles and their folder are deleted at the end. It says what each step did,
 /// never a password or a word.
 internal static class SignInCheck
@@ -218,6 +219,30 @@ internal static class SignInCheck
                 report($"Listed its {history.Length} versions, newest first, opened the first as it was added and "
                     + $"restored it as version {afterRestore[0].Version}: its name and password are back");
 
+                // Three logins have the same password now: the first, the mailbox's and this one.
+                step = "checking passwords as Password health does";
+                var checkedHealth = source.PasswordHealth();
+                var found = checkedHealth.Logins.FirstOrDefault(login => login.ItemId == editedId);
+                var sameAs = found?.ReusedIds.ToHashSet() ?? [];
+                var ignoredSaved = source.IgnoreHealth(editedId, [HealthProblem.Reused]);
+                var ignoredThen = source.PasswordHealth().Logins.FirstOrDefault(login => login.ItemId == editedId)?.Ignored ?? [];
+                var stoppedSaved = source.StopIgnoringHealth(editedId);
+                var ignoredAfter = source.PasswordHealth().Logins.FirstOrDefault(login => login.ItemId == editedId)?.Ignored;
+                if (found is null || found.Weak || found.OldSince is not null || !sameAs.SetEquals([loginId, mailbox])
+                    || checkedHealth.Checked != 3 || !checkedHealth.AgesKnown || ignoredSaved != SettingsSaved.Everywhere
+                    || !ignoredThen.SequenceEqual([HealthProblem.Reused]) || stoppedSaved != SettingsSaved.Everywhere
+                    || ignoredAfter is not { Length: 0 })
+                {
+                    report($"FAILED {step}: of {checkedHealth.Checked} checked, found {found is not null}, weak {found?.Weak}, "
+                        + $"old {found?.OldSince is not null}, same as the other two {sameAs.SetEquals([loginId, mailbox])}, "
+                        + $"ages known {checkedHealth.AgesKnown}; ignoring saved {ignoredSaved}, ignored "
+                        + $"[{string.Join(", ", ignoredThen)}]; stopping saved {stoppedSaved}, ignored after "
+                        + $"[{string.Join(", ", ignoredAfter ?? [])}]");
+                    return false;
+                }
+                report($"Password health checked {checkedHealth.Checked} logins and found the three sharing a password; "
+                    + "ignored that for one on each device, then warned about it again");
+
                 step = "deleting a login";
                 var deleted = source.DeleteLogin(mailbox);
                 var gone = source.Items().All(login => login.Id != mailbox);
@@ -337,6 +362,21 @@ internal static class SignInCheck
                         return false;
                     }
                     report($"Shared it with a group {joined.Name} is in, made the group editors, then took it away");
+
+                    step = "listing it on To change";
+                    vault.Sync();
+                    var exposed = source.ToChange().Where(row => row.ItemId == loginId && row.UserId == joined.UserId).ToList();
+                    source.DismissToChange(loginId, joined.UserId);
+                    var keptOff = source.ToChange().All(row => row.ItemId != loginId || row.UserId != joined.UserId);
+                    vault.Sync();
+                    var stillOff = source.ToChange().All(row => row.ItemId != loginId || row.UserId != joined.UserId);
+                    if (exposed.Count != 1 || exposed[0].UserName != joined.Name || !keptOff || !stillOff)
+                    {
+                        report($"FAILED {step}: listed {exposed.Count} time(s) as “{exposed.FirstOrDefault()?.UserName}”, "
+                            + $"off after Keep it {keptOff}, and after a sync {stillOff}");
+                        return false;
+                    }
+                    report($"Having lost it, {joined.Name} is on its To change; Keep it takes it off, on the server too");
                 }
 
                 step = "recovering with the Recovery Kit";

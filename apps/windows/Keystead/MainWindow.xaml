@@ -14,6 +14,7 @@
         </Style>
         <Style x:Key="NavItem" TargetType="ListViewItem" BasedOn="{StaticResource NavItemBase}">
             <Setter Property="ToolTip" Value="{Binding Title}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsHeader}" Value="True">
                     <Setter Property="IsEnabled" Value="False" />
@@ -736,10 +737,19 @@
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Grid>
-                                <StackPanel Orientation="Horizontal" Visibility="{Binding EntryVisibility}">
+                                <DockPanel Visibility="{Binding EntryVisibility}">
+                                    <!-- How many need something done, as Mail counts unread
+                                         messages: To change's and Password health's. -->
+                                    <Border DockPanel.Dock="Right"
+                                            Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
+                                        <TextBlock Text="{Binding Count.Text}" FontSize="12" Margin="8,0,2,0"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding Count.Visibility, FallbackValue=Collapsed}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Border>
                                     <TextBlock Text="{Binding Glyph}" Style="{StaticResource NavGlyph}" />
                                     <TextBlock Text="{Binding Title}" Style="{StaticResource NavLabel}" />
-                                </StackPanel>
+                                </DockPanel>
                                 <Grid Visibility="{Binding HeaderVisibility}">
                                     <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
                                                Margin="0,10,0,2"
@@ -893,41 +903,132 @@
                                            VerticalAlignment="Center" FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </Grid>
-                            <Grid>
-                                <ListView x:Name="LoginList" ItemsSource="{Binding Rows}"
-                                         SelectedItem="{Binding Selected}"
-                                         ItemContainerStyle="{StaticResource LoginItem}"
-                                         Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
-                                         VirtualizingPanel.IsVirtualizing="True"
-                                         VirtualizingPanel.VirtualizationMode="Recycling"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         KeyDown="LoginListKeyDown" AutomationProperties.Name="Logins">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,4" MinHeight="36">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="28" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <ContentControl Content="{Binding}" Focusable="False"
-                                                                ContentTemplate="{StaticResource Tile}"
-                                                                VerticalAlignment="Center" />
-                                                <StackPanel Grid.Column="1" Margin="10,0,0,0"
-                                                            VerticalAlignment="Center">
+                            <!-- What To change and Password health are for. -->
+                            <TextBlock x:Name="ListAboutText" DockPanel.Dock="Top" Text="{Binding ListAbout}"
+                                       FontSize="12" TextWrapping="Wrap" Margin="14,0,14,6"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <!-- Above the list rather than over it, so Password health's folded
+                                 Ignored group shows under it. -->
+                            <TextBlock x:Name="EmptyList" DockPanel.Dock="Top" Text="{Binding EmptyText}" TextWrapping="Wrap"
+                                       TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ListView x:Name="LoginList" ItemsSource="{Binding Rows}"
+                                     SelectedItem="{Binding Selected}"
+                                     ItemContainerStyle="{StaticResource LoginItem}"
+                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     VirtualizingPanel.IsVirtualizing="True"
+                                     VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                     VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     KeyDown="LoginListKeyDown" AutomationProperties.Name="Logins">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4" MinHeight="36" Opacity="{Binding RowOpacity}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ContentControl Content="{Binding}" Focusable="False"
+                                                            ContentTemplate="{StaticResource Tile}"
+                                                            VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                <!-- On Password health, what's wrong: on the name's line,
+                                                     as Mail puts a message's date beside its sender, so
+                                                     the line under it still says which login it is. -->
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" FontSize="12"
+                                                               Margin="8,0,0,1" VerticalAlignment="Bottom"
+                                                               ToolTip="{Binding NoteTip}" Visibility="{Binding NoteVisibility}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsIgnored}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding Detail}" FontSize="12"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               Visibility="{Binding DetailVisibility}"
-                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <TextBlock x:Name="EmptyList" Text="{Binding EmptyText}" TextWrapping="Wrap"
-                                           TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </Grid>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding Detail}" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding DetailVisibility}"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                                <!-- Password health's logins whose every problem you ignore, folded
+                                     at the end as File Explorer folds a group. Only it groups. -->
+                                <ListView.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.ContainerStyle>
+                                            <Style TargetType="GroupItem">
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="GroupItem">
+                                                            <StackPanel>
+                                                                <ToggleButton x:Name="Fold" Margin="0,6,0,2" Padding="10,5"
+                                                                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                                              IsChecked="{Binding DataContext.ShowsIgnoredHealth, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                              ToolTip="Show the logins whose problems you ignore"
+                                                                              AutomationProperties.Name="Ignored">
+                                                                    <ToggleButton.Template>
+                                                                        <ControlTemplate TargetType="ToggleButton">
+                                                                            <Border x:Name="Back" Background="Transparent" CornerRadius="4"
+                                                                                    Padding="{TemplateBinding Padding}">
+                                                                                <ContentPresenter />
+                                                                            </Border>
+                                                                            <ControlTemplate.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                                    <Setter TargetName="Back" Property="Background"
+                                                                                            Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                                                                </Trigger>
+                                                                                <Trigger Property="IsPressed" Value="True">
+                                                                                    <Setter TargetName="Back" Property="Background"
+                                                                                            Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                                                                                </Trigger>
+                                                                            </ControlTemplate.Triggers>
+                                                                        </ControlTemplate>
+                                                                    </ToggleButton.Template>
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <TextBlock x:Name="Chevron" Text="&#xE76C;" FontSize="10" Width="16"
+                                                                                   VerticalAlignment="Center"
+                                                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                        <TextBlock Text="{Binding ItemCount, StringFormat='Ignored ({0})'}"
+                                                                                   Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold"
+                                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                    </StackPanel>
+                                                                </ToggleButton>
+                                                                <ItemsPresenter x:Name="Members" />
+                                                            </StackPanel>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger SourceName="Fold" Property="IsChecked" Value="False">
+                                                                    <Setter TargetName="Members" Property="Visibility" Value="Collapsed" />
+                                                                </Trigger>
+                                                                <Trigger SourceName="Fold" Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;" />
+                                                                    <Setter TargetName="Fold" Property="ToolTip"
+                                                                            Value="Hide the logins whose problems you ignore" />
+                                                                </Trigger>
+                                                                <!-- The list itself: no heading, never folded. -->
+                                                                <DataTrigger Binding="{Binding Name}" Value="">
+                                                                    <Setter TargetName="Fold" Property="Visibility" Value="Collapsed" />
+                                                                    <Setter TargetName="Members" Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </GroupStyle.ContainerStyle>
+                                    </GroupStyle>
+                                </ListView.GroupStyle>
+                            </ListView>
                         </DockPanel>
 
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
@@ -1018,6 +1119,45 @@
                                                            FontSize="16" Margin="0,1,10,0" VerticalAlignment="Top"
                                                            Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                                                 <TextBlock Text="{Binding ArchivedNote}" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                        </Border>
+                                        <!-- What's wrong with its password, as the Mac says under its
+                                             title: a warning InfoBar, each login sharing the password
+                                             a link to it, with what can be done. -->
+                                        <Border x:Name="WarningBar" Margin="0,0,0,10" Padding="12,10,12,12"
+                                                CornerRadius="4" BorderThickness="1"
+                                                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontSize="16" Margin="0,1,10,0"
+                                                           VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                                <StackPanel>
+                                                    <TextBlock x:Name="WarningTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="WarningText" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                                    <WrapPanel Margin="0,8,0,0">
+                                                        <Button Content="Change password" Padding="12,4" Margin="0,0,8,0"
+                                                                Click="ChangePasswordClicked"
+                                                                ToolTip="Edit this login, ready to type or generate a new password" />
+                                                        <Button x:Name="KeepPasswordButton" Content="Keep it" Padding="12,4" Margin="0,0,8,0"
+                                                                Click="KeepPasswordClicked"
+                                                                ToolTip="Take it off To change without changing the password" />
+                                                        <Button x:Name="IgnoreHealthButton" Content="Ignore" Padding="12,4"
+                                                                Click="IgnoreHealthClicked" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                        <!-- While you ignore what Password health found: grey, with
+                                             Stop ignoring. -->
+                                        <Border x:Name="IgnoredHealthBar" Style="{StaticResource Card}" Margin="0,0,0,10"
+                                                Padding="12,8">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Content="Stop ignoring" Padding="12,4" Margin="12,0,0,0"
+                                                        VerticalAlignment="Center" Click="StopIgnoringClicked"
+                                                        ToolTip="Warn about this password in Password health again" />
+                                                <TextBlock Text="{Binding IgnoredHealthNote}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                             </DockPanel>
                                         </Border>
                                         <Border Style="{StaticResource Card}">

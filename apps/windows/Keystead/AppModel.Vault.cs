@@ -65,6 +65,12 @@ internal sealed partial class AppModel
             {
                 _ = ReloadDeletedAsync();
             }
+            else if (IsHealthPage)
+            {
+                // Shown at once from the last check; a fresh one follows behind it. With none
+                // yet, the list says it's checking, and only then are failures shown.
+                _ = CheckHealthAsync(quietly: health is not null);
+            }
         }
     }
 
@@ -162,6 +168,14 @@ internal sealed partial class AppModel
         private set => Set(ref listTitle, value);
     }
 
+    private bool listIsEmpty;
+    /// Whether the list has no logins of its own, but for those folded under Ignored.
+    public bool ListIsEmpty
+    {
+        get => listIsEmpty;
+        private set => Set(ref listIsEmpty, value);
+    }
+
     private string countText = "";
     public string CountText
     {
@@ -217,18 +231,24 @@ internal sealed partial class AppModel
         {
             return;
         }
-        var (newItems, newFolders) = await Task.Run(() => (from.Items(), from.FolderSummaries()));
+        var (newItems, newFolders, newToChange) = await Task.Run(() => (from.Items(), from.FolderSummaries(), from.ToChange()));
         if (source != from)
         {
             return;
         }
         items = newItems;
         folderList = newFolders;
+        SetToChange(newToChange);
         var ids = newItems.Select(item => item.Id).ToHashSet();
         rowCache = rowCache.Where(pair => ids.Contains(pair.Key)).ToDictionary();
         EditedLoginGone();
         BuildSections();
         Refilter();
+        // The selected login may be the same, its warning not.
+        ShowWarning();
+        // What's wrong with which passwords, for each login's page as well as Password
+        // health: a login just saved or synced may have a better one.
+        _ = CheckHealthAsync(quietly: !IsHealthPage);
     }
 
     private void BuildSections()
@@ -239,6 +259,9 @@ internal sealed partial class AppModel
         {
             entries.Add(new(NavKind.SharedWithMe, "Shared with me", "\uE716"));
         }
+        // Always there, as on the Mac, with how many logins need something done.
+        entries.Add(new(NavKind.ToChange, "To change", "\uE7BA", Count: toChangeCount));
+        entries.Add(new(NavKind.Health, "Password health", "\uE95E", Count: healthCount));
         if (folderList.Length > 0)
         {
             entries.Add(new(NavKind.Header, "Folders", ""));
@@ -286,6 +309,8 @@ internal sealed partial class AppModel
             NavKind.SharedWithMe => items.Where(item => item.ArchivedAt is null && item.Folder is null && item.SharedWithMe),
             NavKind.NoFolder => items.Where(item => item.ArchivedAt is null && item.Folder is null && !item.SharedWithMe),
             NavKind.Folder => items.Where(item => item.ArchivedAt is null && item.Folder == section!.Folder),
+            NavKind.ToChange => items.Where(item => item.ArchivedAt is null && toChangeByItem.ContainsKey(item.Id)),
+            NavKind.Health => items.Where(item => item.ArchivedAt is null && healthByItem.ContainsKey(item.Id)),
             _ => items.Where(item => item.ArchivedAt is null),
         };
         var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -293,23 +318,39 @@ internal sealed partial class AppModel
         var editing = editor?.Item.Id;
         var keep = editing ?? selectAfterReload ?? selected?.Id;
         selectAfterReload = null;
+        // On Password health, logins whose every problem you ignore go at the end, in their
+        // folded group, as the Mac keeps them.
+        bool Ignored(ItemSummary item) => kind == NavKind.Health
+            && healthByItem.TryGetValue(item.Id, out var entry) && Unignored(entry).Length == 0;
         var newRows = shown
             .Where(item => item.Id == editing || words.All(word => Matches(item, word)))
-            .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(Ignored)
+            .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.Username, StringComparer.CurrentCultureIgnoreCase)
             .Select(Row)
             .ToList();
+        foreach (var row in newRows)
+        {
+            ShowRowFor(row, kind);
+        }
         if (newRow is not null)
         {
             newRows.Insert(0, newRow);
         }
         Rows = newRows;
         ListTitle = section?.Title ?? "All logins";
-        var count = newRows.Count - (newRow is null ? 0 : 1);
-        CountText = count == 1 ? "1 login" : $"{count:N0} logins";
+        // The logins in the list itself, outside Ignored.
+        var count = newRows.Count(row => !row.IsIgnored) - (newRow is null ? 0 : 1);
+        ListIsEmpty = count == 0 && newRow is null;
+        // Password health has no count until its first check is done.
+        CountText = kind == NavKind.Health && health is null ? ""
+            : count == 1 ? "1 login" : $"{count:N0} logins";
+        var (empty, about) = HealthTexts(kind);
         EmptyText = words.Length > 0 ? $"No logins match “{search.Trim()}”"
             : kind == NavKind.Archive ? "No archived logins"
+            : empty.Length > 0 ? empty
             : "No logins here yet";
+        ListAbout = ListIsEmpty ? "" : about;
         Selected = newRows.FirstOrDefault(row => row.Id == keep) ?? newRows.FirstOrDefault();
     }
 
@@ -404,6 +445,7 @@ internal sealed partial class AppModel
         RelatedNote = "";
         SelectedPlace = "";
         ArchivedNote = "";
+        ShowWarning();
         if (selected?.Item is not { } item)
         {
             return;
@@ -761,6 +803,7 @@ internal sealed partial class AppModel
         KitCopied = false;
         ForgetAddingDevice();
         ForgetDeleted();
+        ForgetHealth();
         Devices = [];
         KitDevices = [];
     }

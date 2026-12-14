@@ -72,6 +72,21 @@ details in a card. Spacing is compact.
   everyone else the button is Access, showing the same lists. Sharing several logins at
   once isn't there yet: the list picks one at a time. `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
+- **To change** and **Password health**, as on the Mac (`AppModel.Health.cs`,
+  `MainWindow.Health.cs`): always near the top of the navigation pane, each with how
+  many logins need something done beside its name. To change lists the logins you can
+  change whose password someone who lost access may still know (removed from the team, or
+  from a login or folder), saying who and when, from the last sync. Password health lists
+  those whose password is weak, reused or over a year old, saying which beside each name
+  (more in its tooltip): the check runs in memory after unlocking and each reload, never
+  kept. A login on either shows a warning bar on its page with what's wrong, each login
+  sharing its password a link to it, and Change password (the editor, on the password),
+  Keep it (off To change, password unchanged) or Ignore (on each of your devices, whatever
+  the password is from then on). Ignored logins fold at the end of Password health
+  (Ignored, opened by a click), and their page says so, with Stop ignoring. Old passwords
+  need a 0.13.0 server and ignoring on each device a 0.24.0 one; with older ones the list
+  and the page say so. `--check` lists a login on To change once its guest loses it and
+  takes it off with Keep it, and has Password health find three logins sharing a password.
 - **Recently deleted**, as on the Mac (`AppModel.Deleted.cs`, `MainWindow.Deleted.cs`):
   always last in the navigation pane, it lists the logins deleted in the last 30 days that
   you could edit, with who deleted each and when, fetched from the server when it's shown
@@ -240,7 +255,9 @@ code is refused; recovers the new person's account with the owner's help (claim,
 approval by fingerprint, finishing); and changes that account's Recovery Kit (asked from
 its device, approved by the owner, finished by a sync). In between, it adds, edits, moves, archives and
 deletes logins through the calls the window makes, restores one's first version from its
-history, recovers one from Recently deleted and deletes two there for good. It prints each step and `PASSED`, or
+history, checks their passwords as Password health does, recovers one from Recently
+deleted and deletes two there for good, and lists the shared login on To change once its
+guest loses it. It prints each step and `PASSED`, or
 `FAILED` and why (exit code 1). It keeps nothing: its keys have their own names, and it
 deletes them, the profiles and their folder afterwards. The server stays claimed, so use a
 throwaway one.
@@ -263,16 +280,20 @@ owner's change heard), `end` (the account page scrolled to its foot), and
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `editend` (scrolled to the
-foot), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
+foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
 `share` opens the first role's menu). `history` opens the selected login's History, with
 `pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted
 (`section=Recently deleted`) has
-`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). It draws what's inside
+`ask=purge`, `ask=purgeall` and `purging` (Delete all… part way). Password health
+(`section=Password health`) has `ignoredopen` (Ignored opened), `checking` (its first check
+still running) and `oldserver` (a server before 0.13.0 and 0.24.0). It draws what's inside
 the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
 where it shows; the title bar and Mica need a screen capture.
 
-`Keystead.exe --editcheck` (Debug builds) adds, edits, moves, archives and deletes the
+`Keystead.exe --editcheck` (Debug builds) goes through To change and Password health
+(Keep it, Ignore, Stop ignoring, and Change password taking a login off), then adds,
+edits, moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
 and restores an earlier version from a login's history, and prints each step: `ok`, or `FAILED` (exit code 1).

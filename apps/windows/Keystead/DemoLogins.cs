@@ -68,6 +68,38 @@ internal sealed class DemoLogins : ILoginSource
     /// What was saved here, by login: its password, notes and the rest.
     private readonly Dictionary<string, LoginDetails> saved = [];
     private int nextId = 100;
+    /// The password every made-up login has until it's saved with another.
+    private const string DemoPassword = "correct-horse-battery";
+    /// Password Health's check runs alongside whatever's clicked, as the vault allows: the
+    /// lists it reads change only under this.
+    private readonly object gate = new();
+
+    /// Pat Morgan, removed from the team four days ago, could see AWS root and Postgres
+    /// primary: by login, who lost access. A new password takes a login off, as the server
+    /// does.
+    private readonly List<(string ItemId, long UserId)> exposed = [("4", 5), ("5", 5)];
+    private static readonly long PatLeft = DateTimeOffset.UtcNow.AddDays(-4).ToUnixTimeSeconds();
+
+    /// What the demo's check finds, made up as its passwords are all the same: Cloudflare's
+    /// is old, and ignored; AWS root's is reused with Bank of Example's and old; Redis's is
+    /// weak; Bank of Example's is weak and reused with AWS root's. A login saved with a new
+    /// password leaves the list, as it would.
+    private static readonly (string Id, bool Weak, string[] Reused, double? YearsOld)[] Findings =
+    [
+        ("2", false, [], 1.6),
+        ("4", false, ["7"], 1.2),
+        ("6", true, [], null),
+        ("7", true, ["4"], null),
+    ];
+    /// How long the check takes, for snapshots of Password health while it runs.
+    public static TimeSpan HealthDelay { get; set; } = TimeSpan.Zero;
+    /// As a server older than 0.13.0, which doesn't say when passwords were set, and than
+    /// 0.24.0, which doesn't keep what you ignore: Redis's weak password is ignored instead,
+    /// on this PC only.
+    public static bool OldServer { get; set; }
+    private readonly Dictionary<string, HealthProblem[]> ignoredHealth = OldServer
+        ? new() { ["6"] = [HealthProblem.Weak] }
+        : new() { ["2"] = [HealthProblem.Old] };
 
     private static readonly Teammate[] Teammates =
     [
@@ -84,15 +116,21 @@ internal sealed class DemoLogins : ILoginSource
         ["13"] = ([new(2, "Mo Chen", Role.Manage, false), new(1, "Sam Rivera", Role.View, true)], []),
     };
 
-    public ItemSummary[] Items() => [.. logins.Select(login =>
+    public ItemSummary[] Items()
     {
-        var (people, groups) = Shares(login);
-        return login with
+        lock (gate)
         {
-            SharedWith = [.. people.Where(person => !person.IsMe && person.Name != login.Owner).Select(person => person.Name)],
-            SharedWithGroups = [.. groups.Select(group => group.Name)],
-        };
-    })];
+            return [.. logins.Select(login =>
+            {
+                var (people, groups) = Shares(login);
+                return login with
+                {
+                    SharedWith = [.. people.Where(person => !person.IsMe && person.Name != login.Owner).Select(person => person.Name)],
+                    SharedWithGroups = [.. groups.Select(group => group.Name)],
+                };
+            })];
+        }
+    }
 
     private (List<Person> People, List<GroupShare> Groups) Shares(ItemSummary login)
     {
@@ -161,13 +199,16 @@ internal sealed class DemoLogins : ILoginSource
 
     public LoginDetails Details(string itemId)
     {
-        if (saved.TryGetValue(itemId, out var details))
+        lock (gate)
         {
-            return details;
+            if (saved.TryGetValue(itemId, out var details))
+            {
+                return details;
+            }
         }
         var login = Find(itemId);
         return new(
-            Password: "correct-horse-battery",
+            Password: DemoPassword,
             Notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
             OneTimeCode: login.HasOneTimeCode ? "otpauth://totp/Example:sam?secret=JBSWY3DPEHPK3PXP&issuer=Example" : "",
             Fields: login.Fields.Select(name => new LoginField(name, DemoValue(name))).ToArray());
@@ -201,35 +242,52 @@ internal sealed class DemoLogins : ILoginSource
 
     public string AddLogin(string? folder, LoginFields fields)
     {
-        var id = (nextId++).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        logins.Add(Saved(Login(id, "", "", "", folder: folder), fields));
-        saved[id] = DetailsOf(fields);
-        return id;
+        lock (gate)
+        {
+            var id = (nextId++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            logins.Add(Saved(Login(id, "", "", "", folder: folder), fields));
+            saved[id] = DetailsOf(fields);
+            return id;
+        }
     }
 
     public SaveOutcome UpdateLogin(string itemId, LoginFields fields)
     {
-        var index = logins.FindIndex(login => login.Id == itemId);
-        logins[index] = Saved(logins[index], fields);
-        saved[itemId] = DetailsOf(fields);
-        return new SaveOutcome.Saved(2);
+        lock (gate)
+        {
+            // Nobody who lost access knows a new password.
+            if (fields.Password != Details(itemId).Password)
+            {
+                exposed.RemoveAll(entry => entry.ItemId == itemId);
+            }
+            var index = logins.FindIndex(login => login.Id == itemId);
+            logins[index] = Saved(logins[index], fields);
+            saved[itemId] = DetailsOf(fields);
+            return new SaveOutcome.Saved(2);
+        }
     }
 
     public SaveOutcome DeleteLogin(string itemId)
     {
-        deleted.Insert(0, Gone(Find(itemId), Me.Name, daysAgo: 0));
-        logins.RemoveAll(login => login.Id == itemId);
-        return new SaveOutcome.Saved(3);
+        lock (gate)
+        {
+            deleted.Insert(0, Gone(Find(itemId), Me.Name, daysAgo: 0));
+            logins.RemoveAll(login => login.Id == itemId);
+            return new SaveOutcome.Saved(3);
+        }
     }
 
     public DeletedLogin[]? DeletedLogins() => [.. deleted.Select(entry => entry.Deleted)];
 
     public SaveOutcome UndeleteLogin(string itemId)
     {
-        var entry = deleted.First(entry => entry.Login.Id == itemId);
-        deleted.Remove(entry);
-        logins.Add(entry.Login);
-        return new SaveOutcome.Saved(4);
+        lock (gate)
+        {
+            var entry = deleted.First(entry => entry.Login.Id == itemId);
+            deleted.Remove(entry);
+            logins.Add(entry.Login);
+            return new SaveOutcome.Saved(4);
+        }
     }
 
     public void PurgeLogin(string itemId) => deleted.RemoveAll(entry => entry.Login.Id == itemId);
@@ -253,9 +311,12 @@ internal sealed class DemoLogins : ILoginSource
 
     public SaveOutcome MoveLogin(string itemId, string? folder)
     {
-        var index = logins.FindIndex(login => login.Id == itemId);
-        logins[index] = logins[index] with { Folder = folder };
-        return new SaveOutcome.Saved(3);
+        lock (gate)
+        {
+            var index = logins.FindIndex(login => login.Id == itemId);
+            logins[index] = logins[index] with { Folder = folder };
+            return new SaveOutcome.Saved(3);
+        }
     }
 
     public uint ArchiveLogins(string[] itemIds, string reason)
@@ -297,10 +358,97 @@ internal sealed class DemoLogins : ILoginSource
 
     public SaveOutcome RestoreVersion(string itemId, ulong version)
     {
-        var restored = HistoryVersion(itemId, version);
-        var details = Details(itemId);
-        saved[itemId] = details with { Password = restored.Password, Notes = restored.Notes };
-        return new SaveOutcome.Saved(6);
+        lock (gate)
+        {
+            var restored = HistoryVersion(itemId, version);
+            var details = Details(itemId);
+            saved[itemId] = details with { Password = restored.Password, Notes = restored.Notes };
+            return new SaveOutcome.Saved(6);
+        }
+    }
+
+    public PasswordHealth PasswordHealth()
+    {
+        Thread.Sleep(HealthDelay);
+        lock (gate)
+        {
+            bool Changed(string id) => saved.TryGetValue(id, out var details) && details.Password != DemoPassword;
+            // The logins you can change that have a password.
+            var checkable = logins
+                .Where(login => login.ArchivedAt is null && login.SignIn.Length == 0 && login.Role != Role.View)
+                .ToList();
+            var found = new List<HealthLogin>();
+            foreach (var (id, weak, reused, yearsOld) in Findings)
+            {
+                if (checkable.FirstOrDefault(login => login.Id == id) is not { } login || Changed(id))
+                {
+                    continue;
+                }
+                var same = checkable.Where(other => reused.Contains(other.Id) && !Changed(other.Id)).ToList();
+                long? oldSince = yearsOld is { } years && !OldServer ? DateTimeOffset.UtcNow.AddDays(-365.25 * years).ToUnixTimeSeconds() : null;
+                var problems = new List<HealthProblem>();
+                if (weak)
+                {
+                    problems.Add(HealthProblem.Weak);
+                }
+                if (same.Count > 0)
+                {
+                    problems.Add(HealthProblem.Reused);
+                }
+                if (oldSince is not null)
+                {
+                    problems.Add(HealthProblem.Old);
+                }
+                if (problems.Count == 0)
+                {
+                    continue;
+                }
+                var ignored = ignoredHealth.GetValueOrDefault(id, Array.Empty<HealthProblem>()).Where(problems.Contains).ToArray();
+                found.Add(new HealthLogin(
+                    id, login.Name, login.Username, login.Folder, weak, [.. same.Select(other => other.Name)],
+                    [.. same.Select(other => other.Id)], oldSince, ignored));
+            }
+            return new PasswordHealth([.. found], (uint)checkable.Count, AgesKnown: !OldServer, IgnoredOnlyHere: OldServer);
+        }
+    }
+
+    public SettingsSaved IgnoreHealth(string itemId, HealthProblem[] problems)
+    {
+        lock (gate)
+        {
+            ignoredHealth[itemId] = [.. ignoredHealth.GetValueOrDefault(itemId, Array.Empty<HealthProblem>()).Union(problems)];
+            return OldServer ? SettingsSaved.OnlyHere : SettingsSaved.Everywhere;
+        }
+    }
+
+    public SettingsSaved StopIgnoringHealth(string itemId)
+    {
+        lock (gate)
+        {
+            ignoredHealth.Remove(itemId);
+            return OldServer ? SettingsSaved.OnlyHere : SettingsSaved.Everywhere;
+        }
+    }
+
+    /// As the core lists them: logins you can change, still there, not archived, with a
+    /// password.
+    public ToChange[] ToChange()
+    {
+        lock (gate)
+        {
+            return [.. exposed
+                .Select(entry => (entry.UserId, Login: logins.FirstOrDefault(login => login.Id == entry.ItemId)))
+                .Where(pair => pair.Login is { ArchivedAt: null, SignIn: "" } && pair.Login.Role != Role.View)
+                .Select(pair => new ToChange(pair.Login!.Id, pair.Login.Name, pair.Login.Folder, pair.UserId, "Pat Morgan", PatLeft))];
+        }
+    }
+
+    public void DismissToChange(string itemId, long userId)
+    {
+        lock (gate)
+        {
+            exposed.RemoveAll(entry => entry.ItemId == itemId && entry.UserId == userId);
+        }
     }
 
     public string[] SignInCandidates(string with, string username, string itemId) => logins
@@ -316,16 +464,19 @@ internal sealed class DemoLogins : ILoginSource
 
     private uint Change(string[] itemIds, Func<ItemSummary, ItemSummary> change)
     {
-        uint changed = 0;
-        for (var index = 0; index < logins.Count; index++)
+        lock (gate)
         {
-            if (itemIds.Contains(logins[index].Id))
+            uint changed = 0;
+            for (var index = 0; index < logins.Count; index++)
             {
-                logins[index] = change(logins[index]);
-                changed++;
+                if (itemIds.Contains(logins[index].Id))
+                {
+                    logins[index] = change(logins[index]);
+                    changed++;
+                }
             }
+            return changed;
         }
-        return changed;
     }
 
     private ItemSummary Find(string itemId) => logins.First(login => login.Id == itemId);

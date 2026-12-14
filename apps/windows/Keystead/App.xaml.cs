@@ -129,6 +129,10 @@ public partial class App : Application
 #if DEBUG
         if (page == Phase.Unlocked)
         {
+            // Password health while its first check runs, or with a server too old to say
+            // when passwords were set or to keep what you ignore.
+            DemoLogins.HealthDelay = options.Contains("checking") ? TimeSpan.FromSeconds(10) : TimeSpan.Zero;
+            DemoLogins.OldServer = options.Contains("oldserver");
             await model.ShowDemoAsync();
         }
 #endif
@@ -185,6 +189,11 @@ public partial class App : Application
         if (Option("section") is { } section)
         {
             model.Section = model.Sections.First(entry => entry.Title == section);
+        }
+        if (model.IsHealthPage && !options.Contains("checking"))
+        {
+            await model.CheckHealthAsync(quietly: true);
+            model.ShowsIgnoredHealth = options.Contains("ignoredopen");
         }
         if (Option("search") is { } search)
         {
