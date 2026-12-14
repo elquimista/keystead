@@ -2,6 +2,19 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.43.0
+
+The Windows app manages folders, imports and exports KeePass files, has the People and Groups pages, and locks itself after a while without use, as the Mac app does. The server is the same as 0.42.0, so updating it is optional; its image is published again as 0.43.0. The Mac app and the CLI are unchanged.
+
+**Windows app**
+
+- New folder, under the folders in the navigation pane (Ctrl+Shift+N), makes one only you can see until you share it. A folder's right-click menu has New folder inside… (shared like its parent unless you untick it), Share… (Access… for those who don't manage it), Rename… (the folders inside it you manage follow) and Delete folder… (its logins go to Recently deleted, and a box deletes the folders inside it you manage too). Share… lists who's in the folder and its groups, with their roles, which its managers change or take away; anyone can leave.
+- Import… and Export… on the account page, as the Mac's File menu has them. Import… reads a KeePass file from KeePass or KeePassXC, or a Passbolt export, in memory; shows how many logins go into which folders and which are already here, and imports them, with Stop. Export… asks for a passphrase twice, then Windows Hello, and writes every login you can open to a KeePass file, folders as groups and one-time codes kept.
+- People and Groups, under Team in the navigation pane. The owner invites people, revokes invites nobody has used, approves people once the fingerprint they read out matches, helps someone who lost everything recover, approves a changed Recovery Kit, and removes people. Anyone sees how many passwords someone who lost access could see, with Keep all… and Show, and shares a folder with someone from their page. The owner makes groups; their managers add and take out people, make managers, rename and delete them, and anyone in a group can leave it.
+- Keystead locks after 5 minutes without a click, key press or scroll in its window, whatever you do in other apps; the account page's new Security section sets 1 to 60 minutes, or never. Besides when Windows locks or the PC sleeps, it now also locks at once when the display turns off, another user is switched to or a remote session is left, and, if that happens while Windows Hello asks, as soon as unlocking finishes. Locking clears the clipboard if it still holds a password Keystead copied.
+- The buttons above a login, a person or a group are greyed out when they don't apply, as on the Mac.
+- Not there yet: folders inside folders shown as a tree, dragging logins onto a folder, archiving a whole folder, quick search and an icon in the notification area. The Mac app does those.
+
 ## 0.42.0
 
 The Windows app reads one-time code QR codes and changes several logins at once, as the Mac app does. The server is the same as 0.41.0, so updating it is optional; its image is published again as 0.42.0. The Mac app and the CLI are unchanged.
