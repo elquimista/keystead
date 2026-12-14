@@ -9,6 +9,7 @@
 pub mod http;
 pub mod icons;
 pub mod profile;
+pub mod qr;
 mod vault;
 
 pub mod export;

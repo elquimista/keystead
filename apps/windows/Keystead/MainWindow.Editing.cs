@@ -870,6 +870,33 @@ public partial class MainWindow
         await UsePictureAsync(editing, () => model.WebsiteIconAsync(editing.Url.Trim(), fresh: editing.HasTileImage));
     }
 
+    /// Reads the one-time code secret from a screenshot or image of the site's QR code, as
+    /// the Mac does. It opens where the Snipping Tool keeps screenshots, if there is one.
+    private async void ReadQrCodeClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Editor is not { } editing)
+        {
+            return;
+        }
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a screenshot or image of the site's QR code",
+            Filter = "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|All files|*.*",
+        };
+        var screenshots = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+        if (System.IO.Directory.Exists(screenshots))
+        {
+            dialog.InitialDirectory = screenshots;
+        }
+        // Locked, or the editor gone, while the dialog was open: nothing to read it into.
+        if (dialog.ShowDialog(this) != true || model.Editor != editing || model.Phase != Phase.Unlocked)
+        {
+            return;
+        }
+        await model.ReadOneTimeCodeQrAsync(editing, dialog.FileName);
+    }
+
     private async void ChooseImageClicked(object sender, RoutedEventArgs e)
     {
         if (model.Editor is not { } editing)

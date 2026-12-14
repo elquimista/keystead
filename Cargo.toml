@@ -45,6 +45,11 @@ sqlx = { version = "0.9", default-features = false, features = ["macros", "runti
 # Reading websites' icons (PNG, ICO, JPEG, GIF, WebP, BMP), shrinking them and writing PNG,
 # for logins' tiles: decoders only for what favicons come as, in pure Rust.
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp", "bmp"] }
+# Making QR codes, for the tests of reading them.
+qrcode = { version = "0.15", default-features = false }
+# Reading a site's one-time code QR code from a screenshot, in pure Rust (a port of quirc),
+# fed the pixels `image` decodes rather than decoding pictures itself.
+rqrr = { version = "0.11", default-features = false }
 # Comparisons that take the same time whatever the values, for the setup code.
 subtle = "2"
 totp-rs = { version = "5.7", features = ["otpauth", "zeroize"] }

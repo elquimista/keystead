@@ -277,6 +277,19 @@ internal static class EditCheck
         Check(await model.RestoreVersionAsync(github, 4) is null && model.Notice == "Restored version 4 of “GitHub”."
             && model.Selected?.Id == github.Id, "restoring it saves it as a new version, and the login stays selected");
 
+        // A one-time code read from a picture of the site's QR code: its secret shows, and its
+        // link is kept. The picture is one macOS drew, to check against another encoder.
+        model.Selected = Row("Redis");
+        await model.EditAsync();
+        editor = model.Editor!;
+        await model.ReadOneTimeCodeQrAsync(editor, [1, 2, 3]);
+        Check(editor.OneTimeProblem == "That file isn't an image Keystead can read." && editor.OneTimeSecret.Length == 0,
+            "Read QR code… says when the file isn't a picture");
+        await model.ReadOneTimeCodeQrAsync(editor, Convert.FromBase64String(QrPicture));
+        Check(editor.OneTimeSecret == "JBSWY3DPEHPK3PXP" && editor.OneTimeProblem is null && editor.CanSave,
+            "it reads the secret from a picture of the site's QR code");
+        Check(await model.SaveAsync() && Row("Redis").Item.HasOneTimeCode, "and the login has one-time codes once saved");
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();
@@ -287,6 +300,11 @@ internal static class EditCheck
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
     }
+
+    /// A one-time code's QR code, as macOS's encoder draws it, two pixels to a square: a PNG of
+    /// otpauth://totp/Example:sam?secret=JBSWY3DPEHPK3PXP&issuer=Example, made up.
+    private const string QrPicture =
+        "iVBORw0KGgoAAAANSUhEUgAAAEYAAABGCAAAAABURb1YAAAAOGVYSWZNTQAqAAAACAABh2kABAAAAAEAAAAaAAAAAAACoAIABAAAAAEAAABGoAMABAAAAAEAAABGAAAAAE3tIiIAAAI/SURBVFgJtZbRcoIwFAWh0///ZetxXW9C7UwfjswIIQTOZm9Ez9vR2L4aDzmO7+M4tydBdx5S5mra9nC83tOjIQ0kUkwehn1M6KRlNk0a/ZDg7G9Pazn3E2Y5IOesS4MZ9mSz3zlxNebmrs/RTIa5q4V9xTi2S6P9sWNOKkOd9OSV9Z4mzT5fjMjw7hie/Z4SzbnOkFlDg4+wZJOJEb/v6dFMHll+a5y9RFKtRJAfR48mT/epJOFlTZ1+arTayegezWRrwSMVCgnpsZXW1WaXZjKuWUNxJdt9dt1k/q4TczGkJzhXWnmKlbr/aiZvMqcdwmxeSztX6Ulr2EpuLr/h8QNPkrKNMc7DwmflLtHc3zfJc5Z4Si4WaGEjbRhXXsaVaB6VGgOaMG9I5Q3TjIez9p16VYo0MzEGk56GNDwzMmdNN+aQmxy2qZtE00/P+VxXJZrXurEmprieWBdacuVAZT2bbqi9+6eW5yoea1zHFr06DFPPzeQzcyzhRAc5aiv2riNLNI9V7CwnzzR6YKKPNo5cybVKPf7f6MF1sFcCF7hZecdQs1IwaGMMyGhlZOQYR7jJvlSpP/77mUgNtTCWwuIsQlWieb398vxs5NvWh35cR3gbnh7NSqCT9PFmky5HHI0pmLNv0uwVyNP5zqTf+WslV2UOIf1dmmS4aYHzScy5lBLJ9TkaEmCa9JAMQ9o5s69Lw9MfEfcdGfy3s49j6PSxEjVpfP4ks1pk5LoryLWSXrlLNG/eN8P0/1aJ5gfW5PWfFZXkdAAAAABJRU5ErkJggg==";
 
     /// Lets what the model started on the dispatcher run.
     private static Task Settle() => Task.Delay(100);

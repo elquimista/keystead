@@ -120,6 +120,67 @@ internal sealed partial class AppModel
         }
     }
 
+    /// The largest picture of a QR code read, as the core reads.
+    private const long MaxQrImage = 64 * 1024 * 1024;
+
+    /// Reads the one-time code secret from a screenshot or image of a site's QR code, as the
+    /// Mac does: what's kept is the code's link, settings and all. The picture is read in
+    /// memory, and nothing of it is kept.
+    public async Task ReadOneTimeCodeQrAsync(LoginEditor editing, string file)
+    {
+        byte[]? image;
+        try
+        {
+            image = await Task.Run(() => new FileInfo(file).Length > MaxQrImage ? null : File.ReadAllBytes(file));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (editor == editing)
+            {
+                editing.ShowOneTimeProblem($"Couldn't open that file ({error.Message}).");
+            }
+            return;
+        }
+        if (image is null)
+        {
+            if (editor == editing)
+            {
+                editing.ShowOneTimeProblem("That image is too big to read.");
+            }
+            return;
+        }
+        await ReadOneTimeCodeQrAsync(editing, image);
+        Array.Clear(image);
+    }
+
+    /// Reads the one-time code secret from a picture of a site's QR code, in memory.
+    public async Task ReadOneTimeCodeQrAsync(LoginEditor editing, byte[] image)
+    {
+        try
+        {
+            var link = await Task.Run(() => KeysteadFfiMethods.ReadOneTimeCodeQr(image));
+            if (editor != editing)
+            {
+                return;
+            }
+            if (link is null)
+            {
+                editing.ShowOneTimeProblem("There's no one-time code QR code in that image.");
+            }
+            else
+            {
+                editing.UseOneTimeCodeLink(link);
+            }
+        }
+        catch (Exception error)
+        {
+            if (editor == editing)
+            {
+                editing.ShowOneTimeProblem(Describe(error));
+            }
+        }
+    }
+
     /// Starts a new login in the list shown, or with no folder in All logins where it
     /// wouldn't show there: Shared with me, the Archive, or a folder you can only view.
     public void NewLogin()

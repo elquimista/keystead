@@ -2511,6 +2511,14 @@ pub fn one_time_code_secret(link: String) -> Result<String, CoreError> {
     Ok(keystead_core::otp::secret(&link).map_err(anyhow::Error::from)?)
 }
 
+/// The otpauth:// link in a one-time code QR code in an image file, such as a screenshot of
+/// a site's setup page; none if there's no such code in it. For apps without a QR reader of
+/// their own: the Windows app.
+#[uniffi::export]
+pub fn read_one_time_code_qr(image: Vec<u8>) -> Result<Option<String>, CoreError> {
+    Ok(keystead_client::qr::one_time_code_from_image(&image)?)
+}
+
 /// The version of the core this app was built with.
 /// The folders archived as a whole, by name: ones whose logins, and those in the folders
 /// inside them, are all archived, at least one with that folder. Apps show them, with the

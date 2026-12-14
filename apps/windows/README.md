@@ -51,8 +51,10 @@ details in a card. Spacing is compact.
   to another folder, asking first when that changes who has it besides you; archive it,
   with why, or bring it back; and delete it (Delete), saying who loses it; Recently
   deleted keeps it for 30 days. Viewing shows the logins one goes with and the one it
-  signs in through, a click away. Not there yet: reading a one-time code's secret from a
-  QR code; the Mac app does that.
+  signs in through, a click away. Editing, Read QR code… beside the one-time code reads its
+  secret from a screenshot or image of the site's QR code (opening in Pictures\Screenshots,
+  where the Snipping Tool keeps them), in memory, through the core (`keystead_client::qr`,
+  as Windows has no QR reader of its own); the link it holds is kept, settings and all.
 - **History** (`MainWindow.History.cs`, `AppModel.History.cs`), as the Mac's History sheet:
   History… in More or the right-click menu (Ctrl+H) shows a login's versions on the left,
   newest first, with who saved each, when and what it changed (the server keeps the last
@@ -293,7 +295,8 @@ where it shows; the title bar and Mica need a screen capture.
 
 `Keystead.exe --editcheck` (Debug builds) goes through To change and Password health
 (Keep it, Ignore, Stop ignoring, and Change password taking a login off), then adds,
-edits, moves, archives and deletes the
+edits (reading a one-time code from a picture of a QR code that macOS drew among it),
+moves, archives and deletes the
 made-up logins as clicks in the window would, through its model, including the question
 about unsaved changes, then recovers one in Recently deleted and deletes the rest for good,
 and restores an earlier version from a login's history, and prints each step: `ok`, or `FAILED` (exit code 1).

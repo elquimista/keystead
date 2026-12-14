@@ -1371,6 +1371,7 @@
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="130" />
                                                         <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="One-time code" Style="{StaticResource EditLabel}"
                                                                ToolTip="The secret key a site shows when you set up its one-time codes" />
@@ -1378,6 +1379,10 @@
                                                                      What="the secret" Placeholder="Secret key (optional)"
                                                                      ToolTip="The secret key a site shows when you set up its one-time codes"
                                                                      KeyDown="EditFieldKeyDown" />
+                                                    <!-- Or the secret in the site's QR code, read from a screenshot. -->
+                                                    <Button Grid.Column="2" Content="Read QR code…" Padding="11,4,10,5" MinHeight="30"
+                                                            Margin="4,0,4,0" VerticalAlignment="Center" Click="ReadQrCodeClicked"
+                                                            ToolTip="Read the secret from a screenshot or image of the site's QR code" />
                                                 </Grid>
                                                 <TextBlock Text="{Binding OneTimeProblem}" Visibility="{Binding OneTimeProblemVisibility}"
                                                            FontSize="12" Margin="144,-4,12,8" TextWrapping="Wrap"

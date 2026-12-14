@@ -217,6 +217,19 @@ internal sealed class LoginEditor : Observable
 
     public Visibility OneTimeProblemVisibility => oneTimeProblem is null ? Visibility.Collapsed : Visibility.Visible;
 
+    /// Sets up one-time codes with a QR code's link, settings and all, as the Mac does; the
+    /// field shows its secret.
+    public void UseOneTimeCodeLink(string link)
+    {
+        oneTimeCode = link;
+        Set(ref oneTimeSecret, SecretOf(link), nameof(OneTimeSecret));
+        CheckOneTimeCode();
+        Edited();
+    }
+
+    /// Says under the field why a picture gave no one-time codes.
+    public void ShowOneTimeProblem(string problem) => OneTimeProblem = problem;
+
     private static string SecretOf(string setup)
     {
         var trimmed = setup.Trim();
