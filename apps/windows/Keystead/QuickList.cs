@@ -13,6 +13,8 @@ internal enum QuickCopy
     Username,
     OneTimeCode,
     Field,
+    /// Ctrl+Shift+Enter: its website's address, as the Mac's ⇧⌘Return copies its URL.
+    Website,
 }
 
 /// One login in quick search or the panel: its tile, its name and the line under it with the

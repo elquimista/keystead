@@ -405,6 +405,13 @@ enum DebugSnapshots {
                 ("6f-quick-search", { QuickSearch.shared?.show(query: "a") }),
                 // The down arrow, as the keyboard sends it: the second match is picked.
                 ("6f2-quick-search-down", { pressKey(keyCode: 125) }),
+                // A login with a URL: the line under it says ⇧⌘Return copies it, which
+                // copies Bank's and closes quick search, as the window then says.
+                ("6f3-quick-search-url", {
+                    QuickSearch.shared?.close()
+                    QuickSearch.shared?.show(query: "bank")
+                }),
+                ("6f4-quick-search-url-copied", { pressKey(keyCode: 36, modifiers: [.command, .shift]) }),
                 ("6g-quick-search-closed", { QuickSearch.shared?.close() }),
                 ("7-notices", { model.showDemoNotices() }),
                 ("w1-welcome", { model.showDemoWelcome(.start) }),
@@ -1562,6 +1569,25 @@ enum DebugSnapshots {
         try? await Task.sleep(for: .seconds(1))
         report += "p7b-panel-command-return: visible \(panel.isVisible), copied \(model.copiedName ?? "nothing") "
             + "\(model.copiedWhat)\n"
+        // ⇧⌘Return copies Bank's URL, and closes it too.
+        button.performClick(nil)
+        let openingForURL = ContinuousClock.now
+        while !panel.isVisible && ContinuousClock.now - openingForURL < .seconds(3) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        model.search = "bank"
+        panel.makeKey()
+        try? await Task.sleep(for: .seconds(0.5))
+        if let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        {
+            NSApp.sendEvent(event)
+        }
+        try? await Task.sleep(for: .seconds(1))
+        report += "p7c-panel-shift-command-return: visible \(panel.isVisible), copied \(model.copiedName ?? "nothing") "
+            + "\(model.copiedWhat), clipboard \(AppModel.pasteboard.string(forType: .string) ?? "")\n"
         button.performClick(nil)
         let reopened = ContinuousClock.now
         var reopenHeights: [Int] = []
@@ -1587,10 +1613,10 @@ enum DebugSnapshots {
 
     /// Sends a key press to the key window through the app, as the keyboard would.
     @MainActor
-    private static func pressKey(keyCode: UInt16) {
+    private static func pressKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) {
         guard let window = NSApp.keyWindow,
             let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: "",
                 charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode)
         else { return }

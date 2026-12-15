@@ -225,7 +225,8 @@ internal partial class PanelWindow : Window
                 if (list.PickedRow is { } row)
                 {
                     var modifiers = Keyboard.Modifiers;
-                    await CopyAsync(row, modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
+                    await CopyAsync(row, modifiers == (ModifierKeys.Control | ModifierKeys.Shift) ? QuickCopy.Website
+                        : modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
                         : modifiers.HasFlag(ModifierKeys.Shift) ? QuickCopy.Username
                         : modifiers.HasFlag(ModifierKeys.Alt) ? QuickCopy.OneTimeCode
                         : QuickCopy.Password);
@@ -310,6 +311,7 @@ internal partial class PanelWindow : Window
             Add($"Copy {QuickRow.PasswordWord(row.Item)}", () => CopyAsync(row, QuickCopy.Password));
         }
         Add("Copy one-time code", () => CopyAsync(row, QuickCopy.OneTimeCode), row.Item.HasOneTimeCode);
+        Add("Copy website address", () => CopyAsync(row, QuickCopy.Website), row.Item.Url.Length > 0);
         if (row.Item.Fields.Length > 0)
         {
             menu.Items.Add(new Separator());

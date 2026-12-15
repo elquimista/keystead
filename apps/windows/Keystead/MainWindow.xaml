@@ -72,7 +72,7 @@
             <Separator Visibility="{Binding WebsiteVisibility}" />
             <MenuItem Header="Open website" InputGestureText="Ctrl+U" Click="OpenWebsiteClicked"
                       Visibility="{Binding WebsiteVisibility}" />
-            <MenuItem Header="Copy website address" Click="CopyWebsiteClicked"
+            <MenuItem Header="Copy website address" InputGestureText="Ctrl+Shift+U" Click="CopyWebsiteClicked"
                       Visibility="{Binding WebsiteVisibility}" />
             <Separator />
             <MenuItem Header="Edit" InputGestureText="Ctrl+E" Click="EditClicked"

@@ -31,7 +31,8 @@ account back on a new Mac with a Recovery Kit.
   you edit it: every row is the same height either way, and the name's field sits where
   its title was.
 - **Login menu:** what can be done with the selected login, greyed out when its role
-  doesn't allow it: Copy Password, Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Edit
+  doesn't allow it: Copy Password, Copy Username (⇧⌘C), Copy One-Time Code (⌥⌘C), Copy
+  URL (⇧⌘U; ⇧⌘Return in the list, as in quick search), Edit
   (⌘E), Share… or Access…, History… (⌘Y), Move To… and Delete… (also the Delete key; it
   asks first). With several selected, Share…, Move To…, Archive… and Delete take them
   all, and the pane shows Share…, Move To…, Archive…, Icon and Delete N Logins… for them.
@@ -327,7 +328,8 @@ account back on a new Mac with a Recovery Kit.
   box over any app. Before anything is typed, the logins you copied lately come first,
   under Recent, as in the menu bar panel, then the rest, so Return copies the last one
   again. Type, pick with the arrows, and Return copies the password (Shift-Return the
-  username, Option-Return the one-time code) and closes it, so the app you were in is
+  username, Option-Return the one-time code, Command-Return the field it came up by,
+  Shift-Command-Return the URL) and closes it, so the app you were in is
   still in front to paste into. As MailMate's mailbox search, letters spread out find a
   login too: "gacc" finds Google account, below the logins with every word as typed,
   closest first (in the name above the website, username or a field's name, letters
@@ -355,7 +357,8 @@ account back on a new Mac with a Recovery Kit.
   under it; the login picked shows buttons to
   copy its username, password or one-time code, and the field it came up by, if it was
   found by a field's name; Return copies its password, ⇧Return its username, ⌥Return its
-  code, ⌘Return that field, as in quick search, and a right-click has them all, every
+  code, ⌘Return that field, ⇧⌘Return its URL, as in quick search, and a right-click has
+  them all, every
   field and Open in Keystead. A click on a login copies its password. Each copy closes the
   panel, as quick search closes, so the app you were in is in front to paste into; opened
   again, it starts afresh, with nothing typed and its list back at the top, the first login

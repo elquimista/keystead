@@ -422,10 +422,18 @@ struct PanelView: View {
 
     /// Return copies the picked login's password, or the username of one that signs in
     /// another way; with ⇧ its username, with ⌥ its one-time code, with ⌘ the field it came
-    /// up by (or nothing, with the alert sound, when it came up some other way), as quick
-    /// search does.
+    /// up by (or nothing, with the alert sound, when it came up some other way), with ⇧⌘
+    /// its URL (the alert sound for one without), as quick search does.
     private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
         guard let item = picked else { return }
+        if modifiers.contains(.command) && modifiers.contains(.shift) {
+            guard !item.url.isEmpty else {
+                NSSound.beep()
+                return
+            }
+            copy(.url, of: item)
+            return
+        }
         if modifiers.contains(.command) {
             guard let field = SearchHighlight(item, query: model.search).field else {
                 NSSound.beep()
@@ -452,6 +460,7 @@ struct PanelView: View {
         case .username: model.copyUsername(of: item)
         case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
         case .field(let name): Task { await model.copyField(name, of: item) }
+        case .url: model.copyURL(of: item)
         }
     }
 
@@ -569,7 +578,7 @@ private final class PanelPick {
 }
 
 /// What the panel copies of a login: a field by its name.
-private enum PanelCopy { case password, username, oneTimeCode, field(String) }
+private enum PanelCopy { case password, username, oneTimeCode, field(String), url }
 
 /// One login. A click copies its password; picked (by the arrows or the pointer) it shows
 /// buttons to copy its username, password or one-time code, and the field it came up by,
@@ -636,6 +645,8 @@ private struct PanelRow: View {
             }
             Button("Copy One-Time Code") { copy(.oneTimeCode) }
                 .disabled(!item.hasOneTimeCode)
+            Button("Copy URL") { copy(.url) }
+                .disabled(item.url.isEmpty)
             // Every field, in the login's order, however it was found.
             if !item.fields.isEmpty {
                 Divider()

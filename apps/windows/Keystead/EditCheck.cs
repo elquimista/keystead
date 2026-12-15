@@ -553,6 +553,14 @@ internal static class EditCheck
         await model.CopyAsync(cloudflare, DetailKind.Password);
         Check(model.CopiedText(cloudflare) is { } clears && clears.StartsWith("Password copied · clears in ", StringComparison.Ordinal),
             "with the seconds until a password clears");
+        // Ctrl+Shift+Enter copies the website's address, as the Mac's ⇧⌘Return its URL.
+        var gitHubQuick = quick.Rows.First(row => row.Item.Name == "GitHub");
+        var refusedWebsite = QuickCopies.Refused(gitHubQuick, QuickCopy.Website);
+        var refusedNone = QuickCopies.Refused(quick.Rows.First(row => row.Item.Name == "Redis"), QuickCopy.Website);
+        await QuickCopies.CopyAsync(model, gitHubQuick, QuickCopy.Website);
+        Check(!refusedWebsite && refusedNone && model.CopiedText(gitHub) == "Website copied"
+            && model.RecentItems.First().Name == "GitHub",
+            "Ctrl+Shift+Enter copies a login's website, and its row says so; one without has the alert sound");
         quick.Query = "hetz";
         Check(quick.Rows is [{ Header: null, Item.Name: "Hetzner Cloud", Picked: true }, ..], "typing searches, and picks the first");
         model.Settings.QuickSearch = (QuickSearchShortcut)9;

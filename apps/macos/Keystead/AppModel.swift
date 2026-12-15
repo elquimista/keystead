@@ -2868,6 +2868,16 @@ final class AppModel {
         copy(item.username, as: "username", of: item)
     }
 
+    /// Copies a login's URL (⇧⌘U, ⇧⌘Return in quick search and the menu bar panel). It isn't
+    /// secret, so it stays on the clipboard, as a username does.
+    func copyURL(of item: ItemSummary) {
+        guard !item.url.isEmpty else {
+            message = "\(item.name) has no URL."
+            return
+        }
+        copy(item.url, as: "URL", of: item)
+    }
+
     /// Copies something of a login's that isn't secret, like its URL, to the clipboard as it
     /// is, saying so in place of what was copied before.
     func copy(_ text: String, as what: String, of item: ItemSummary) {

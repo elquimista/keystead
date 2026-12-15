@@ -381,7 +381,7 @@ public partial class MainWindow : Window
 
     /// The window's shortcuts. Copying and opening follow KeePass's, which Windows users of
     /// password managers know: Ctrl+C the password, Ctrl+B the username, Ctrl+T the
-    /// one-time code, Ctrl+U the website.
+    /// one-time code, Ctrl+U opens the website and Ctrl+Shift+U copies its address.
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         var control = Keyboard.Modifiers == ModifierKeys.Control;
@@ -508,6 +508,12 @@ public partial class MainWindow : Window
         else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
         {
             _ = model.SyncAsync();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.U && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)
+            && model.ShowsLogins && model.Selected is not null)
+        {
+            _ = model.CopyAsync(DetailKind.Website);
             e.Handled = true;
         }
         else if (control && model.ShowsLogins && model.Selected is not null)

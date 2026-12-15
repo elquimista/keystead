@@ -152,7 +152,7 @@ final class QuickSearch: NSObject, NSWindowDelegate {
                 case kVK_UpArrow:
                     state.move(by: -1)
                 case kVK_Return, kVK_ANSI_KeypadEnter:
-                    let what: Copy = flags.contains(.command) ? .field
+                    let what: Copy = flags.contains(.command) ? flags.contains(.shift) ? .url : .field
                         : flags.contains(.shift) ? .username
                         : flags.contains(.option) ? .oneTimeCode : .password
                     let query = state.query
@@ -168,13 +168,14 @@ final class QuickSearch: NSObject, NSWindowDelegate {
         }
     }
 
-    private enum Copy { case password, username, oneTimeCode, field }
+    private enum Copy { case password, username, oneTimeCode, field, url }
 
     /// Copies and closes. `.field` is ⌘Return: the field the login came up by for `query`,
-    /// or nothing, with the alert sound, when it came up some other way.
+    /// or nothing, with the alert sound, when it came up some other way. `.url` is ⇧⌘Return,
+    /// with the alert sound for a login without one.
     private func copy(_ what: Copy, of item: ItemSummary, query: String) {
         let field = what == .field ? SearchHighlight(item, query: query).field : nil
-        if what == .field && field == nil {
+        if (what == .field && field == nil) || (what == .url && item.url.isEmpty) {
             NSSound.beep()
             return
         }
@@ -184,6 +185,7 @@ final class QuickSearch: NSObject, NSWindowDelegate {
         case .username: model.copyUsername(of: item)
         case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
         case .field: if let field { Task { await model.copyField(field, of: item) } }
+        case .url: model.copyURL(of: item)
         }
     }
 }
@@ -311,13 +313,17 @@ struct QuickSearchView: View {
             let picked = results.indices.contains(state.selection) ? results[state.selection] : nil
             // ⌘Return, when the login picked came up by a field's name: that field.
             let command = Image(systemName: "command")
-            let field = picked.flatMap { SearchHighlight($0, query: state.query).field }
-                .map { Text("    \(command)\(enter) \($0)") } ?? Text(verbatim: "")
+            let foundBy = picked.flatMap { SearchHighlight($0, query: state.query).field }
+            let field = foundBy.map { Text("    \(command)\(enter) \($0)") } ?? Text(verbatim: "")
+            // ⇧⌘Return, for a login with a URL; the arrows' reminder makes room for both.
+            let url = picked?.url.isEmpty == false ? Text("    \(shift)\(command)\(enter) URL") : Text(verbatim: "")
+            let choose = foundBy != nil && picked?.url.isEmpty == false
+                ? Text(verbatim: "") : Text("    \(up)\(down) choose")
             if picked?.signsIn == true {
-                return Text("\(enter) username    \(option)\(enter) one-time code\(field)    \(up)\(down) choose    \(escape) close")
+                return Text("\(enter) username    \(option)\(enter) one-time code\(field)\(url)\(choose)    \(escape) close")
             }
             let password = picked?.passwordWord ?? "password"
-            return Text("\(enter) \(password)    \(shift)\(enter) username    \(option)\(enter) one-time code\(field)    \(up)\(down) choose    \(escape) close")
+            return Text("\(enter) \(password)    \(shift)\(enter) username    \(option)\(enter) one-time code\(field)\(url)\(choose)    \(escape) close")
         case .locked:
             return Text("\(enter) unlock    \(escape) close")
         default:

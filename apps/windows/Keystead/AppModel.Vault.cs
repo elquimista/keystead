@@ -774,10 +774,11 @@ internal sealed partial class AppModel
                 case DetailKind.Website:
                     if (item.Url.Length == 0)
                     {
-                        return null;
+                        return Problem($"{item.Name} has no website.");
                     }
                     clipboard.CopyPlain(item.Url);
                     Noted($"Copied the website for {item.Name}.", secret: false);
+                    Copied(item, "website", secret: false);
                     break;
                 case DetailKind.Field when field is not null:
                     clipboard.Copy(await Task.Run(() => from.FieldValue(item.Id, field)));

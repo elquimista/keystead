@@ -743,8 +743,9 @@ private struct FolderRow: View {
 /// the row before, is scrolled to the middle of the list, unless another selected one is
 /// already in view. Done on the list's table, as SwiftUI can't read or set where a list is
 /// scrolled to before macOS 15.
-/// ⇧↩ copies the selected login's username and ⌥↩ its one-time code, as in quick search;
-/// ↩ copies its password, as the list's primary action. Only while the list has the focus.
+/// ⇧↩ copies the selected login's username, ⌥↩ its one-time code and ⇧⌘↩ its URL, as in
+/// quick search; ↩ copies its password, as the list's primary action. Only while the list
+/// has the focus.
 private struct CopiesWithReturn: NSViewRepresentable {
     let model: AppModel
 
@@ -779,22 +780,30 @@ private struct CopiesWithReturn: NSViewRepresentable {
                 let returnKey = event.keyCode == 36 || event.keyCode == 76
                 let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
                 let windowNumber = event.windowNumber
-                guard returnKey, modifiers == .shift || modifiers == .option else { return event }
+                guard returnKey, [.shift, .option, [.shift, .command]].contains(modifiers) else { return event }
                 let copied = MainActor.assumeIsolated {
-                    self?.copies(username: modifiers == .shift, in: windowNumber) ?? false
+                    self?.copies(modifiers == .shift ? .username : modifiers == .option ? .oneTimeCode : .url,
+                                 in: windowNumber) ?? false
                 }
                 return copied ? nil : event
             }
         }
 
-        private func copies(username: Bool, in windowNumber: Int) -> Bool {
+        private enum ReturnCopy { case username, oneTimeCode, url }
+
+        private func copies(_ what: ReturnCopy, in windowNumber: Int) -> Bool {
             guard let window, window.windowNumber == windowNumber, let table,
                   window.firstResponder === table, let item = model.selectedItem
             else { return false }
-            if username {
-                model.copyUsername(of: item)
-            } else {
-                Task { await model.copyOneTimeCode(of: item) }
+            switch what {
+            case .username: model.copyUsername(of: item)
+            case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
+            case .url:
+                if item.url.isEmpty {
+                    NSSound.beep()
+                } else {
+                    model.copyURL(of: item)
+                }
             }
             return true
         }
@@ -3173,6 +3182,11 @@ struct LoginMenuItems: View {
         }
         .keyboardShortcut(shortcut("c", [.command, .option]))
         .disabled(!(item?.hasOneTimeCode ?? false))
+        Button("Copy URL") {
+            if let item { model.copyURL(of: item) }
+        }
+        .keyboardShortcut(shortcut("u", [.command, .shift]))
+        .disabled(item?.url.isEmpty ?? true)
         Divider()
         Button("Edit") {
             if let item { model.startEditing(item) }

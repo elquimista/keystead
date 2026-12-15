@@ -18,8 +18,9 @@ details in a card. Spacing is compact.
 - Passwords, custom fields and notes are decrypted only when shown or copied, and
   forgotten when you leave the login or Keystead locks.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
-  the password, Ctrl+B the username, Ctrl+T the one-time code, and Ctrl+U opens the
-  website; Enter or a double-click copies the password too. Ctrl+F searches, F5 syncs and
+  the password, Ctrl+B the username, Ctrl+T the one-time code, Ctrl+U opens the
+  website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a
+  double-click copies the password too. Ctrl+F searches, F5 syncs and
   Ctrl+L locks.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
@@ -186,7 +187,8 @@ details in a card. Spacing is compact.
   with the pointer. Before anything is typed, the logins you copied lately come first,
   under Recent, then the rest, so Enter copies the last one again. Type, pick with the
   arrows, and Enter copies the password (Shift+Enter the username, Alt+Enter the one-time
-  code, Ctrl+Enter the field it came up by) and closes it, giving the keyboard back to the
+  code, Ctrl+Enter the field it came up by, Ctrl+Shift+Enter the website, as the Mac's
+  ⇧⌘Return copies the URL) and closes it, giving the keyboard back to the
   app you were in. It searches as the Mac's does (`FuzzyMatch.cs`, ported from the Mac's):
   every word as typed first, then letters spread out ("gacc" finds Google account), then a
   word running on from one place into another ("payoneer007" finds payo-007 at

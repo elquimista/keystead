@@ -156,9 +156,16 @@ internal partial class QuickSearchWindow : Window
                 }
                 if (picked?.Found.Field is { } field)
                 {
-                    // The field takes the arrows' place, as on the Mac, for room.
+                    // The field takes the arrows' place, as on the Mac, for room; Ctrl+Shift+Enter
+                    // still copies the website, with no room left to say so.
                     hints.Add((["Alt", "Enter"], "code"));
                     hints.Add((["Ctrl", "Enter"], field));
+                }
+                else if (picked?.Item.Url.Length > 0)
+                {
+                    // The website takes the arrows' place, as the field does.
+                    hints.Add((["Alt", "Enter"], "code"));
+                    hints.Add((["Ctrl", "Shift", "Enter"], "website"));
                 }
                 else
                 {
@@ -207,7 +214,8 @@ internal partial class QuickSearchWindow : Window
                 if (list.PickedRow is { } row)
                 {
                     var modifiers = Keyboard.Modifiers;
-                    await CopyAsync(row, modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
+                    await CopyAsync(row, modifiers == (ModifierKeys.Control | ModifierKeys.Shift) ? QuickCopy.Website
+                        : modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
                         : modifiers.HasFlag(ModifierKeys.Shift) ? QuickCopy.Username
                         : modifiers.HasFlag(ModifierKeys.Alt) ? QuickCopy.OneTimeCode
                         : QuickCopy.Password);
@@ -245,12 +253,14 @@ internal partial class QuickSearchWindow : Window
 internal static class QuickCopies
 {
     /// What can't be copied, with the alert sound instead, as the Mac does: a username a
-    /// login hasn't got, a one-time code it hasn't, or a field when it didn't come up by one.
+    /// login hasn't got, a one-time code or website it hasn't, or a field when it didn't come
+    /// up by one.
     public static bool Refused(QuickRow row, QuickCopy what) => what switch
     {
         QuickCopy.Username => !row.HasUsername,
         QuickCopy.OneTimeCode => !row.Item.HasOneTimeCode,
         QuickCopy.Field => row.Found.Field is null,
+        QuickCopy.Website => row.Item.Url.Length == 0,
         _ => row.Item.SignIn.Length > 0 && !row.HasUsername,
     };
 
@@ -260,6 +270,7 @@ internal static class QuickCopies
             QuickCopy.Username => DetailKind.Username,
             QuickCopy.OneTimeCode => DetailKind.OneTimeCode,
             QuickCopy.Field => DetailKind.Field,
+            QuickCopy.Website => DetailKind.Website,
             _ => DetailKind.Password,
         }, what == QuickCopy.Field ? field ?? row.Found.Field : null);
 }
