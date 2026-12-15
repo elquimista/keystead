@@ -2600,6 +2600,8 @@ private struct LoginEditor: View {
     @State private var typingLines = false
     @FocusState private var nameFocused: Bool
     @FocusState private var passwordFocused: Bool
+    /// The custom field whose name has the keyboard: a new one's, once Add Field adds it.
+    @FocusState private var fieldNameFocused: EditedField.ID?
 
     init(model: AppModel, item: ItemSummary) {
         self.model = model
@@ -2750,14 +2752,19 @@ private struct LoginEditor: View {
                     }
                     OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
                     ForEach($fields) { $field in
-                        CustomFieldRow(field: $field, canShow: canRelate) {
+                        CustomFieldRow(field: $field, canShow: canRelate, nameFocus: $fieldNameFocused) {
                             fields.removeAll { $0.id == field.id }
                         }
                     }
                     // Flush right, as each row ends.
                     HStack {
                         Spacer()
-                        Button("Add Field") { fields.append(EditedField()) }
+                        Button("Add Field") {
+                            let added = EditedField()
+                            fields.append(added)
+                            // Its name ready to type, once its row is there.
+                            DispatchQueue.main.async { fieldNameFocused = added.id }
+                        }
                             .help("A field of its own, such as a PIN or a recovery code, hidden like the password unless unlocked")
                     }
                 }

@@ -801,6 +801,12 @@ enum DebugSnapshots {
             }),
             ("cf2-field-copied", { Task { await model.copyField("Account ID", of: model.items[0]) } }),
             ("cf3-editing-fields", { model.startEditing(model.items[0]) }),
+            // Add Field clicked, as the pointer does: the new row's name takes the typing.
+            ("cf3b-field-added", {
+                if let window = mainWindow() {
+                    FileHandle.standardError.write(Data("Add Field: \(clickAddField(in: window))\n".utf8))
+                }
+            }),
             ("cf4-as-before", { model.stopEditing() }),
         ]
         // Archive: empty at first; archiving AWS root asks why; then three archived logins,
@@ -1148,6 +1154,16 @@ enum DebugSnapshots {
             }
             if name.hasPrefix("g") {
                 report += sidebarRows(in: window)
+            }
+            if name.hasPrefix("cf3b") {
+                let editor = window.firstResponder as? NSTextView
+                let field = editor.flatMap { $0.isFieldEditor ? $0.delegate as? NSTextField : nil }
+                let names = allViews(NSTextField.self, in: window.contentView)
+                    .filter { $0.isEditable && $0.placeholderString == "Name" }
+                    .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+                let at = field.flatMap { names.firstIndex(of: $0) }
+                report += "  typing goes to: \(at.map { "Name field \($0 + 1) of \(names.count), from the top" } ?? "no Name field")"
+                    + ", its text \(field.map { $0.stringValue.isEmpty ? "empty" : "\($0.stringValue.count) characters" } ?? "-")\n"
             }
             if name.hasPrefix("cf") {
                 let aws = model.items[0]
@@ -1664,6 +1680,38 @@ enum DebugSnapshots {
             + "\(mainWindow().map { $0.isVisible ? "visible" : "hidden" } ?? "missing")\n"
         panel.orderOut(nil)
         return report
+    }
+
+    /// Clicks Add Field in the login editor, as the pointer does. SwiftUI draws the button,
+    /// so there's no NSButton to find: it's a row below the last custom field's name, flush
+    /// right in the editor, as measured on the window's pictures. Returns where it clicked.
+    @MainActor
+    private static func clickAddField(in window: NSWindow) -> String {
+        let names = allViews(NSTextField.self, in: window.contentView)
+            .filter { $0.isEditable && $0.placeholderString == "Name" }
+            .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+        guard let last = names.last, names.count > 1,
+            let scroll = sequence(first: last as NSView, next: \.superview).first(where: { $0 is NSScrollView })
+        else { return "no custom field" }
+        let field = last.convert(last.bounds, to: nil)
+        let pane = scroll.convert(scroll.bounds, to: nil)
+        let point = NSPoint(x: pane.maxX - 67, y: field.midY - 40)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            {
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        return "clicked at \(Int(point.x)),\(Int(point.y))"
+    }
+
+    /// Every view of a kind in a view and those inside it.
+    @MainActor
+    private static func allViews<View: NSView>(_ type: View.Type, in view: NSView?) -> [View] {
+        guard let view else { return [] }
+        return ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { allViews(type, in: $0) }
     }
 
     /// The first view of a kind in a view and those inside it.

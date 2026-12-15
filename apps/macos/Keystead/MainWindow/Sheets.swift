@@ -856,6 +856,8 @@ struct CustomFieldRow: View {
     @Binding var field: EditedField
     /// The server keeps fields shown rather than hidden (0.27.0 and later).
     var canShow = true
+    /// Which field's name has the keyboard, by id.
+    var nameFocus: FocusState<EditedField.ID?>.Binding
     let remove: () -> Void
     @State private var visible = false
 
@@ -873,6 +875,7 @@ struct CustomFieldRow: View {
                 .labelsHidden()
                 .multilineTextAlignment(.leading)
                 .frame(width: 130)
+                .focused(nameFocus, equals: field.id)
             // On the right, next to its buttons, like the password's. One shown on the login's
             // page is typed in plainly, as the username is.
             Group {
