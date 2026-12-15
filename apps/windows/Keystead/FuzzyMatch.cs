@@ -310,7 +310,14 @@ internal sealed class SearchIndex
             .Select((item, rank) => new SearchEntry(item, rank))];
     }
 
-    public IReadOnlyList<ItemSummary> Search(string query, int limit = 50)
+    public IReadOnlyList<ItemSummary> Search(string query, int limit = 50) =>
+        [.. Hits(query).OrderBy(hit => hit.Tier).ThenBy(hit => hit.Score).ThenBy(hit => hit.Rank).Take(limit).Select(hit => hit.Item)];
+
+    /// Every login that matches what's typed, unordered, with where it comes: its tier (0 with
+    /// every word as typed and its name starting with the first, 1 with every word as typed,
+    /// 2 with letters spread out, 3 running on from one place into another), how well its
+    /// letters fall within that, the lower the better, and its place by name.
+    public List<(int Tier, int Score, int Rank, ItemSummary Item)> Hits(string query)
     {
         var words = FuzzyMatch.Words(query);
         var first = words.FirstOrDefault();
@@ -354,7 +361,7 @@ internal sealed class SearchIndex
                 hits.Add((runsOn ? 3 : 2, -score, entry.Rank, entry.Item));
             }
         }
-        return [.. hits.OrderBy(hit => hit.Tier).ThenBy(hit => hit.Score).ThenBy(hit => hit.Rank).Take(limit).Select(hit => hit.Item)];
+        return hits;
     }
 }
 

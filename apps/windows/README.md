@@ -199,8 +199,10 @@ details in a card. Spacing is compact.
   app you were in. It searches as the Mac's does (`FuzzyMatch.cs`, ported from the Mac's):
   every word as typed first, then letters spread out ("gacc" finds Google account), then a
   word running on from one place into another ("payoneer007" finds payo-007 at
-  login.payoneer.com), the letters typed in bold. Locked, Enter unlocks with Windows
-  Hello. The shortcut is `RegisterHotKey`'s, which needs no other permission.
+  login.payoneer.com), the letters typed in bold. The main window's search finds logins
+  the same way, in the place shown, the best first while something's typed. Locked, Enter
+  unlocks with Windows Hello. The shortcut is `RegisterHotKey`'s, which needs no other
+  permission.
 - **The notification area** (`Tray`, `PanelWindow`, `NotificationArea`), as the Mac's menu
   bar icon: Keystead's icon by the clock opens a panel to search and copy without the
   window, headed by you and your server. Windows 11 keeps a new icon in the overflow (the

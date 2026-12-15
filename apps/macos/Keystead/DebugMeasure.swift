@@ -18,7 +18,8 @@ enum DebugMeasure {
             ("all", .allLogins), ("to change", .toChange), ("health", .health),
         ]
         for (label, section) in sections {
-            for query in ["", "l", "lo", "login 4", "user42 prod"] {
+            // Then letters spread out, as quick search finds them too.
+            for query in ["", "l", "lo", "login 4", "user42 prod", "lgn4", "usr42 prd", "xq"] {
                 let time = median(of: 15) { _ = model.items(matching: query, in: section) }
                 lines.append(String(format: "%@ %@: %.2f ms", label, "\"\(query)\"", time))
             }

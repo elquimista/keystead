@@ -1031,19 +1031,20 @@ final class AppModel {
 
     var isOwner: Bool { identity?.isOwner ?? false }
 
-    /// Logins in `section` matching every word of `query` in name, username, URL,
-    /// description, folder or who shared them.
+    /// Logins in `section` for what's typed, found and ordered as quick search finds them
+    /// (see `quickSearch`): every word in name, username, URL, description, folder, who
+    /// shared them or a field's name, or each word's letters in order. Everything in the
+    /// section, in the list's order, when nothing is typed.
     func items(matching query: String, in section: Section = .allLogins) -> [ItemSummary] {
         if section == .recentlyDeleted { return [] }
-        // Each word as bytes, compared byte for byte: both sides are lowercased and composed
-        // the same way, so this matches what a Unicode-aware search would, many times faster.
-        let words = Self.normalized(query).split(whereSeparator: \.isWhitespace)
-            .map { Array(String($0).utf8CString) }
+        let search = SearchWords(query)
+        let ranks = search.isEmpty ? [] : nameRanks ?? rankByName()
         var found: [ItemSummary] = []
+        var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
         // Archived logins show in Archive only, and in an archived folder, and only they do.
         let archivedOnly = section == .archive
             || section.folderName.map { archivedFolder(containing: $0) != nil } == true
-        for (item, text) in zip(items, searchTexts) {
+        for (index, item) in items.enumerated() {
             if archivedOnly != item.isArchived { continue }
             switch section {
             case .folder(let folder): guard item.folder == folder else { continue }
@@ -1059,14 +1060,15 @@ final class AppModel {
                 guard item.folder.map({ archivedFolder(containing: $0) == nil }) != false else { continue }
             case .allLogins, .people, .groups, .recentlyDeleted: break
             }
-            let matches = words.isEmpty || text.withCString { text in
-                words.allSatisfy { word in
-                    word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
-                }
+            if search.isEmpty {
+                found.append(item)
+            } else if let hit = searchRank(of: index, for: search) {
+                hits.append((hit.tier, hit.score, ranks[index], index))
             }
-            if matches { found.append(item) }
         }
-        return found
+        if search.isEmpty { return found }
+        hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
+        return hits.map { items[$0.index] }
     }
 
     /// Quick search's results, and the menu bar panel's: logins with every word typed, those
@@ -1075,51 +1077,76 @@ final class AppModel {
     /// finds them ("gacc" for Google account): in the name above the website, username or a
     /// field's name, letters starting words or running together above scattered ones; then,
     /// last, those where a word runs on from one of those into another, as "payoneer007" finds
-    /// payo-007 at login.payoneer.com. At most `limit`.
+    /// payo-007 at login.payoneer.com. At most `limit`. The main window's search finds them
+    /// the same way.
     func quickSearch(_ query: String, limit: Int = 50) -> [ItemSummary] {
-        let typed = Self.normalized(query).split(whereSeparator: \.isWhitespace)
-        let words = typed.map { Array(String($0).utf8CString) }
-        let letters = typed.map { Array(String($0).utf8) }
-        let first = words.first
+        let search = SearchWords(query)
         let ranks = nameRanks ?? rankByName()
         var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
-        for (index, text) in searchTexts.enumerated() where !items[index].isArchived {
-            let typedIn = text.withCString { text in
-                words.map { word in
-                    word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
-                }
+        for index in items.indices where !items[index].isArchived {
+            if let hit = searchRank(of: index, for: search) {
+                hits.append((hit.tier, hit.score, ranks[index], index))
             }
-            if !typedIn.contains(false) {
-                // The name comes first in the search text.
-                let starts = first.map { word in
-                    text.withCString { text in
-                        word.withUnsafeBufferPointer { strncmp(text, $0.baseAddress!, $0.count - 1) == 0 }
-                    }
-                } ?? false
-                hits.append((starts ? 0 : 1, 0, ranks[index], index))
-                continue
-            }
-            let places = fuzzyPlaces[index]
-            var score = 0
-            var runsOn = false
-            var found = true
-            for (word, typed) in zip(letters, typedIn) {
-                if let inOne = FuzzyMatch.inOnePlace(word, in: places) {
-                    score += inOne.score
-                } else if typed {
-                    // As typed, in its folder, owner or description.
-                } else if let across = FuzzyMatch.runningOn(word, in: places) {
-                    score += across.score
-                    runsOn = true
-                } else {
-                    found = false
-                    break
-                }
-            }
-            if found { hits.append((runsOn ? 3 : 2, -score, ranks[index], index)) }
         }
         hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
         return hits.prefix(limit).map { items[$0.index] }
+    }
+
+    /// What's typed, split into words as search compares them: lowercased and composed as
+    /// the search texts are, so they're compared byte for byte, many times faster than a
+    /// Unicode-aware search and with the same results.
+    private struct SearchWords {
+        /// Each word as a C string, for finding it as typed.
+        let words: [[CChar]]
+        /// Each word's bytes, for finding its letters spread out.
+        let letters: [[UInt8]]
+
+        init(_ query: String) {
+            let typed = AppModel.normalized(query).split(whereSeparator: \.isWhitespace)
+            words = typed.map { Array(String($0).utf8CString) }
+            letters = typed.map { Array(String($0).utf8) }
+        }
+
+        var isEmpty: Bool { words.isEmpty }
+    }
+
+    /// Where `items[index]` comes for `search`, as quick search ranks it: tier 0 with every
+    /// word as typed and its name starting with the first, 1 with every word as typed, 2
+    /// with a word's letters spread out in one place, 3 with one running on from one place
+    /// into another; and within a tier, how well the letters fall, the lower the better.
+    /// Nil if it doesn't match.
+    private func searchRank(of index: Int, for search: SearchWords) -> (tier: Int, score: Int)? {
+        let text = searchTexts[index]
+        let typedIn = text.withCString { text in
+            search.words.map { word in
+                word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
+            }
+        }
+        if !typedIn.contains(false) {
+            // The name comes first in the search text.
+            let starts = search.words.first.map { word in
+                text.withCString { text in
+                    word.withUnsafeBufferPointer { strncmp(text, $0.baseAddress!, $0.count - 1) == 0 }
+                }
+            } ?? false
+            return (starts ? 0 : 1, 0)
+        }
+        let places = fuzzyPlaces[index]
+        var score = 0
+        var runsOn = false
+        for (word, typed) in zip(search.letters, typedIn) {
+            if let inOne = FuzzyMatch.inOnePlace(word, in: places) {
+                score += inOne.score
+            } else if typed {
+                // As typed, in its folder, owner or description.
+            } else if let across = FuzzyMatch.runningOn(word, in: places) {
+                score += across.score
+                runsOn = true
+            } else {
+                return nil
+            }
+        }
+        return (runsOn ? 3 : 2, -score)
     }
 
     /// The menu bar panel's logins for what's typed, as quick search finds them: worked out

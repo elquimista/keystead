@@ -573,6 +573,37 @@ internal static class EditCheck
             && !choosable.Contains("Domain registrar") && !choosable.Contains("Google"),
             "with nothing typed, all but the login and those already related, archived ones last");
 
+        // The list's search finds logins as quick search does, in its order: letters in
+        // order, words in any order, the best first; in the Archive, archived ones the same way.
+        model.Section = model.Sections.First();
+        model.Search = "dreg";
+        Check(model.Rows is [{ Name: "Domain registrar" }, ..], "the list's search finds a login by its letters in order");
+        model.Search = "sam payroll";
+        Check(model.Rows is [{ Name: "Payroll" }, ..], "and by words in any order, across its name and username");
+        model.Search = "cloud";
+        Check(model.Rows is [{ Name: "Cloudflare" }, { Name: "Hetzner Cloud" }, ..], "a name starting with what's typed comes first");
+        model.Search = "";
+        model.Section = Place(NavKind.Archive);
+        model.Search = "ocis";
+        Check(model.Rows is [{ Name: "Old CI server" }], "in the Archive, archived logins are found the same way");
+        model.Search = "";
+        model.Section = model.Sections.First();
+        // As the list searches on each keystroke, with 5,000 logins: quick enough to keep up.
+        var many = new SearchIndex(Enumerable.Range(0, 5000).Select(number => gitHub with
+        {
+            Id = $"many-{number}", Name = $"Login {number}", Username = $"user{number}@example.com",
+            Url = $"https://site{number}.example.com",
+        }), withArchived: true);
+        many.Hits("warm up");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string[] typed = ["l", "login 4", "user42 prod", "lgn4", "usr42 prd", "xq"];
+        foreach (var query in typed)
+        {
+            many.Hits(query);
+        }
+        var perSearch = watch.Elapsed.TotalMilliseconds / typed.Length;
+        Check(perSearch < 50, $"searching 5,000 logins takes {perSearch:0.0} ms a keystroke");
+
         // A field shown rather than hidden: unlocked while editing, it's saved in its place,
         // shown on the login's page, copied as the username is, and found by search.
         model.Section = model.Sections.First();

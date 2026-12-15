@@ -12,7 +12,8 @@ internal sealed partial class AppModel
 
     /// Quick search's logins, those in use, ready to search; worked out when first needed.
     private SearchIndex? searchIndex;
-    /// The same with archived ones too, for the lists that choose a login to link.
+    /// The same with archived ones too, for the main list's search, which also looks in the
+    /// Archive, and the lists that choose a login to link.
     private SearchIndex? chooseIndex;
     /// The logins copied from lately, newest first. Only in memory: kept while Keystead
     /// locks, gone when it quits.

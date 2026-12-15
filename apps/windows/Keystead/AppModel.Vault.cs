@@ -364,7 +364,18 @@ internal sealed partial class AppModel
             _ => items.Where(item => item.ArchivedAt is null),
         };
         var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        // The login being edited stays, whatever's searched; a new one, at the top.
+        // Found as quick search finds them, and in its order while something's typed: every
+        // word as typed, or letters spread out, the best first.
+        Dictionary<string, (int Tier, int Score, int Rank)>? found = null;
+        if (words.Length > 0)
+        {
+            chooseIndex ??= new SearchIndex(items, withArchived: true);
+            found = chooseIndex.Hits(search).ToDictionary(hit => hit.Item.Id, hit => (hit.Tier, hit.Score, hit.Rank));
+        }
+        // The login being edited stays, whatever's searched, after those found; a new one, at
+        // the top.
+        (int Tier, int Score, int Rank) Place(ItemSummary item) =>
+            found is null ? default : found.TryGetValue(item.Id, out var place) ? place : (4, 0, 0);
         var editing = editor?.Item.Id;
         var keep = editing ?? selectAfterReload ?? selected?.Id;
         selectAfterReload = null;
@@ -374,8 +385,9 @@ internal sealed partial class AppModel
         bool Ignored(ItemSummary item) => kind == NavKind.Health
             && healthByItem.TryGetValue(item.Id, out var entry) && Unignored(entry).Length == 0;
         var newRows = shown
-            .Where(item => item.Id == editing || words.All(word => Matches(item, word)))
+            .Where(item => item.Id == editing || found is null || found.ContainsKey(item.Id))
             .OrderBy(Ignored)
+            .ThenBy(Place)
             .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.Username, StringComparer.CurrentCultureIgnoreCase)
             .Select(Row)
@@ -408,7 +420,7 @@ internal sealed partial class AppModel
             || (kind == NavKind.Folder && section is { Archived: false, IsLevel: false, Folder: { } here } && severalFolders.Count < 2
                 && folderList.Any(folder => folder.Name == here && folder.Role != Role.View));
         (EmptyGlyph, EmptyHint, EmptyAction) = words.Length > 0
-            ? ("\uE721", "Check the spelling, or try fewer letters. Quick search finds letters spread out, too.", EmptyActions.ClearSearch)
+            ? ("\uE721", "Check the spelling, or try fewer letters.", EmptyActions.ClearSearch)
             : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
             : empty.Length > 0 ? ("\uE73E", "", EmptyActions.None)
             : kind == NavKind.Folder ? ("\uE8B7", addsHere ? "Add a login here, or drag logins onto the folder." : "", addsHere ? EmptyActions.NewLogin : EmptyActions.None)
@@ -465,12 +477,6 @@ internal sealed partial class AppModel
         ShownFields = Array.Empty<LoginField>(),
         Related = Array.Empty<RelatedLogin>(),
     };
-
-    private static bool Matches(ItemSummary item, string word) =>
-        item.Name.Contains(word, StringComparison.CurrentCultureIgnoreCase)
-        || item.Username.Contains(word, StringComparison.CurrentCultureIgnoreCase)
-        || item.Url.Contains(word, StringComparison.CurrentCultureIgnoreCase)
-        || item.Description.Contains(word, StringComparison.CurrentCultureIgnoreCase);
 
     private Task<ImageSource?> LoadImageAsync(LoginRow row)
     {

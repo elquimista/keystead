@@ -792,6 +792,19 @@ enum DebugSnapshots {
                 model.showDemoItems(itemsBeforeSignIn)
             }),
         ]
+        // The main window's search, as quick search finds logins: letters in order ("dreg"
+        // for Domain registrar), words in any order across name and username, the best
+        // first. Then cancelled.
+        let searchSteps: [(String, () -> Void)] = [
+            ("ms0-search-begun", {
+                model.selectInSidebar([.allLogins])
+                ToolbarSearch.begin()
+            }),
+            ("ms1-search-letters-in-order", { typeInSearch("dreg") }),
+            ("ms2-search-words-any-order", { retypeSearch("olivia bank") }),
+            ("ms3-search-best-first", { retypeSearch("data") }),
+            ("ms4-cancelled", { pressEscape() }),
+        ]
         // Custom fields: AWS root's Account ID shown on its page, copied without clearing, and
         // its lock open while editing, beside the hidden ones' locks.
         let fieldSteps: [(String, () -> Void)] = [
@@ -992,7 +1005,7 @@ enum DebugSnapshots {
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(
                 contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps
-                    + archiveSteps + archiveFolderSteps + relatedSteps + fieldSteps,
+                    + archiveSteps + archiveFolderSteps + relatedSteps + fieldSteps + searchSteps,
                 at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
@@ -1154,6 +1167,10 @@ enum DebugSnapshots {
             }
             if name.hasPrefix("g") {
                 report += sidebarRows(in: window)
+            }
+            if name.hasPrefix("ms") {
+                let typed = mainWindow().flatMap { ToolbarSearch.searchItem(in: $0)?.searchField.stringValue } ?? ""
+                report += "  list for \"\(typed)\": \(model.items(matching: typed, in: model.section ?? .allLogins).map(\.name))\n"
             }
             if name.hasPrefix("cf3b") {
                 let editor = window.firstResponder as? NSTextView
@@ -1897,6 +1914,14 @@ enum DebugSnapshots {
     @MainActor
     private static func typeInSearch(_ text: String) {
         searchEditor()?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// Replaces what's typed in the toolbar's search field, as a person would.
+    @MainActor
+    private static func retypeSearch(_ text: String) {
+        searchEditor()?.selectAll(nil)
+        searchEditor()?.deleteBackward(nil)
+        typeInSearch(text)
     }
 
     /// Clicks a sidebar row: the sidebar takes the focus and the row is selected.

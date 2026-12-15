@@ -345,8 +345,9 @@ account back on a new Mac with a Recovery Kit.
   site and then which account: "payoneer007" finds payo-007 at login.payoneer.com. Found
   in its website or a field's name, that comes first on the line under the name, in bold
   too, before the username and folder; then Command-Return copies that field, the hint
-  naming it (Return stays the password). The menu bar panel searches the same way; the
-  main window's search field still finds every word as typed, field names included.
+  naming it (Return stays the password). The menu bar panel and the main window's search
+  field search the same way, the list's results in the same order while something's
+  typed.
   It unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
 - **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for
