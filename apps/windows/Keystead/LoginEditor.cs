@@ -71,7 +71,7 @@ internal sealed class LoginEditor : Observable
         CheckOneTimeCode();
         foreach (var field in details.Fields)
         {
-            AddField(new EditedField(field.Name, field.Value));
+            AddField(new EditedField(field.Name, field.Value, field.Hidden));
         }
         foreach (var link in item.Related)
         {
@@ -363,6 +363,7 @@ internal sealed class LoginEditor : Observable
 
     public void AddField(EditedField field)
     {
+        field.CanShow = Abilities.Related;
         field.PropertyChanged += (_, _) => Edited();
         Fields.Add(field);
     }
@@ -491,8 +492,9 @@ internal sealed class LoginEditor : Observable
     ];
 }
 
-/// A custom field as it's edited. The value is as secret as the password.
-internal sealed class EditedField(string name = "", string value = "") : Observable
+/// A custom field as it's edited. The value is as secret as the password, unless the field
+/// is shown rather than hidden, as an account number can be.
+internal sealed class EditedField(string name = "", string value = "", bool hidden = true) : Observable
 {
     private string name = name;
     public string Name
@@ -518,7 +520,42 @@ internal sealed class EditedField(string name = "", string value = "") : Observa
     /// be typed into, and shown, it's edited on its lines.
     public bool Multiline => value.Contains('\n') || value.Contains('\r');
 
-    public LoginField Saved => new(name.Trim(), value);
+    private bool hidden = hidden;
+    /// Hidden like the password, as a new field is; or shown on the login's page and copied
+    /// as the username is.
+    public bool Hidden
+    {
+        get => hidden;
+        set
+        {
+            if (Set(ref hidden, value))
+            {
+                Notify(nameof(HiddenVisibility));
+                Notify(nameof(ShownVisibility));
+                Notify(nameof(LockGlyph));
+                Notify(nameof(LockTip));
+                Notify(nameof(CanLock));
+            }
+        }
+    }
+
+    /// The server keeps fields shown rather than hidden (0.27.0 and later).
+    public bool CanShow { get; set; } = true;
+
+    /// The lock can be clicked: always to hide it again, and to show it if the server can.
+    public bool CanLock => !hidden || CanShow;
+
+    public Visibility HiddenVisibility => hidden ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ShownVisibility => hidden ? Visibility.Collapsed : Visibility.Visible;
+
+    /// Segoe Fluent Icons' Lock, or Unlock.
+    public string LockGlyph => hidden ? "\uE72E" : "\uE785";
+
+    public string LockTip => !hidden ? "Shown on the login's page and copied as the username is: click to hide it like the password"
+        : CanShow ? "Hidden like the password: click to show it on the login's page"
+        : "Fields that aren't hidden need your server on 0.27.0 or later";
+
+    public LoginField Saved => new(name.Trim(), value, hidden);
 }
 
 /// Another login a login goes with, as it's edited: which, and what it is to this one.

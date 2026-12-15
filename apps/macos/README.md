@@ -172,7 +172,12 @@ account back on a new Mac with a Recovery Kit.
   code (Edit, then Add Field). Each value is hidden like the password: its row has the
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
   Search finds a login by its fields' names, never their values. Needs a 0.21.0 server;
-  an older app skips logins with them, saying a newer Keystead saved them.
+  an older app skips logins with them, saying a newer Keystead saved them. A field whose
+  value isn't secret, such as an account number, can be shown instead: while editing, the
+  lock on its row opens, and its value is then on the login's page as the username is,
+  copied without clearing and found by search. New fields start locked. Shown fields need
+  a 0.27.0 server (the lock stays shut before); apps before 0.45.0 keep them without
+  showing them.
 - **A login's tile:** each login shows as a tile, by default its first letter on a colour
   picked from its website. While editing, clicking the tile opens a popover, as Reminders
   chooses a list's icon: one of twelve colours, or Automatic, then the letter, one of 39

@@ -108,12 +108,15 @@ fn custom_fields_are_set_shown_and_removed() {
         },
     )
     .unwrap();
-    let (_, details) = commands::show(&alice, "Bank", None).unwrap();
+    let (overview, details) = commands::show(&alice, "Bank", None).unwrap();
     assert_eq!(
         details.fields,
         vec![field("PIN", "1234"), field("Card", "4111")]
     );
-    assert_eq!(commands::custom_field(&details, "card").unwrap(), "4111");
+    assert_eq!(
+        commands::custom_field(&overview, &details, "card").unwrap(),
+        "4111"
+    );
     assert_eq!(details.password, "bank-pw", "other fields stay");
 
     // `--remove-field`; one that isn't there is an error, and nothing is saved.
@@ -137,9 +140,50 @@ fn custom_fields_are_set_shown_and_removed() {
         },
     )
     .unwrap();
-    let (_, details) = commands::show(&alice, "Bank", None).unwrap();
+    let (overview, details) = commands::show(&alice, "Bank", None).unwrap();
     assert_eq!(details.fields, vec![field("PIN", "1234")]);
-    assert!(commands::custom_field(&details, "Card").is_err());
+    assert!(commands::custom_field(&overview, &details, "Card").is_err());
+
+    // One shown rather than hidden, set in an app: read, set and removed as the hidden ones
+    // are, and setting it keeps it shown, in its place.
+    let (mut overview, mut details) = login("Telecom", "telecom-pw");
+    (details.fields, overview.shown_fields) = keystead_core::items::split_fields([
+        (field("Account", "55-1234"), false),
+        (field("PIN", "9999"), true),
+    ]);
+    commands::add(&alice, None, overview, details).unwrap();
+    let (overview, details) = commands::show(&alice, "Telecom", None).unwrap();
+    assert_eq!(overview.field_names(), ["Account", "PIN"]);
+    assert_eq!(
+        commands::custom_field(&overview, &details, "account").unwrap(),
+        "55-1234"
+    );
+    commands::update(
+        &alice,
+        "Telecom",
+        None,
+        commands::Changes {
+            set_fields: vec![field("account", "55-9876")],
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (overview, details) = commands::show(&alice, "Telecom", None).unwrap();
+    assert_eq!(overview.field_names(), ["Account", "PIN"]);
+    assert_eq!(overview.shown_fields[0].value, "55-9876");
+    assert_eq!(details.fields, vec![field("PIN", "9999")]);
+    commands::update(
+        &alice,
+        "Telecom",
+        None,
+        commands::Changes {
+            remove_fields: vec!["Account".into()],
+            ..commands::Changes::default()
+        },
+    )
+    .unwrap();
+    let (overview, _) = commands::show(&alice, "Telecom", None).unwrap();
+    assert_eq!(overview.field_names(), ["PIN"]);
 
     // `edit --description` sets it, and an empty one removes it.
     for description in ["Company account", ""] {

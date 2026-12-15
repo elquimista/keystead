@@ -52,7 +52,7 @@ internal sealed class DemoLogins : ILoginSource
         Login("9", "Figma", "sam@example.com", "figma.com", signIn: "google", signInName: "Google",
             signInLogin: "15"),
         Login("10", "Office Wi-Fi", "", "", tileIcon: "symbol:wifi", tileColor: "teal",
-            fields: ["Network name"]),
+            fields: ["Network name"], shown: [new LoginField("Network name", "Example-Office", false)]),
         Login("11", "Domain registrar", "sam@example.com", "registrar.example.com",
             related: [new RelatedLogin("15", "Recovery email")]),
         Login("12", "Conference room iPad", "", "", tileIcon: "emoji:📅"),
@@ -822,7 +822,8 @@ internal sealed class DemoLogins : ILoginSource
             Password: DemoPassword,
             Notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
             OneTimeCode: login.HasOneTimeCode ? "otpauth://totp/Example:sam?secret=JBSWY3DPEHPK3PXP&issuer=Example" : "",
-            Fields: login.Fields.Select(name => new LoginField(name, DemoValue(name))).ToArray());
+            Fields: login.Fields.Select(name => login.ShownFields.FirstOrDefault(field => field.Name == name)
+                ?? new LoginField(name, DemoValue(name), true)).ToArray());
     }
 
     public string FieldValue(string itemId, string name) =>
@@ -1280,6 +1281,7 @@ internal sealed class DemoLogins : ILoginSource
         SignIn = fields.SignIn, SignInName = fields.SignIn.Length > 0 ? KeysteadFfiMethods.SignInName(fields.SignIn) : "",
         SignInLogin = fields.SignInLogin, HasOneTimeCode = fields.OneTimeCode.Length > 0,
         Fields = fields.Fields.Select(field => field.Name).ToArray(), Related = fields.Related,
+        ShownFields = fields.Fields.Where(field => !field.Hidden).ToArray(),
     };
 
     private static LoginDetails DetailsOf(LoginFields fields) =>
@@ -1290,13 +1292,13 @@ internal sealed class DemoLogins : ILoginSource
         string[]? fields = null, string description = "", string tileColor = "", string tileIcon = "",
         string signIn = "", string signInName = "", string signInLogin = "", string? owner = null,
         bool sharedWithMe = false, long? archivedAt = null, string archiveReason = "",
-        RelatedLogin[]? related = null) => new(
+        RelatedLogin[]? related = null, LoginField[]? shown = null) => new(
             Id: id, Folder: folder, Name: name, Username: username, Url: url, Owner: owner,
             SharedWith: [], SharedWithGroups: [],
             SharedWithMe: sharedWithMe, Role: sharedWithMe ? Role.View : Role.Manage,
             HasOneTimeCode: code, Fields: fields ?? [], Description: description, PasswordLabel: "",
             TileColor: tileColor, TileIcon: tileIcon, TileImageId: "", SignIn: signIn,
             SignInName: signInName, SignInLogin: signInLogin, ArchivedAt: archivedAt,
-            ArchiveReason: archiveReason, ArchivedWith: null, Related: related ?? []);
+            ArchiveReason: archiveReason, ArchivedWith: null, Related: related ?? [], ShownFields: shown ?? []);
 }
 #endif

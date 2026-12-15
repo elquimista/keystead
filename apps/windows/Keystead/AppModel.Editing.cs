@@ -229,7 +229,7 @@ internal sealed partial class AppModel
             SharedWith: [], SharedWithGroups: [], SharedWithMe: false, Role: Role.Manage,
             HasOneTimeCode: false, Fields: [], Description: "", PasswordLabel: "", TileColor: "",
             TileIcon: "", TileImageId: "", SignIn: "", SignInName: "", SignInLogin: "",
-            ArchivedAt: null, ArchiveReason: "", ArchivedWith: null, Related: []);
+            ArchivedAt: null, ArchiveReason: "", ArchivedWith: null, Related: [], ShownFields: []);
         var editing = new LoginEditor(item, new LoginDetails("", "", "", []), known, Find);
         newRow = new LoginRow(item, LoadImageAsync);
         // Its row follows its name and tile as they're typed, as Contacts' new card does.

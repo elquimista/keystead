@@ -105,6 +105,11 @@ const NEEDS_0_27_ARCHIVE: &str = "the server is older than Keystead 0.27.0 and c
 /// Related logins came with 0.30.0, as item format 8, which servers store from 0.27.0.
 const NEEDS_0_27_RELATED: &str = "the server is older than Keystead 0.27.0 and can't store \
                                   related logins; update it to 0.27.0 or later";
+/// Custom fields shown rather than hidden came with 0.45.0, as item format 8, which servers
+/// store from 0.27.0.
+const NEEDS_0_27_SHOWN_FIELDS: &str = "the server is older than Keystead 0.27.0 and can't \
+                                       store custom fields that aren't hidden; update it to \
+                                       0.27.0 or later";
 /// The longest the name of another account a login signs in with may be: a few words.
 pub const MAX_ACCOUNT_NAME: usize = 40;
 /// Tiles with a colour or icon came with item format 7, in 0.26.0.
@@ -694,8 +699,11 @@ pub struct ItemRow {
     pub role: Role,
     /// It has one-time codes ([`Vault::one_time_code`]).
     pub has_one_time_code: bool,
-    /// The names of its custom fields, in order; their values are in its details.
+    /// The names of its custom fields, hidden and shown, in order; the hidden ones' values
+    /// are in its details.
     pub fields: Vec<String>,
+    /// Its custom fields shown rather than hidden, by name, with their values.
+    pub shown_fields: Vec<(String, String)>,
     /// What it's for, searched like the name.
     pub description: String,
     /// What it calls its password, such as "Passcode", or empty for "Password".
@@ -4050,6 +4058,7 @@ impl Vault {
                 continue;
             };
             let overview = item.open_overview(&key)?;
+            let field_names = overview.field_names();
             let mut shared_with_groups = Vec::new();
             for copy in &item.keys.groups {
                 if on_team.contains(&copy.group_id) {
@@ -4077,7 +4086,12 @@ impl Vault {
                 shared_with_me: folder.is_none() && item.owner != Some(me),
                 role: roles.item_role(item),
                 has_one_time_code: overview.one_time_code,
-                fields: overview.fields.clone(),
+                fields: field_names,
+                shown_fields: overview
+                    .shown_fields
+                    .iter()
+                    .map(|field| (field.name.clone(), field.value.clone()))
+                    .collect(),
                 description: overview.description.clone(),
                 password_label: overview.password_label.clone(),
                 tile_color: overview.tile_color.clone(),
@@ -4778,6 +4792,7 @@ impl Vault {
         self.check_server_takes_items()?;
         let overview = self.prepare_overview(&overview)?;
         let details = without_password(&overview, self.prepare_details(details)?);
+        fields_named_once(&overview, &details)?;
         self.sync_first()?;
         let folder_id = folder
             .map(|folder| self.folder_or_level(folder))
@@ -5262,6 +5277,7 @@ impl Vault {
             bail!("a login can't be related to itself");
         }
         let details = without_password(&overview, self.prepare_details(details.clone())?);
+        fields_named_once(&overview, &details)?;
         self.sync_first()?;
         let current = self.live_item(item_id)?.clone();
         let outcome = self.save_version(&current, &overview, &details, People::Same)?;
@@ -6093,13 +6109,32 @@ impl Vault {
     }
 
     /// `overview` as it's kept: its description and its password's name trimmed, and
-    /// "Password" as no name, and no name with a way to sign in. Servers before 0.21.0 can't
-    /// store a description, nor before 0.25.0 a name, nor before 0.27.0 a way to sign in.
+    /// "Password" as no name, and no name with a way to sign in, and its shown custom fields
+    /// as the hidden ones are (see `with_custom_fields`). Servers before 0.21.0 can't store
+    /// a description, nor before 0.25.0 a name, nor before 0.27.0 a way to sign in or a
+    /// shown field.
     fn prepare_overview(&self, overview: &Overview) -> Result<Overview> {
         let mut overview = overview.clone();
         overview.description = overview.description.trim().to_owned();
         if !overview.description.is_empty() && self.server_health()?.item_format < 5 {
             bail!(NEEDS_0_21);
+        }
+        overview
+            .shown_fields
+            .retain(|field| !field.name.trim().is_empty() || !field.value.is_empty());
+        let mut names = HashSet::new();
+        for field in &mut overview.shown_fields {
+            let name = field.name.trim();
+            if name.is_empty() {
+                bail!("a custom field needs a name");
+            }
+            if !names.insert(name.to_lowercase()) {
+                bail!("two custom fields have the same name; give each its own");
+            }
+            field.name = name.to_owned();
+        }
+        if !overview.shown_fields.is_empty() && self.server_health()?.item_format < 8 {
+            bail!(NEEDS_0_27_SHOWN_FIELDS);
         }
         if let Some(archived) = &mut overview.archived {
             archived.reason = archived.reason.trim().to_owned();
@@ -6840,13 +6875,32 @@ fn changes(before: &(Overview, Details), after: &(Overview, Details)) -> Vec<Str
         ("one-time code", before_details.otp != after_details.otp),
         (
             "custom fields",
-            before_details.fields != after_details.fields,
+            before_details.fields != after_details.fields
+                || before_overview.shown_fields != after_overview.shown_fields,
         ),
     ]
     .into_iter()
     .filter(|(_, changed)| *changed)
     .map(|(field, _)| field.to_owned())
     .collect()
+}
+
+/// Fails if a custom field shown and one hidden have the same name: each is used once in a
+/// login, in any case. The error doesn't repeat it: it's decrypted data.
+fn fields_named_once(overview: &Overview, details: &Details) -> Result<()> {
+    let shown: HashSet<String> = overview
+        .shown_fields
+        .iter()
+        .map(|field| field.name.to_lowercase())
+        .collect();
+    if details
+        .fields
+        .iter()
+        .any(|field| shown.contains(&field.name.to_lowercase()))
+    {
+        bail!("two custom fields have the same name; give each its own");
+    }
+    Ok(())
 }
 
 /// A way to sign in as it's kept: `with` trimmed, another account's name trimmed, and one

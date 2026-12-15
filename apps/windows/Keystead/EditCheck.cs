@@ -572,6 +572,36 @@ internal static class EditCheck
         Check(Choosable("11", ["15"], "") is { Length: 13 } choosable && choosable[^1] == "Old CI server"
             && !choosable.Contains("Domain registrar") && !choosable.Contains("Google"),
             "with nothing typed, all but the login and those already related, archived ones last");
+
+        // A field shown rather than hidden: unlocked while editing, it's saved in its place,
+        // shown on the login's page, copied as the username is, and found by search.
+        model.Section = model.Sections.First();
+        model.Selected = Row("Bank of Example");
+        await model.EditAsync();
+        var fieldEditor = model.Editor!;
+        Check(fieldEditor.Fields is [{ Name: "PIN" }, ..] && fieldEditor.Fields.All(field => field is { Hidden: true, CanLock: true }),
+            "fields start hidden, and can be shown");
+        fieldEditor.AddField(new EditedField("Member number", "998877"));
+        fieldEditor.Fields[0].Hidden = false;
+        Check(fieldEditor.CanSave && fieldEditor.Fields[0] is { LockGlyph: "\uE785", ShownVisibility: System.Windows.Visibility.Visible }
+            && fieldEditor.Fields[^1].Hidden,
+            "unlocking one is a change, and it's typed in plainly; one added starts hidden");
+        Check(await model.SaveAsync(), "Save");
+        var shownBank = model.Selected!.Item;
+        var pinRow = model.Details.FirstOrDefault(row => row.FieldName == "PIN");
+        var pinValue = shownBank.ShownField("PIN") ?? "";
+        Check(shownBank.Fields is ["PIN", .., "Member number"] && shownBank.ShownFields is [{ Name: "PIN" }] && pinValue.Length > 0
+            && pinRow is { IsSecret: false } && pinRow.Value == pinValue
+            && model.Details.First(row => row.FieldName == "Member number").IsSecret,
+            "it's shown on the page in its place, the other still hidden");
+        await model.CopyAsync(DetailKind.Field, "PIN");
+        Check(model.CopiedText(shownBank) == "PIN copied", "copying it doesn't clear it later, as a username");
+        Check(model.QuickSearch(pinValue).Any(item => item.Id == shownBank.Id), "search finds it by its value");
+        await model.EditAsync();
+        model.Editor!.Fields[0].Hidden = true;
+        model.Editor.Fields.RemoveAt(model.Editor.Fields.Count - 1);
+        Check(await model.SaveAsync() && model.Selected!.Item.ShownFields.Length == 0, "locked again, it's hidden");
+
         model.Settings.QuickSearch = (QuickSearchShortcut)9;
         Check(model.Settings.QuickSearch == QuickSearchShortcut.CtrlShiftSpace && model.Settings.KeepRunning
             && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),

@@ -19,7 +19,9 @@ use keystead_client::{
 use keystead_core::api::Role as CoreRole;
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
-use keystead_core::items::{CustomField, Details, Overview, Related, SignIn};
+use keystead_core::items::{
+    CustomField, Details, Overview, Related, ShownField, SignIn, fields_in_order, split_fields,
+};
 use keystead_core::keys::{
     AccountSecret, DeviceKeyScheme, DevicePublicKey, WindowsHello, WindowsPassword, WrappedKey,
 };
@@ -457,36 +459,60 @@ pub struct LoginDetails {
     pub notes: String,
     /// The otpauth:// link one-time codes come from, or empty.
     pub one_time_code: String,
-    /// Its custom fields, in order.
+    /// Its custom fields, hidden and shown, in order.
     pub fields: Vec<LoginField>,
 }
 
-/// A login's custom field. The value is as secret as the password: hidden until asked
-/// for, and copied the same way.
-#[derive(uniffi::Record)]
+/// A login's custom field. A hidden one's value is as secret as the password: hidden until
+/// asked for, and copied the same way. One not hidden is shown and copied as the username
+/// is, and needs a 0.27.0 server (`server_takes_related`).
+#[derive(uniffi::Record, Clone)]
 pub struct LoginField {
     pub name: String,
     pub value: String,
+    #[uniffi(default = true)]
+    pub hidden: bool,
 }
 
-fn login_fields(fields: &[CustomField]) -> Vec<LoginField> {
-    fields
-        .iter()
-        .map(|field| LoginField {
-            name: field.name.clone(),
-            value: field.value.clone(),
-        })
-        .collect()
+/// A login's custom fields, hidden and shown, in the order shown.
+fn login_fields(overview: &Overview, details: &Details) -> Vec<LoginField> {
+    let hidden = details.fields.iter().map(|field| LoginField {
+        name: field.name.clone(),
+        value: field.value.clone(),
+        hidden: true,
+    });
+    fields_in_order(hidden, &overview.shown_fields, shown_field)
 }
 
-fn custom_fields(fields: Vec<LoginField>) -> Vec<CustomField> {
-    fields
-        .into_iter()
-        .map(|field| CustomField {
-            name: field.name,
-            value: field.value,
-        })
-        .collect()
+fn shown_field(field: &ShownField) -> LoginField {
+    LoginField {
+        name: field.name.clone(),
+        value: field.value.clone(),
+        hidden: false,
+    }
+}
+
+/// Custom fields as they're kept: the hidden ones for the details, and the shown ones for
+/// the overview, keeping what a newer app added to one of the same name in `before`.
+fn custom_fields(
+    fields: Vec<LoginField>,
+    before: &[ShownField],
+) -> (Vec<CustomField>, Vec<ShownField>) {
+    let (hidden, mut shown) = split_fields(fields.into_iter().map(|field| {
+        (
+            CustomField {
+                name: field.name,
+                value: field.value,
+            },
+            field.hidden,
+        )
+    }));
+    for field in &mut shown {
+        if let Some(earlier) = before.iter().find(|earlier| earlier.name == field.name) {
+            field.unknown = earlier.unknown.clone();
+        }
+    }
+    (hidden, shown)
 }
 
 /// The fields of a login the app edits, for adding or saving one.
@@ -499,7 +525,8 @@ pub struct LoginFields {
     pub notes: String,
     /// An otpauth:// link or a site's setup key for one-time codes, or empty for none.
     pub one_time_code: String,
-    /// Custom fields, in order; rows with neither name nor value are left out.
+    /// Custom fields, hidden and shown, in order; rows with neither name nor value are left
+    /// out.
     pub fields: Vec<LoginField>,
     /// What it's for, searchable; secrets belong in the notes.
     pub description: String,
@@ -796,7 +823,8 @@ pub struct ItemSummary {
     pub role: Role,
     /// It has one-time codes.
     pub has_one_time_code: bool,
-    /// The names of its custom fields, in order; `field_value` decrypts one.
+    /// The names of its custom fields, hidden and shown, in order; `field_value` decrypts
+    /// a hidden one, and `shown_fields` has the shown ones' values.
     pub fields: Vec<String>,
     /// What it's for: shown without asking, and searched like the name.
     pub description: String,
@@ -831,6 +859,10 @@ pub struct ItemSummary {
     /// Other logins it goes with, in order, each with a label. They may be ones you can't
     /// open.
     pub related: Vec<RelatedLogin>,
+    /// Its custom fields shown rather than hidden, with their values; `fields` has their
+    /// names in order with the hidden ones'.
+    #[uniffi(default = [])]
+    pub shown_fields: Vec<LoginField>,
 }
 
 impl From<keystead_client::UserRow> for User {
@@ -1414,11 +1446,21 @@ impl Vault {
                         label: related.label,
                     })
                     .collect(),
+                shown_fields: row
+                    .shown_fields
+                    .into_iter()
+                    .map(|(name, value)| LoginField {
+                        name,
+                        value,
+                        hidden: false,
+                    })
+                    .collect(),
             })
             .collect())
     }
 
-    /// Whether the server stores related logins (0.27.0 and later), as far as it last said.
+    /// Whether the server stores related logins (0.27.0 and later), as far as it last said;
+    /// custom fields shown rather than hidden need the same.
     pub fn server_takes_related(&self) -> Result<bool, CoreError> {
         Ok(self.vault()?.server_takes_related())
     }
@@ -1613,14 +1655,14 @@ impl Vault {
         Ok(details.password.clone())
     }
 
-    /// Decrypts one of a login's custom fields, by its name, for copying it.
+    /// Decrypts one of a login's custom fields, by its name, for copying it; a shown one's
+    /// value is in its `ItemSummary` already.
     pub fn field_value(&self, item_id: String, name: String) -> Result<String, CoreError> {
-        let (_, details) = self.vault()?.open_item(item_id_from(&item_id)?)?;
-        details
-            .fields
-            .iter()
+        let (overview, details) = self.vault()?.open_item(item_id_from(&item_id)?)?;
+        login_fields(&overview, &details)
+            .into_iter()
             .find(|field| field.name == name)
-            .map(|field| field.value.clone())
+            .map(|field| field.value)
             .ok_or_else(|| CoreError::Failed {
                 message: "this login has no such custom field now".into(),
             })
@@ -1638,14 +1680,15 @@ impl Vault {
             .into())
     }
 
-    /// Decrypts one login's password and notes, for showing or editing them.
+    /// Decrypts one login's password and notes, for showing or editing them, with its
+    /// custom fields, hidden and shown.
     pub fn details(&self, item_id: String) -> Result<LoginDetails, CoreError> {
-        let (_, details) = self.vault()?.open_item(item_id_from(&item_id)?)?;
+        let (overview, details) = self.vault()?.open_item(item_id_from(&item_id)?)?;
         Ok(LoginDetails {
             password: details.password.clone(),
             notes: details.notes.clone(),
             one_time_code: details.otp.clone(),
-            fields: login_fields(&details.fields),
+            fields: login_fields(&overview, &details),
         })
     }
 
@@ -1675,7 +1718,8 @@ impl Vault {
         details.password = fields.password;
         details.notes = fields.notes;
         details.otp = fields.one_time_code;
-        details.fields = custom_fields(fields.fields);
+        (details.fields, overview.shown_fields) =
+            custom_fields(fields.fields, &overview.shown_fields);
         Ok(vault.update(item_id, &overview, &details)?.into())
     }
 
@@ -1705,6 +1749,7 @@ impl Vault {
         let (overview, details) = self
             .vault()?
             .history_version(item_id_from(&item_id)?, version)?;
+        let fields = login_fields(&overview, &details);
         Ok(HistoryVersion {
             name: overview.name,
             username: overview.username,
@@ -1730,7 +1775,7 @@ impl Vault {
                 .unwrap_or_default(),
             notes: details.notes.clone(),
             has_one_time_code: !details.otp.is_empty(),
-            fields: login_fields(&details.fields),
+            fields,
         })
     }
 
@@ -2211,6 +2256,7 @@ impl Vault {
         folder: Option<String>,
         fields: LoginFields,
     ) -> Result<String, CoreError> {
+        let (hidden, shown_fields) = custom_fields(fields.fields, &[]);
         let overview = Overview {
             name: fields.name,
             username: fields.username,
@@ -2222,13 +2268,14 @@ impl Vault {
             tile_image: fields.tile_image.unwrap_or_default().into(),
             sign_in: sign_in_from(fields.sign_in, &fields.sign_in_login, None)?,
             related: related_from(fields.related, &[])?,
+            shown_fields,
             ..Overview::default()
         };
         let details = Details {
             password: fields.password,
             notes: fields.notes,
             otp: fields.one_time_code,
-            fields: custom_fields(fields.fields),
+            fields: hidden,
         };
         let id = self
             .synced_vault()?
@@ -3138,6 +3185,43 @@ fn invalid(message: &str) -> CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_fields_go_back_in_their_order_and_keep_what_a_newer_app_added() {
+        let field = |name: &str, value: &str, hidden| LoginField {
+            name: name.into(),
+            value: value.into(),
+            hidden,
+        };
+        let mut before: Overview = serde_json::from_str(
+            r#"{"name":"Bank","shown_fields":[{"name":"Region","at":0,"kind":"x"}]}"#,
+        )
+        .unwrap();
+        let (hidden, shown) = custom_fields(
+            vec![
+                field("PIN", "1234", true),
+                field("Region", "eu", false),
+                field("Recovery code", "abcd", true),
+            ],
+            &before.shown_fields,
+        );
+        assert_eq!(shown[0].at, 1);
+        assert_eq!(shown[0].unknown.0["kind"], "x");
+        before.shown_fields = shown;
+        let mut details = Details::default();
+        details.fields = hidden;
+        let back = login_fields(&before, &details);
+        assert_eq!(
+            back.iter()
+                .map(|field| (field.name.as_str(), field.value.as_str(), field.hidden))
+                .collect::<Vec<_>>(),
+            [
+                ("PIN", "1234", true),
+                ("Region", "eu", false),
+                ("Recovery code", "abcd", true)
+            ]
+        );
+    }
 
     #[test]
     fn the_account_secret_comes_back_for_a_windows_password_only_with_the_same_signature() {

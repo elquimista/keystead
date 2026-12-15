@@ -215,6 +215,11 @@ extension ItemSummary {
     /// and each field's name. Never a field's value: those stay encrypted until the login is
     /// opened, and some are secret.
     var searchPlaces: [String] { [name, websiteShown, username] + fields }
+
+    /// The value of a custom field shown rather than hidden, by name; nil for a hidden one.
+    func shownField(_ name: String) -> String? {
+        shownFields.first { $0.name == name }?.value
+    }
 }
 
 /// Why a login came up for what's typed, as quick search and the menu bar panel show it, as

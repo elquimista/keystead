@@ -305,6 +305,66 @@ pub struct Related {
     pub unknown: Unknown,
 }
 
+/// A custom field shown rather than hidden (format 8), such as an account number or a
+/// region: its value isn't secret, so it's kept here in the overview, shown and searched like
+/// the description, instead of in the details with the hidden ones. `at` is its place among
+/// all the login's custom fields, counted from 0, so they keep their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownField {
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub at: u32,
+    /// Keys a newer app added, kept as they are.
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
+/// A login's custom fields in the order shown: `hidden`, the details' fields or their names
+/// in the overview, with each of `shown` made by `make` and put at its place, or last where
+/// there are fewer fields than that, as when an app from before shown fields removed some.
+pub fn fields_in_order<T>(
+    hidden: impl IntoIterator<Item = T>,
+    shown: &[ShownField],
+    make: impl Fn(&ShownField) -> T,
+) -> Vec<T> {
+    let mut fields: Vec<T> = hidden.into_iter().collect();
+    let mut placed: Vec<&ShownField> = shown.iter().collect();
+    placed.sort_by_key(|field| field.at);
+    for field in placed {
+        let at = usize::try_from(field.at).map_or(fields.len(), |at| at.min(fields.len()));
+        fields.insert(at, make(field));
+    }
+    fields
+}
+
+/// A login's custom fields, in the order shown, each with whether it's hidden, split as
+/// they're kept: the hidden ones for the details, in order, and the shown ones for the
+/// overview, each with its place. Rows with neither name nor value are left out first.
+pub fn split_fields(
+    fields: impl IntoIterator<Item = (CustomField, bool)>,
+) -> (Vec<CustomField>, Vec<ShownField>) {
+    let mut hidden = Vec::new();
+    let mut shown = Vec::new();
+    let kept = fields
+        .into_iter()
+        .filter(|(field, _)| !field.name.trim().is_empty() || !field.value.is_empty());
+    for (at, (field, is_hidden)) in kept.enumerate() {
+        if is_hidden {
+            hidden.push(field);
+        } else {
+            shown.push(ShownField {
+                name: field.name.clone(),
+                value: field.value.clone(),
+                at: u32::try_from(at).unwrap_or(u32::MAX),
+                unknown: Unknown::default(),
+            });
+        }
+    }
+    (hidden, shown)
+}
+
 /// The searchable fields of an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overview {
@@ -328,6 +388,10 @@ pub struct Overview {
     /// [`EncryptedItem::seal`] keeps it in step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// Custom fields shown rather than hidden, with their values and places (format 8);
+    /// [`Overview::field_names`] puts them in order with the hidden ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_fields: Vec<ShownField>,
     /// What the login calls its password, such as "Passcode", "Passphrase" or "PIN", or
     /// empty for "Password" (format 6). Apps name the password with it wherever they show
     /// it; it's the login's password all the same. [`EncryptedItem::seal`] trims it, and
@@ -364,6 +428,13 @@ pub struct Overview {
 }
 
 impl Overview {
+    /// The names of all its custom fields, hidden and shown, in the order shown.
+    pub fn field_names(&self) -> Vec<String> {
+        fields_in_order(self.fields.iter().cloned(), &self.shown_fields, |field| {
+            field.name.clone()
+        })
+    }
+
     /// What to call the password: its label, or "Password".
     pub fn password_name(&self) -> &str {
         if self.password_label.is_empty() {
@@ -396,12 +467,13 @@ pub struct Details {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub otp: String,
     /// Fields of the login's own, such as a PIN or a recovery code, in order (format 5).
-    /// Every value is as secret as the password: apps hide it until asked.
+    /// Every value here is as secret as the password: apps hide it until asked. Those shown
+    /// instead are in the overview.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<CustomField>,
 }
 
-/// A login's field of its own: a name, unique within the login, and a secret value.
+/// A login's field of its own, hidden: a name, unique within the login, and a secret value.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct CustomField {
     pub name: String,
@@ -530,8 +602,9 @@ impl EncryptedItem {
     /// a description is format 5, for the same reason with apps from before 0.21.0, one
     /// whose password has a name of its own format 6, with apps from before 0.25.0, one
     /// whose tile has a colour or icon chosen for it format 7, with apps from before 0.26.0,
-    /// and one with a website's icon, a way to sign in, that's archived, related logins, or
-    /// keys from a newer app format 8, with apps from before 0.27.0.
+    /// and one with a website's icon, a way to sign in, that's archived, related logins,
+    /// custom fields shown rather than hidden, or keys from a newer app format 8, with apps
+    /// from before 0.27.0.
     pub fn seal(
         at: ItemVersion,
         key: &ItemKey,
@@ -564,6 +637,7 @@ impl EncryptedItem {
             || sign_in.is_some()
             || overview.archived.is_some()
             || !related.is_empty()
+            || !overview.shown_fields.is_empty()
             || !overview.unknown.0.is_empty()
         {
             8
@@ -1064,6 +1138,7 @@ mod tests {
                 description: String::new(),
                 one_time_code: false,
                 fields: Vec::new(),
+                shown_fields: Vec::new(),
                 password_label: String::new(),
                 tile_color: String::new(),
                 tile_icon: String::new(),
@@ -1816,6 +1891,89 @@ mod tests {
         let at = ItemVersion { version: 3, ..at };
         let item = EncryptedItem::seal(at, &key, keys, &f.alice, &newer, &details).unwrap();
         assert_eq!(item.open_overview(&key).unwrap().related, newer.related);
+    }
+
+    #[test]
+    fn shown_fields_are_format_8_and_keep_their_places() {
+        let f = fixture();
+        let (plain, _) = seal(&f, true, false);
+        let key = plain.unlock(Some(&f.folder_key), &f.bob, BOB).unwrap();
+        let at = ItemVersion {
+            id: plain.id,
+            folder_id: plain.folder_id,
+            owner: None,
+            version: 2,
+            author: ALICE,
+        };
+        let field = |name: &str, value: &str| CustomField {
+            name: name.into(),
+            value: value.into(),
+        };
+        // Account ID shown, between two hidden ones; an empty row left out first.
+        let (hidden, shown) = split_fields([
+            (field("PIN", "1234"), true),
+            (field("", ""), false),
+            (field("Account ID", "1234-5678"), false),
+            (field("Recovery code", "abcd"), true),
+        ]);
+        assert_eq!(
+            hidden
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["PIN", "Recovery code"]
+        );
+        assert_eq!(
+            shown
+                .iter()
+                .map(|field| (field.name.as_str(), field.value.as_str(), field.at))
+                .collect::<Vec<_>>(),
+            [("Account ID", "1234-5678", 1)]
+        );
+        let mut details = f.details.clone();
+        details.fields = hidden;
+        let overview = Overview {
+            shown_fields: shown,
+            ..f.overview.clone()
+        };
+        let item = EncryptedItem::seal(at, &key, plain.keys.clone(), &f.alice, &overview, &details)
+            .unwrap();
+        assert_eq!(item.format, 8);
+        let opened = item.open_overview(&key).unwrap();
+        assert_eq!(opened.fields, ["PIN", "Recovery code"]);
+        assert_eq!(opened.field_names(), ["PIN", "Account ID", "Recovery code"]);
+        // Only the hidden values are in the details.
+        let opened_details = item.open_details(&key).unwrap();
+        assert_eq!(opened_details.fields.len(), 2);
+
+        // With hidden ones gone, as an app from before shown fields can remove them, a
+        // shown one past the end comes last, and two keep their order.
+        let after = Overview {
+            fields: vec!["PIN".into()],
+            shown_fields: vec![
+                ShownField {
+                    name: "Region".into(),
+                    at: 5,
+                    ..ShownField::default()
+                },
+                ShownField {
+                    name: "Account ID".into(),
+                    at: 1,
+                    ..ShownField::default()
+                },
+            ],
+            ..Overview::default()
+        };
+        assert_eq!(after.field_names(), ["PIN", "Account ID", "Region"]);
+
+        // A key a newer app put inside one stays.
+        let newer: Overview = serde_json::from_str(
+            r#"{"name":"Bank","shown_fields":[{"name":"Region","value":"eu","at":0,"kind":"url"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(newer.shown_fields[0].unknown.0["kind"], "url");
+        let json = serde_json::to_value(&newer).unwrap();
+        assert_eq!(json["shown_fields"][0]["kind"], "url");
     }
 
     #[test]

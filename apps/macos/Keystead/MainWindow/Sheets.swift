@@ -838,19 +838,24 @@ struct EditedField: Identifiable, Equatable {
     let id = UUID()
     var name = ""
     var value = ""
+    /// Hidden like the password, as a new field is; or shown on the login's page.
+    var hidden = true
 
     init() {}
 
     init(_ field: LoginField) {
         name = field.name
         value = field.value
+        hidden = field.hidden
     }
 
-    var loginField: LoginField { LoginField(name: name.trimmed, value: value) }
+    var loginField: LoginField { LoginField(name: name.trimmed, value: value, hidden: hidden) }
 }
 
 struct CustomFieldRow: View {
     @Binding var field: EditedField
+    /// The server keeps fields shown rather than hidden (0.27.0 and later).
+    var canShow = true
     let remove: () -> Void
     @State private var visible = false
 
@@ -868,9 +873,13 @@ struct CustomFieldRow: View {
                 .labelsHidden()
                 .multilineTextAlignment(.leading)
                 .frame(width: 130)
-            // On the right, next to its buttons, like the password's.
+            // On the right, next to its buttons, like the password's. One shown on the login's
+            // page is typed in plainly, as the username is.
             Group {
-                if visible {
+                if !field.hidden {
+                    TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
+                        .lineLimit(1...)
+                } else if visible {
                     TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
                         .font(.system(.body, design: .monospaced))
                         .lineLimit(1...)
@@ -888,14 +897,31 @@ struct CustomFieldRow: View {
             }
             .labelsHidden()
             // Several lines shown read from the left, as notes do; one hugs the right.
-            .multilineTextAlignment(visible && multiline ? .leading : .trailing)
+            .multilineTextAlignment((visible || !field.hidden) && multiline ? .leading : .trailing)
+            if field.hidden {
+                Button {
+                    visible.toggle()
+                } label: {
+                    Image(systemName: visible ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.borderless)
+                .help(visible ? "Hide the value" : "Show the value")
+            }
+            // Locked, it's hidden like the password; unlocked, shown on the login's page and
+            // copied as the username is.
             Button {
-                visible.toggle()
+                field.hidden.toggle()
+                visible = false
             } label: {
-                Image(systemName: visible ? "eye.slash" : "eye")
+                Image(systemName: field.hidden ? "lock" : "lock.open")
             }
             .buttonStyle(.borderless)
-            .help(visible ? "Hide the value" : "Show the value")
+            .disabled(field.hidden && !canShow)
+            .help(!field.hidden
+                ? "Shown on the login\u{2019}s page and copied as the username is: click to hide it like the password"
+                : canShow
+                    ? "Hidden like the password: click to show it on the login\u{2019}s page"
+                    : "Fields that aren\u{2019}t hidden need your server on 0.27.0 or later")
             Button(action: remove) {
                 Image(systemName: "minus.circle")
             }
@@ -1291,12 +1317,21 @@ private struct HistorySheet: View {
                         changed: changed.contains("one-time code"))
                         .id("one-time code")
                 }
+                // Each as it was then: hidden, or shown as the username is.
                 ForEach(Array(version.fields.enumerated()), id: \.element.name) { index, field in
-                    secretRow(
-                        field.name, key: "field:\(field.name)", value: field.value,
-                        changed: changed.contains("custom fields"),
-                        what: "\(field.name) from version \(entry.version)")
-                        .id(index == 0 ? "custom fields" : "field:\(field.name)")
+                    Group {
+                        if field.hidden {
+                            secretRow(
+                                field.name, key: "field:\(field.name)", value: field.value,
+                                changed: changed.contains("custom fields"),
+                                what: "\(field.name) from version \(entry.version)")
+                        } else {
+                            plainRow(field.name, field.value, changed: changed.contains("custom fields")) {
+                                model.copy(field.value, as: "\(field.name) from version \(entry.version)", of: item)
+                            }
+                        }
+                    }
+                    .id(index == 0 ? "custom fields" : "field:\(field.name)")
                 }
             }
             if !version.description.isEmpty || changed.contains("description") {

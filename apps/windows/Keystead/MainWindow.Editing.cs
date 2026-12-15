@@ -599,6 +599,15 @@ public partial class MainWindow
         });
     }
 
+    /// Locked, a field is hidden like the password; unlocked, shown on the login's page.
+    private void FieldLockClicked(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is EditedField field)
+        {
+            field.Hidden = !field.Hidden;
+        }
+    }
+
     private void RemoveFieldClicked(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is EditedField field)

@@ -1727,21 +1727,35 @@ private struct LoginDetail: View {
             if item.hasOneTimeCode {
                 OneTimeCodeRow(model: model, item: item)
             }
-            // Each as hidden as the password, shown and copied the same way.
+            // Each as hidden as the password, shown and copied the same way; one shown
+            // rather than hidden as the username is.
             ForEach(item.fields, id: \.self) { name in
-                FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
-                    Task { await model.copyField(name, of: item) }
-                } value: {
-                    Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
-                        .font(.system(.body, design: .monospaced))
-                } accessory: { hovering in
-                    RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
-                        await reveal(field: name)
+                if let value = item.shownField(name) {
+                    FieldRow(name, copyHelp: "Copy \(name)") {
+                        model.copy(value, as: name, of: item)
+                    } value: {
+                        Text(value)
                     }
+                } else {
+                    hiddenField(name)
                 }
             }
         }
         .frame(minHeight: loginRowHeight)
+    }
+
+    /// A custom field as hidden as the password, shown and copied the same way.
+    private func hiddenField(_ name: String) -> some View {
+        FieldRow(name, copyHelp: "Copy \(name) (cleared after 30 seconds)") {
+            Task { await model.copyField(name, of: item) }
+        } value: {
+            Text(shownFields.contains(name) ? value(of: name) : "••••••••••••")
+                .font(.system(.body, design: .monospaced))
+        } accessory: { hovering in
+            RevealButton(what: name, shown: shownFields.contains(name), emphasized: hovering) {
+                await reveal(field: name)
+            }
+        }
     }
 
     /// A custom field's value, once decrypted.
@@ -2569,7 +2583,7 @@ private struct LoginEditor: View {
     @State private var signInCandidates: [ItemSummary.ID] = []
     /// Other logins it goes with, each with a label.
     @State private var related: [EditedRelated]
-    /// The server keeps related logins (0.27.0 and later).
+    /// The server keeps related logins, and fields shown rather than hidden (0.27.0 and later).
     @State private var canRelate = true
     @State private var password = ""
     @State private var notes = ""
@@ -2736,7 +2750,7 @@ private struct LoginEditor: View {
                     }
                     OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
                     ForEach($fields) { $field in
-                        CustomFieldRow(field: $field) {
+                        CustomFieldRow(field: $field, canShow: canRelate) {
                             fields.removeAll { $0.id == field.id }
                         }
                     }
@@ -2744,7 +2758,7 @@ private struct LoginEditor: View {
                     HStack {
                         Spacer()
                         Button("Add Field") { fields.append(EditedField()) }
-                            .help("A field of its own, such as a PIN or a recovery code, hidden like the password")
+                            .help("A field of its own, such as a PIN or a recovery code, hidden like the password unless unlocked")
                     }
                 }
                 .frame(minHeight: loginRowHeight)

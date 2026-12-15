@@ -792,6 +792,17 @@ enum DebugSnapshots {
                 model.showDemoItems(itemsBeforeSignIn)
             }),
         ]
+        // Custom fields: AWS root's Account ID shown on its page, copied without clearing, and
+        // its lock open while editing, beside the hidden ones' locks.
+        let fieldSteps: [(String, () -> Void)] = [
+            ("cf1-field-shown", {
+                model.selectInSidebar([.allLogins])
+                model.selectInList([model.items[0].id])
+            }),
+            ("cf2-field-copied", { Task { await model.copyField("Account ID", of: model.items[0]) } }),
+            ("cf3-editing-fields", { model.startEditing(model.items[0]) }),
+            ("cf4-as-before", { model.stopEditing() }),
+        ]
         // Archive: empty at first; archiving AWS root asks why; then three archived logins,
         // Old CRM's page with why and Unarchive. Then the demo as it was.
         // Related logins: Bank goes with the VoIP line its codes are texted to; the VoIP line
@@ -850,7 +861,12 @@ enum DebugSnapshots {
                 else { return }
                 let fields = LoginFields(
                     name: aws.name, username: aws.username, url: aws.url, password: "", notes: "",
-                    oneTimeCode: "", fields: [], description: aws.description, passwordLabel: "",
+                    oneTimeCode: "",
+                    fields: aws.fields.map { name in
+                        aws.shownFields.first { $0.name == name }
+                            ?? LoginField(name: name, value: AppModel.demoFieldValue(name))
+                    },
+                    description: aws.description, passwordLabel: "",
                     tileColor: aws.tileColor, tileIcon: aws.tileIcon, tileImage: nil, signIn: "",
                     signInLogin: "",
                     related: aws.related + [RelatedLogin(login: registrar.id, label: "Billing")])
@@ -970,7 +986,7 @@ enum DebugSnapshots {
         if let at = steps.firstIndex(where: { $0.0 == "x1-new-login-named" }) {
             steps.insert(
                 contentsOf: moveSteps + tileSteps + iconSteps + pictureSteps + signInSteps
-                    + archiveSteps + archiveFolderSteps + relatedSteps,
+                    + archiveSteps + archiveFolderSteps + relatedSteps + fieldSteps,
                 at: at)
         }
         steps.append(("8-back-to-all-logins", { model.section = .allLogins }))
@@ -1132,6 +1148,11 @@ enum DebugSnapshots {
             }
             if name.hasPrefix("g") {
                 report += sidebarRows(in: window)
+            }
+            if name.hasPrefix("cf") {
+                let aws = model.items[0]
+                report += "  AWS root: fields \(aws.fields), shown \(aws.shownFields.map { "\($0.name)=\($0.value)" })"
+                    + ", search \"1234-5678\" finds \(model.items(matching: "1234-5678").map(\.name))\n"
             }
             if name.hasPrefix("rl4") || name.hasPrefix("si5c") {
                 report += "  chooser: \(model.demoChooser), sheet \(window.attachedSheet == nil ? "closed" : "open")"

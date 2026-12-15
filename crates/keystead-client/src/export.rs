@@ -107,6 +107,23 @@ impl KdbxWriter {
             }
             entry.set_protected(&name, field.value.as_str());
         }
+        // Those shown rather than hidden as unprotected ones, the same way.
+        for field in &overview.shown_fields {
+            let taken = |name: &str| {
+                STANDARD.contains(&name)
+                    || name == KEEPASSXC_OTP
+                    || KEEPASS_OTP.contains(&name)
+                    || name == DESCRIPTION
+                    || entry.get(name).is_some()
+            };
+            let mut name = field.name.clone();
+            let mut number = 2;
+            while taken(&name) {
+                name = format!("{} ({number})", field.name);
+                number += 1;
+            }
+            entry.set_unprotected(&name, field.value.as_str());
+        }
         entry.tags.clone_from(&overview.tags);
         self.logins += 1;
     }

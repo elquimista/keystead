@@ -14,9 +14,13 @@ details in a card. Spacing is compact.
 - Passwords, one-time codes and custom fields copy to this PC's clipboard only: marked so
   Windows leaves them out of its clipboard history (Win+V) and doesn't sync them to your
   other devices, and cleared after 30 seconds if they're still there (`SecureClipboard`).
-  Usernames and websites copy as they are.
-- Passwords, custom fields and notes are decrypted only when shown or copied, and
-  forgotten when you leave the login or Keystead locks.
+  Usernames, websites and custom fields shown rather than hidden copy as they are.
+- Passwords, hidden custom fields and notes are decrypted only when shown or copied, and
+  forgotten when you leave the login or Keystead locks. A custom field whose value isn't
+  secret, such as an account number, can be shown instead: while editing, the lock on its
+  row opens it, and its value is then on the login's page as the username is, and found
+  by search. New fields start locked; shown ones need a 0.27.0 server, as related logins
+  do, and apps before 0.45.0 keep them without showing them.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
   the password, Ctrl+B the username, Ctrl+T the one-time code, Ctrl+U opens the
   website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a

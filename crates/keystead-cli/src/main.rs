@@ -330,8 +330,9 @@ enum Command {
         /// Stop keeping one-time codes for it
         #[arg(long)]
         no_otp: bool,
-        /// Set a custom field, adding it if it's new: its value is asked for, hidden like
-        /// the password. Give it again for more
+        /// Set a custom field, adding it if it's new, hidden like the password: its value is
+        /// asked for. One shown rather than hidden, set in the apps, stays shown. Give it
+        /// again for more
         #[arg(long = "field", value_name = "NAME")]
         fields: Vec<String>,
         /// Remove a custom field. Give it again for more
@@ -1681,11 +1682,11 @@ fn run(cli: Cli) -> Result<()> {
             } else if description {
                 println!("{}", overview.description);
             } else if fields {
-                for field in &details.fields {
-                    println!("{}", field.name);
+                for name in overview.field_names() {
+                    println!("{name}");
                 }
             } else if let Some(field) = field {
-                println!("{}", commands::custom_field(&details, &field)?);
+                println!("{}", commands::custom_field(&overview, &details, &field)?);
             } else if notes {
                 println!("{}", details.notes);
             } else if let Some(line) = commands::signs_in(&home, &overview)?

@@ -1323,6 +1323,86 @@ fn custom_fields_are_kept_with_a_login_and_shared_with_it() {
     assert_eq!(alice.too_new(), 0);
 }
 
+#[test]
+fn custom_fields_can_be_shown_rather_than_hidden() {
+    use keystead_core::items::{CustomField, split_fields};
+    let field = |name: &str, value: &str| CustomField {
+        name: name.into(),
+        value: value.into(),
+    };
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let row = |vault: &Vault, id| {
+        let row = vault
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap();
+        (row.fields, row.shown_fields)
+    };
+    let expected = || {
+        (
+            vec![
+                "PIN".to_owned(),
+                "Account ID".into(),
+                "Recovery code".into(),
+            ],
+            vec![("Account ID".to_owned(), "1234-5678".to_owned())],
+        )
+    };
+
+    // Account ID shown, between two hidden ones: its value in the overview, listed in its
+    // place, and only the hidden ones in the details. The login is format 8.
+    let (mut overview, mut details) = login("Bank", "s3cret");
+    (details.fields, overview.shown_fields) = split_fields([
+        (field("PIN", "4321"), true),
+        (field(" Account ID ", "1234-5678"), false),
+        (field("Recovery code", "abcd"), true),
+    ]);
+    let bank = alice.add(None, overview, details).unwrap();
+    assert_eq!(alice.profile().items[&bank].format, 8);
+    assert_eq!(row(&alice, bank), expected());
+    let (overview, details) = alice.open_item(bank).unwrap();
+    assert_eq!(
+        details.fields,
+        vec![field("PIN", "4321"), field("Recovery code", "abcd")]
+    );
+
+    // Whoever it's shared with sees it the same, and saving other changes keeps it.
+    alice.share_item(bank, bob_id, Role::Edit).unwrap();
+    bob.sync().unwrap();
+    assert_eq!(row(&bob, bank), expected());
+    bob.edit(bank, "rotated").unwrap();
+    alice.sync().unwrap();
+    assert_eq!(row(&alice, bank), expected());
+
+    // A shown and a hidden field of the same name are refused, and the error doesn't
+    // repeat it: it's decrypted data.
+    let (overview, mut details) = (overview, details.clone());
+    details.fields.push(field("account id", "other"));
+    let error = format!("{:#}", alice.update(bank, &overview, &details).unwrap_err());
+    assert!(
+        error.contains("same name") && !error.contains("ccount"),
+        "{error}"
+    );
+
+    // Hidden again, it moves to the details, and History says the fields changed.
+    let (mut overview, mut details) = alice.open_item(bank).unwrap();
+    overview.shown_fields.clear();
+    details.fields.insert(1, field("Account ID", "1234-5678"));
+    alice.update(bank, &overview, &details).unwrap();
+    assert_eq!(row(&alice, bank).1, vec![]);
+    assert_eq!(alice.open_item(bank).unwrap().1.fields.len(), 3);
+    assert_eq!(
+        alice.history(bank).unwrap()[0].changes,
+        vec!["custom fields"]
+    );
+}
+
 /// A key that claims one public key and signs with another.
 struct Mismatched(SoftwareDeviceKey, SoftwareDeviceKey);
 

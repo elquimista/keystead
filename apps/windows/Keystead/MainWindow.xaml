@@ -242,7 +242,8 @@
             </ControlTemplate.Triggers>
         </ControlTemplate>
 
-        <!-- A custom field while editing: its name where the label was, its value hidden. -->
+        <!-- A custom field while editing: its name where the label was, its value hidden, or
+             typed in plainly when it's shown on the login's page; the lock switches. -->
         <DataTemplate x:Key="EditedFieldTemplate">
             <StackPanel>
                 <Border Style="{StaticResource EditDivider}" />
@@ -251,13 +252,23 @@
                         <ColumnDefinition Width="130" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,10,0"
                              VerticalAlignment="Center" local:Hint.Text="Name" ToolTip="The field's name, such as PIN"
                              AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown" />
                     <local:SecretBox Grid.Column="1" Margin="-11,0,0,0" Value="{Binding Value}" What="the value"
-                                     Placeholder="Value" KeyDown="EditFieldKeyDown" />
-                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="&#xE711;"
+                                     Placeholder="Value" KeyDown="EditFieldKeyDown"
+                                     Visibility="{Binding HiddenVisibility}" />
+                    <TextBox Grid.Column="1" Margin="-11,0,0,0" VerticalAlignment="Center"
+                             Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" local:Hint.Text="Value"
+                             AutomationProperties.Name="Field value" KeyDown="EditFieldKeyDown"
+                             Visibility="{Binding ShownVisibility}" />
+                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="{Binding LockGlyph}"
+                            Click="FieldLockClicked" ToolTip="{Binding LockTip}" IsEnabled="{Binding CanLock}"
+                            ToolTipService.ShowOnDisabled="True"
+                            AutomationProperties.Name="Hide or show this field's value on the login's page" />
+                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE711;"
                             Click="RemoveFieldClicked" ToolTip="Remove this field"
                             AutomationProperties.Name="Remove this field" />
                 </Grid>

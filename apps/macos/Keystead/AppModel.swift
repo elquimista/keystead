@@ -1148,11 +1148,13 @@ final class AppModel {
     }
 
     /// What search looks in for a login, lowercased: its name first, as quick search takes
-    /// it, then its username, website, folder, owner, description and field names.
+    /// it, then its username, website, folder, owner, description, field names and the
+    /// values of fields shown rather than hidden.
     nonisolated static func searchText(_ item: ItemSummary) -> String {
         normalized(
             "\(item.name) \(item.username) \(item.url) \(item.folder ?? "") \(item.owner ?? "") "
-                + "\(item.description) \(item.fields.joined(separator: " "))")
+                + "\(item.description) \(item.fields.joined(separator: " ")) "
+                + item.shownFields.map(\.value).joined(separator: " "))
     }
 
     /// Lowercased, with accents composed, so the same text always has the same bytes.
@@ -2778,8 +2780,13 @@ final class AppModel {
     }
 
     /// Copies a custom field's value the way passwords are copied: to this Mac's clipboard
-    /// only, cleared after 30 seconds.
+    /// only, cleared after 30 seconds. One shown rather than hidden isn't secret, so it's
+    /// copied as a username is, and stays.
     func copyField(_ name: String, of item: ItemSummary) async {
+        if let shown = item.shownField(name) {
+            copy(shown, as: name, of: item)
+            return
+        }
         do {
             clipboard.copy(try await fieldValue(name, of: item))
             noteCopied(name, of: item)
@@ -2905,7 +2912,8 @@ final class AppModel {
                 passwordLabel: fields.passwordLabel, tileColor: fields.tileColor,
                 tileIcon: fields.tileIcon, tileImageId: fields.tileImage?.isEmpty == false ? "demo" : "",
                 signIn: fields.signIn, signInName: Keystead.signInName(with: fields.signIn),
-                signInLogin: fields.signInLogin, archivedAt: nil, archiveReason: "", related: fields.related))
+                signInLogin: fields.signInLogin, archivedAt: nil, archiveReason: "", related: fields.related,
+                shownFields: fields.fields.filter { !$0.hidden }))
             return id
         }
         #endif
@@ -2923,7 +2931,10 @@ final class AppModel {
                 notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
                 oneTimeCode: item.hasOneTimeCode
                     ? "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS" : "",
-                fields: item.fields.map { LoginField(name: $0, value: Self.demoFieldValue($0)) })
+                fields: item.fields.map { name in
+                    item.shownFields.first { $0.name == name }
+                        ?? LoginField(name: name, value: Self.demoFieldValue(name))
+                })
         }
         #endif
         return try await perform { try $0.details(itemId: item.id) }
@@ -3572,6 +3583,8 @@ final class AppModel {
             saved.url = fields.url
             saved.description = fields.description
             saved.related = fields.related
+            saved.fields = fields.fields.map(\.name)
+            saved.shownFields = fields.fields.filter { !$0.hidden }
             items[index] = saved
             return nil
         }
@@ -4723,7 +4736,9 @@ extension AppModel {
                     role: .manage, hasOneTimeCode: true, fields: ["Account ID", "Root MFA serial", "2FA backup codes"],
                     description: "Root of the company's AWS organization. Use only to fix IAM.",
                     passwordLabel: "", tileColor: "orange", tileIcon: "symbol:cloud", tileImageId: "",
-                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: []),
+                    signIn: "", signInName: "", signInLogin: "", archivedAt: nil, archiveReason: "", related: [],
+                    // Its account ID isn't secret: it's shown, as it's read out to AWS support.
+                    shownFields: [LoginField(name: "Account ID", value: "1234-5678-9012", hidden: false)]),
                 ItemSummary(
                     id: "00000000-0000-4000-8000-000000000002", folder: "Staging",
                     name: "Database", username: "admin", url: "",
@@ -4979,7 +4994,7 @@ extension AppModel {
                 : "Rotate every quarter.",
             hasOneTimeCode: version >= 2,
             fields: [
-                LoginField(name: "Account ID", value: "1234-5678-9012"),
+                LoginField(name: "Account ID", value: "1234-5678-9012", hidden: false),
                 LoginField(name: "Root MFA serial", value: "arn:aws:iam::123456789012:mfa/root"),
             ])
     }

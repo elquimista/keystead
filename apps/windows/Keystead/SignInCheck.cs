@@ -209,23 +209,26 @@ internal static class SignInCheck
                 {
                     Name = "Windows check, edited", Username = "edited@example.com", Description = "Edited on Windows",
                     PasswordLabel = "Passcode", TileColor = "teal", TileIcon = "symbol:key", Notes = "A note",
-                    Fields = [new LoginField("PIN", "4096")], Related = [new RelatedLogin(mailbox, "Recovery email")],
+                    Fields = [new LoginField("PIN", "4096", true), new LoginField("Region", "eu-west", false)],
+                    Related = [new RelatedLogin(mailbox, "Recovery email")],
                 };
                 var outcome = source.UpdateLogin(editedId, edited);
                 var item = source.Items().First(login => login.Id == editedId);
                 var details = source.Details(editedId);
                 if (outcome is not SaveOutcome.Saved || item.Name != edited.Name || item.PasswordLabel != "Passcode"
                     || item.TileIcon != "symbol:key" || item.Related.Length != 1 || details.Password != password + "!"
-                    || details.Notes != "A note" || details.Fields.Length != 1 || details.Fields[0].Value != "4096")
+                    || details.Notes != "A note" || details.Fields.Length != 2 || details.Fields[0].Value != "4096"
+                    || details.Fields[1] is not { Name: "Region", Value: "eu-west", Hidden: false }
+                    || !item.Fields.SequenceEqual(["PIN", "Region"]) || item.ShownFields is not [{ Value: "eu-west" }])
                 {
                     report($"FAILED {step}: saved {outcome is SaveOutcome.Saved}, name {item.Name == edited.Name}, "
                         + $"password's name {item.PasswordLabel == "Passcode"}, tile {item.TileIcon == "symbol:key"}, "
                         + $"related {item.Related.Length}, password {details.Password == password + "!"}, "
-                        + $"notes {details.Notes == "A note"}, fields {details.Fields.Length}");
+                        + $"notes {details.Notes == "A note"}, fields {details.Fields.Length}, shown {item.ShownFields.Length}");
                     return false;
                 }
-                report($"Saved a login's changes: name, password and what it's called, tile, notes, a custom field and a "
-                    + $"related login (the server takes all of them: {abilities == ServerAbilities.All})");
+                report($"Saved a login's changes: name, password and what it's called, tile, notes, a hidden and a shown "
+                    + $"custom field and a related login (the server takes all of them: {abilities == ServerAbilities.All})");
 
                 step = "signing in with an emailed code";
                 source.UpdateLogin(editedId, edited with { SignIn = "email", SignInLogin = mailbox });

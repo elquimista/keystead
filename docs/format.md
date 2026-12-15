@@ -568,7 +568,8 @@ An item version has two encrypted parts:
   offer the code without opening every item, `"fields"`, the names of its custom fields
   in order, so apps can show a row for each, and `"description"` (both format 5),
   `"password_label"` (format 6), `"tile_color"` and `"tile_icon"` (format 7), and
-  `"tile_image"`, `"sign_in"`, `"archived"` and `"related"` (format 8). From format 8 on,
+  `"tile_image"`, `"sign_in"`, `"archived"`, `"related"` and `"shown_fields"` (format 8).
+  From format 8 on,
   apps keep any other key an overview has, from a newer app, as it is when they save the
   item.
 - **Details** (decrypted only when used): `{"password", "notes"}`, plus `"otp"` for
@@ -690,6 +691,19 @@ also in the overview. Imports turn a
 KeePass entry's other fields into custom fields, and exports write them back as protected
 KeePass fields.
 
+**Shown custom fields** (0.45.0 and later) are custom fields whose values aren't secret,
+such as an account number to read out over the phone: apps show them on the login's page
+without asking, copy them as they copy usernames, and search them like the description.
+Their values are in the overview, not the details, in `shown_fields`, a list of
+`{"name", "value", "at"}`: `at` is the field's place among all the login's custom fields,
+counted from 0. Apps list the hidden ones, from `fields`, with each shown one put at its
+place, in order of `at`, or last when there are fewer fields than that. A name is still
+used once in the login, shown or hidden. Apps keep a key inside an entry they don't know
+as it is when they save the login. Apps from 0.27.0 keep `shown_fields` without showing
+them, and as they may then remove hidden fields, a shown one's place can be past the end.
+Exports write them as unprotected KeePass fields; imports make every field hidden, as a
+KeePass file leaves most fields unprotected whatever they hold.
+
 Each part is its JSON encoding, encrypted with **XChaCha20-Poly1305** under the item's
 own key, with a fresh random 24-byte nonce and associated data:
 
@@ -745,8 +759,8 @@ An item whose overview has a `tile_color` or `tile_icon` is **format 7**, laid o
 signed like format 6, for the same reason with apps from before 0.26.0. Going back to the
 letter on the automatic colour takes it back to the format it would otherwise be.
 
-An item whose overview has a `tile_image`, a `sign_in`, `archived` or `related`, or any key
-its app doesn't know, is **format 8**, laid out and signed like format 7, for the same reason with
+An item whose overview has a `tile_image`, a `sign_in`, `archived`, `related` or
+`shown_fields`, or any key its app doesn't know, is **format 8**, laid out and signed like format 7, for the same reason with
 apps from before 0.27.0.
 Apps from 0.27.0 keep keys they don't know, so what a newer app adds to an overview needs
 no new format to survive their saves: it's format 8 too.

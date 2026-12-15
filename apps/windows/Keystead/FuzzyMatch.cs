@@ -271,7 +271,7 @@ internal sealed class SearchEntry(ItemSummary item, int rank)
 
     public static string SearchText(ItemSummary item) => FuzzyMatch.Normalized(
         $"{item.Name} {item.Username} {item.Url} {item.Folder ?? ""} {item.Owner ?? ""} {item.Description} "
-            + string.Join(" ", item.Fields));
+            + string.Join(" ", item.Fields) + " " + string.Join(" ", item.ShownFields.Select(field => field.Value)));
 
     public static string[] PlacesOf(ItemSummary item) => [item.Name, WebsiteShown(item.Url), item.Username, .. item.Fields];
 

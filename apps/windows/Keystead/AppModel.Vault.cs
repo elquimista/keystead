@@ -453,6 +453,7 @@ internal sealed partial class AppModel
             && a.SharedWith.SequenceEqual(b.SharedWith)
             && a.SharedWithGroups.SequenceEqual(b.SharedWithGroups)
             && a.Fields.SequenceEqual(b.Fields)
+            && a.ShownFields.SequenceEqual(b.ShownFields)
             && a.Related.SequenceEqual(b.Related));
 
     /// Without its lists, which records compare by reference.
@@ -461,6 +462,7 @@ internal sealed partial class AppModel
         SharedWith = Array.Empty<string>(),
         SharedWithGroups = Array.Empty<string>(),
         Fields = Array.Empty<string>(),
+        ShownFields = Array.Empty<LoginField>(),
         Related = Array.Empty<RelatedLogin>(),
     };
 
@@ -568,9 +570,12 @@ internal sealed partial class AppModel
         {
             Add(Details, new(DetailKind.Website, "Website", item.Url) { CanCopy = true, CanOpen = WebsiteUri(item.Url) is not null });
         }
+        // Each hidden like the password, or shown as the username is.
         foreach (var field in item.Fields)
         {
-            Add(Details, new(DetailKind.Field, field, "", secret: true) { FieldName = field, CanCopy = true });
+            Add(Details, item.ShownField(field) is { } value
+                ? new(DetailKind.Field, field, value) { FieldName = field, CanCopy = true }
+                : new(DetailKind.Field, field, "", secret: true) { FieldName = field, CanCopy = true });
         }
         if (item.Description.Length > 0)
         {
@@ -781,6 +786,12 @@ internal sealed partial class AppModel
                     Noted($"Copied the website for {item.Name}.", secret: false);
                     Copied(item, "website", secret: false);
                     break;
+                case DetailKind.Field when field is not null && item.ShownField(field) is { } shown:
+                    // Not secret: it stays, as a username does.
+                    clipboard.CopyPlain(shown);
+                    Noted($"Copied {field} for {item.Name}.", secret: false);
+                    Copied(item, field, secret: false);
+                    break;
                 case DetailKind.Field when field is not null:
                     clipboard.Copy(await Task.Run(() => from.FieldValue(item.Id, field)));
                     Noted($"Copied {field} for {item.Name}.", secret: true);
@@ -958,4 +969,12 @@ internal enum EmptyActions
     None,
     ClearSearch,
     NewLogin,
+}
+
+internal static class ShownFields
+{
+    /// The value of a login's custom field shown rather than hidden, by name; null for a
+    /// hidden one.
+    public static string? ShownField(this ItemSummary item, string name) =>
+        item.ShownFields.FirstOrDefault(field => field.Name == name)?.Value;
 }

@@ -1009,8 +1009,15 @@ pub fn update(
         details.otp = otp;
     }
     for name in &changes.remove_fields {
-        let at = field_at(&details, name)?;
-        details.fields.remove(at);
+        match shown_field_at(&overview, name) {
+            Some(at) => {
+                overview.shown_fields.remove(at);
+            }
+            None => {
+                let at = field_at(&details, name)?;
+                details.fields.remove(at);
+            }
+        }
     }
     for name in &changes.unrelate {
         let login = vault.find_item(name, None)?;
@@ -1035,7 +1042,12 @@ pub fn update(
             }),
         }
     }
+    // One shown rather than hidden stays shown; a new one is hidden.
     for field in changes.set_fields {
+        if let Some(at) = shown_field_at(&overview, &field.name) {
+            overview.shown_fields[at].value.clone_from(&field.value);
+            continue;
+        }
         match field_at(&details, &field.name) {
             Ok(at) => details.fields[at].value.clone_from(&field.value),
             Err(_) => details.fields.push(field),
@@ -1044,9 +1056,25 @@ pub fn update(
     vault.update(item_id, &overview, &details)
 }
 
-/// The value of a login's custom field, by name, in any case.
-pub fn custom_field<'a>(details: &'a Details, name: &str) -> Result<&'a str> {
+/// The value of a login's custom field, hidden or shown, by name, in any case.
+pub fn custom_field<'a>(
+    overview: &'a Overview,
+    details: &'a Details,
+    name: &str,
+) -> Result<&'a str> {
+    if let Some(at) = shown_field_at(overview, name) {
+        return Ok(&overview.shown_fields[at].value);
+    }
     Ok(&details.fields[field_at(details, name)?].value)
+}
+
+/// Where a login's custom field shown rather than hidden is, by name, in any case.
+fn shown_field_at(overview: &Overview, name: &str) -> Option<usize> {
+    let name = name.trim().to_lowercase();
+    overview
+        .shown_fields
+        .iter()
+        .position(|field| field.name.trim().to_lowercase() == name)
 }
 
 /// Where a login's custom field is, by name, in any case. The error doesn't repeat the
