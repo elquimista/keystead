@@ -299,12 +299,13 @@ internal sealed class SearchIndex
 {
     private readonly SearchEntry[] entries;
 
-    /// Archived logins aren't searched: their accounts are no longer in use.
-    public SearchIndex(IEnumerable<ItemSummary> items)
+    /// Archived logins aren't searched, as their accounts are no longer in use, unless
+    /// `withArchived`: a login can be related to an archived one.
+    public SearchIndex(IEnumerable<ItemSummary> items, bool withArchived = false)
     {
         var comparer = StringComparer.Create(CultureInfo.CurrentCulture,
             CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
-        entries = [.. items.Where(item => item.ArchivedAt is null)
+        entries = [.. items.Where(item => withArchived || item.ArchivedAt is null)
             .OrderBy(item => item.Name, comparer)
             .Select((item, rank) => new SearchEntry(item, rank))];
     }

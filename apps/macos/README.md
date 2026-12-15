@@ -231,7 +231,9 @@ account back on a new Mac with a Recovery Kit.
   editing, Related, under the description, has a row for each, its label typed on the
   left, as a custom field's name is, the login in a pop-up on the right with Choose
   Another Login…, and remove; Add Related Login… opens the list of your logins, searched,
-  without those already related. Its page lists them under Related, a click opening one,
+  without those already related. That list, and Choose Another Login…'s, search as quick
+  search does, letters in order included, the best match first and picked as it's typed:
+  the arrows pick another, kept in view, and Return chooses. Its page lists them under Related, a click opening one,
   then the logins of yours that link to it, so it's clear what depends on it before it's
   closed; archived ones too, after the rest and in grey, saying so, as an old account
   linked to the one that replaced it. One shared without the login it goes with says so.
@@ -523,7 +525,8 @@ With the team of three, that includes each sheet, the welcome and lock screens (
 each Settings tab (`s-settings-…`) and the menu bar panel (`p…`, opened from its menu bar
 icon). The report also records, frame by frame, how the Settings window, the panel and
 the sheets that load something change height, to check they glide rather than jump.
-`-windowsOnly` runs just that part and Settings, and `-slowDemo` makes the demo's loads
+`-windowsOnly` runs just that part and Settings, `-only <prefix>` just the window's steps
+whose names start with it (`-only rl` for related logins), and `-slowDemo` makes the demo's loads
 as slow as a distant server's. Add `-NSRequiresAquaSystemAppearance YES` for light mode.
 Without `-demo`, on a Mac where Keystead Dev isn't set up yet,
 `-welcome join|setup|add|recover|recover-help` opens the welcome screen on that page.

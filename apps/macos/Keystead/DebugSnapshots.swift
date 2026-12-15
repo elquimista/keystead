@@ -822,6 +822,24 @@ enum DebugSnapshots {
                 }
             }),
             ("rl4-choosing-related", { model.demoShowsRelatedChooser = true }),
+            // Its search as quick search's: each word's letters in order, words in any order
+            // across name and username, the best match picked as it's typed; with more logins
+            // than it shows, the arrows keep the one picked in view; Return chooses.
+            ("rl4d-chooser-letters-in-order", { typeInSheet("dreg") }),
+            ("rl4e-chooser-two-words", {
+                typeInSheet("")
+                typeInSheet("registrar ops")
+            }),
+            ("rl4f-chooser-arrowed-down", {
+                typeInSheet("")
+                model.showDemoItems(model.items + AppModel.demoSignInLogins)
+                model.showDemoAgency(true)
+                for _ in 0..<10 { postKey(125, NSDownArrowFunctionKey) }
+            }),
+            ("rl4g-chooser-typed-then-return", {
+                typeInSheet("aws")
+                postKey(36, 0x0D)
+            }),
             // As someone does it: AWS root saved related to Domain registrar, then its row
             // clicked: Domain registrar's page lists AWS root.
             ("rl4b-saved-and-followed", {
@@ -851,6 +869,7 @@ enum DebugSnapshots {
             ("rl5-as-before", {
                 model.demoShowsRelatedChooser = false
                 model.stopEditing()
+                model.showDemoAgency(false)
                 model.showDemoItems(itemsBeforeRelated)
                 if let window = mainWindow(), heightBeforeRelated > 0 {
                     var frame = window.frame
@@ -1063,6 +1082,13 @@ enum DebugSnapshots {
         if CommandLine.arguments.contains("-windowsOnly") {
             steps = []
         }
+        // With `-only <prefix>`, just the steps whose names start with it, and nothing after.
+        let only = CommandLine.arguments.firstIndex(of: "-only").flatMap {
+            CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil
+        }
+        if let only {
+            steps = steps.filter { $0.0.hasPrefix(only) }
+        }
 
         try? await Task.sleep(for: .seconds(2))
         for (name, setUp) in steps {
@@ -1106,6 +1132,14 @@ enum DebugSnapshots {
             }
             if name.hasPrefix("g") {
                 report += sidebarRows(in: window)
+            }
+            if name.hasPrefix("rl4") || name.hasPrefix("si5c") {
+                report += "  chooser: \(model.demoChooser), sheet \(window.attachedSheet == nil ? "closed" : "open")"
+                if let sheet = window.attachedSheet, let table = firstView(NSTableView.self, in: sheet.contentView) {
+                    let shown = table.rows(in: table.visibleRect)
+                    report += ", row \(table.selectedRow) selected, rows \(shown.location)..<\(NSMaxRange(shown)) in view"
+                }
+                report += "\n"
             }
             report += listsKeepingSelection(in: window)
             report += middleListScroll(in: window)
@@ -1155,12 +1189,12 @@ enum DebugSnapshots {
                     + "; message: \(model.message ?? "none")\n"
             }
         }
-        if model.users.count > 1 {
+        if model.users.count > 1, only == nil {
             report += await captureSettings(model, to: directory)
             report += await capturePanel(model, to: directory)
             report += await probeSheets(model, to: directory)
         }
-        if model.users.count > 1, let kit = try? await model.recoveryKit() {
+        if model.users.count > 1, only == nil, let kit = try? await model.recoveryKit() {
             // The printed page, as the print panel would get it.
             let renderer = ImageRenderer(content: RecoveryKitPage(kit: kit, printed: .now))
             renderer.scale = 1.5
@@ -1609,6 +1643,46 @@ enum DebugSnapshots {
             + "\(mainWindow().map { $0.isVisible ? "visible" : "hidden" } ?? "missing")\n"
         panel.orderOut(nil)
         return report
+    }
+
+    /// The first view of a kind in a view and those inside it.
+    @MainActor
+    private static func firstView<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
+        guard let view else { return nil }
+        if let match = view as? View { return match }
+        for subview in view.subviews {
+            if let match = firstView(type, in: subview) { return match }
+        }
+        return nil
+    }
+
+    /// Types into the field with the keyboard in the main window's sheet, as a person would;
+    /// "" empties it.
+    @MainActor
+    private static func typeInSheet(_ text: String) {
+        guard let editor = mainWindow()?.attachedSheet?.firstResponder as? NSTextView else { return }
+        if text.isEmpty {
+            editor.selectAll(nil)
+            editor.deleteBackward(nil)
+        } else {
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+    }
+
+    /// Queues a key press for the main window's sheet, or else the key window, as the keyboard
+    /// sends one: key equivalents and key watchers first, then the window.
+    @MainActor
+    private static func postKey(_ keyCode: UInt16, _ character: Int) {
+        let characters = UnicodeScalar(UInt32(character)).map { String(Character($0)) } ?? ""
+        let arrow = (123...126).contains(keyCode)
+        guard let window = mainWindow()?.attachedSheet ?? NSApp.keyWindow,
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: arrow ? [.numericPad, .function] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode)
+        else { return }
+        NSApp.postEvent(event, atStart: false)
     }
 
     /// Sends a key press to the key window through the app, as the keyboard would.

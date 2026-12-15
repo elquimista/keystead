@@ -702,6 +702,18 @@ internal sealed partial class AppModel
             .ThenBy(item => item.Username, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
     }
+
+    /// Those of them found for what's typed, as quick search finds them: every word, or each
+    /// word's letters in order ("dreg" for Domain registrar), the best first; all of them by
+    /// name when nothing is. Archived ones still last.
+    public IReadOnlyList<ItemSummary> LoginsToChoose(string except, IEnumerable<string> leavingOut, string query)
+    {
+        chooseIndex ??= new SearchIndex(items, withArchived: true);
+        var left = leavingOut.ToHashSet();
+        return [.. chooseIndex.Search(query, int.MaxValue)
+            .Where(item => item.Id != except && !left.Contains(item.Id))
+            .OrderBy(item => item.ArchivedAt is null ? 0 : 1)];
+    }
 }
 
 /// A place a login can move to: a folder, or none.

@@ -251,6 +251,7 @@ internal sealed partial class AppModel
         items = newItems;
         FindArchivedFolders();
         searchIndex = null;
+        chooseIndex = null;
         ItemsRevision++;
         folderList = newFolders;
         SetToChange(newToChange);
@@ -881,6 +882,7 @@ internal sealed partial class AppModel
         items = [];
         archivedFolders = [];
         searchIndex = null;
+        chooseIndex = null;
         ItemsRevision++;
         folderList = [];
         images.Clear();

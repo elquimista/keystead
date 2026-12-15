@@ -1257,11 +1257,27 @@ public partial class MainWindow
 
     // MARK: Picking a folder or a login
 
-    private sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null)
+    /// A folder or a group, or a login, which shows the letters typed in bold, as quick search does.
+    private sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "")
     {
+        /// A login, for what's typed.
+        public static PickItem Of(ItemSummary login, string query) => new(login.Id, login.Name, "", Login: login, Query: query);
+
+        private SearchHighlight? found;
+
+        /// Why a login came up: worked out only for the rows drawn.
+        private SearchHighlight? Found => Login is { } login ? found ??= new SearchHighlight(login, Query) : null;
+
+        public IReadOnlyList<TextRun> TitleRuns => Found?.Name ?? [new TextRun(Title, false)];
+
+        /// A login's username and where it is, as quick search has them, and Archived if it is.
+        public IReadOnlyList<TextRun> DetailRuns => Found is not { } why ? [new TextRun(Detail, false)]
+            : Login is { ArchivedAt: null } ? why.Detail
+            : [.. why.Detail, new TextRun(why.Detail.Count > 0 ? " · Archived" : "Archived", false)];
+
         public Visibility GlyphVisibility => Login is null ? Visibility.Visible : Visibility.Collapsed;
         public Visibility TileVisibility => Login is null ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility DetailVisibility => DetailRuns.Any(run => run.Text.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
         public Brush? TileFill => Login is { } login ? Tiles.Fill(login) : null;
         public string TileText => Login is { } login ? Tiles.Face(login).Text : "";
         public FontFamily TileFont => Login is { } login ? Tiles.Face(login).Font : Tiles.LetterFont;
@@ -1269,9 +1285,12 @@ public partial class MainWindow
 
     private TaskCompletionSource<string?>? picking;
     private List<PickItem> pickAll = [];
+    /// For a list of logins, those found for what's typed, as quick search finds them.
+    private Func<string, IEnumerable<ItemSummary>>? pickLogins;
     private string pickEmpty = "";
 
-    private Task<string?> PickAsync(string title, string text, string action, string empty, List<PickItem> items)
+    private Task<string?> PickAsync(string title, string text, string action, string empty, List<PickItem> items,
+        Func<string, IEnumerable<ItemSummary>>? logins = null)
     {
         picking?.TrySetResult(null);
         PickTitle.Text = title;
@@ -1279,6 +1298,7 @@ public partial class MainWindow
         PickText.Visibility = Visible(text.Length > 0);
         PickButton.Content = action;
         pickAll = items;
+        pickLogins = logins;
         pickEmpty = empty;
         PickSearch.Text = "";
         FilterPicks();
@@ -1288,24 +1308,28 @@ public partial class MainWindow
         return picking.Task;
     }
 
-    /// A login, from all yours but this one and those already chosen.
-    private Task<string?> PickLoginAsync(string title, string text, string except, IEnumerable<string> leavingOut) =>
-        PickAsync(title, text, "Choose", "No logins match",
-            model.LoginsToChoose(except, leavingOut)
-                .Select(login => new PickItem(login.Id, login.Name,
-                    string.Join(" · ", new[] { login.Username.Length > 0 ? login.Username : login.Url, login.ArchivedAt is null ? "" : "Archived" }
-                        .Where(part => part.Length > 0)),
-                    Login: login))
-                .ToList());
+    /// A login, from all yours but this one and those already chosen, searched as quick search
+    /// searches.
+    private Task<string?> PickLoginAsync(string title, string text, string except, IEnumerable<string> leavingOut)
+    {
+        var left = leavingOut.ToList();
+        return PickAsync(title, text, "Choose", "No logins match",
+            [.. model.LoginsToChoose(except, left).Select(login => PickItem.Of(login, ""))],
+            query => model.LoginsToChoose(except, left, query));
+    }
 
-    /// Those whose name or detail has every word typed.
+    /// Logins as quick search finds them, the best first; anything else whose name or detail
+    /// has every word typed. The first is chosen, for Enter to take.
     private void FilterPicks()
     {
-        var words = PickSearch.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var shown = pickAll
-            .Where(item => words.All(word => item.Title.Contains(word, StringComparison.CurrentCultureIgnoreCase)
-                || item.Detail.Contains(word, StringComparison.CurrentCultureIgnoreCase)))
-            .ToList();
+        var query = PickSearch.Text;
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<PickItem> shown = pickLogins is { } find
+            ? [.. find(query).Select(login => PickItem.Of(login, query))]
+            : pickAll
+                .Where(item => words.All(word => item.Title.Contains(word, StringComparison.CurrentCultureIgnoreCase)
+                    || item.Detail.Contains(word, StringComparison.CurrentCultureIgnoreCase)))
+                .ToList();
         PickList.ItemsSource = shown;
         PickList.SelectedIndex = shown.Count > 0 ? 0 : -1;
         PickEmpty.Text = pickAll.Count == 0 ? "There's nowhere else for it to go." : pickEmpty;
@@ -1439,7 +1463,8 @@ public partial class MainWindow
     }
 
     /// Editing for `--snapshot`: options `edit`, `newlogin`, `filled`, `changed`,
-    /// `signin=<how>`, `showpassword`, `shownotes`, `related`, `editend`, `tilepicker`,
+    /// `signin=<how>`, `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (its list
+    /// of logins open, searched), `editend`, `tilepicker`,
     /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`,
     /// `ask=<delete, archive, move, share or leave>`, `rolemenu` (with `ask=share`).
     internal async Task ShowDemoEditingAsync(string[] options)
@@ -1484,6 +1509,13 @@ public partial class MainWindow
             {
                 editing.AddRelated("15", "Recovery email");
                 editing.AddRelated("10");
+            }
+            if (Option("addrelated") is { } typed)
+            {
+                // Add Related Login… clicked, then the letters typed.
+                AddRelatedClicked(AddRelatedButton, new RoutedEventArgs());
+                PickSearch.Text = typed;
+                PickSearch.CaretIndex = typed.Length;
             }
             if (options.Contains("showpassword"))
             {

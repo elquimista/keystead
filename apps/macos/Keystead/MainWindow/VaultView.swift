@@ -2035,8 +2035,8 @@ private final class SnugPopUpCell: NSPopUpButtonCell {
     }
 }
 
-/// Choose Another Login…: every login you can open, searched, to link one the pop-up
-/// doesn't offer, as Choose Application… lists them all.
+/// Choose Another Login…: every login you can open, searched as quick search searches, to
+/// link one the pop-up doesn't offer, as Choose Application… lists them all.
 private struct LoginChooser: View {
     let model: AppModel
     let title: String
@@ -2051,25 +2051,22 @@ private struct LoginChooser: View {
     let choose: (ItemSummary.ID) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    /// The logins offered for what's typed: worked out once per keystroke, not each time
+    /// the arrows pick another.
+    @State private var logins: [ItemSummary] = []
     @State private var picked: ItemSummary.ID?
 
-    private var logins: [ItemSummary] {
-        let typed = query.trimmed
-        return model.items
-            .filter {
-                $0.id != excluding && $0.id != AppModel.newLoginID && !leavingOut.contains($0.id)
-                    && (offersSignIns || !$0.signsIn) && !$0.isArchived
-            }
-            .filter {
-                typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)
-                    || $0.username.localizedCaseInsensitiveContains(typed)
-                    || $0.url.localizedCaseInsensitiveContains(typed)
-            }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    /// The logins to offer, as quick search finds them for what's typed: every word, or each
+    /// word's letters in order ("dreg" for Domain registrar), the best first; by name before
+    /// anything is typed. Archived ones aren't, as quick search doesn't find them.
+    private func offered() -> [ItemSummary] {
+        model.quickSearch(query, limit: .max).filter {
+            $0.id != excluding && $0.id != AppModel.newLoginID && !leavingOut.contains($0.id)
+                && (offersSignIns || !$0.signsIn)
+        }
     }
 
     var body: some View {
-        let logins = logins
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -2078,32 +2075,40 @@ private struct LoginChooser: View {
                     .foregroundStyle(.secondary)
             }
             ChooserSearchField(text: $query) { step in
-                // The arrows pick, as in the menu bar panel, while the field keeps the typing.
+                // The arrows pick, as in quick search, while the field keeps the typing.
                 guard !logins.isEmpty else { return }
                 let index = logins.firstIndex { $0.id == picked } ?? (step > 0 ? -1 : logins.count)
                 picked = logins[min(max(index + step, 0), logins.count - 1)].id
             } submit: {
                 if let picked { finish(picked) }
             }
-            List(logins, selection: $picked) { login in
-                HStack(spacing: 10) {
-                    LoginTile(login, size: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(login.name)
-                            .lineLimit(1)
-                        Text(login.subtitle(place: login.place))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+            ScrollViewReader { proxy in
+                List(logins, selection: $picked) { login in
+                    // The letters typed in bold, as quick search shows why a login came up.
+                    let found = SearchHighlight(login, query: query)
+                    HStack(spacing: 10) {
+                        LoginTile(login, size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(found.name)
+                                .lineLimit(1)
+                            Text(found.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: false))
-            .contextMenu(forSelectionType: ItemSummary.ID.self) { _ in
-            } primaryAction: { ids in
-                // A double-click chooses.
-                if let id = ids.first { finish(id) }
+                .listStyle(.bordered(alternatesRowBackgrounds: false))
+                .contextMenu(forSelectionType: ItemSummary.ID.self) { _ in
+                } primaryAction: { ids in
+                    // A double-click chooses.
+                    if let id = ids.first { finish(id) }
+                }
+                // The login the arrows pick stays in view.
+                .onChange(of: picked) {
+                    if let picked { proxy.scrollTo(picked) }
+                }
             }
             .frame(height: 240)
             .overlay {
@@ -2123,10 +2128,22 @@ private struct LoginChooser: View {
         }
         .padding(20)
         .frame(width: 440)
-        .onChange(of: query) {
-            // What's picked stays picked only while it's still listed.
-            if let picked, !self.logins.contains(where: { $0.id == picked }) { self.picked = nil }
+        .onChange(of: query, initial: true) {
+            // The best match picked as it's typed, as in quick search, so Return chooses it.
+            logins = offered()
+            picked = logins.first?.id
         }
+        .onChange(of: model.itemsRevision) {
+            // Synced while it's open: what's picked stays picked while it's still offered.
+            logins = offered()
+            if !logins.contains(where: { $0.id == picked }) { picked = logins.first?.id }
+        }
+        #if DEBUG
+        .onChange(of: [query, picked ?? ""] + logins.map(\.id), initial: true) {
+            model.demoChooser = "\(logins.count) listed, first \(logins.prefix(4).map(\.name)), picked "
+                + (logins.first { $0.id == picked }?.name ?? "none")
+        }
+        #endif
     }
 
     private func finish(_ id: ItemSummary.ID) {

@@ -773,6 +773,8 @@ final class AppModel {
     var demoShowsLoginChooser = false
     /// Opens the list of logins from the editor's Add Related Login….
     var demoShowsRelatedChooser = false
+    /// What Choose Another Login…'s list shows and has picked, by name, for snapshots.
+    @ObservationIgnored var demoChooser = ""
     /// Goes up for each ↓ the menu bar panel should take, for snapshots.
     var demoPanelMoves = 0
     /// Goes up each time the menu bar panel's Open Keystead should be clicked, for snapshots.

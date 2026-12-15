@@ -33,7 +33,10 @@ details in a card. Spacing is compact.
   a code or link by email, or an account such as Google, with that mailbox's or
   account's login), the password with what it's called and Generate (its length and
   characters kept per PC in `generator.json`), the one-time code's secret, custom fields,
-  the description, related logins and the notes, hidden until shown. Copying from a
+  the description, related logins and the notes, hidden until shown. The list that
+  chooses a related login, or the login of the mailbox or account it signs in with,
+  searches as quick search does, the typed letters in bold, the best match first and
+  chosen as it's typed, so Enter takes it. Copying from a
   shown secret goes through the same clipboard as the copy buttons. Leaving a login with
   changes, or closing the window, asks whether to save them; locking drops them, as on
   the Mac. A server too old for a field says so on it instead of failing on Save.
@@ -435,7 +438,8 @@ owner's change heard), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
-(such as `google`), `showpassword`, `shownotes`, `related`, `editend` (scrolled to the
+(such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add
+related login's list open, searched), `editend` (scrolled to the
 foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
 `share` opens the first role's menu). `history` opens the selected login's History, with

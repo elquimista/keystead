@@ -563,6 +563,15 @@ internal static class EditCheck
             "Ctrl+Shift+Enter copies a login's website, and its row says so; one without has the alert sound");
         quick.Query = "hetz";
         Check(quick.Rows is [{ Header: null, Item.Name: "Hetzner Cloud", Picked: true }, ..], "typing searches, and picks the first");
+        // Choosing a related login searches as quick search does, archived ones too, last.
+        string[] Choosable(string except, string[] leavingOut, string query) =>
+            [.. model.LoginsToChoose(except, leavingOut, query).Select(item => item.Name)];
+        Check(Choosable("1", [], "dreg") is ["Domain registrar", ..] && Choosable("1", [], "sam payroll") is ["Payroll", ..]
+            && Choosable("1", [], "old ci") is [.., "Old CI server"],
+            "choosing a related login finds it as quick search does: letters in order, words in any order, archived ones last");
+        Check(Choosable("11", ["15"], "") is { Length: 13 } choosable && choosable[^1] == "Old CI server"
+            && !choosable.Contains("Domain registrar") && !choosable.Contains("Google"),
+            "with nothing typed, all but the login and those already related, archived ones last");
         model.Settings.QuickSearch = (QuickSearchShortcut)9;
         Check(model.Settings.QuickSearch == QuickSearchShortcut.CtrlShiftSpace && model.Settings.KeepRunning
             && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),
