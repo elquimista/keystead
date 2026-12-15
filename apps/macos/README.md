@@ -358,7 +358,8 @@ account back on a new Mac with a Recovery Kit.
   code, ⌘Return that field, as in quick search, and a right-click has them all, every
   field and Open in Keystead. A click on a login copies its password. Each copy closes the
   panel, as quick search closes, so the app you were in is in front to paste into; opened
-  again, it starts afresh, with nothing typed, and the row of what was just copied says so
+  again, it starts afresh, with nothing typed and its list back at the top, the first login
+  picked and in view, and the row of what was just copied says so
   with the seconds until the clipboard clears. Locked, it offers what the lock screen
   does: Touch ID or the Mac's password, or the Keystead password's field. The panel stays
   within a third of the screen's height, as SwiftUI keeps menu bar panels, its list

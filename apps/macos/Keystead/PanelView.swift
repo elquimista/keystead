@@ -11,6 +11,8 @@ struct PanelView: View {
     @State private var pickedID: ItemSummary.ID?
     /// The login shown picked, which each row watches itself (see `PanelPick`).
     @State private var shownPick = PanelPick()
+    /// Goes up each time the panel opens, for the list to scroll back to its top.
+    @State private var openings = 0
     /// Where the pointer was when the arrows last picked, or the panel opened: a row only
     /// takes the pick once the pointer has moved since, as in a menu, not when the arrows
     /// scroll it under a pointer at rest.
@@ -92,7 +94,10 @@ struct PanelView: View {
         // Cleared as it closes, so the list is back to its full length before it opens again,
         // and on opening in case it closed some other way.
         .onDisappear { startAfresh() }
-        .onAppear { startAfresh() }
+        .onAppear {
+            startAfresh()
+            openings += 1
+        }
     }
 
     // MARK: Header
@@ -266,6 +271,10 @@ struct PanelView: View {
                     // otherwise reports less as they change, and the panel cuts off its footer.
                     .frame(height: listHeight)
                     .onChange(of: pickedID) { before, now in scroll(proxy, from: before, to: now) }
+                    // Each opening starts at the top, with the first login picked in view,
+                    // however far down the list was when the panel closed.
+                    .onChange(of: openings) { scrollToTop(proxy) }
+                    .onAppear { scrollToTop(proxy) }
                 }
                 // Set off from the list, as in quick search, across the panel as the footer's line.
                 Divider()
@@ -375,6 +384,18 @@ struct PanelView: View {
         guard NSEvent.mouseLocation != pointerAtRest else { return }
         pointerAtRest = nil
         pickedID = item.id
+    }
+
+    /// Scrolls the list to its top: Recent's title, or the first login. Once laid out, as the
+    /// panel opens.
+    private func scrollToTop(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            if showsRecent {
+                proxy.scrollTo(SectionTitle.recent, anchor: .top)
+            } else if let first = rows.first {
+                proxy.scrollTo(first.id, anchor: .top)
+            }
+        }
     }
 
     /// The titles over Recent and the rest, to scroll to.

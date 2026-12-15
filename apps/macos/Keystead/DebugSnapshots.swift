@@ -1458,6 +1458,37 @@ enum DebugSnapshots {
                 save(panel, to: directory.appending(path: "p4k-panel-keys-\(index + 1).png"))
             }
         }
+        // Scrolled down, closed and opened again: it starts afresh, the first login picked
+        // and the list at its top, so the login picked is in view.
+        if !panel.isVisible {
+            NSApp.activate()
+            button.performClick(nil)
+            try? await Task.sleep(for: .seconds(1))
+        }
+        for _ in 0..<8 {
+            if let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: String(Character(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!)),
+                charactersIgnoringModifiers: String(Character(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!)),
+                isARepeat: false, keyCode: 125) {
+                NSApp.postEvent(event, atStart: false)
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        try? await Task.sleep(for: .milliseconds(400))
+        func scrolled() -> String {
+            guard let scroll = find(NSScrollView.self, in: panel.contentView) else { return "no scroll view" }
+            return "\(Int(scroll.contentView.bounds.origin.y))"
+        }
+        report += "p4o-panel-reopened: before closing, scrolled to \(scrolled()), picked \(model.demoPanelPicked ?? "none")"
+        button.performClick(nil)
+        try? await Task.sleep(for: .seconds(1))
+        button.performClick(nil)
+        try? await Task.sleep(for: .seconds(1))
+        report += "; opened again: visible \(panel.isVisible), scrolled to \(scrolled()), picked "
+            + "\(model.demoPanelPicked ?? "none")\n"
+        save(panel, to: directory.appending(path: "p4o-panel-reopened.png"))
         model.demoPanelMoves += 1
         try? await Task.sleep(for: .seconds(1))
         save(panel, to: directory.appending(path: "p5-panel-picked.png"))
