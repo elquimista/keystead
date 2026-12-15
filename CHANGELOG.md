@@ -2,6 +2,29 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.44.0
+
+The Windows app catches up with the Mac's quick search, folders and pictures, and can unlock with a Keystead password; both apps copy a login's website with a key. The server and the CLI work as in 0.43.0, so updating them is optional; the server image is published again as 0.44.0.
+
+**Windows app**
+
+- Quick search: Ctrl+Shift+Space (or Ctrl+Alt+K, Ctrl+Alt+Shift+K, or off, on the account page) opens a search box over any app, with what you copied lately under Recent; Enter copies the password, Shift+Enter the username, Alt+Enter the one-time code, Ctrl+Enter the field a login came up by, and Ctrl+Shift+Enter its website. An icon by the clock opens the same as a panel, with the logins' buttons and a right-click menu; closing the window keeps Keystead running there, until you quit it from the icon's menu.
+- Folders inside folders show as a tree in the navigation pane, opening and closing, and logins drag onto a folder to move there. A folder's right-click menu archives it as a whole, with the folders inside it and their logins; archived folders show under Archive. Ctrl- and Shift-clicks select several folders, to delete them together.
+- Pictures: set yours on the account page, from a file or your Windows account's picture; everyone's shows beside their name, and yours on the lock screen.
+- Unlocking with a Keystead password, as on the Mac: for Remote Desktop, where Windows Hello can't be used, and PCs without Windows Hello. Every page that sets up a PC goes on to Choose how to unlock Keystead; the account page's Security section sets, changes and stops the password, or adds Windows Hello. The password opens a key in the PC's TPM, which checks it and stops guessing; nothing made from it is stored. The lock screen, quick search and the panel ask for it, with Use Windows Hello beside it, and approvals ask in a dialog.
+- Ctrl+Shift+U copies the selected login's website, beside Ctrl+U, which opens it, as in KeePass.
+- Polish: each page starts with the keyboard in its first field, Enter does each page's main action and Escape closes dialogs; the window opens where you left it, and back on the folder and login you were on after unlocking; empty lists say what to do; copying shows a checkmark; dialogs and the login pane fade in.
+
+**Mac app**
+
+- The menu bar panel's arrows move the highlight again with logins under Recent, the list follows it and going back up shows Recent's title; the panel opens with the login picked in view, takes the arrows and Return whatever has the keyboard, and only lets the pointer take the pick once it moves.
+- Copy URL (⇧⌘U) in the Login menu and a login's right-click menu, and ⇧⌘Return in quick search, the menu bar panel and the list, copies a login's website.
+- A line sets the menu bar panel's keys off from its list.
+
+**Format**
+
+- `windows-password-hkdf-sha256-xchacha20poly1305` wraps the account secret for a Keystead password on Windows, in that PC's own device file; nothing the server keeps changes.
+
 ## 0.43.0
 
 The Windows app manages folders, imports and exports KeePass files, has the People and Groups pages, and locks itself after a while without use, as the Mac app does. The server is the same as 0.42.0, so updating it is optional; its image is published again as 0.43.0. The Mac app and the CLI are unchanged.
