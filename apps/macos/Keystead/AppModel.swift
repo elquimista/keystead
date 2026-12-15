@@ -777,6 +777,8 @@ final class AppModel {
     var demoPanelMoves = 0
     /// Goes up each time the menu bar panel's Open Keystead should be clicked, for snapshots.
     var demoPanelOpens = 0
+    /// The login the menu bar panel has picked, by name, for snapshots to check its keys.
+    var demoPanelPicked: String?
 
     /// Gives the demo's owner a picture, or takes it away.
     func showDemoAvatar(_ png: Data?) {

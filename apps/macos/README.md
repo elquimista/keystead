@@ -350,7 +350,9 @@ account back on a new Mac with a Recovery Kit.
 - **Menu bar icon:** a quick panel to search and copy without opening the window. Your
   picture, name and server head it, over the standard search field; before anything is
   typed, the logins you copied lately come first (kept in memory only, until Keystead
-  quits), then the rest. The arrows (or the pointer) pick a login, which shows buttons to
+  quits), then the rest. The arrows pick a login (going back up shows Recent's title
+  again), as does the pointer once it moves, as in a menu, not a row the arrows scroll
+  under it; the login picked shows buttons to
   copy its username, password or one-time code, and the field it came up by, if it was
   found by a field's name; Return copies its password, ⇧Return its username, ⌥Return its
   code, ⌘Return that field, as in quick search, and a right-click has them all, every

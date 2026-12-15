@@ -9,6 +9,12 @@ struct PanelView: View {
     @Environment(\.dismiss) private var dismiss
     /// The login the arrows, Return and the pointer last picked, which shows its buttons.
     @State private var pickedID: ItemSummary.ID?
+    /// The login shown picked, which each row watches itself (see `PanelPick`).
+    @State private var shownPick = PanelPick()
+    /// Where the pointer was when the arrows last picked, or the panel opened: a row only
+    /// takes the pick once the pointer has moved since, as in a menu, not when the arrows
+    /// scroll it under a pointer at rest.
+    @State private var pointerAtRest: CGPoint?
     /// Goes up each time the search field should take the focus.
     @State private var focusRequests = 0
     /// The Keystead password, when this Mac unlocks with one; it empties on each try.
@@ -245,8 +251,10 @@ struct PanelView: View {
                         RowStack(lazy: rows.count > 60) {
                             if showsRecent {
                                 section("Recent")
+                                    .id(SectionTitle.recent)
                                 ForEach(recent, id: \.id) { row($0) }
                                 section("All Logins")
+                                    .id(SectionTitle.all)
                                 let recentIDs = Set(recent.map(\.id))
                                 ForEach(matches.filter { !recentIDs.contains($0.id) }, id: \.id) { row($0) }
                             } else {
@@ -257,17 +265,28 @@ struct PanelView: View {
                     // Exactly as tall as its rows and titles, up to a cap: a scroll view
                     // otherwise reports less as they change, and the panel cuts off its footer.
                     .frame(height: listHeight)
-                    .onChange(of: pickedID) {
-                        if let pickedID { proxy.scrollTo(pickedID) }
-                    }
+                    .onChange(of: pickedID) { before, now in scroll(proxy, from: before, to: now) }
                 }
+                // Set off from the list, as in quick search, across the panel as the footer's line.
+                Divider()
+                    .padding(.horizontal, -10)
+                    .padding(.top, 2)
                 hint
-                    .padding(.top, 4)
+                    .padding(.top, 2)
+                    // As far from the footer's line as from this one.
+                    .padding(.bottom, -4)
             }
         }
         .onAppear { focusRequests += 1 }
         // A new search starts at its first match.
         .onChange(of: model.search) { pickedID = rows.first?.id }
+        // The rows show the pick from here, each watching it itself.
+        .onChange(of: picked?.id, initial: true) { _, id in
+            shownPick.id = id
+            #if DEBUG
+            model.demoPanelPicked = picked?.name
+            #endif
+        }
         #if DEBUG
         .onChange(of: model.demoPanelMoves) { move(by: 1) }
         .onChange(of: model.demoPanelOpens) { openMainWindow() }
@@ -311,8 +330,8 @@ struct PanelView: View {
 
     private func row(_ item: ItemSummary) -> some View {
         PanelRow(
-            model: model, item: item, picked: item.id == picked?.id,
-            hover: { pickedID = item.id },
+            model: model, item: item, pick: shownPick,
+            hover: { pointerPicks(item) },
             copy: { copy($0, of: item) },
             open: { open(item) }
         )
@@ -346,8 +365,38 @@ struct PanelView: View {
 
     private func move(by step: Int) {
         guard !rows.isEmpty else { return }
+        pointerAtRest = NSEvent.mouseLocation
         let index = rows.firstIndex { $0.id == picked?.id } ?? 0
         pickedID = rows[min(max(index + step, 0), rows.count - 1)].id
+    }
+
+    /// The pointer picks the row it's over, once it has moved since the arrows last picked.
+    private func pointerPicks(_ item: ItemSummary) {
+        guard NSEvent.mouseLocation != pointerAtRest else { return }
+        pointerAtRest = nil
+        pickedID = item.id
+    }
+
+    /// The titles over Recent and the rest, to scroll to.
+    private enum SectionTitle: Hashable { case recent, all }
+
+    /// Keeps the login picked in view. Going up onto the first of Recent or of the rest
+    /// brings its title into view too, as a list scrolled back to the top shows its first
+    /// heading.
+    private func scroll(_ proxy: ScrollViewProxy, from before: ItemSummary.ID?, to now: ItemSummary.ID?) {
+        guard let now, let index = rows.firstIndex(where: { $0.id == now }) else { return }
+        let from = before.flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
+        if showsRecent && index < from {
+            if index == 0 {
+                proxy.scrollTo(SectionTitle.recent, anchor: .top)
+                return
+            }
+            if index == recent.count {
+                proxy.scrollTo(SectionTitle.all)
+                return
+            }
+        }
+        proxy.scrollTo(now)
     }
 
     /// Return copies the picked login's password, or the username of one that signs in
@@ -370,6 +419,7 @@ struct PanelView: View {
     private func startAfresh() {
         if !model.search.isEmpty { model.search = "" }
         pickedID = nil
+        pointerAtRest = NSEvent.mouseLocation
     }
 
     /// Closes the panel and copies, as quick search does: the app you were in is in front
@@ -459,6 +509,44 @@ private struct FooterIcon: View {
     }
 }
 
+/// The panel's search field: it takes the typing each time the panel becomes the key
+/// window, as it opens, not only when it first shows, when the panel may not be key yet.
+private final class PanelSearchNSField: NSSearchField {
+    private var keyObserver: NSObjectProtocol?
+
+    deinit {
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
+        guard let window else { return }
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.takeTyping() }
+        }
+    }
+
+    /// Takes the keyboard, while the panel is the key window: asking a window that isn't to
+    /// change its first responder makes the menu bar's panel close.
+    func takeTyping() {
+        guard let window, window.isKeyWindow, window.firstResponder !== currentEditor() else { return }
+        window.makeFirstResponder(self)
+    }
+}
+
+/// The login the menu bar panel shows picked. Each row reads it as it draws, so a row the
+/// lazy list built earlier redraws the moment the pick moves to it or away: passed down as
+/// a flag, it waited for the list to rebuild its rows, which on one Mac with a long list
+/// and Recent it didn't, leaving the highlight behind while the list scrolled on.
+@Observable @MainActor
+private final class PanelPick {
+    var id: ItemSummary.ID?
+}
+
 /// What the panel copies of a login: a field by its name.
 private enum PanelCopy { case password, username, oneTimeCode, field(String) }
 
@@ -469,11 +557,15 @@ private enum PanelCopy { case password, username, oneTimeCode, field(String) }
 private struct PanelRow: View {
     let model: AppModel
     let item: ItemSummary
-    let picked: Bool
+    let pick: PanelPick
     let hover: () -> Void
     /// Closes the panel and copies.
     let copy: (PanelCopy) -> Void
     let open: () -> Void
+
+    /// Whether it's the login picked: read from `pick` as it draws, so it redraws when that
+    /// changes.
+    private var picked: Bool { pick.id == item.id }
 
     var body: some View {
         // The letters typed in bold, so it's clear why it came up; found in its website or a
@@ -587,24 +679,36 @@ private struct PanelSearchField: NSViewRepresentable {
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var parent: PanelSearchField
         var focused = 0
-        weak var field: NSSearchField?
+        weak var field: PanelSearchNSField?
         private var keyMonitor: Any?
 
         init(_ parent: PanelSearchField) { self.parent = parent }
 
-        /// ⌘Return while the field has the typing, as quick search takes it: it isn't a text
-        /// command, and the menu bar's window doesn't pass it on to the field as Return.
-        func watchCommandReturn() {
+        /// The arrows and Return, in the panel whatever has the keyboard, as quick search
+        /// takes them: going through the field, they were lost whenever it didn't have the
+        /// typing, as just after the panel opened, and ⌘Return never reached it. Typing while
+        /// the field doesn't have the keyboard goes there.
+        func watchKeys() {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 // Only plain values cross into the main actor; the event itself isn't Sendable.
-                let commandReturn = [36, 76].contains(event.keyCode) && event.modifierFlags.contains(.command)
+                let keyCode = event.keyCode
                 let flags = event.modifierFlags
                 let windowNumber = event.windowNumber
                 let handled = MainActor.assumeIsolated { () -> Bool in
-                    guard commandReturn, let self, let field = self.field,
-                          windowNumber == field.window?.windowNumber, field.currentEditor() != nil
+                    guard let self, let field = self.field, let window = field.window,
+                          windowNumber == window.windowNumber
                     else { return false }
-                    self.parent.submit(flags)
+                    // A character put together from several keys takes its own arrows and Return.
+                    if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() { return false }
+                    let modified = !flags.intersection([.command, .option, .control]).isEmpty
+                    switch keyCode {
+                    case 125 where !modified: self.parent.move(1)
+                    case 126 where !modified: self.parent.move(-1)
+                    case 36, 76: self.parent.submit(flags)
+                    default:
+                        if field.currentEditor() == nil && !modified { field.takeTyping() }
+                        return false
+                    }
                     return true
                 }
                 return handled ? nil : event
@@ -621,26 +725,12 @@ private struct PanelSearchField: NSViewRepresentable {
             parent.text = field.stringValue
         }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            switch selector {
-            case #selector(NSResponder.moveUp(_:)):
-                parent.move(-1)
-            case #selector(NSResponder.moveDown(_:)):
-                parent.move(1)
-            case #selector(NSResponder.insertNewline(_:)),
-                 #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
-                parent.submit(NSApp.currentEvent?.modifierFlags ?? [])
-            default:
-                return false
-            }
-            return true
-        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = PanelSearchNSField()
         field.placeholderString = "Search logins"
         field.controlSize = .large
         field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
@@ -648,7 +738,7 @@ private struct PanelSearchField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.stringValue = text
         context.coordinator.field = field
-        context.coordinator.watchCommandReturn()
+        context.coordinator.watchKeys()
         return field
     }
 

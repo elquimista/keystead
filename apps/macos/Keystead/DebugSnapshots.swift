@@ -1403,7 +1403,7 @@ enum DebugSnapshots {
         try? await Task.sleep(for: .seconds(0.5))
         // Recent, once a username and a password were copied, the password's row saying
         // so with the seconds until it clears; then ↓ picks the next login, with its buttons
-        // (unless the pointer rests on a row, which picks that one, as in a menu); then
+        // (a row the pointer rests on takes the pick only once it moves, as in a menu); then
         // locked on a Mac with a Keystead password: its field, not Touch ID alone.
         model.copyUsername(of: model.items[0])
         await model.copyPassword(of: model.items[2])
@@ -1411,6 +1411,53 @@ enum DebugSnapshots {
         report += "p4-panel-recent: recent \(model.recentItemIDs.count), copied \(model.copiedWhat), "
             + "window \(Int(panel.frame.width))x\(Int(panel.frame.height)), visible \(panel.isVisible)\n"
         save(panel, to: directory.appending(path: "p4-panel-recent.png"))
+        // The arrows as typed into its search field, with Recent above the rest: which login
+        // each picks, and where the list is scrolled. Opened afresh from its icon first, as
+        // you open it, after closing it if it's open.
+        if panel.isVisible {
+            button.performClick(nil)
+            try? await Task.sleep(for: .seconds(1))
+        }
+        // From another app, as it's opened from the menu bar while you work elsewhere.
+        NSApp.deactivate()
+        try? await Task.sleep(for: .seconds(1))
+        let activeBefore = NSApp.isActive
+        button.performClick(nil)
+        var responders: [String] = []
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .milliseconds(200))
+            responders.append(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "none")
+        }
+        report += "p4k-panel-keys: opened afresh (app active before \(activeBefore), after \(NSApp.isActive)), "
+            + "visible \(panel.isVisible), first responder every 0.2 s: "
+            + "\(responders.joined(separator: ", "))\n"
+        // One login in Recent, as on the Mac where the highlight stayed behind.
+        model.showDemoRecent([model.items[2].id])
+        try? await Task.sleep(for: .milliseconds(500))
+        let pointer = NSEvent.mouseLocation
+        report += "p4k-panel-keys: key window \(panel.isKeyWindow), first responder "
+            + "\(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), pointer over panel "
+            + "\(panel.frame.contains(pointer)), rows \(model.recentItems.count) recent + \(model.filteredItems.count)\n"
+        report += "  start: \(model.demoPanelPicked ?? "none")\n"
+        let arrows: [(String, UInt16, Int)] = Array(repeating: ("↓", 125, NSDownArrowFunctionKey), count: 8)
+            + Array(repeating: ("↑", 126, NSUpArrowFunctionKey), count: 9)
+        for (index, (name, code, key)) in arrows.enumerated() {
+            let characters = String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ")
+            if let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                // Through the app's own queue, as typing arrives: key equivalents and key
+                // watchers first, then the panel.
+                NSApp.postEvent(event, atStart: false)
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            report += "  \(name) \(index + 1): \(model.demoPanelPicked ?? "none")"
+                + (panel.isVisible ? "\n" : ", but the panel closed\n")
+            if [0, 1, 2, 7, 12, 16].contains(index) {
+                save(panel, to: directory.appending(path: "p4k-panel-keys-\(index + 1).png"))
+            }
+        }
         model.demoPanelMoves += 1
         try? await Task.sleep(for: .seconds(1))
         save(panel, to: directory.appending(path: "p5-panel-picked.png"))
