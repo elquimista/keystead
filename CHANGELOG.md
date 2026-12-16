@@ -2,6 +2,34 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.45.0
+
+Custom fields can be shown rather than hidden, and put in any order; search finds logins everywhere as quick search does; and the apps launch faster. The server works as in 0.44.0, so updating it is optional; the server image is published again as 0.45.0.
+
+**Mac and Windows apps**
+
+- Custom fields can be shown rather than hidden, for values that aren't secret, such as an account number: while editing, the lock on a field's row opens it, and its value is then on the login's page as the username is, copied without clearing, found by search and shown in History. New fields start locked. Shown fields need a 0.27.0 server or later; apps before 0.45.0 keep them without showing them.
+- Custom fields can be reordered while editing: drag a field by its handle, or press ⌥⌘↑ or ⌥⌘↓ (Alt+Up or Alt+Down on Windows) in its name. On the Mac the row lifts with a tint of your accent colour and the others slide out of its way.
+- The main window's search finds logins as quick search does: every word, or each word's letters in order ("dreg" for Domain registrar), the best matches first. So do the lists that choose a related login, or the login of the mailbox or account a login signs in with.
+- Launching is faster: a sync asks the server for its lists at once rather than one after another, and the Mac syncs once after unlocking rather than three times. With a distant server, the Mac's launch went from 4.2 to 1.4 seconds.
+
+**Mac app**
+
+- A custom field with a long name keeps its value beside it, the name ending in … with the whole name on hover.
+- Add Field puts the keyboard in the new field's name.
+
+**Windows app**
+
+- A custom field with a long name has the whole name in its label's tooltip.
+
+**CLI**
+
+- `show --fields` and `show --field` include fields shown rather than hidden, and `edit --field` and `--remove-field` change and remove them, a shown one staying shown.
+
+**Format**
+
+- `shown_fields` in a login's overview holds the custom fields shown rather than hidden, with their values and places among the hidden ones (format 8, which servers store from 0.27.0).
+
 ## 0.44.0
 
 The Windows app catches up with the Mac's quick search, folders and pictures, and can unlock with a Keystead password; both apps copy a login's website with a key. The server and the CLI work as in 0.43.0, so updating them is optional; the server image is published again as 0.44.0.
