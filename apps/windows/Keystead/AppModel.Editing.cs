@@ -31,6 +31,8 @@ internal sealed partial class AppModel
         {
             Set(ref editor, value);
             Notify(nameof(IsEditing));
+            // Back and forward wait while it's edited.
+            NoteVisitSoon();
         }
     }
 
@@ -48,7 +50,12 @@ internal sealed partial class AppModel
     public Leaving? LeavingAsked
     {
         get => leaving;
-        private set => Set(ref leaving, value);
+        private set
+        {
+            Set(ref leaving, value);
+            // Answered: what's shown now is a step.
+            NoteVisitSoon();
+        }
     }
 
     private ServerAbilities? abilities;

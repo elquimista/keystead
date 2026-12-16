@@ -886,6 +886,9 @@ enum DebugSnapshots {
         var heightBeforeRelated: CGFloat = 0
         let relatedSteps: [(String, () -> Void)] = [
             ("rl1-bank-related", {
+                // In front, so the toolbar draws Back and Forward greyed out or not as they are.
+                NSApp.activate(ignoringOtherApps: true)
+                mainWindow()?.makeKeyAndOrderFront(nil)
                 itemsBeforeRelated = model.items
                 // Taller, so the sections under the description show.
                 if let window = mainWindow() {
@@ -928,6 +931,10 @@ enum DebugSnapshots {
             // As someone does it: AWS root saved related to Domain registrar, then its row
             // clicked: Domain registrar's page lists AWS root.
             ("rl4b-saved-and-followed", {
+                // The row just added from the list has the keyboard, for its label.
+                let typing = (mainWindow()?.firstResponder as? NSTextView)?.delegate as? NSTextField
+                FileHandle.standardError.write(Data(
+                    "after choosing: typing in \(typing?.placeholderString ?? "nothing") holding \"\(typing?.stringValue ?? "")\"\n".utf8))
                 model.demoShowsRelatedChooser = false
                 model.stopEditing()
                 guard let aws = model.items.first(where: { $0.name == "AWS root" }),
@@ -951,12 +958,38 @@ enum DebugSnapshots {
             }),
             // From archived Old CRM, in Archive, to the VoIP line it links to: shown in its
             // folder, Production, not All Logins.
-            ("rl4c-followed-to-its-folder", {
+            ("rl4c-old-crm-in-archive", {
                 model.selectInSidebar([.archive])
                 model.selectInList([AppModel.demoArchivedLogins[1].id])
-                model.showLogin(AppModel.demoVoipLogin.id)
+            }),
+            ("rl4c2-followed-to-its-folder", { model.showLogin(AppModel.demoVoipLogin.id) }),
+            // Back to Old CRM, in Archive where it was shown, then Forward to the VoIP line in
+            // Production again.
+            ("rl4h-back-to-old-crm", { model.goBack() }),
+            ("rl4i-forward-to-voip", {
+                FileHandle.standardError.write(Data(
+                    "back went to \(model.selectedItem?.name ?? "none") in \(String(describing: model.section))\n".utf8))
+                model.goForward()
+            }),
+            // The mouse's back button, then its forward one, as the arrows.
+            ("rl4i2-mouse-back", {
+                FileHandle.standardError.write(Data(
+                    "forward went to \(model.selectedItem?.name ?? "none") in \(String(describing: model.section))\n".utf8))
+                if let window = mainWindow() { postSideButton(3, in: window) }
+            }),
+            ("rl4i3-mouse-forward", {
+                FileHandle.standardError.write(Data(
+                    "mouse back went to \(model.selectedItem?.name ?? "none") in \(String(describing: model.section))\n".utf8))
+                if let window = mainWindow() { postSideButton(4, in: window) }
+            }),
+            // With the sidebar hidden, Back and Forward stay, beside its button.
+            ("rl4j-sidebar-hidden", {
+                FileHandle.standardError.write(Data(
+                    "mouse forward went to \(model.selectedItem?.name ?? "none") in \(String(describing: model.section))\n".utf8))
+                showSidebar(false)
             }),
             ("rl5-as-before", {
+                showSidebar(true)
                 model.demoShowsRelatedChooser = false
                 model.stopEditing()
                 model.showDemoAgency(false)
@@ -1797,6 +1830,23 @@ enum DebugSnapshots {
         }
     }
 
+    /// A mouse's side button let go over the middle of the window: 3 its back button, 4 its
+    /// forward one.
+    private static func postSideButton(_ button: Int, in window: NSWindow) {
+        let middle = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+        guard let made = NSEvent.mouseEvent(
+            with: .otherMouseUp, location: middle, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 0),
+            let cgEvent = made.cgEvent
+        else { return }
+        cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        guard let event = NSEvent(cgEvent: cgEvent) else { return }
+        FileHandle.standardError.write(Data(
+            "side button \(event.buttonNumber), in the window: \(event.windowNumber == window.windowNumber)\n".utf8))
+        NSApp.postEvent(event, atStart: false)
+    }
+
     /// Moves a pressed mouse this far up the window (down, below zero), in small steps.
     @MainActor
     private static func moveMouse(by distance: CGFloat, in window: NSWindow) {
@@ -1892,6 +1942,21 @@ enum DebugSnapshots {
             return "field \"\(prompt)\""
         }
         return responder.map { String(describing: type(of: $0)) } ?? "none"
+    }
+
+    /// Shows or hides the main window's sidebar, as its button does, if it isn't already.
+    private static func showSidebar(_ shown: Bool) {
+        func splitView(in view: NSView?) -> NSSplitView? {
+            guard let view else { return nil }
+            if let split = view as? NSSplitView { return split }
+            return view.subviews.lazy.compactMap { splitView(in: $0) }.first
+        }
+        guard let window = mainWindow(), let split = splitView(in: window.contentView),
+              let sidebar = split.arrangedSubviews.first
+        else { return }
+        if split.isSubviewCollapsed(sidebar) == shown {
+            _ = window.firstResponder?.tryToPerform(#selector(NSSplitViewController.toggleSidebar(_:)), with: nil)
+        }
     }
 
     private static func mainWindow() -> NSWindow? {

@@ -29,6 +29,8 @@ namespace Keystead;
 ///                                                renamedevice, devices (the account
 ///                                                page scrolled to them),
 ///                                                section=<name>, select=<login>,
+///                                                follow=<a related login> (and back,
+///                                                mouseback, mouseforward),
 ///                                                search=<text>, end (the account page
 ///                                                scrolled to its foot), update=<available,
 ///                                                uptodate, failed, checking or
@@ -312,6 +314,32 @@ public partial class App : Application
             }
         }
 #if DEBUG
+        // A related login of the one selected followed, and with `back`, Back to it again:
+        // `follow=<login>`. Each step is noted once what it selects has settled.
+        if (Option("follow") is { } followed)
+        {
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            model.ShowLogin(model.RelatedRows.First(row => row.Title == followed).Id);
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (options.Contains("back"))
+            {
+                model.GoBack();
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            }
+            // The mouse's back button, then perhaps its forward one, over the list.
+            if (options.Contains("mouseback"))
+            {
+                window.ReleaseSideButton(System.Windows.Input.MouseButton.XButton1);
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                Console.Error.WriteLine($"mouse back went to {model.Selected?.Name}");
+            }
+            if (options.Contains("mouseforward"))
+            {
+                window.ReleaseSideButton(System.Windows.Input.MouseButton.XButton2);
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                Console.Error.WriteLine($"mouse forward went to {model.Selected?.Name}");
+            }
+        }
         // Folders selected together: `folders=<name>,<name>`.
         if (Option("folders") is { } folders)
         {

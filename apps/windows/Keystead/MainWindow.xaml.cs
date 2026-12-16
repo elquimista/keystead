@@ -439,6 +439,20 @@ public partial class MainWindow : Window
         {
             return;
         }
+        // Back and forward through the logins shown, as File Explorer goes back: Alt+Left and
+        // Alt+Right, or a keyboard's own Back and Forward keys. They wait while one is edited.
+        if ((Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Left) || e.Key == Key.BrowserBack)
+        {
+            model.GoBack();
+            e.Handled = true;
+            return;
+        }
+        if ((Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Right) || e.Key == Key.BrowserForward)
+        {
+            model.GoForward();
+            e.Handled = true;
+            return;
+        }
         // Ctrl+Shift+N, as File Explorer makes a new folder.
         if (e.Key == Key.N && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
         {
@@ -862,6 +876,38 @@ public partial class MainWindow : Window
     // MARK: The navigation pane
 
     private void NavToggleClicked(object sender, RoutedEventArgs e) => model.NavExpanded = !model.NavExpanded;
+
+    private void LoginBackClicked(object sender, RoutedEventArgs e) => model.GoBack();
+
+    private void LoginForwardClicked(object sender, RoutedEventArgs e) => model.GoForward();
+
+    /// A mouse's back and forward buttons, as in File Explorer. Only on the page itself: a
+    /// question or list in front of it takes the click.
+    private void UnlockedPageMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton is (MouseButton.XButton1 or MouseButton.XButton2) && model.Kit is null && !model.AddingDevice)
+        {
+            if (e.ChangedButton == MouseButton.XButton1)
+            {
+                model.GoBack();
+            }
+            else
+            {
+                model.GoForward();
+            }
+            e.Handled = true;
+        }
+    }
+
+#if DEBUG
+    /// A mouse's side button let go over the list, for `--snapshot` (`mouseback`,
+    /// `mouseforward`): XButton1 its back button, XButton2 its forward one.
+    internal void ReleaseSideButton(MouseButton button) =>
+        LoginList.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, button)
+        {
+            RoutedEvent = Mouse.MouseUpEvent,
+        });
+#endif
 
     /// Collapses the navigation pane to its icons when the window gets narrower than
     /// Windows' own apps keep it open at, and opens it again when it gets wider.

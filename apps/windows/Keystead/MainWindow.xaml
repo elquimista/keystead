@@ -132,6 +132,18 @@
             <Setter Property="Margin" Value="0,0,6,0" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- Back and forward: flat, greyed without a box when there's nowhere to go, as the
+             title bar's Back is in Windows 11's apps. -->
+        <Style x:Key="NavArrowButton" TargetType="Button" BasedOn="{StaticResource CommandButton}">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
         <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
@@ -752,7 +764,7 @@
 
         <!-- Unlocked: the navigation pane, then the list and the selected login on a layer,
              as Windows 11's own apps lay out; the account page in place of both. -->
-        <Grid x:Name="UnlockedPage">
+        <Grid x:Name="UnlockedPage" MouseUp="UnlockedPageMouseUp">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
@@ -764,10 +776,19 @@
 
             <!-- Navigation pane. -->
             <DockPanel Margin="4,4,4,0">
-                <Button DockPanel.Dock="Top" Style="{StaticResource IconButton}" Width="40"
-                        HorizontalAlignment="Left" Margin="2,0,0,4" Click="NavToggleClicked"
-                        ToolTip="Collapse or expand the navigation pane"
-                        AutomationProperties.Name="Navigation" Content="&#xE700;" />
+                <!-- Its button, then Back and Forward through the logins shown, at the top left
+                     as Windows 11's apps put Back; under each other with the pane collapsed. -->
+                <WrapPanel DockPanel.Dock="Top" Margin="2,0,0,4">
+                    <Button Style="{StaticResource IconButton}" Width="40" Click="NavToggleClicked"
+                            ToolTip="Collapse or expand the navigation pane"
+                            AutomationProperties.Name="Navigation" Content="&#xE700;" />
+                    <Button x:Name="BackButton" Style="{StaticResource NavArrowButton}" Click="LoginBackClicked"
+                            IsEnabled="{Binding CanGoBack}" ToolTip="Back to the login you were on (Alt+Left)"
+                            AutomationProperties.Name="Back" Content="&#xE72B;" />
+                    <Button x:Name="ForwardButton" Style="{StaticResource NavArrowButton}" Click="LoginForwardClicked"
+                            IsEnabled="{Binding CanGoForward}" ToolTip="Forward to the login you went back from (Alt+Right)"
+                            AutomationProperties.Name="Forward" Content="&#xE72A;" />
+                </WrapPanel>
                 <ListView x:Name="FooterList" FocusVisualStyle="{x:Null}" DockPanel.Dock="Bottom" Background="Transparent"
                          BorderThickness="0" Margin="0,4,0,4" SelectionChanged="FooterChanged"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">

@@ -675,7 +675,16 @@ public partial class MainWindow
             editing.Item.Id, editing.Related.Select(link => link.Login));
         if (picked is not null && model.Editor == editing)
         {
-            editing.AddRelated(picked);
+            var link = editing.AddRelated(picked);
+            // Its label, ready to type what it is to this login.
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (RelatedList.ItemContainerGenerator.ContainerFromItem(link) is DependencyObject row
+                    && Descendant<TextBox>(row) is { } label)
+                {
+                    label.Focus();
+                }
+            });
         }
     }
 
@@ -1573,6 +1582,13 @@ public partial class MainWindow
                 AddRelatedClicked(AddRelatedButton, new RoutedEventArgs());
                 PickSearch.Text = typed;
                 PickSearch.CaretIndex = typed.Length;
+                if (options.Contains("chosen"))
+                {
+                    // Enter, a moment later as someone would press it: the best match chosen,
+                    // its row's label ready to type.
+                    await Task.Delay(300);
+                    Picked(PickList.SelectedItem as PickItem);
+                }
             }
             if (options.Contains("showpassword"))
             {

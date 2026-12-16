@@ -28,6 +28,12 @@ details in a card. Spacing is compact.
   website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a
   double-click copies the password too. Ctrl+F searches, F5 syncs and
   Ctrl+L locks.
+- **Back and forward**, as the Mac's View › Back and Forward (`AppModel.Visits`): ← and →
+  beside the navigation pane's button, Alt+Left and Alt+Right, a keyboard's Back and
+  Forward keys or a mouse's side buttons, as File Explorer goes back, go through the
+  logins shown, each in the place it was shown in: a click in the list, a related login
+  followed or quick search. Logins deleted or no longer shared since are passed over;
+  while a login is edited they wait. Locking forgets them.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
 - **Adding and editing** work as on the Mac (`LoginEditor`, `AppModel.Editing`): Edit
@@ -42,7 +48,8 @@ details in a card. Spacing is compact.
   the description, related logins and the notes, hidden until shown. The list that
   chooses a related login, or the login of the mailbox or account it signs in with,
   searches as quick search does, the typed letters in bold, the best match first and
-  chosen as it's typed, so Enter takes it. Copying from a
+  chosen as it's typed, so Enter takes it; a related login chosen gets a row whose label
+  is ready to type, and its page lists each with its label and username. Copying from a
   shown secret goes through the same clipboard as the copy buttons. Leaving a login with
   changes, or closing the window, asks whether to save them; locking drops them, as on
   the Mac. A server too old for a field says so on it instead of failing on Save.
@@ -438,7 +445,9 @@ it would open on, or `welcome`, `jointeam`, `newserver`, `recover`, `recoverwith
 `waitingforowner`, `addthispc`, `addingthispc`, `locked`, `working` or, in Debug builds,
 `unlocked`, which shows made-up logins. The options set it up: `dark` or `light`,
 `narrow`, `collapsed`, `account`, `member` (the account page as someone who isn't the
-owner), `recovering`, `section=<name>`, `search=<text>`, `select=<login>`, `reveal` (shows
+owner), `recovering`, `section=<name>`, `search=<text>`, `select=<login>`,
+`follow=<login>` (a related login of the selected one followed; with `back`, Back to it
+again, or `mouseback` and `mouseforward`, the mouse's side buttons), `reveal` (shows
 the selected login's secrets, made up too), `kit` and `aftersetup` (the Recovery Kit, of an
 all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's words pasted on
 the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
@@ -451,7 +460,8 @@ owner's change heard), `end` (the account page scrolled to its foot), and
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add
-related login's list open, searched), `editend` (scrolled to the
+related login's list open, searched; with `chosen`, the best match chosen and its row's
+label ready to type), `editend` (scrolled to the
 foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
 `share` opens the first role's menu). `history` opens the selected login's History, with

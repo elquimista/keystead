@@ -332,7 +332,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-/// A login the selected one goes with, or one of yours that links to it: a click shows it.
+/// A login the selected one goes with, or one of yours that links to it, with its label and
+/// username, which tells apart two accounts at the same place: a click shows it.
 internal sealed class RelatedRow(string id, string label, ItemSummary? target)
 {
     public string Id { get; } = id;
@@ -340,7 +341,7 @@ internal sealed class RelatedRow(string id, string label, ItemSummary? target)
     /// Shared with you without the login it goes with: named by its label.
     public string Title => target?.Name ?? (label.Length > 0 ? label : "Related login");
     public string Detail => target is null ? "Not shared with you"
-        : string.Join(" · ", new[] { label, target.ArchivedAt is null ? "" : "Archived" }.Where(part => part.Length > 0));
+        : string.Join(" · ", new[] { label, target.Username, target.ArchivedAt is null ? "" : "Archived" }.Where(part => part.Length > 0));
     public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ChevronVisibility => CanShow ? Visibility.Visible : Visibility.Collapsed;
     public string Tip => target is null ? "Shared with you without the login it goes with" : $"Show “{target.Name}”";

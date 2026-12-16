@@ -52,11 +52,20 @@ struct VaultView: View {
             // go through every one of its rows, a second or more with thousands of logins.
             DetailPane(model: model)
         }
+        // Before the list's title, as Finder has them, and beside the sidebar button when the
+        // sidebar is hidden. Views of their own, which alone read the history, so a click in
+        // the list doesn't make this view again.
+        .toolbar {
+            ToolbarItem(placement: .navigation) { HistoryButton(model: model, forward: false) }
+            ToolbarItem(placement: .navigation) { HistoryButton(model: model, forward: true) }
+        }
         .overlay(alignment: .bottom) {
             Notices(model: model)
         }
         // The toolbar's search field, its text level with its magnifier.
         .background(RaisesToolbarSearchText())
+        // A mouse's back and forward buttons, as Back and Forward.
+        .background(MouseBackForward(model: model))
         // Move To's panel, over the window.
         .background(MovePanelPresenter(model: model, logins: model.moveAsked))
         // Logins dropped on a folder in the sidebar, or moved with Move To, when that changes
@@ -224,6 +233,75 @@ private struct DetailPane: View {
                 }
             }
             .toolbar { LoginActions(model: model, item: nil) }
+        }
+    }
+}
+
+/// Back or Forward, through the logins shown, as the View menu's (⌘[ and ⌘]).
+private struct HistoryButton: View {
+    let model: AppModel
+    let forward: Bool
+
+    var body: some View {
+        Button {
+            if forward { model.goForward() } else { model.goBack() }
+        } label: {
+            Label(forward ? "Forward" : "Back", systemImage: forward ? "chevron.right" : "chevron.left")
+        }
+        .help(forward ? "Show the login you went back from" : "Show the login you were on before")
+        .disabled(forward ? !model.canGoForward : !model.canGoBack)
+    }
+}
+
+/// A mouse's back and forward buttons, its fourth and fifth (numbered 3 and 4), as browsers
+/// take them: Back and Forward, wherever the pointer is in the main window. A sheet over it
+/// keeps its own clicks.
+private struct MouseBackForward: NSViewRepresentable {
+    let model: AppModel
+
+    func makeNSView(context: Context) -> Watcher { Watcher(model: model) }
+    func updateNSView(_ view: Watcher, context: Context) {}
+
+    final class Watcher: NSView {
+        private let model: AppModel
+        private var monitor: Any?
+
+        init(model: AppModel) {
+            self.model = model
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+
+        // Behind everything, it never takes a click itself.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseUp) { [weak self] event in
+                // Only plain values cross into the main actor; the event itself isn't Sendable.
+                let button = event.buttonNumber
+                let windowNumber = event.windowNumber
+                guard button == 3 || button == 4 else { return event }
+                let stepped = MainActor.assumeIsolated {
+                    self?.step(forward: button == 4, in: windowNumber) ?? false
+                }
+                return stepped ? nil : event
+            }
+        }
+
+        private func step(forward: Bool, in windowNumber: Int) -> Bool {
+            guard let window, window.windowNumber == windowNumber, window.attachedSheet == nil
+            else { return false }
+            if forward { model.goForward() } else { model.goBack() }
+            return true
         }
     }
 }
@@ -2346,9 +2424,9 @@ private struct RelatedSection: View {
     }
 }
 
-/// A related login: its tile, name and label, a click showing it, as System Settings' rows
-/// open a page. An archived one, in grey, says so; one you can't open, shared without it,
-/// says that.
+/// A related login: its tile, name, label and username, which tells apart two accounts at
+/// the same place, a click showing it, as System Settings' rows open a page. An archived one,
+/// in grey, says so; one you can't open, shared without it, says that.
 private struct RelatedRow: View {
     let model: AppModel
     let loginID: ItemSummary.ID
@@ -2364,7 +2442,7 @@ private struct RelatedRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(login.name)
                             .lineLimit(1)
-                        let detail = [label, login.isArchived ? "Archived" : ""]
+                        let detail = [label, login.username, login.isArchived ? "Archived" : ""]
                             .filter { !$0.isEmpty }
                             .joined(separator: " \u{00B7} ")
                         if !detail.isEmpty {
@@ -2405,6 +2483,10 @@ private struct RelatedEditor: View {
     let enabled: Bool
     /// What the list of logins chooses for: a new row, or another login for a row.
     @State private var choosing: Choosing?
+    /// The row added from the list of logins, whose label takes the keyboard once the list
+    /// has gone, so what it is to this login can be typed at once.
+    @State private var added: EditedRelated.ID?
+    @FocusState private var labelFocused: EditedRelated.ID?
 
     enum Choosing: Identifiable {
         case adding
@@ -2421,7 +2503,7 @@ private struct RelatedEditor: View {
     var body: some View {
         Section {
             ForEach($related) { $link in
-                RelatedEditorRow(model: model, link: $link) {
+                RelatedEditorRow(model: model, link: $link, labelFocus: $labelFocused) {
                     choosing = .replacing(link.id)
                 } remove: {
                     related.removeAll { $0.id == link.id }
@@ -2452,7 +2534,12 @@ private struct RelatedEditor: View {
             choosing = model.demoShowsRelatedChooser ? .adding : nil
         }
         #endif
-        .sheet(item: $choosing) { purpose in
+        .sheet(item: $choosing, onDismiss: {
+            // Once the sheet has gone, which hands the keyboard back to what had it before.
+            guard let row = added else { return }
+            added = nil
+            DispatchQueue.main.async { labelFocused = row }
+        }) { purpose in
             LoginChooser(
                 model: model,
                 title: "Choose a Related Login",
@@ -2463,7 +2550,9 @@ private struct RelatedEditor: View {
             ) { picked in
                 switch purpose {
                 case .adding:
-                    related.append(EditedRelated(login: picked))
+                    let link = EditedRelated(login: picked)
+                    related.append(link)
+                    added = link.id
                 case .replacing(let row):
                     if let index = related.firstIndex(where: { $0.id == row }) {
                         related[index].login = picked
@@ -2478,6 +2567,7 @@ private struct RelatedEditor: View {
 private struct RelatedEditorRow: View {
     let model: AppModel
     @Binding var link: EditedRelated
+    var labelFocus: FocusState<EditedRelated.ID?>.Binding
     let chooseAnother: () -> Void
     let remove: () -> Void
 
@@ -2489,6 +2579,7 @@ private struct RelatedEditorRow: View {
             TextField("Label", text: $link.label, prompt: Text("Label"))
                 .labelsHidden()
                 .multilineTextAlignment(.leading)
+                .focused(labelFocus, equals: link.id)
             LoginPopUp(
                 sections: [
                     [model.items.first { $0.id == link.login }.map(LoginPopUp.Choice.init)

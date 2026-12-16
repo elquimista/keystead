@@ -406,7 +406,10 @@ final class AppModel {
     /// as a sheet: its editor asks whether to save them, as a document's window does when
     /// it closes. Save or Don't Save ends the editing and goes on with `then`; Cancel calls
     /// `back`, which puts back a selection the click changed, and editing goes on.
-    var leaving: Leaving?
+    var leaving: Leaving? {
+        // Answered: what's shown now is a step (see `noteVisit`).
+        didSet { if leaving == nil { noteVisitSoon() } }
+    }
 
     struct Leaving {
         var then: () -> Void = {}
@@ -545,6 +548,7 @@ final class AppModel {
     /// The sidebar's selected rows: one, or several folders.
     private(set) var sidebarSelection: Set<Section> = [.allLogins] {
         willSet { selectionLeft = (section ?? .allLogins, selectedItemIDs) }
+        didSet { noteVisitSoon() }
     }
 
     /// The list left when the sidebar's selection last changed, with the logins it had
@@ -638,7 +642,10 @@ final class AppModel {
     }
     /// The logins selected in the main window's list: usually one, or several to delete
     /// at once (⌘-click, ⇧-click or ⌘A).
-    var selectedItemIDs: Set<ItemSummary.ID> = []
+    var selectedItemIDs: Set<ItemSummary.ID> = [] {
+        // A login shown is a step of Back and Forward's history.
+        didSet { noteVisitSoon() }
+    }
     /// The logins last selected in each sidebar row that lists logins, brought back on
     /// returning to it (see `VaultView`).
     @ObservationIgnored var selectedBySection: [Section: Set<ItemSummary.ID>] = [:]
@@ -1048,22 +1055,7 @@ final class AppModel {
         // Archived logins show in Archive only, and in an archived folder, and only they do.
         let archivedOnly = section == .archive
             || section.folderName.map { archivedFolder(containing: $0) != nil } == true
-        for (index, item) in items.enumerated() {
-            if archivedOnly != item.isArchived { continue }
-            switch section {
-            case .folder(let folder): guard item.folder == folder else { continue }
-            case .folders(let folders):
-                guard let folder = item.folder, folders.contains(folder) else { continue }
-            case .sharedWithMe: guard item.sharedWithMe else { continue }
-            case .noFolder: guard item.folder == nil && !item.sharedWithMe else { continue }
-            case .toChange: guard toChangeByItem[item.id] != nil else { continue }
-            case .health: guard healthByItem[item.id] != nil else { continue }
-            case .archive:
-                // Those in an archived folder are in that folder, under Archive, as Mail's
-                // mailbox leaves out what's in the mailboxes inside it.
-                guard item.folder.map({ archivedFolder(containing: $0) == nil }) != false else { continue }
-            case .allLogins, .people, .groups, .recentlyDeleted: break
-            }
+        for (index, item) in items.enumerated() where lists(item, in: section, archivedOnly: archivedOnly) {
             if search.isEmpty {
                 found.append(item)
             } else if let hit = searchRank(of: index, for: search) {
@@ -1073,6 +1065,37 @@ final class AppModel {
         if search.isEmpty { return found }
         hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
         return hits.map { items[$0.index] }
+    }
+
+    /// Whether `section`'s list has `item`, with nothing typed; `archivedOnly` for a list of
+    /// archived logins alone, Archive's or an archived folder's.
+    private func lists(_ item: ItemSummary, in section: Section, archivedOnly: Bool) -> Bool {
+        if archivedOnly != item.isArchived { return false }
+        switch section {
+        case .folder(let folder): return item.folder == folder
+        case .folders(let folders): return item.folder.map(folders.contains) == true
+        case .sharedWithMe: return item.sharedWithMe
+        case .noFolder: return item.folder == nil && !item.sharedWithMe
+        case .toChange: return toChangeByItem[item.id] != nil
+        case .health: return healthByItem[item.id] != nil
+        case .archive:
+            // Those in an archived folder are in that folder, under Archive, as Mail's
+            // mailbox leaves out what's in the mailboxes inside it.
+            return item.folder.map { archivedFolder(containing: $0) == nil } != false
+        case .allLogins, .people, .groups, .recentlyDeleted: return true
+        }
+    }
+
+    /// Whether `section` shows `item`: in its list, or under its Archived heading.
+    private func shows(_ item: ItemSummary, in section: Section) -> Bool {
+        switch section {
+        case .people, .groups, .recentlyDeleted: return false
+        default: break
+        }
+        let archivedOnly = section == .archive
+            || section.folderName.map { archivedFolder(containing: $0) != nil } == true
+        return lists(item, in: section, archivedOnly: archivedOnly)
+            || (item.isArchived && archivedLogins(in: section).contains { $0.id == item.id })
     }
 
     /// Quick search's results, and the menu bar panel's: logins with every word typed, those
@@ -1420,6 +1443,117 @@ final class AppModel {
             selectInSidebar([home])
         }
         selectInList([id])
+    }
+
+    // MARK: - Back and Forward
+
+    /// A login shown on its own, and the list it was shown in: a step of the main window's
+    /// history, which Back and Forward (⌘[ and ⌘]) go through, as System Settings' and
+    /// Finder's do. Every login shown is one, however it came to be: a click in the list,
+    /// a related login followed, quick search.
+    struct Visit: Equatable {
+        let login: ItemSummary.ID
+        var section: Section
+    }
+
+    /// The steps, oldest first, at most `mostVisits`.
+    private var visits: [Visit] = []
+    /// The step shown, or the one last shown while something else is, such as a person;
+    /// -1 before any.
+    private var visitIndex = -1
+    private static let mostVisits = 100
+    @ObservationIgnored private var visitNoted = true
+
+    /// The login shown on its own in a list that has it: what's a step.
+    private var shownVisit: Visit? {
+        guard let id = selectedItemID, id != Self.newLoginID, let section,
+              let item = items.first(where: { $0.id == id }), shows(item, in: section)
+        else { return nil }
+        return Visit(login: id, section: section)
+    }
+
+    /// Notes the login shown as a step once what a change selects has settled: a list
+    /// switched to brings back its own selection after the switch.
+    private func noteVisitSoon() {
+        guard visitNoted else { return }
+        visitNoted = false
+        DispatchQueue.main.async { [self] in noteVisit() }
+    }
+
+    private func noteVisit() {
+        visitNoted = true
+        // Not while a login edited with changes asks whether to save them: Cancel undoes
+        // the click that asked.
+        guard phase == .unlocked, leaving == nil, let shown = shownVisit else { return }
+        if visits.indices.contains(visitIndex), visits[visitIndex].login == shown.login {
+            // The same login, perhaps in another list that has it.
+            visits[visitIndex].section = shown.section
+            return
+        }
+        // A step taken after going back drops those that were ahead, as in Safari.
+        visits.removeSubrange((visitIndex + 1)...)
+        visits.append(shown)
+        if visits.count > Self.mostVisits { visits.removeFirst(visits.count - Self.mostVisits) }
+        visitIndex = visits.count - 1
+    }
+
+    /// Whether a step's login is still there to show: not deleted, and still yours to open.
+    private func canShow(_ visit: Visit, besides shown: ItemSummary.ID?) -> Bool {
+        visit.login != shown && items.contains { $0.id == visit.login }
+    }
+
+    /// Where Back goes: the step before the login shown, or the one last shown while
+    /// something else is (a person, several logins, none). Logins gone since are passed over.
+    private var backStep: Int? {
+        guard visits.indices.contains(visitIndex) else { return nil }
+        let shown = shownVisit?.login
+        let from = shown == visits[visitIndex].login ? visitIndex - 1 : visitIndex
+        return stride(from: from, through: 0, by: -1).first { canShow(visits[$0], besides: shown) }
+    }
+
+    private var forwardStep: Int? {
+        let shown = shownVisit?.login
+        return (max(visitIndex + 1, 0)..<visits.count).first { canShow(visits[$0], besides: shown) }
+    }
+
+    /// Back and Forward wait while a login is edited, as the toolbar's other buttons do,
+    /// and while a sheet is up.
+    private var canStep: Bool {
+        phase == .unlocked && editingItemID == nil && sheet == nil
+    }
+
+    var canGoBack: Bool { canStep && backStep != nil }
+    var canGoForward: Bool { canStep && forwardStep != nil }
+
+    /// Back (⌘[): the login shown before.
+    func goBack() {
+        noteVisit()
+        if canStep, let step = backStep { go(to: step) }
+    }
+
+    /// Forward (⌘]): the login gone back from.
+    func goForward() {
+        noteVisit()
+        if canStep, let step = forwardStep { go(to: step) }
+    }
+
+    /// Shows a step's login in the list it was shown in, if that list still has it;
+    /// otherwise where it lives now, as a link to it goes.
+    private func go(to step: Int) {
+        visitIndex = step
+        let visit = visits[step]
+        if visit.section != section, let item = items.first(where: { $0.id == visit.login }),
+           shows(item, in: visit.section)
+        {
+            section = visit.section
+        }
+        showLogin(visit.login)
+    }
+
+    /// Forgets the steps, as on locking.
+    private func forgetVisits() {
+        visits = []
+        visitIndex = -1
     }
 
     /// What's wrong with this login's password, from the last check.
@@ -2306,6 +2440,7 @@ final class AppModel {
         sheet = nil
         section = .allLogins
         selectedItemID = nil
+        forgetVisits()
         selectedBySection = [:]
         scrolledBySection = [:]
         selectedUserID = nil

@@ -1,4 +1,5 @@
 #if DEBUG
+using System.Windows.Threading;
 using Keystead.Core;
 
 namespace Keystead;
@@ -255,11 +256,53 @@ internal static class EditCheck
 
         // Related logins and the one it signs in with show, and open.
         model.Selected = Row("Domain registrar");
-        Check(model.RelatedRows.Count == 1 && model.RelatedRows[0].Title == "Google", "Related shows the login it goes with");
+        Check(model.RelatedRows.Count == 1 && model.RelatedRows[0].Title == "Google"
+            && model.RelatedRows[0].Detail == "Recovery email · sam@example.com",
+            "Related shows the login it goes with, with its label and username");
         model.Selected = Row("Google");
         Check(model.RelatedRows.Any(row => row.Title == "Domain registrar"), "and the other way round, as linking to it");
         model.ShowLogin(model.RelatedRows.First(row => row.Title == "Domain registrar").Id);
         Check(model.Selected?.Name == "Domain registrar", "a click shows it");
+
+        // Back and forward: through the logins shown, each in the place it was shown in.
+        // Each is noted once what a click selects has settled. Finance lists Bank of Example
+        // and Office router by now; Payroll is archived.
+        static async Task Settled() => await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Settled();
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.Folder && entry.Folder == "Finance");
+        await Settled();
+        model.Selected = Row("Office router");
+        await Settled();
+        Check(model.CanGoBack && !model.CanGoForward, "Back is there once another login is shown, Forward not yet");
+        model.GoBack();
+        await Settled();
+        var backTo = model.Selected?.Name;
+        model.GoBack();
+        await Settled();
+        Check(backTo == "Bank of Example" && model.Selected?.Name == "Domain registrar"
+            && model.Section?.Kind == NavKind.AllLogins && model.CanGoForward,
+            "Back goes through the logins shown, back to the list each was in");
+        model.GoForward();
+        await Settled();
+        model.GoForward();
+        await Settled();
+        Check(model.Selected?.Name == "Office router" && model.Section?.Folder == "Finance" && !model.CanGoForward,
+            "Forward goes on again, to the folder it was in");
+        model.Selected = Row("Bank of Example");
+        await Settled();
+        model.GoBack();
+        await Settled();
+        Check(model.Selected?.Name == "Office router" && model.CanGoForward, "Back from Bank of Example to Office router");
+        model.Section = model.Sections.First();
+        await Settled();
+        model.Selected = Row("Redis");
+        await Settled();
+        Check(model.CanGoBack && !model.CanGoForward, "a login shown after going back drops those ahead");
+        await model.EditAsync();
+        Check(!model.CanGoBack && !model.CanGoForward, "they wait while a login is edited");
+        model.StopEditing();
+        await Settled();
+        Check(model.CanGoBack, "and come back once it's done");
 
         // History: the versions, an earlier one's fields, and restoring it.
         Check(!AppModel.CanSeeHistory(Row("Analytics").Item), "a login you can only view has no History");

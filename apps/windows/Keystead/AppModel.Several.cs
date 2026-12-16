@@ -18,6 +18,8 @@ internal sealed partial class AppModel
             Set(ref several, value);
             Notify(nameof(HasSeveral));
             Notify(nameof(SeveralTitle));
+            // Several aren't a step: Back goes to the login last shown alone.
+            NoteVisitSoon();
         }
     }
 

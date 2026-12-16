@@ -155,8 +155,16 @@ private struct AppCommands: Commands {
                 .keyboardShortcut("f")
                 .disabled(model.phase != .unlocked || model.sheet != nil)
         }
-        // The sidebar's rows, numbered in its order; folders, which come and go, aren't.
+        // Back and Forward through the logins shown, as System Settings' View menu has them;
+        // then the sidebar's rows, numbered in its order; folders, which come and go, aren't.
         CommandGroup(before: .sidebar) {
+            Button("Back") { model.goBack() }
+                .keyboardShortcut("[")
+                .disabled(!model.canGoBack)
+            Button("Forward") { model.goForward() }
+                .keyboardShortcut("]")
+                .disabled(!model.canGoForward)
+            Divider()
             ForEach(Array(Self.sidebarRows.enumerated()), id: \.offset) { index, row in
                 // As a click on the row: a login being edited is left, asking first.
                 Button(row.title) { model.selectInSidebar([row.section]) }

@@ -241,19 +241,27 @@ account back on a new Mac with a Recovery Kit.
   editing, Related, under the description, has a row for each, its label typed on the
   left, as a custom field's name is, the login in a pop-up on the right with Choose
   Another Login…, and remove; Add Related Login… opens the list of your logins, searched,
-  without those already related. That list, and Choose Another Login…'s, search as quick
+  without those already related; the one chosen gets a row whose label has the keyboard,
+  to type what it is at once. That list, and Choose Another Login…'s, search as quick
   search does, letters in order included, the best match first and picked as it's typed:
-  the arrows pick another, kept in view, and Return chooses. Its page lists them under Related, a click opening one,
-  then the logins of yours that link to it, so it's clear what depends on it before it's
-  closed; archived ones too, after the rest and in grey, saying so, as an old account
-  linked to the one that replaced it. One shared without the login it goes with says so.
-  Needs a 0.27.0 server, and apps before 0.27.0 skip such logins.
+  the arrows pick another, kept in view, and Return chooses. Its page lists them under
+  Related, each with its label and username, a click opening one, then the logins of yours
+  that link to it, so it's clear what depends on it before it's closed; archived ones too,
+  after the rest and in grey, saying so, as an old account linked to the one that
+  replaced it. One shared without the login it goes with says so. Needs a 0.27.0 server,
+  and apps before 0.27.0 skip such logins.
 - **Following a link:** a click on a related login, on one under Used to sign in to, on
   the mailbox or account login, or on “Same password as…” in a password warning shows that
   login in the list shown if it's there, otherwise where it lives, as Finder's Show in
   Enclosing Folder does: its folder, opened in the sidebar; No Folder for one of yours
   outside folders, Shared with Me for one shared with you directly; Archive for an
   archived one, or its folder under Archive if the whole folder is archived.
+- **Back and Forward:** View › Back (⌘[) and Forward (⌘]), the arrows before the list's
+  title, as Finder has them, and a mouse's back and forward buttons, anywhere in the
+  window, go through the logins shown, each in the list it was
+  shown in: a click in the list, a link followed, quick search or the menu bar. Logins
+  deleted or no longer shared since are passed over; while a login is edited, or a sheet
+  is up, they wait. Locking forgets them.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the
   Login menu, the right-click menu or the pane shown with several selected, for one or

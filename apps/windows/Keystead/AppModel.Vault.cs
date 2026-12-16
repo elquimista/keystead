@@ -63,6 +63,7 @@ internal sealed partial class AppModel
             Set(ref section, value);
             Notify(nameof(IsAccountPage));
             Refilter();
+            NoteVisitSoon();
             if (IsDeletedPage)
             {
                 _ = ReloadDeletedAsync();
@@ -165,6 +166,8 @@ internal sealed partial class AppModel
             selected = value;
             ShowDetails();
             Notify(nameof(Selected));
+            // A login shown is a step of back and forward's history.
+            NoteVisitSoon();
         }
     }
 
@@ -348,21 +351,10 @@ internal sealed partial class AppModel
     private void Refilter()
     {
         var kind = section?.Kind ?? NavKind.AllLogins;
-        IEnumerable<ItemSummary> shown = kind switch
-        {
-            // Those archived on their own; an archived folder's are under it.
-            NavKind.Archive => items.Where(item => item.ArchivedAt is not null
-                && (item.Folder is null || ArchivedFolderContaining(item.Folder) is null)),
-            NavKind.Folder when severalFolders.Count > 1 => items.Where(item => item.Folder is { } folder
-                && severalFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null)),
-            NavKind.Folder when section!.Archived => items.Where(item => item.Folder == section.Folder),
-            NavKind.SharedWithMe => items.Where(item => item.ArchivedAt is null && item.Folder is null && item.SharedWithMe),
-            NavKind.NoFolder => items.Where(item => item.ArchivedAt is null && item.Folder is null && !item.SharedWithMe),
-            NavKind.Folder => items.Where(item => item.ArchivedAt is null && item.Folder == section!.Folder),
-            NavKind.ToChange => items.Where(item => item.ArchivedAt is null && toChangeByItem.ContainsKey(item.Id)),
-            NavKind.Health => items.Where(item => item.ArchivedAt is null && healthByItem.ContainsKey(item.Id)),
-            _ => items.Where(item => item.ArchivedAt is null),
-        };
+        IEnumerable<ItemSummary> shown = kind == NavKind.Folder && severalFolders.Count > 1
+            ? items.Where(item => item.Folder is { } folder
+                && severalFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null))
+            : items.Where(item => Lists(item, section));
         var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // Found as quick search finds them, and in its order while something's typed: every
         // word as typed, or letters spread out, the best first.
@@ -893,6 +885,7 @@ internal sealed partial class AppModel
         abilities = null;
         keepsDeleted = null;
         selectAfterReload = null;
+        ForgetVisits();
         clipboard.ClearNow();
         ForgetCopied();
         source = null;
