@@ -116,7 +116,10 @@ async fn as_before_item_roles(
     )
 }
 
-/// Answers `/v1/settings` as a server before 0.24.0 would, while asked to.
+/// Answers `/v1/settings` as a server before 0.24.0 would, while asked to: 404, once the
+/// request's body is in. A reply sent while it's still arriving closes the connection with
+/// unread data, which resets it: the client can lose the reply, or find the connection
+/// dead on its next request, which made the tests that use this fail now and then.
 async fn as_before_settings(
     axum::extract::State(before): axum::extract::State<Arc<AtomicBool>>,
     request: axum::extract::Request,
@@ -124,6 +127,7 @@ async fn as_before_settings(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if before.load(Ordering::Relaxed) && request.uri().path() == "/v1/settings" {
+        let _ = axum::body::to_bytes(request.into_body(), usize::MAX).await;
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
