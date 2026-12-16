@@ -820,6 +820,51 @@ enum DebugSnapshots {
                     FileHandle.standardError.write(Data("Add Field: \(clickAddField(in: window))\n".utf8))
                 }
             }),
+            // A field with a long name, shown and hidden: each value stays on the name's line.
+            ("cf5-long-names", {
+                model.stopEditing()
+                var aws = model.items[0]
+                aws.fields = ["Account ID", "Recovery phone number on file with AWS support", "Root MFA serial",
+                              "Backup codes printed for the office safe in March"]
+                aws.shownFields = [
+                    LoginField(name: "Account ID", value: "1234-5678-9012", hidden: false),
+                    LoginField(
+                        name: "Recovery phone number on file with AWS support",
+                        value: "+1 555 0134, ext. 2201 (the security team)", hidden: false),
+                ]
+                model.showDemoItems([aws] + model.items.dropFirst())
+                model.selectInList([aws.id])
+            }),
+            ("cf6-long-names-editing", { model.startEditing(model.items[0]) }),
+            // Moved: the first field down one with ⌥⌘↓ in its name, then the first dragged
+            // by its handle to the last row, as the pointer does.
+            ("cf7-moved-down-by-keys", {
+                guard let window = mainWindow(), let first = fieldNames(in: window).first else { return }
+                window.makeFirstResponder(first)
+                postKey(125, NSDownArrowFunctionKey, modifiers: [.option, .command])
+            }),
+            // Dragged by its handle with the mouse: the first field lifted and held over the
+            // third, the others slid out of its way; then let go at the end.
+            // In front, as a person drags in the window they're using.
+            ("cf7b-in-front", {
+                NSApp.activate(ignoringOtherApps: true)
+                mainWindow()?.makeKeyAndOrderFront(nil)
+            }),
+            ("cf8-lifted", {
+                guard let window = mainWindow(), let first = fieldNames(in: window).first else { return }
+                let name = first.convert(first.bounds, to: nil)
+                let start = NSPoint(x: name.minX - 16, y: name.midY)
+                FileHandle.standardError.write(Data("drag starts in front: \(window.isKeyWindow)\n".utf8))
+                dragState = (window, start, start)
+                postMouse(.leftMouseDown, at: start, in: window)
+                moveMouse(by: -90, in: window)
+            }),
+            ("cf8b-dropped", {
+                guard let window = mainWindow() else { return }
+                moveMouse(by: -200, in: window)
+                postMouse(.leftMouseUp, at: dragState?.at ?? .zero, in: window)
+                dragState = nil
+            }),
             ("cf4-as-before", { model.stopEditing() }),
         ]
         // Archive: empty at first; archiving AWS root asks why; then three archived logins,
@@ -1171,6 +1216,10 @@ enum DebugSnapshots {
             if name.hasPrefix("ms") {
                 let typed = mainWindow().flatMap { ToolbarSearch.searchItem(in: $0)?.searchField.stringValue } ?? ""
                 report += "  list for \"\(typed)\": \(model.items(matching: typed, in: model.section ?? .allLogins).map(\.name))\n"
+            }
+            if ["cf6", "cf7", "cf8"].contains(where: name.hasPrefix) {
+                let focused = (window.firstResponder as? NSTextView).flatMap { $0.delegate as? NSTextField }
+                report += "  fields top to bottom: \(fieldNames(in: window).map { ($0 == focused ? "*" : "") + $0.stringValue })\n"
             }
             if name.hasPrefix("cf3b") {
                 let editor = window.firstResponder as? NSTextView
@@ -1724,6 +1773,40 @@ enum DebugSnapshots {
         return "clicked at \(Int(point.x)),\(Int(point.y))"
     }
 
+    /// A mouse drag in progress across steps: its window, where it started and where it is.
+    @MainActor private static var dragState: (window: NSWindow, from: NSPoint, at: NSPoint)?
+
+    /// Posts a mouse event at a point in a window, as the mouse sends it.
+    @MainActor
+    private static func postMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) {
+        if let event = NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        {
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    /// Moves a pressed mouse this far up the window (down, below zero), in small steps.
+    @MainActor
+    private static func moveMouse(by distance: CGFloat, in window: NSWindow) {
+        guard let state = dragState else { return }
+        for step in 1...20 {
+            let point = NSPoint(x: state.at.x, y: state.at.y + distance * CGFloat(step) / 20)
+            postMouse(.leftMouseDragged, at: point, in: window)
+        }
+        dragState?.at = NSPoint(x: state.at.x, y: state.at.y + distance)
+    }
+
+    /// The login editor's custom fields' name boxes, top to bottom (not the login's own name).
+    @MainActor
+    private static func fieldNames(in window: NSWindow) -> [NSTextField] {
+        let names = allViews(NSTextField.self, in: window.contentView)
+            .filter { $0.isEditable && $0.placeholderString == "Name" }
+            .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+        return Array(names.dropFirst())
+    }
+
     /// Every view of a kind in a view and those inside it.
     @MainActor
     private static func allViews<View: NSView>(_ type: View.Type, in view: NSView?) -> [View] {
@@ -1758,12 +1841,12 @@ enum DebugSnapshots {
     /// Queues a key press for the main window's sheet, or else the key window, as the keyboard
     /// sends one: key equivalents and key watchers first, then the window.
     @MainActor
-    private static func postKey(_ keyCode: UInt16, _ character: Int) {
+    private static func postKey(_ keyCode: UInt16, _ character: Int, modifiers: NSEvent.ModifierFlags = []) {
         let characters = UnicodeScalar(UInt32(character)).map { String(Character($0)) } ?? ""
         let arrow = (123...126).contains(keyCode)
-        guard let window = mainWindow()?.attachedSheet ?? NSApp.keyWindow,
+        guard let window = mainWindow()?.attachedSheet ?? NSApp.keyWindow ?? mainWindow(),
             let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: arrow ? [.numericPad, .function] : [],
+                with: .keyDown, location: .zero, modifierFlags: (arrow ? NSEvent.ModifierFlags([.numericPad, .function]) : []).union(modifiers),
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: false, keyCode: keyCode)

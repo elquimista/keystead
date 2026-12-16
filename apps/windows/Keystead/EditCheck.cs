@@ -633,6 +633,28 @@ internal static class EditCheck
         model.Editor.Fields.RemoveAt(model.Editor.Fields.Count - 1);
         Check(await model.SaveAsync() && model.Selected!.Item.ShownFields.Length == 0, "locked again, it's hidden");
 
+        // Moved, by a handle or Alt+Up and Alt+Down: the order is saved, a shown field keeping
+        // its place among the hidden ones.
+        await model.EditAsync();
+        var moving = model.Editor!;
+        string[] fieldsBefore = [.. moving.Fields.Select(field => field.Name)];
+        string[] moved = ["Card PIN", "Branch", .. fieldsBefore];
+        moving.AddField(new EditedField("Branch", "Main Street", hidden: false));
+        moving.AddField(new EditedField("Card PIN", "1111"));
+        moving.MoveField(moving.Fields[^1], 0);
+        moving.MoveField(moving.Fields.First(field => field.Name == "Branch"), 1);
+        moving.MoveField(moving.Fields[0], -1);
+        Check(moving.Fields.Select(field => field.Name).SequenceEqual(moved),
+            "fields move to where they're put, and not past either end");
+        Check(await model.SaveAsync() && model.Selected!.Item.Fields.SequenceEqual(moved)
+            && model.Selected.Item.ShownFields is [{ Name: "Branch" }]
+            && model.Details.Where(row => row.FieldName is not null).Select(row => row.FieldName).SequenceEqual(moved),
+            "the new order is saved, and the login's page shows it");
+        await model.EditAsync();
+        model.Editor!.Fields.RemoveAt(1);
+        model.Editor.Fields.RemoveAt(0);
+        Check(await model.SaveAsync() && model.Selected!.Item.Fields.SequenceEqual(fieldsBefore), "and the fields removed again");
+
         model.Settings.QuickSearch = (QuickSearchShortcut)9;
         Check(model.Settings.QuickSearch == QuickSearchShortcut.CtrlShiftSpace && model.Settings.KeepRunning
             && model.ShortcutChoices.Select(choice => choice.Text).SequenceEqual(["Ctrl+Shift+Space", "Ctrl+Alt+K", "Ctrl+Alt+Shift+K", "Off"]),

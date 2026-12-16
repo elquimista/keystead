@@ -246,6 +246,9 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public bool IsSecret { get; } = secret;
     /// A custom field's name, for decrypting it.
     public string? FieldName { get; init; }
+
+    /// A custom field's name, whole, for its label's tooltip: a long one ends in … on its line.
+    public string? LabelTip => FieldName;
     public bool ShowsDivider { get; set; } = true;
     public bool CanCopy { get; init; }
     public bool CanOpen { get; init; }

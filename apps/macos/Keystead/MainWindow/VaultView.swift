@@ -1674,6 +1674,8 @@ private struct LoginDetail: View {
                 } value: {
                     if let url = webURL(item.url) {
                         Link(item.url, destination: url)
+                            // In the system's link colour, over the row's grey for values.
+                            .foregroundStyle(Color(nsColor: .linkColor))
                             .help("Open in your browser")
                     } else {
                         Text(item.url)
@@ -2751,9 +2753,12 @@ private struct LoginEditor: View {
                             candidates: signInCandidates)
                     }
                     OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
-                    ForEach($fields) { $field in
-                        CustomFieldRow(field: $field, canShow: canRelate, nameFocus: $fieldNameFocused) {
-                            fields.removeAll { $0.id == field.id }
+                    if !fields.isEmpty {
+                        FieldList(
+                            fields: $fields, canShow: canRelate, nameFocus: $fieldNameFocused,
+                            move: { id, step in moveField(id, by: step) }
+                        ) { id in
+                            fields.removeAll { $0.id == id }
                         }
                     }
                     // Flush right, as each row ends.
@@ -2860,6 +2865,16 @@ private struct LoginEditor: View {
             return "Change it on the website or service too, if you haven't already."
         }
         return nil
+    }
+
+    /// Moves a custom field up (-1) or down (1), as ⌥⌘↑ and ⌥⌘↓ do in its name; its name
+    /// keeps the keyboard.
+    private func moveField(_ id: EditedField.ID, by step: Int) {
+        guard let from = fields.firstIndex(where: { $0.id == id }), fields.indices.contains(from + step)
+        else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            fields.move(fromOffsets: IndexSet(integer: from), toOffset: step > 0 ? from + 2 : from - 1)
+        }
     }
 
     private func load() async {
@@ -3645,18 +3660,26 @@ private struct FieldRow<Value: View, Accessory: View>: View {
     }
 
     var body: some View {
-        LabeledContent(label) {
+        // Side by side always: a long label ends in … and gives way, as Finder's names do,
+        // whole in its help tag, where a form's own labelled row would put the value under it.
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(minWidth: 60, alignment: .leading)
+                .help(label)
+            Spacer(minLength: 4)
             HStack(spacing: 8) {
                 if let copy, valueCopies {
                     Button {
                         copied(copy)
                     } label: {
-                        value
+                        shownValue
                     }
                     .buttonStyle(.plain)
                     .help(copyHelp)
                 } else {
-                    value
+                    shownValue
                 }
                 accessory(hovering)
                 if let copy {
@@ -3669,9 +3692,17 @@ private struct FieldRow<Value: View, Accessory: View>: View {
                     .help(copyHelp)
                 }
             }
+            .layoutPriority(1)
         }
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+
+    /// The value as a form's labelled row shows it: in grey, lines read from the right.
+    private var shownValue: some View {
+        value
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing)
     }
 
     private func copied(_ copy: () -> Void) {

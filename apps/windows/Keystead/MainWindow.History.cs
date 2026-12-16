@@ -62,6 +62,8 @@ internal sealed class HistoryField(string label, string value, bool changed) : I
     public string Value { get; } = value;
     public bool Changed { get; } = changed;
     public bool IsSecret { get; init; }
+    /// A custom field's name, whole, for its label's tooltip: a long one ends in … on its line.
+    public string? LabelTip { get; init; }
     public bool IsMono { get; init; }
     public bool IsMultiline { get; init; }
     /// What a copy says it copied, such as "the password from version 4"; null for no Copy.
@@ -286,6 +288,7 @@ public partial class MainWindow
             fields.Add(new(field.Name, field.Value, changed.Contains("custom fields"))
             {
                 IsSecret = field.Hidden,
+                LabelTip = field.Name,
                 CopyWhat = $"{field.Name} {of}",
             });
         }

@@ -242,33 +242,43 @@
             </ControlTemplate.Triggers>
         </ControlTemplate>
 
-        <!-- A custom field while editing: its name where the label was, its value hidden, or
-             typed in plainly when it's shown on the login's page; the lock switches. -->
+        <!-- A custom field while editing: a handle to drag it up or down, its name where the
+             label was, its value hidden, or typed in plainly when it's shown on the login's
+             page; the lock switches. -->
         <DataTemplate x:Key="EditedFieldTemplate">
             <StackPanel>
                 <Border Style="{StaticResource EditDivider}" />
-                <Grid Style="{StaticResource EditRow}">
+                <Grid Style="{StaticResource EditRow}" Background="Transparent" AllowDrop="True" DragOver="FieldDragOver" Drop="FieldDropped">
+                    <!-- The name narrower by the handle's width, so the value lines up with the
+                         boxes above it. -->
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="116" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,10,0"
+                    <TextBlock Text="&#xE76F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                               Margin="-8,0,0,0" Padding="4,6" VerticalAlignment="Center" Background="Transparent"
+                               Cursor="SizeAll" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               ToolTip="Drag to move this field, or press Alt+Up or Alt+Down in its name"
+                               MouseMove="FieldHandleMouseMove" AutomationProperties.Name="Move this field" />
+                    <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-4,0,6,0"
                              VerticalAlignment="Center" local:Hint.Text="Name" ToolTip="The field's name, such as PIN"
-                             AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown" />
-                    <local:SecretBox Grid.Column="1" Margin="-11,0,0,0" Value="{Binding Value}" What="the value"
+                             AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown"
+                             PreviewKeyDown="FieldNameKeyDown" />
+                    <local:SecretBox Grid.Column="2" Margin="-11,0,0,0" Value="{Binding Value}" What="the value"
                                      Placeholder="Value" KeyDown="EditFieldKeyDown"
                                      Visibility="{Binding HiddenVisibility}" />
-                    <TextBox Grid.Column="1" Margin="-11,0,0,0" VerticalAlignment="Center"
+                    <TextBox Grid.Column="2" Margin="-11,0,0,0" VerticalAlignment="Center"
                              Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" local:Hint.Text="Value"
                              AutomationProperties.Name="Field value" KeyDown="EditFieldKeyDown"
                              Visibility="{Binding ShownVisibility}" />
-                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="{Binding LockGlyph}"
+                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="{Binding LockGlyph}"
                             Click="FieldLockClicked" ToolTip="{Binding LockTip}" IsEnabled="{Binding CanLock}"
                             ToolTipService.ShowOnDisabled="True"
                             AutomationProperties.Name="Hide or show this field's value on the login's page" />
-                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE711;"
+                    <Button Grid.Column="4" Style="{StaticResource IconButton}" Content="&#xE711;"
                             Click="RemoveFieldClicked" ToolTip="Remove this field"
                             AutomationProperties.Name="Remove this field" />
                 </Grid>
@@ -429,7 +439,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Label}" Margin="0,10,12,10" VerticalAlignment="Top"
-                               TextTrimming="CharacterEllipsis"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding LabelTip}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Column="1" Margin="0,10,8,10" VerticalAlignment="Top"
                                Text="{Binding ShownValue}" FontFamily="{Binding ValueFont}" Opacity="{Binding ValueOpacity}"
@@ -464,7 +474,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Label}" Margin="0,10,12,10" VerticalAlignment="Top"
-                               TextTrimming="CharacterEllipsis"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding LabelTip}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <DockPanel Grid.Column="1" Margin="0,10,8,10" VerticalAlignment="Top">
                         <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" FontSize="12" Margin="10,0,0,0"

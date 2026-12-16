@@ -858,6 +858,11 @@ struct CustomFieldRow: View {
     var canShow = true
     /// Which field's name has the keyboard, by id.
     var nameFocus: FocusState<EditedField.ID?>.Binding
+    /// Moves it up (-1) or down (1) among the fields.
+    let move: (Int) -> Void
+    /// Its handle is dragged this far down (or up, below zero), and let go.
+    let drag: (CGFloat) -> Void
+    let drop: () -> Void
     let remove: () -> Void
     @State private var visible = false
 
@@ -871,17 +876,44 @@ struct CustomFieldRow: View {
     var body: some View {
         // Lined up on the first line, for a value of several.
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            // Its handle: dragged, the row lifts and follows (see `FieldList`).
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+                .contentShape(Rectangle())
+                .help("Drag to move this field, or press \u{2325}\u{2318}\u{2191} or \u{2325}\u{2318}\u{2193} in its name")
+                .accessibilityLabel("Move this field")
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named(FieldList.space))
+                        .onChanged { drag($0.translation.height) }
+                        .onEnded { _ in drop() })
             TextField("Name", text: $field.name, prompt: Text("Name"))
                 .labelsHidden()
                 .multilineTextAlignment(.leading)
+                // A long name ends in … until it's edited, whole in its help tag.
+                .truncationMode(.tail)
+                .help(field.name)
                 .frame(width: 130)
                 .focused(nameFocus, equals: field.id)
+                // ⌥⌘↑ and ⌥⌘↓ move it, as the handle does.
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
+                    guard press.modifiers.contains(.option), press.modifiers.contains(.command) else {
+                        return .ignored
+                    }
+                    move(press.key == .upArrow ? -1 : 1)
+                    return .handled
+                }
             // On the right, next to its buttons, like the password's. One shown on the login's
             // page is typed in plainly, as the username is.
             Group {
-                if !field.hidden {
+                if !field.hidden && multiline {
                     TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
                         .lineLimit(1...)
+                } else if !field.hidden {
+                    // On its line, as the name is, ending in … until it's edited.
+                    TextField("Value", text: $field.value, prompt: Text("Value"))
+                        .truncationMode(.tail)
+                        .help(field.value)
                 } else if visible {
                     TextField("Value", text: $field.value, prompt: Text("Value"), axis: .vertical)
                         .font(.system(.body, design: .monospaced))
@@ -930,6 +962,141 @@ struct CustomFieldRow: View {
             }
             .buttonStyle(.borderless)
             .help("Remove this field")
+        }
+    }
+}
+
+/// The card a lifted custom field's row is on: the form's own colour with a faint tint of the
+/// accent colour, an accent edge and a soft shadow, so it's clear which one is moving.
+private struct LiftedCard: View {
+    /// The form's own card: a touch off the window's background, as measured on screen.
+    static let formCard = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 35 / 255, alpha: 1)
+            : NSColor(white: 252 / 255, alpha: 1)
+    })
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        shape.fill(Self.formCard)
+            .overlay(shape.fill(Color.accentColor.opacity(0.14)))
+            .overlay(shape.strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1))
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    }
+}
+
+/// The custom fields while editing, in one block of the form, so one can be lifted over the
+/// others: dragged by its handle, the row itself rises with a shadow and follows the pointer,
+/// as Shortcuts moves an action, while the others slide out of its way; let go, it settles
+/// into the gap. Its size never changes, and nothing stands in for it.
+struct FieldList: View {
+    static let space = "customFields"
+    /// Between two rows, as the form spaces its own: its padding under one and over the next.
+    static let spacing: CGFloat = 21
+
+    @Binding var fields: [EditedField]
+    let canShow: Bool
+    var nameFocus: FocusState<EditedField.ID?>.Binding
+    let move: (EditedField.ID, Int) -> Void
+    let remove: (EditedField.ID) -> Void
+
+    /// Each row's height, as laid out, spacing included.
+    @State private var heights: [EditedField.ID: CGFloat] = [:]
+    /// The row lifted, and where its top was and how far the pointer's gone since.
+    @State private var lifted: EditedField.ID?
+    @State private var startTop: CGFloat = 0
+    @State private var travel: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach($fields) { $field in
+                let id = field.id
+                let up = lifted == id
+                CustomFieldRow(
+                    field: $field, canShow: canShow, nameFocus: nameFocus,
+                    move: { step in move(id, step) },
+                    drag: { dragged(id, by: $0) },
+                    drop: { dropped(id) }
+                ) {
+                    remove(id)
+                }
+                .frame(minHeight: loginRowHeight)
+                .padding(.vertical, Self.spacing / 2)
+                .background {
+                    // Lifted: on its own card, a little wider than the row, with a shadow.
+                    LiftedCard()
+                        .padding(.horizontal, -10)
+                        .opacity(up ? 1 : 0)
+                }
+                .overlay(alignment: .top) {
+                    // The form's line between rows, but none on either side of the gap.
+                    Divider().opacity(divides(id) ? 1 : 0)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[id] = $0 }
+                .offset(y: up ? liftedTop(id) : top(of: id))
+                .zIndex(up ? 1 : 0)
+            }
+        }
+        .frame(height: fields.reduce(0) { $0 + height(of: $1.id) }, alignment: .top)
+        .padding(.vertical, -Self.spacing / 2)
+        .coordinateSpace(name: Self.space)
+    }
+
+
+    private func height(of id: EditedField.ID) -> CGFloat { heights[id] ?? 41 }
+
+    /// Where a row's top is in the order as it stands.
+    private func top(of id: EditedField.ID) -> CGFloat {
+        var top: CGFloat = 0
+        for field in fields {
+            if field.id == id { break }
+            top += height(of: field.id)
+        }
+        return top
+    }
+
+    /// Where the lifted row is: where the pointer's taken it, within the block.
+    private func liftedTop(_ id: EditedField.ID) -> CGFloat {
+        let bottom = fields.reduce(0) { $0 + height(of: $1.id) } - height(of: id)
+        return min(max(startTop + travel, 0), bottom)
+    }
+
+    /// Lines go between rows, but not on the lifted one, nor under the gap it leaves.
+    private func divides(_ id: EditedField.ID) -> Bool {
+        guard let index = fields.firstIndex(where: { $0.id == id }), index > 0 else { return false }
+        return lifted != id && lifted != fields[index - 1].id
+    }
+
+    private func dragged(_ id: EditedField.ID, by distance: CGFloat) {
+        if lifted != id {
+            startTop = top(of: id)
+            travel = 0
+            withAnimation(.easeOut(duration: 0.12)) { lifted = id }
+        }
+        travel = distance
+        // Past the middle of the row above or below, it takes that row's place, which slides
+        // the other way: by where the pointer is, as the row stops at the block's ends.
+        let middle = startTop + travel + height(of: id) / 2
+        while let index = fields.firstIndex(where: { $0.id == id }) {
+            if index > 0, middle < top(of: fields[index - 1].id) + height(of: fields[index - 1].id) / 2 {
+                withAnimation(.easeOut(duration: 0.18)) { fields.swapAt(index, index - 1) }
+            } else if index < fields.count - 1,
+                middle > top(of: fields[index + 1].id) + height(of: fields[index + 1].id) / 2
+            {
+                withAnimation(.easeOut(duration: 0.18)) { fields.swapAt(index, index + 1) }
+            } else {
+                break
+            }
+        }
+    }
+
+    /// Let go: it settles into the gap, then the card and shadow go.
+    private func dropped(_ id: EditedField.ID) {
+        guard lifted == id else { return }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+            travel = top(of: id) - startTop
+        } completion: {
+            withAnimation(.easeOut(duration: 0.12)) { lifted = nil }
         }
     }
 }

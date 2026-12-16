@@ -19,7 +19,9 @@ details in a card. Spacing is compact.
   forgotten when you leave the login or Keystead locks. A custom field whose value isn't
   secret, such as an account number, can be shown instead: while editing, the lock on its
   row opens it, and its value is then on the login's page as the username is, and found
-  by search. New fields start locked; shown ones need a 0.27.0 server, as related logins
+  by search. A field's handle drags it up or down, and Alt+Up or Alt+Down in its name moves
+  it too; the order is saved. A long name ends in … on the login's page, whole in its
+  tooltip. New fields start locked; shown ones need a 0.27.0 server, as related logins
   do, and apps before 0.45.0 keep them without showing them.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
   the password, Ctrl+B the username, Ctrl+T the one-time code, Ctrl+U opens the

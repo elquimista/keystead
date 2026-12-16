@@ -368,6 +368,17 @@ internal sealed class LoginEditor : Observable
         Fields.Add(field);
     }
 
+    /// Moves a field to another place among them, as its handle drags it or Alt+Up and
+    /// Alt+Down move it; the order is saved with the login.
+    public void MoveField(EditedField field, int to)
+    {
+        var from = Fields.IndexOf(field);
+        if (from >= 0 && to >= 0 && to < Fields.Count && to != from)
+        {
+            Fields.Move(from, to);
+        }
+    }
+
     public ObservableCollection<EditedRelated> Related { get; } = [];
 
     public EditedRelated AddRelated(string login, string label = "")

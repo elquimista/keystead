@@ -599,6 +599,54 @@ public partial class MainWindow
         });
     }
 
+    /// Its handle, pressed and moved, drags a field up or down among the others.
+    private void FieldHandleMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed && sender is FrameworkElement { DataContext: EditedField field } handle)
+        {
+            DragDrop.DoDragDrop(handle, new DataObject(typeof(EditedField), field), DragDropEffects.Move);
+        }
+    }
+
+    /// The field being dragged takes the place of the one it's over, the others making room
+    /// as it goes, as the Mac's do.
+    private void FieldDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = DragDropEffects.None;
+        if (model.Editor is { } editing && e.Data.GetData(typeof(EditedField)) is EditedField dragged
+            && (sender as FrameworkElement)?.DataContext is EditedField over)
+        {
+            e.Effects = DragDropEffects.Move;
+            if (over != dragged)
+            {
+                editing.MoveField(dragged, editing.Fields.IndexOf(over));
+            }
+        }
+        e.Handled = true;
+    }
+
+    private void FieldDropped(object sender, DragEventArgs e) => e.Handled = true;
+
+    /// Alt+Up and Alt+Down in a field's name move the field, its name keeping the keyboard.
+    private void FieldNameKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.System || e.SystemKey is not (Key.Up or Key.Down) || Keyboard.Modifiers != ModifierKeys.Alt
+            || model.Editor is not { } editing || (sender as FrameworkElement)?.DataContext is not EditedField field)
+        {
+            return;
+        }
+        e.Handled = true;
+        editing.MoveField(field, editing.Fields.IndexOf(field) + (e.SystemKey == Key.Up ? -1 : 1));
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (FieldsList.ItemContainerGenerator.ContainerFromItem(field) is DependencyObject row
+                && Descendant<TextBox>(row) is { } name)
+            {
+                name.Focus();
+            }
+        });
+    }
+
     /// Locked, a field is hidden like the password; unlocked, shown on the login's page.
     private void FieldLockClicked(object sender, RoutedEventArgs e)
     {

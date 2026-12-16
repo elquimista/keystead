@@ -175,7 +175,12 @@ account back on a new Mac with a Recovery Kit.
   an older app skips logins with them, saying a newer Keystead saved them. A field whose
   value isn't secret, such as an account number, can be shown instead: while editing, the
   lock on its row opens, and its value is then on the login's page as the username is,
-  copied without clearing and found by search. New fields start locked. Shown fields need
+  copied without clearing and found by search. New fields start locked. While editing,
+  a field's handle (≡) drags it up or down as Shortcuts moves an action: the row itself
+  lifts on a card with a shadow and follows the pointer, the others slide out of its
+  way, and let go, it settles into the gap. ⌥⌘↑ or ⌥⌘↓ in its name moves it too; the order is saved. A name too long for
+  its row ends in … on the login's page and in the editor, whole in its help tag, and
+  the value stays beside it, on one line unless it has several. Shown fields need
   a 0.27.0 server (the lock stays shut before); apps before 0.45.0 keep them without
   showing them.
 - **A login's tile:** each login shows as a tile, by default its first letter on a colour
