@@ -1924,7 +1924,9 @@ final class AppModel {
             } else {
                 checkingPassword = true
             }
+            #if DEBUG
             launchSteps = LaunchSteps()
+            #endif
             let approval = try await approve(
                 reason: "unlock Keystead", password: password, askForPassword: askForPassword)
             launchSteps?.done("approved (Touch ID or a password)")
@@ -1960,12 +1962,13 @@ final class AppModel {
         }
     }
 
-    /// Where unlocking's time goes, in the system log (Console, Keystead, category `launch`):
-    /// each step's milliseconds, then each request the first sync made, by path. Nothing
-    /// secret, nor the server's address.
+    /// Where unlocking's time goes, in the system log (Console, Keystead Dev, category
+    /// `launch`), in Debug builds only: each step's milliseconds, then each request the first
+    /// sync made, by path. Nothing secret, nor the server's address.
     nonisolated static let launchLog = Logger(subsystem: "io.github.elquimista.Keystead", category: "launch")
 
-    /// Unlocking's steps being timed, until the first sync after it is done; nil otherwise.
+    /// Unlocking's steps being timed, until the first sync after it is done; nil otherwise,
+    /// and always in Release builds.
     @ObservationIgnored private var launchSteps: LaunchSteps?
 
     /// Times unlocking's steps for `launchLog`: each since the one before, and in all.
