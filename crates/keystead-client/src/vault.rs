@@ -240,6 +240,18 @@ impl Connection {
         &mut self,
         request: impl Fn(&Client) -> Result<T, Failure>,
     ) -> Result<Result<T, Failure>> {
+        let result = request(&self.ready()?);
+        if let Err(Failure::Status { code: 401, .. }) = result {
+            self.sign_in()?;
+            return Ok(request(self.client.as_ref().expect("signed in above")));
+        }
+        Ok(result)
+    }
+
+    /// The client to send requests with: signed in, and a session half over renewed, as
+    /// `call` does before each request; for requests sent at once from several threads (see
+    /// `SyncFetch`), which then sign in again themselves if the server forgot the session.
+    fn ready(&mut self) -> Result<Client> {
         let step = match (&self.client, self.session) {
             (Some(_), Some(session)) => session.step(Instant::now()),
             _ => SessionStep::SignIn,
@@ -249,12 +261,7 @@ impl Connection {
             SessionStep::Renew => self.renew(),
             SessionStep::SignIn => self.sign_in()?,
         }
-        let result = request(self.client.as_ref().expect("signed in above"));
-        if let Err(Failure::Status { code: 401, .. }) = result {
-            self.sign_in()?;
-            return Ok(request(self.client.as_ref().expect("signed in above")));
-        }
-        Ok(result)
+        Ok(self.client.clone().expect("signed in above"))
     }
 
     fn sign_in(&mut self) -> Result<()> {
@@ -1409,6 +1416,9 @@ pub struct SyncFetch {
     /// The view in the last answer to a wait when this began, which this fetch is from
     /// then on (see `Views`).
     view: Option<String>,
+    /// There's none, and the app waits for changes: this takes the server's before
+    /// fetching (see `Vault::will_wait_for_changes`).
+    takes_view: bool,
     fetched: Fetched,
     /// When it began.
     began: Instant,
@@ -1453,84 +1463,177 @@ impl SyncFetch {
     }
 
     fn try_fetch(&mut self) -> Result<()> {
+        // What the server's state is now, if this vault hasn't heard since it opened and
+        // the app waits for changes: the first wait goes on from it, rather than answering at
+        // once that something changed and calling for the same sync again. Taken before the
+        // rest, so whatever changes after it is in this fetch or wakes that wait. Servers
+        // before 0.31.0 answer 404, and nothing here needs it.
+        if self.takes_view {
+            let query = [
+                ("cursor", self.cursor.to_string()),
+                ("seconds", "1".to_owned()),
+            ];
+            if let Ok(answer) = self.connection.call(|client| {
+                client.get_slowly::<WaitAnswer>("/v1/sync/wait", &query, Duration::from_secs(10))
+            })? {
+                self.view = Some(answer.view);
+            }
+        }
+        // The lists and the feed's first page at once, each a request of its own, so a
+        // distant server takes one round trip for them all rather than one each.
+        let client = self.connection.ready()?;
+        let tags = self.tags.clone();
+        let first_page = self.page_query(self.cursor, None);
+        let (directory, groups, exposures, settings, avatars, page) = std::thread::scope(|scope| {
+            let directory = scope.spawn(|| {
+                client.get_unless::<Directory>("/v1/directory", tags.directory.as_deref())
+            });
+            let groups =
+                scope.spawn(|| client.get_unless::<Groups>("/v1/groups", tags.groups.as_deref()));
+            let exposures = scope.spawn(|| {
+                client.get_unless::<Exposures>("/v1/exposures", tags.exposures.as_deref())
+            });
+            let settings = scope.spawn(|| client.get::<PersonalSettings>("/v1/settings", &[]));
+            let avatars = scope
+                .spawn(|| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()));
+            let page = client.get::<SyncPage>("/v1/sync", &first_page);
+            (
+                joined(directory),
+                joined(groups),
+                joined(exposures),
+                joined(settings),
+                joined(avatars),
+                page,
+            )
+        });
+        // The server forgot the session (it restarted, say): one by one, each signing in
+        // again if it has to.
+        let forgotten = |result: &Result<(), &Failure>| {
+            matches!(result, Err(Failure::Status { code: 401, .. }))
+        };
+        if [
+            directory.as_ref().map(|_| ()),
+            groups.as_ref().map(|_| ()),
+            exposures.as_ref().map(|_| ()),
+            settings.as_ref().map(|_| ()),
+            avatars.as_ref().map(|_| ()),
+            page.as_ref().map(|_| ()),
+        ]
+        .iter()
+        .any(forgotten)
+        {
+            return self.fetch_one_by_one();
+        }
+        self.take_lists(directory, groups, exposures, settings, avatars)?;
+        self.take_pages(page?)
+    }
+
+    /// As `try_fetch`, a request at a time, each signing in again if the server forgot the
+    /// session.
+    fn fetch_one_by_one(&mut self) -> Result<()> {
         let tags = self.tags.clone();
         let directory = self.connection.call(|client| {
             client.get_unless::<Directory>("/v1/directory", tags.directory.as_deref())
-        })??;
-        self.fetched.directory = Some(changed(directory, |directory| directory.entries));
-        // Servers before 0.4.0 have no groups.
-        let groups = match self
+        })?;
+        let groups = self
             .connection
-            .call(|client| client.get_unless::<Groups>("/v1/groups", tags.groups.as_deref()))?
-        {
+            .call(|client| client.get_unless::<Groups>("/v1/groups", tags.groups.as_deref()))?;
+        let exposures = self.connection.call(|client| {
+            client.get_unless::<Exposures>("/v1/exposures", tags.exposures.as_deref())
+        })?;
+        let settings = self
+            .connection
+            .call(|client| client.get::<PersonalSettings>("/v1/settings", &[]))?;
+        let avatars = self
+            .connection
+            .call(|client| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()))?;
+        self.take_lists(directory, groups, exposures, settings, avatars)?;
+        let first_page = self.page_query(self.cursor, None);
+        let page = self
+            .connection
+            .call(|client| client.get::<SyncPage>("/v1/sync", &first_page))??;
+        self.take_pages(page)
+    }
+
+    /// Keeps what came of the lists a sync fetches, as the server had them. Servers before
+    /// 0.4.0 have no groups, before 0.5.0 no passwords to change, before 0.24.0 no personal
+    /// settings, before 0.28.0 no pictures: each answers 404, which is none.
+    fn take_lists(
+        &mut self,
+        directory: Result<Fresh<Directory>, Failure>,
+        groups: Result<Fresh<Groups>, Failure>,
+        exposures: Result<Fresh<Exposures>, Failure>,
+        settings: Result<PersonalSettings, Failure>,
+        avatars: Result<Fresh<Avatars>, Failure>,
+    ) -> Result<()> {
+        self.fetched.directory = Some(changed(directory?, |directory| directory.entries));
+        self.fetched.groups = Some(match groups {
             Ok(groups) => changed(groups, Some),
             Err(Failure::Status { code: 404, .. }) => Fresh::Changed {
                 value: None,
                 tag: None,
             },
             Err(error) => return Err(error.into()),
-        };
-        self.fetched.groups = Some(groups);
-        // Servers before 0.5.0 don't keep track of passwords to change.
-        let exposures = match self.connection.call(|client| {
-            client.get_unless::<Exposures>("/v1/exposures", tags.exposures.as_deref())
-        })? {
+        });
+        self.fetched.exposures = Some(match exposures {
             Ok(list) => changed(list, |list| list.exposures),
             Err(Failure::Status { code: 404, .. }) => Fresh::Changed {
                 value: Vec::new(),
                 tag: None,
             },
             Err(error) => return Err(error.into()),
-        };
-        self.fetched.exposures = Some(exposures);
-        // Servers before 0.24.0 don't keep personal settings.
-        let settings = match self
-            .connection
-            .call(|client| client.get::<PersonalSettings>("/v1/settings", &[]))?
-        {
+        });
+        self.fetched.settings = Some(match settings {
             Ok(settings) => Some(settings),
             Err(Failure::Status { code: 404, .. }) => None,
             Err(error) => return Err(error.into()),
-        };
-        self.fetched.settings = Some(settings);
-        // Servers before 0.28.0 don't keep people's pictures.
-        let avatars = match self
-            .connection
-            .call(|client| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()))?
-        {
+        });
+        self.fetched.avatars = Some(match avatars {
             Ok(list) => changed(list, |list| Some(list.avatars)),
             Err(Failure::Status { code: 404, .. }) => Fresh::Changed {
                 value: None,
                 tag: None,
             },
             Err(error) => return Err(error.into()),
-        };
-        self.fetched.avatars = Some(avatars);
-        let mut cursor = self.cursor;
-        // Where the last page stopped inside a folder too big for one page.
-        let mut resume: Option<String> = None;
+        });
+        Ok(())
+    }
+
+    /// What asks the server for a page of the feed from `cursor`. A server on 0.17.0 or later
+    /// sends a big folder in parts when asked, going on from `resume`; an older one ignores
+    /// this and sends it whole.
+    fn page_query(&self, cursor: i64, resume: Option<String>) -> Vec<(&'static str, String)> {
+        let mut query = vec![
+            ("cursor", cursor.to_string()),
+            ("limit", PAGE_SIZE.to_string()),
+            ("parts", "true".to_owned()),
+        ];
+        query.extend(resume.map(|resume| ("resume", resume)));
+        query.extend(self.tags.roles.clone().map(|tag| ("roles_tag", tag)));
+        query
+    }
+
+    /// Keeps a page of the feed, and the pages after it, as the server says there are more.
+    fn take_pages(&mut self, mut page: SyncPage) -> Result<()> {
         loop {
-            // A server on 0.17.0 or later sends a big folder in parts when asked; an
-            // older one ignores this and sends it whole.
-            let mut query = vec![
-                ("cursor", cursor.to_string()),
-                ("limit", PAGE_SIZE.to_string()),
-                ("parts", "true".to_owned()),
-            ];
-            query.extend(resume.take().map(|resume| ("resume", resume)));
-            query.extend(tags.roles.clone().map(|tag| ("roles_tag", tag)));
-            let page: SyncPage = self
-                .connection
-                .call(|client| client.get("/v1/sync", &query))??;
-            cursor = page.cursor;
-            resume.clone_from(&page.resume);
-            let more = page.more;
+            let (cursor, resume, more) = (page.cursor, page.resume.clone(), page.more);
             self.fetched.pages.push(page);
             if !more {
                 return Ok(());
             }
+            let query = self.page_query(cursor, resume);
+            page = self
+                .connection
+                .call(|client| client.get("/v1/sync", &query))??;
         }
     }
+}
+
+/// What a request sent on another thread came to; one that panicked is a failure.
+fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T, Failure>>) -> Result<T, Failure> {
+    handle
+        .join()
+        .unwrap_or_else(|_| Err(Failure::Transport("a request stopped short".into())))
 }
 
 /// Something new with what's needed of it, or still the same.
@@ -1625,8 +1728,11 @@ pub struct Vault {
     tags: SyncTags,
     tags_at: Option<u64>,
     /// What the server said this device sees, for waiting on it (see `ChangeWait`). Kept
-    /// only while unlocked: the first wait after unlocking is answered at once.
+    /// only while unlocked.
     views: Arc<Mutex<Views>>,
+    /// The app waits for changes (`will_wait_for_changes`): a sync with no view yet takes
+    /// the server's first, so the first wait goes on from it.
+    takes_view: bool,
     /// How many changes the profile had when it last held every retired keys' list its
     /// directory calls for (see `fetch_signed_before`).
     signed_before_complete: Option<u64>,
@@ -1743,6 +1849,7 @@ impl Vault {
             connection: Connection::new(&profile.server, profile.device_id, signer),
             tags: SyncTags::default(),
             tags_at: None,
+            takes_view: false,
             views: Arc::default(),
             signed_before_complete: None,
             profile: Tracked {
@@ -1787,6 +1894,7 @@ impl Vault {
             connection: Connection::new(&profile.server, profile.device_id, signer),
             tags: SyncTags::default(),
             tags_at: None,
+            takes_view: false,
             views: Arc::default(),
             signed_before_complete: None,
             profile: Tracked {
@@ -1861,7 +1969,9 @@ impl Vault {
     /// Starts a sync: what its fetch needs, with a copy of the connection, so the vault
     /// can be left free while it runs (see `SyncFetch`).
     pub fn begin_sync(&self) -> SyncFetch {
+        let view = self.views().answered.clone();
         SyncFetch {
+            takes_view: self.takes_view && view.is_none(),
             connection: self.connection.clone(),
             connection_generation: self.connection.generation,
             changes: self.profile.changes,
@@ -1870,10 +1980,18 @@ impl Vault {
                 Some(at) if at == self.profile.changes => self.tags.clone(),
                 _ => SyncTags::default(),
             },
-            view: self.views().answered.clone(),
+            view,
             fetched: Fetched::default(),
             began: Instant::now(),
         }
+    }
+
+    /// Says the app will wait on the server for changes after its syncs (see `ChangeWait`):
+    /// a sync then takes what the server has before fetching, if no wait has said yet, so
+    /// the first wait goes on from it rather than answering at once that something changed
+    /// and calling for the same sync again. One more request, the first time.
+    pub fn will_wait_for_changes(&mut self) {
+        self.takes_view = true;
     }
 
     /// Starts waiting on the server for changes (see `ChangeWait`), renewing a session half
@@ -2259,6 +2377,7 @@ impl Vault {
             cursor: _,
             tags,
             view,
+            takes_view: _,
             fetched,
             began: _,
         } = fetch;
@@ -2274,9 +2393,14 @@ impl Vault {
         let (pulled, tags) = self.apply_fetched(fetched, tags, summary)?;
         self.tags = tags;
         self.tags_at = Some(self.profile.changes);
-        // Everything up to that answer is here now; the next wait goes on from it.
+        // Everything up to that answer is here now; the next wait goes on from it, and the
+        // next sync too, if it was this one's own (see `SyncFetch::try_fetch`).
         if view.is_some() {
-            self.views().synced = view;
+            let mut views = self.views();
+            if views.answered.is_none() {
+                views.answered.clone_from(&view);
+            }
+            views.synced = view;
         }
         Ok(pulled)
     }

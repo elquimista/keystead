@@ -1,9 +1,10 @@
 //! A small blocking client for the server's JSON API.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::Read;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::bail;
 use keystead_core::api::{Challenge, ChallengeRequest, Session, SignInRequest, VERSION_HEADER};
@@ -120,7 +121,8 @@ impl Client {
         // for each request, enough for a page of several MB on a slow line.
         let mut agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30));
+            .timeout(Duration::from_secs(30))
+            .middleware(timed);
         if let Some(tls) = tls_config() {
             agent = agent.tls_config(tls);
         }
@@ -264,6 +266,76 @@ impl Client {
     }
 }
 
+/// How long a request took to be answered, for an app to say where a slow sync's time went:
+/// its method, its path with ids left out, the answer's status (0 for none) and the
+/// milliseconds until it came. Nothing of what was sent or answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestTime {
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub millis: u64,
+}
+
+/// The last requests' times, the newest last, at most `REQUEST_TIMES_KEPT`.
+static REQUEST_TIMES: Mutex<VecDeque<RequestTime>> = Mutex::new(VecDeque::new());
+const REQUEST_TIMES_KEPT: usize = 64;
+
+/// The requests answered since the last call, oldest first (at most the last 64).
+pub fn take_request_times() -> Vec<RequestTime> {
+    REQUEST_TIMES
+        .lock()
+        .map(|mut times| times.drain(..).collect())
+        .unwrap_or_default()
+}
+
+/// Times each request, from sending it until the answer's headers came. Its signature is
+/// ureq's for a middleware, error and all.
+#[allow(clippy::result_large_err)]
+fn timed(
+    request: ureq::Request,
+    next: ureq::MiddlewareNext,
+) -> Result<ureq::Response, ureq::Error> {
+    let method = request.method().to_owned();
+    let path = Url::parse(request.url())
+        .map(|url| without_ids(url.path()))
+        .unwrap_or_default();
+    let started = Instant::now();
+    let result = next.handle(request);
+    let status = match &result {
+        Ok(response) => response.status(),
+        Err(ureq::Error::Status(code, _)) => *code,
+        Err(_) => 0,
+    };
+    if let Ok(mut times) = REQUEST_TIMES.lock() {
+        if times.len() == REQUEST_TIMES_KEPT {
+            times.pop_front();
+        }
+        times.push_back(RequestTime {
+            method,
+            path,
+            status,
+            millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        });
+    }
+    result
+}
+
+/// A path with what names one login, folder or person left out, as `:id`: those with a digit
+/// in them, as ids and numbers have and the API's own words don't.
+fn without_ids(path: &str) -> String {
+    path.split('/')
+        .map(|part| {
+            if part.bytes().any(|byte| byte.is_ascii_digit()) && part != "v1" {
+                ":id"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// The most this reads of one answer. A server on 0.17.0 or later keeps a sync page to a
 /// few megabytes; an older one sends a folder someone just joined in one piece, however
 /// big, so this is far above any real one and only stops a server sending without end.
@@ -316,7 +388,20 @@ fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{Client, Failure, check_server_address, private_connection};
+    use super::{Client, Failure, check_server_address, private_connection, without_ids};
+
+    #[test]
+    fn request_times_leave_ids_out() {
+        assert_eq!(without_ids("/v1/sync"), "/v1/sync");
+        assert_eq!(
+            without_ids("/v1/items/5f0c9a1e-4b2d-4c8e-9f1a-2b3c4d5e6f70/history"),
+            "/v1/items/:id/history"
+        );
+        assert_eq!(
+            without_ids("/v1/users/42/recovery"),
+            "/v1/users/:id/recovery"
+        );
+    }
 
     #[test]
     fn only_https_or_this_computer_is_private() {

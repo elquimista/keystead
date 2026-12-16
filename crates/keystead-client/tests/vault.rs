@@ -6994,14 +6994,12 @@ fn a_wait_ends_when_something_you_see_changes_and_only_then() {
         ..
     } = team(&fixture);
     let bob_id = bob.whoami().user_id;
+    bob.will_wait_for_changes();
     bob.sync().unwrap();
 
-    // The first wait after unlocking answers at once: it can't know what the last sync
-    // saw. A sync after it brings things up to that answer.
-    let (waited, took) = wait_aside(&mut bob, 30).join().unwrap();
-    assert_eq!(waited, Waited::Changed);
-    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
-    bob.sync().unwrap();
+    // An app that waits for changes: the first sync after unlocking takes what the server
+    // has then, so the first wait after it waits, rather than answering at once and
+    // calling for the same sync again.
     assert_eq!(bob.begin_wait().wait(1).unwrap(), Waited::Quiet);
 
     // Alice's own login, which Bob can't see, doesn't end his wait.

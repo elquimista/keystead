@@ -7,9 +7,13 @@
 //! ```sh
 //! cargo run --release -p keystead-client --example sync_bench -- 1000
 //! ```
+//!
+//! Then an app's launch, the vault opened afresh from its profile and synced, with each
+//! request the server got. A second number makes the server answer each request that many
+//! milliseconds late, as a distant one does: `-- 700 60`.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use keystead_client::{
@@ -27,14 +31,22 @@ fn main() -> anyhow::Result<()> {
         .map(|count| count.parse())
         .transpose()?
         .unwrap_or(1000);
+    let latency: u64 = std::env::args()
+        .nth(2)
+        .map(|latency| latency.parse())
+        .transpose()?
+        .unwrap_or(0);
     let root = std::env::temp_dir().join(format!("keystead-sync-bench-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;
-    let result = run(&root, count);
+    let result = run(&root, count, Duration::from_millis(latency));
     std::fs::remove_dir_all(&root)?;
     result
 }
 
-fn run(root: &Path, count: usize) -> anyhow::Result<()> {
+/// The requests the server got, by method and path, in order.
+static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn run(root: &Path, count: usize, latency: Duration) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let (state, setup_code, listener) = runtime.block_on(async {
         let state = AppState::open(&root.join("server.sqlite")).await?;
@@ -46,7 +58,17 @@ fn run(root: &Path, count: usize) -> anyhow::Result<()> {
         anyhow::Ok((state, code, listener))
     })?;
     let url = format!("http://{}", listener.local_addr()?);
-    runtime.spawn(async move { axum::serve(listener, keystead_server::router(state)).await });
+    let router = keystead_server::router(state).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            HEARD
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", request.method(), request.uri().path()));
+            tokio::time::sleep(latency).await;
+            next.run(request).await
+        },
+    ));
+    runtime.spawn(async move { axum::serve(listener, router).await });
 
     let account = |secret, signer: Arc<dyn DeviceSigner>| NewAccount {
         server: &url,
@@ -56,9 +78,10 @@ fn run(root: &Path, count: usize) -> anyhow::Result<()> {
         signer,
     };
     let alice_secret = AccountSecret::generate();
+    let alice_signer: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
     let mut alice = setup(
         &root.join("alice/profile.json"),
-        account(&alice_secret, Arc::new(SoftwareDeviceKey::generate())),
+        account(&alice_secret, alice_signer.clone()),
         &setup_code,
         "Alice",
     )?;
@@ -150,6 +173,54 @@ fn run(root: &Path, count: usize) -> anyhow::Result<()> {
     println!(
         "Alice's edit, which syncs first, took {:?}",
         started.elapsed()
+    );
+    drop(alice);
+    launch(
+        &root.join("alice/profile.json"),
+        &alice_secret,
+        alice_signer,
+        latency,
+    )
+}
+
+/// As an app's launch: the vault opened afresh from its profile, listed from this device's
+/// copy, synced, listed again; with each request the sync made.
+fn launch(
+    path: &Path,
+    secret: &AccountSecret,
+    signer: Arc<dyn DeviceSigner>,
+    latency: Duration,
+) -> anyhow::Result<()> {
+    println!("launch, the server answering {latency:?} late:");
+    let started = Instant::now();
+    let mut vault = Vault::open(path, secret, signer)?;
+    // As the Mac app, which waits for changes after syncing.
+    vault.will_wait_for_changes();
+    println!("  opened in {:?}", started.elapsed());
+    let started = Instant::now();
+    let rows = vault.list()?.len();
+    println!("  listed {rows} logins in {:?}", started.elapsed());
+    HEARD.lock().unwrap().clear();
+    let started = Instant::now();
+    vault.sync()?;
+    let heard = std::mem::take(&mut *HEARD.lock().unwrap());
+    println!(
+        "  first sync in {:?}, {} requests: {}",
+        started.elapsed(),
+        heard.len(),
+        heard.join(", ")
+    );
+    let started = Instant::now();
+    vault.list()?;
+    println!("  listed again in {:?}", started.elapsed());
+    let started = Instant::now();
+    vault.sync()?;
+    let heard = std::mem::take(&mut *HEARD.lock().unwrap());
+    println!(
+        "  next sync in {:?}, {} requests: {}",
+        started.elapsed(),
+        heard.len(),
+        heard.join(", ")
     );
     Ok(())
 }

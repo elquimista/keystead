@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Observation
+import OSLog
 import SystemConfiguration
 
 /// The app's state and actions, shared by the main window and the menu bar panel. The Rust
@@ -1923,12 +1924,15 @@ final class AppModel {
             } else {
                 checkingPassword = true
             }
+            launchSteps = LaunchSteps()
             let approval = try await approve(
                 reason: "unlock Keystead", password: password, askForPassword: askForPassword)
+            launchSteps?.done("approved (Touch ID or a password)")
             checkingPassword = false
             lockNote = nil
             phase = .working(Self.unlockingStatus)
             let (vault, signer) = try await openVault(with: approval)
+            launchSteps?.done("opened the vault")
             // A change of the Recovery Kit started here waits: the vault holds the new keys
             // too, for a sync to finish it with.
             if let newSecret = approval.newSecret {
@@ -1953,6 +1957,32 @@ final class AppModel {
             lockNote = note
             phase = .locked
             message = describe(error)
+        }
+    }
+
+    /// Where unlocking's time goes, in the system log (Console, Keystead, category `launch`):
+    /// each step's milliseconds, then each request the first sync made, by path. Nothing
+    /// secret, nor the server's address.
+    nonisolated static let launchLog = Logger(subsystem: "io.github.elquimista.Keystead", category: "launch")
+
+    /// Unlocking's steps being timed, until the first sync after it is done; nil otherwise.
+    @ObservationIgnored private var launchSteps: LaunchSteps?
+
+    /// Times unlocking's steps for `launchLog`: each since the one before, and in all.
+    final class LaunchSteps {
+        private let began = ContinuousClock.now
+        private var last = ContinuousClock.now
+
+        func done(_ step: String) {
+            let now = ContinuousClock.now
+            let took = Self.milliseconds(now - last)
+            let all = Self.milliseconds(now - began)
+            AppModel.launchLog.notice("\(step, privacy: .public): \(took) ms (\(all) ms in all)")
+            last = now
+        }
+
+        static func milliseconds(_ duration: Duration) -> Int {
+            Int(duration.components.seconds) * 1000 + Int(duration.components.attoseconds / 1_000_000_000_000_000)
         }
     }
 
@@ -2425,20 +2455,40 @@ final class AppModel {
     private func finishUnlocking(_ vault: Vault, signer: SecureEnclaveSigner) async throws {
         self.vault = vault
         self.signer = signer
+        // Its syncs are followed by waiting for changes (see `startAutoSync`).
+        try vault.willWaitForChanges()
         lockNote = nil
         identity = try vault.identity()
         // The window opens with the copy on this Mac, then syncs: the server may be slow
         // or out of reach, and an empty list meanwhile looks like the logins are gone.
         update(\.users, to: try await perform { try $0.knownUsers() })
-        await reloadLocal()
+        // Password Health after the sync: checked now, it would sign in on its own and hold
+        // the vault while the sync waits for it.
+        await reloadLocal(checkingHealth: false)
         TileImages.shared.model = self
         Pictures.shared.model = self
         // Before the window shows, so its lists start where they were.
         bringBackPlace()
         phase = .unlocked
-        startAutoSync()
+        launchSteps?.done("showed this Mac's copy")
+        _ = takeRequestTimings()
         await refresh()
+        // Waiting for changes from where that sync left off: started before it was done, the
+        // first wait would answer at once and call for the same sync again.
+        startAutoSync()
+        // Recently Deleted once, so Delete knows whether the server keeps deleted logins,
+        // after the sync rather than as part of it.
+        await reloadDeleted()
+        launchSteps?.done("fetched Recently Deleted")
+        if launchSteps != nil {
+            for request in takeRequestTimings() {
+                Self.launchLog.notice(
+                    "  \(request.method, privacy: .public) \(request.path, privacy: .public) \(request.status): \(request.millis) ms")
+            }
+        }
         await upgradeSignInKey()
+        launchSteps?.done("checked the sign-in key")
+        launchSteps = nil
         // Signed in, while the approval from unlocking still holds. Later uses of the key
         // lock Keystead instead of asking; see `lockToSignInAgain`.
         signer.stopAsking()
@@ -2541,6 +2591,7 @@ final class AppModel {
     private func syncOnce() async {
         do {
             let result = try await perform { try $0.sync() }
+            launchSteps?.done("synced")
             lastSyncFailed = false
             // The sync fetched the directory already.
             update(\.users, to: try await perform { try $0.knownUsers() })
@@ -2561,6 +2612,7 @@ final class AppModel {
             }
             update(\.kitChange, to: try await perform { try $0.kitChange() })
             update(\.ownerChangeNotice, to: try await perform { try $0.ownerChangeNotice() })
+            launchSteps?.done("read who's on the team and the kit's state")
             if result.kitChangeEnded {
                 message = "The change of your Recovery Kit ended without being done: it was "
                     + "cancelled, or it lapsed. Your current kit works as before."
@@ -2591,12 +2643,14 @@ final class AppModel {
             message = "Couldn't sync (\(describe(error))). Showing the copy on this Mac."
         }
         await reloadLocal()
-        // Recently Deleted only while it's shown, and once after unlocking, so Delete knows
-        // whether the server keeps deleted logins. Showing it fetches it afresh.
-        if section == .recentlyDeleted || !hasSynced {
+        launchSteps?.done("listed the logins")
+        // Recently Deleted only while it's shown (and once after unlocking; see
+        // `finishUnlocking`). Showing it fetches it afresh.
+        if section == .recentlyDeleted {
             await reloadDeleted()
         }
         await reloadInvites()
+        launchSteps?.done("fetched the invites")
     }
 
     /// Sets a property only if its value changed, so the views that show it aren't drawn
@@ -4587,7 +4641,7 @@ final class AppModel {
 
     // MARK: -
 
-    private func reloadLocal() async {
+    private func reloadLocal(checkingHealth: Bool = true) async {
         do {
             update(\.items, to: try await perform { try $0.items() })
             update(\.groups, to: try await perform { try $0.groups() }.sorted { $0.name < $1.name })
@@ -4600,7 +4654,9 @@ final class AppModel {
             localRevision += 1
             // What's wrong with which passwords, for each login's page as well as Password
             // Health, from unlocking on: a login just saved or synced may have a better one.
-            Task { await checkHealth(quietly: section != .health) }
+            if checkingHealth {
+                Task { await checkHealth(quietly: section != .health) }
+            }
             let summaries = try await perform { try $0.folderSummaries() }
             update(
                 \.folderIDs,

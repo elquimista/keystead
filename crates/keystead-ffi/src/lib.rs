@@ -1397,6 +1397,14 @@ impl Vault {
         Ok(self.vault()?.finish_sync(fetch)?.into())
     }
 
+    /// Says this app waits on the server for changes after its syncs (`begin_wait`), before
+    /// the first: that sync then takes what the server has first, so the first wait goes on
+    /// from it rather than answering at once and calling for the same sync again.
+    pub fn will_wait_for_changes(&self) -> Result<(), CoreError> {
+        self.vault()?.will_wait_for_changes();
+        Ok(())
+    }
+
     /// Starts waiting on the server for changes; call `wait` on what this returns, off the
     /// main thread. It holds none of the vault's keys, so locking meanwhile frees them.
     pub fn begin_wait(&self) -> Result<Arc<ChangeWait>, CoreError> {
@@ -2582,6 +2590,31 @@ pub fn archived_folders(logins: Vec<FolderLogin>) -> Vec<String> {
         .collect();
     keystead_client::archived_folders(&places)
         .into_iter()
+        .collect()
+}
+
+/// How long one of the client's requests took to be answered: its method, its path with ids
+/// left out, the answer's status (0 for none) and the milliseconds until it came.
+#[derive(uniffi::Record)]
+pub struct RequestTiming {
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub millis: u64,
+}
+
+/// The requests answered since the last call, oldest first (at most the last 64), for an
+/// app to log where a slow sync's time went. Nothing of what was sent or answered.
+#[uniffi::export]
+pub fn take_request_timings() -> Vec<RequestTiming> {
+    keystead_client::http::take_request_times()
+        .into_iter()
+        .map(|time| RequestTiming {
+            method: time.method,
+            path: time.path,
+            status: time.status,
+            millis: time.millis,
+        })
         .collect()
 }
 
