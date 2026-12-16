@@ -2,6 +2,32 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.46.0
+
+Devices can be renamed, from any of your devices, and device names can no longer hide characters that make one device look like another. Renaming needs the server updated to 0.46.0; apps on an older server say so when you try. Everything else works with older servers as before.
+
+**Server**
+
+- `PUT /v1/devices/{id}/name` renames one of the signed-in account's devices, this one or another, as any of them can already remove the others. `GET /v1/health` says `"device_names": true`.
+- Device names are kept without control characters or the invisible ones that change how text reads, such as direction overrides and zero-width spaces, with each run of spaces as one; this applies to devices added from now on too. Names already stored are shown cleaned by the apps.
+
+**Mac and Windows apps**
+
+- Rename… beside each of your devices, on your page in People (Mac) or the account page (Windows), names it as it shows in Keystead on all your devices, this one too. The computer's own name stays as it is. With a server older than 0.46.0, the app says to update it.
+- The apps show device names cleaned the same way, also those an older server kept as they were.
+
+**Mac app**
+
+- Rename… is also in each device's right-click menu. "This Mac" is now under the name, beside when it was added, so names stay on one line, with the whole name on hover.
+
+**CLI**
+
+- `keystead devices rename <device id> <name>` renames one of your devices.
+
+**Format**
+
+- Device names and their cleaning, and `PUT /v1/devices/{id}/name`, are in `docs/format.md`.
+
 ## 0.45.0
 
 Custom fields can be shown rather than hidden, and put in any order; search finds logins everywhere as quick search does; and the apps launch faster. The server works as in 0.44.0, so updating it is optional; the server image is published again as 0.45.0.
