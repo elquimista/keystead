@@ -196,7 +196,22 @@ or renews over and over. The same goes for an account's recovery challenges (see
 
 An account can have several devices. Each has an optional name, like "Ana's MacBook Pro",
 and the time it was added. A signed-in device can list the account's devices and remove the
-others; a removed device's sessions end at once. A device removes itself by **signing out**
+others; a removed device's sessions end at once.
+
+**Renaming a device** (0.46.0 and later; `"device_names": true` in `GET /v1/health`): any of
+the account's signed-in devices can rename any of them, itself too, with
+`PUT /v1/devices/{id}/name`, `{"name"}`. A name only tells devices apart, and nothing goes
+by it: apps tell devices apart by id, and mark the one they run on and how and when each
+was added. So that a name can't disguise one device as another, servers keep every device
+name as `clean_device_name` makes it, when a device is added too: without control
+characters or the invisible ones that change how the text around them reads (direction
+marks, embeddings, overrides and isolates, U+061C, U+200B, U+200E, U+200F, U+202A–U+202E,
+U+2060–U+2064, U+2066–U+2069, U+180E, U+FEFF and the soft hyphen U+00AD), with each run of
+spaces, tabs or line breaks as one space and none at either end. Joiners (U+200C, U+200D)
+stay, as emoji and some scripts need them. Apps clean names the same way before showing
+them, as older servers kept them as given. A rename answers 400 for a name that's then empty
+or longer than 100 characters, and 404 for a device that isn't the account's. Older servers
+answer 404. A device removes itself by **signing out**
 (`POST /v1/sign-out`), and then deletes its profile and keys. Servers before sign-out
 existed answer 404; the device still deletes its own data, and stays listed until removed
 from another device.
@@ -1114,6 +1129,7 @@ what the tag was given for. Older servers ignore `If-None-Match` and send the li
 | `PUT /v1/devices/watch` | `WatchTokenRequest` | 204 | The device signed in, for itself (0.39.0 and later) |
 | `GET /v1/devices/kit` | | `KitDevices` | A device's check token, in `Keystead-Watch` (0.39.0 and later) |
 | `DELETE /v1/devices/{id}` | | 204 | The device's own account, from another device |
+| `PUT /v1/devices/{id}/name` | `DeviceNameRequest` | 204 | The device's own account, from any of its devices (0.46.0 and later) |
 | `PUT /v1/devices/key` | `ReplaceDeviceKeyRequest` | 204 | The device signed in, with its account's signature (0.22.0 and later) |
 | `POST /v1/sign-out` | | 204 | The device itself, which is then forgotten |
 | `POST /v1/users/{id}/approval` | `ApprovalRequest` | 204 | Owner |

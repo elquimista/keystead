@@ -593,6 +593,7 @@ pub fn router(state: AppState) -> Router {
             get(accounts::seen_copies).put(accounts::put_seen_copy),
         )
         .route("/v1/devices/{device_id}", delete(accounts::remove_device))
+        .route("/v1/devices/{device_id}/name", put(accounts::rename_device))
         .route("/v1/sign-out", post(accounts::sign_out))
         .route("/v1/users/{user_id}/approval", post(accounts::approve))
         .route("/v1/users/{user_id}", delete(accounts::remove_user))
@@ -755,6 +756,7 @@ async fn health() -> Json<Health> {
         settings: true,
         avatars: true,
         key_changes: true,
+        device_names: true,
     })
 }
 

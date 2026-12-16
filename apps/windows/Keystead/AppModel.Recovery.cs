@@ -10,8 +10,9 @@ internal sealed record RecoveryKit(string[] Words, string Name, string Server, s
     public bool OwnerIsYou => Fingerprint == OwnerFingerprint;
 }
 
-/// One of the account's devices, on the account page.
-internal sealed record DeviceRow(string Id, string Name, string Detail, bool Current)
+/// One of the account's devices, on the account page. `Given` is its name as the server
+/// keeps it, empty for one without; `Name` is what shows.
+internal sealed record DeviceRow(string Id, string Name, string Detail, bool Current, string Given)
 {
     public Visibility RemoveVisibility => Current ? Visibility.Collapsed : Visibility.Visible;
 }
@@ -423,8 +424,8 @@ internal sealed partial class AppModel
         {
             Devices =
             [
-                new("d1", Environment.MachineName, "This PC", true),
-                new("d2", "Sam's MacBook Air", "Added 3/14/2025", false),
+                new("d1", Environment.MachineName, "This PC", true, Environment.MachineName),
+                new("d2", "Sam's MacBook Air", "Added 3/14/2025", false, "Sam's MacBook Air"),
             ];
             return;
         }
@@ -447,12 +448,44 @@ internal sealed partial class AppModel
                             ? $"Added {DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime:d}"
                                 + (device.AddedWith == "kit" ? " with the Recovery Kit" : "")
                         : "",
-                    device.Current))
+                    device.Current,
+                    device.Name))
                 .ToList();
         }
         catch (Exception error)
         {
             Message = $"Couldn't get your devices ({Describe(error)}).";
+        }
+    }
+
+    /// Renames one of the account's devices, this PC or another: how it shows in Keystead.
+    /// Says what went wrong, if anything did.
+    public async Task<string?> RenameDeviceAsync(DeviceRow device, string name)
+    {
+#if DEBUG
+        if (isDemo)
+        {
+            var cleaned = KeysteadFfiMethods.CleanDeviceName(name);
+            Devices = Devices
+                .Select(row => row.Id == device.Id ? row with { Name = cleaned, Given = cleaned } : row)
+                .ToList();
+            return null;
+        }
+#endif
+        if (vault is not { } open)
+        {
+            return null;
+        }
+        try
+        {
+            await Task.Run(() => open.RenameDevice(device.Id, name));
+            await LoadKitDevicesAsync();
+            await LoadDevicesAsync();
+            return null;
+        }
+        catch (Exception error)
+        {
+            return Describe(error);
         }
     }
 
@@ -565,7 +598,7 @@ internal sealed partial class AppModel
             return;
         }
 #endif
-        await RemoveDeviceAsync(new DeviceRow(device.DeviceId, device.Name, "", false));
+        await RemoveDeviceAsync(new DeviceRow(device.DeviceId, device.Name, "", false, device.Name));
     }
 
     /// The person added the device the notice is about themselves: this PC stops saying so.

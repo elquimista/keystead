@@ -15,7 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     ClaimDeviceTransferRequest, ClaimedAccountSecret, DeviceTransfer, DeviceTransferState,
-    JoinDeviceTransferRequest, SendAccountSecretRequest,
+    JoinDeviceTransferRequest, SendAccountSecretRequest, clean_device_name,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -91,7 +91,8 @@ pub(crate) async fn join(
     State(state): State<AppState>,
     Json(request): Json<JoinDeviceTransferRequest>,
 ) -> Result<StatusCode, ApiError> {
-    check_name(&request.device_name)?;
+    let device_name = clean_device_name(&request.device_name);
+    check_name(&device_name)?;
     let token_hash = token_hash(&request.token)?;
     // Looked up without the writer first (see `AppState::writer`).
     let waiting: bool = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -109,7 +110,7 @@ pub(crate) async fn join(
         "UPDATE device_transfers SET device_name = ?, transfer_key = ?
          WHERE token_hash = ? AND transfer_key IS NULL AND expires_at >= {NOW}"
     )))
-    .bind(&request.device_name)
+    .bind(&device_name)
     .bind(serde_json::to_string(&request.transfer_key)?)
     .bind(&token_hash[..])
     .execute(&mut *tx)

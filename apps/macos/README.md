@@ -430,6 +430,12 @@ account back on a new Mac with a Recovery Kit.
   From 0.32.0 (the server and both devices), what the other device has seen goes with it,
   signed by your account, so the new Mac turns away what that one would: older versions,
   someone's keys from before they recovered, a removal or escrow taken back.
+- **Renaming a device:** Rename… beside each of your devices (People › You), or in its
+  right-click menu, names it as it shows in Keystead on all your devices, this Mac too;
+  the computer's own name stays. Needs a 0.46.0 server; an older one says to update it.
+  The server keeps names without control characters or the invisible ones that change how
+  text reads, so one device can't be made to look like another, and the apps show them
+  the same way. The list marks this Mac and says when and how each device was added.
 - **Your picture:** click your picture in the sidebar (or on your page in People, or in
   Settings › Account) for a popover: a round well a picture can be dropped or pasted on,
   Choose Image…, Use My Mac's Picture (the one the Mac's login window shows, if Keystead

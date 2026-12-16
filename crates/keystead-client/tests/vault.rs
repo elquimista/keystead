@@ -2424,6 +2424,85 @@ fn the_owner_changes_their_kit_and_everyone_follows() {
 }
 
 #[test]
+fn any_of_an_accounts_devices_renames_them() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        alice_secret,
+        ..
+    } = team(&fixture);
+    let mut laptop = add_device_from(&fixture, &mut alice, &alice_secret, "Laptop");
+    let id_of = |vault: &mut Vault| {
+        vault
+            .devices()
+            .unwrap()
+            .into_iter()
+            .find(|device| device.current)
+            .unwrap()
+            .id
+    };
+    let names = |vault: &mut Vault| {
+        let mut names: Vec<_> = vault
+            .devices()
+            .unwrap()
+            .into_iter()
+            .map(|device| device.name)
+            .collect();
+        names.sort();
+        names
+    };
+    let (alice_id, laptop_id) = (id_of(&mut alice), id_of(&mut laptop));
+
+    // Another device, kept without what would disguise it; then the device itself.
+    let renamed = alice
+        .rename_device(laptop_id, " Work \u{202E}potpaL\u{202C} ")
+        .unwrap();
+    assert_eq!(renamed, "Work potpaL");
+    laptop.rename_device(laptop_id, "Work Laptop").unwrap();
+    alice.rename_device(alice_id, "Studio Mac").unwrap();
+    assert_eq!(names(&mut laptop), ["Studio Mac", "Work Laptop"]);
+
+    // No name, or someone else's device: refused, saying why.
+    let error = alice.rename_device(alice_id, "\u{200B} ").unwrap_err();
+    assert!(error.to_string().contains("needs a name"), "{error}");
+    let error = alice.rename_device(alice_id, &"x".repeat(101)).unwrap_err();
+    assert!(error.to_string().contains("at most 100"), "{error}");
+    let bob_id = id_of(&mut bob);
+    let error = alice.rename_device(bob_id, "Mine now").unwrap_err();
+    assert!(
+        error.to_string().contains("isn't on your account"),
+        "{error}"
+    );
+    assert_eq!(names(&mut alice), ["Studio Mac", "Work Laptop"]);
+
+    // A device the kit added: said with its new name at once, before the next sync.
+    let words = alice_secret.recovery_words();
+    let kit_secret = AccountSecret::from_recovery_words(&words).unwrap();
+    let mut kit = recover(
+        &fixture.profile("kit"),
+        NewAccount {
+            server: &fixture.url,
+            secret: &kit_secret,
+            device_id: DeviceId::random(),
+            device_name: "MacBook Pro",
+            signer: Arc::new(SoftwareDeviceKey::generate()),
+        },
+        None,
+    )
+    .unwrap();
+    let kit_id = id_of(&mut kit);
+    assert_eq!(alice.sync().unwrap().kit_devices.len(), 1);
+    alice.rename_device(kit_id, "Spare MacBook").unwrap();
+    let told: Vec<_> = alice
+        .kit_devices()
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(told, ["Spare MacBook"]);
+}
+
+#[test]
 fn devices_added_with_the_recovery_kit_are_told_to_the_accounts_other_devices() {
     let fixture = Fixture::start();
     let Team {

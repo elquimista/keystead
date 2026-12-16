@@ -59,6 +59,8 @@ struct SheetContent: View {
             AddToGroupSheet(model: model, group: group)
         case .renameGroup(let group):
             RenameGroupSheet(model: model, group: group)
+        case .renameDevice(let device):
+            RenameDeviceSheet(model: model, device: device)
         case .helpRecover(let user):
             HelpRecoverSheet(model: model, user: user)
         case .exportLogins:
@@ -3908,6 +3910,55 @@ private struct AddToGroupSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+}
+
+/// A new name for one of the account's devices: how it shows in Keystead, on all of them.
+private struct RenameDeviceSheet: View {
+    let model: AppModel
+    let device: AccountDevice
+    @State private var name: String
+
+    init(model: AppModel, device: AccountDevice) {
+        self.model = model
+        self.device = device
+        _name = State(initialValue: device.name)
+    }
+
+    /// The name as the server will keep it.
+    private var cleaned: String { cleanDeviceName(name: name) }
+    /// Counted as the server counts, by Unicode scalar.
+    private var tooLong: Bool { cleaned.unicodeScalars.count > 100 }
+    private var title: String {
+        device.name.isEmpty ? "Rename Device" : "Rename \u{201C}\(device.name)\u{201D}"
+    }
+
+    var body: some View {
+        SheetScaffold(
+            title: title, actionTitle: "Rename",
+            canAct: !cleaned.isEmpty && !tooLong && cleaned != device.name
+        ) {
+            try await model.renameDevice(device, to: name)
+            return true
+        } content: {
+            Form {
+                TextField("Name", text: $name)
+            }
+            .sheetForm()
+            if tooLong {
+                Text("A name can be up to 100 characters.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            Text(device.current
+                ? "This is how this Mac shows in Keystead, on all your devices. Its name in "
+                    + "System Settings stays as it is."
+                : "This is how it shows in Keystead, on all your devices. The computer's own "
+                    + "name stays as it is.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -112,6 +112,8 @@ final class AppModel {
         case removeUser(User)
         /// Adding another device to this account from this Mac.
         case addDevice
+        /// A new name for one of this account's devices, this Mac or another.
+        case renameDevice(AccountDevice)
         case invite
         case approve(User)
         /// After joining: the fingerprint to read to the owner.
@@ -157,6 +159,7 @@ final class AppModel {
             case .manageFolder(let folder): "manage-\(folder)"
             case .removeUser(let user): "remove-user-\(user.userId)"
             case .addDevice: "add-device"
+            case .renameDevice(let device): "rename-device-\(device.deviceId)"
             case .invite: "invite"
             case .approve(let user): "approve-\(user.userId)"
             case .fingerprint: "fingerprint"
@@ -4618,6 +4621,27 @@ final class AppModel {
         }
         #endif
         try await perform { try $0.removeDevice(deviceId: id) }
+        update(\.kitDevices, to: try await perform { try $0.kitDevices() })
+        await reloadDevices()
+    }
+
+    /// Renames one of this account's devices, this Mac or another. A name only tells them
+    /// apart: the server keeps it without characters that could disguise it.
+    func renameDevice(_ device: AccountDevice, to name: String) async throws {
+        let id = device.deviceId
+        #if DEBUG
+        if isDemo {
+            let cleaned = cleanDeviceName(name: name)
+            if let index = devices.firstIndex(where: { $0.deviceId == id }) {
+                devices[index].name = cleaned
+            }
+            if let index = kitDevices.firstIndex(where: { $0.deviceId == id }) {
+                kitDevices[index].name = cleaned
+            }
+            return
+        }
+        #endif
+        _ = try await perform { try $0.renameDevice(deviceId: id, name: name) }
         update(\.kitDevices, to: try await perform { try $0.kitDevices() })
         await reloadDevices()
     }

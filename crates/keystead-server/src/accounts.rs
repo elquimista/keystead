@@ -13,12 +13,13 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     AcceptInviteRequest, AddedWith, ApprovalRequest, ApproveRecoveryRequest, Challenge,
-    ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceSeenCopy, Directory,
-    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices, ManagerlessFolder,
-    PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
-    RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
-    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
+    ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceNameRequest,
+    DeviceSeenCopy, Directory, Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices,
+    ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
+    RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest,
+    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
     SignInRequest, SignedRemoval, VERSION_HEADER, WATCH_HEADER, WatchTokenRequest,
+    clean_device_name,
 };
 use keystead_core::directory::{
     DirectoryEntry, OwnerKeys, SignedBefore, verify_escrow_consent, verify_removal,
@@ -960,6 +961,34 @@ pub(crate) async fn remove_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `PUT /v1/devices/{device_id}/name` (0.46.0 and later): renames one of the signed-in
+/// user's devices, this one or another; any of them can already remove the others. The
+/// name only tells devices apart, so nothing goes by it, and it's kept as
+/// `clean_device_name` makes it so it can't disguise one device as another.
+pub(crate) async fn rename_device(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(device_id): Path<DeviceId>,
+    Json(request): Json<DeviceNameRequest>,
+) -> Result<StatusCode, ApiError> {
+    let name = clean_device_name(&request.name);
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("a device needs a name".into()));
+    }
+    check_device_name_length(&name)?;
+    let renamed = sqlx::query("UPDATE devices SET name = ? WHERE id = ? AND user_id = ?")
+        .bind(&name)
+        .bind(device_id.to_string())
+        .bind(auth.user_id.0)
+        .execute(&state.writer)
+        .await?
+        .rows_affected();
+    if renamed == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// `GET /v1/directory`: everyone, approved or not. Clients trust only approved entries.
 pub(crate) async fn directory(
     State(state): State<AppState>,
@@ -1539,11 +1568,8 @@ pub(crate) async fn claim_recovery(
     let token = URL_SAFE_NO_PAD
         .decode(request.token.trim())
         .map_err(|_| ApiError::Forbidden("that isn't a recovery line".into()))?;
-    if request.device_name.chars().count() > MAX_NAME_LENGTH {
-        return Err(ApiError::BadRequest(format!(
-            "device name must be at most {MAX_NAME_LENGTH} characters"
-        )));
-    }
+    let device_name = clean_device_name(&request.device_name);
+    check_device_name_length(&device_name)?;
     type Waiting = (i64, Option<String>, Option<Vec<u8>>);
     let waiting = format!(
         "SELECT user_id, device_id, encryption_key FROM recoveries
@@ -1598,7 +1624,7 @@ pub(crate) async fn claim_recovery(
             .bind(&request.keys.signing.0[..])
             .bind(request.device_id.to_string())
             .bind(serde_json::to_string(&request.device_key)?)
-            .bind(request.device_name.trim())
+            .bind(&device_name)
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
@@ -1945,11 +1971,8 @@ async fn add_device(
     name: &str,
     added_with: AddedWith,
 ) -> Result<(), ApiError> {
-    if name.chars().count() > MAX_NAME_LENGTH {
-        return Err(ApiError::BadRequest(format!(
-            "device name must be at most {MAX_NAME_LENGTH} characters"
-        )));
-    }
+    let name = clean_device_name(name);
+    check_device_name_length(&name)?;
     let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?)")
         .bind(device_id.to_string())
         .fetch_one(&mut *conn)
@@ -1964,7 +1987,7 @@ async fn add_device(
     .bind(device_id.to_string())
     .bind(user.0)
     .bind(serde_json::to_string(key)?)
-    .bind(name.trim())
+    .bind(&name)
     .bind(added_with_name(added_with))
     .execute(conn)
     .await?;
@@ -2086,6 +2109,16 @@ pub(crate) fn check_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty() || name.chars().count() > MAX_NAME_LENGTH {
         return Err(ApiError::BadRequest(format!(
             "name must be 1 to {MAX_NAME_LENGTH} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// A device's name, already through `clean_device_name`, may be empty: it's optional.
+fn check_device_name_length(name: &str) -> Result<(), ApiError> {
+    if name.chars().count() > MAX_NAME_LENGTH {
+        return Err(ApiError::BadRequest(format!(
+            "device name must be at most {MAX_NAME_LENGTH} characters"
         )));
     }
     Ok(())

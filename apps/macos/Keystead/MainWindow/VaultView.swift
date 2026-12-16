@@ -4710,7 +4710,7 @@ private struct GroupDetail: View {
     }
 }
 
-/// One of the account's devices, with a way to remove the others.
+/// One of the account's devices, with ways to rename it and to remove the others.
 private struct DeviceRow: View {
     let model: AppModel
     let device: AccountDevice
@@ -4719,16 +4719,29 @@ private struct DeviceRow: View {
 
     private var title: String { device.name.isEmpty ? "Unnamed device" : device.name }
 
+    /// "This Mac · Added 18 Nov 2026", "Added 9 Oct 2025 with the Recovery Kit".
+    private var caption: String {
+        let added = device.addedAt.map {
+            "Added " + Date(timeIntervalSince1970: TimeInterval($0))
+                .formatted(date: .abbreviated, time: .omitted)
+                + (device.addedWith == "kit" ? " with the Recovery Kit" : "")
+        }
+        return [device.current ? "This Mac" : nil, added]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "laptopcomputer")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                if let added = device.addedAt {
-                    Text("Added " + Date(timeIntervalSince1970: TimeInterval(added))
-                        .formatted(date: .abbreviated, time: .omitted)
-                        + (device.addedWith == "kit" ? " with the Recovery Kit" : ""))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(title)
+                if !caption.isEmpty {
+                    Text(caption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -4739,9 +4752,16 @@ private struct DeviceRow: View {
                 }
             }
             Spacer()
+            Button("Rename…") { model.sheet = .renameDevice(device) }
             if device.current {
-                Text("This Mac")
-                    .foregroundStyle(.secondary)
+                Button("Sign Out…") { model.sheet = .signOut }
+            } else {
+                Button("Remove…") { confirming = true }
+            }
+        }
+        .contextMenu {
+            Button("Rename…") { model.sheet = .renameDevice(device) }
+            if device.current {
                 Button("Sign Out…") { model.sheet = .signOut }
             } else {
                 Button("Remove…") { confirming = true }

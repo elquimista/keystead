@@ -314,6 +314,10 @@ Moving your account to another device works as on the Mac, without the Recovery 
   after Windows Hello, sends the account to that device only. The line copies to this PC
   only, as secrets do, and stops working if you cancel. The list of devices follows once
   the new one has added itself, after its own prompts.
+- **Rename…** beside each device on the account page names it as it shows in Keystead
+  on all your devices, this PC too; Windows' own name for the PC stays. Needs a 0.46.0
+  server; an older one says to update it. Names are kept and shown without characters
+  that could make one device look like another, as on the Mac.
 
 As on the Mac, the app holds no client logic of its own. It supplies the account secret and
 the device's sign-in key:

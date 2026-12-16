@@ -12,15 +12,16 @@ use keystead_core::api::Avatars;
 use keystead_core::api::{
     AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest, AddedWith,
     ApprovalRequest, ClaimDeviceTransferRequest, ClaimedAccountSecret, Conflict,
-    CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceInfo, DeviceList, DeviceTransfer,
-    DeviceTransferState, Directory, Enrolled, Exposure, Exposures, GroupFolderKey, GroupInfo,
-    GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, Invites,
-    ItemEntryRequest, ItemHistory, JoinDeviceTransferRequest, KeyLink, KitDevices, Member,
-    MemberKey, Members, OwnerChain, PendingInvite, PersonalSettings, PurgeItemsRequest,
-    PutItemRequest, PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
-    RekeyRequest, Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest,
-    SavedItems, SeenCopies, SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry,
-    SyncPage, UpdateGroupRequest, WATCH_HEADER, WaitAnswer, WatchTokenRequest,
+    CreateFolderRequest, CreateGroupRequest, DeletedItems, DeviceInfo, DeviceList,
+    DeviceNameRequest, DeviceTransfer, DeviceTransferState, Directory, Enrolled, Exposure,
+    Exposures, GroupFolderKey, GroupInfo, GroupMemberKey, GroupRekeyRequest, GroupShare, Groups,
+    Health, Invite, InviteRequest, Invites, ItemEntryRequest, ItemHistory,
+    JoinDeviceTransferRequest, KeyLink, KitDevices, Member, MemberKey, Members, OwnerChain,
+    PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
+    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal,
+    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
+    SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
+    WATCH_HEADER, WaitAnswer, WatchTokenRequest, clean_device_name,
 };
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::{
@@ -85,6 +86,9 @@ const NEEDS_0_4: &str = "the server is older than Keystead 0.4.0 and doesn't hav
 /// One-time codes came with 0.6.0 (item format 4); an older server can't store them.
 const NEEDS_0_6: &str = "the server is older than Keystead 0.6.0 and can't store one-time \
                          codes; update it to 0.6.0 or later";
+/// Renaming devices came with 0.46.0.
+const NEEDS_0_46_DEVICE_NAMES: &str = "the server is older than Keystead 0.46.0 and can't \
+                                       rename devices; update it to 0.46.0 or later";
 /// Replacing a device's sign-in key came with 0.22.0.
 const NEEDS_0_22_DEVICE_KEY: &str = "the server is older than Keystead 0.22.0 and can't give \
                                      this device a new sign-in key; update it to 0.22.0 or later";
@@ -675,10 +679,11 @@ pub struct DeviceRow {
 }
 
 impl From<DeviceInfo> for DeviceRow {
+    /// Its name as 0.46.0 and later servers keep it, from older ones too.
     fn from(device: DeviceInfo) -> Self {
         DeviceRow {
             id: device.device_id,
-            name: device.name,
+            name: clean_device_name(&device.name),
             added_at: device.added_at,
             current: device.current,
             added_with: device.added_with,
@@ -2809,6 +2814,43 @@ impl Vault {
         Ok(())
     }
 
+    /// Renames one of the account's devices, this one or another (0.46.0 and later
+    /// servers). The server keeps the name as [`clean_device_name`] makes it, so returns
+    /// that. A name only tells devices apart: nothing goes by it.
+    pub fn rename_device(&mut self, device: DeviceId, name: &str) -> Result<String> {
+        let name = clean_device_name(name);
+        if name.is_empty() {
+            bail!("a device needs a name");
+        }
+        let path = format!("/v1/devices/{device}/name");
+        let request = DeviceNameRequest { name: name.clone() };
+        match self.call(|client| client.put::<_, ()>(&path, &request))? {
+            Ok(()) => {}
+            Err(Failure::Status { code: 400, body }) => match body["error"].as_str() {
+                Some(message) => bail!("{message}"),
+                None => bail!("the server didn't take that name"),
+            },
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) if !self.server_health()?.device_names => bail!(NEEDS_0_46_DEVICE_NAMES),
+            Err(Failure::Status { code: 404, .. }) => {
+                bail!("that device isn't on your account any more")
+            }
+            Err(error) => return Err(error.into()),
+        }
+        // Said with its new name where the kit added it, before the next sync too.
+        if let Some(kit) = self
+            .profile
+            .kit_devices
+            .iter_mut()
+            .find(|kit| kit.device_id == device)
+        {
+            kit.name = name.clone();
+            self.save()?;
+        }
+        Ok(name)
+    }
+
     /// Signs this device out: the server forgets it, so its key can't sign in again, and
     /// the profile is deleted. Platform code then deletes the keys it keeps. Works offline
     /// too; then the server still lists the device until it's removed from another one.
@@ -4704,7 +4746,9 @@ impl Vault {
     /// The new device's name, once it has joined with the setup line.
     pub fn new_device(&mut self) -> Result<Option<String>> {
         let state = self.transfer_state()?;
-        Ok(state.transfer_key.and(state.device_name))
+        Ok(state
+            .transfer_key
+            .and(state.device_name.map(|name| clean_device_name(&name))))
     }
 
     /// Sends this account's secret to the new device, sealed for its one-time key, if
@@ -4746,7 +4790,11 @@ impl Vault {
         let path = format!("/v1/device-transfers/{id}/secret");
         let () = self.call(|client| client.put(&path, &request))??;
         self.adding_device = None;
-        Ok(state.device_name.unwrap_or_else(|| "the new device".into()))
+        Ok(state
+            .device_name
+            .map(|name| clean_device_name(&name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "the new device".into()))
     }
 
     /// How far this device has seen everything, and what it keeps whatever the server

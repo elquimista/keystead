@@ -481,6 +481,17 @@ internal static class EditCheck
             "Rename… renames it");
         Check(await model.DeleteGroupAsync(model.SelectedGroup!.Group) is null && model.GroupRows.All(row => row.Name != "Platform"),
             "Delete group… deletes it");
+
+        // Devices: Rename… renames another device and this PC, without what could disguise them.
+        await model.LoadDevicesAsync();
+        var otherDevice = model.Devices.First(device => !device.Current);
+        Check(await model.RenameDeviceAsync(otherDevice, " Sam\u2019s \u202Ework Mac\u202C ") is null
+            && model.Devices.Any(device => device.Id == otherDevice.Id && device.Name == "Sam\u2019s work Mac"),
+            "Rename… renames another device, without the override that could disguise it");
+        var thisPC = model.Devices.First(device => device.Current);
+        Check(await model.RenameDeviceAsync(thisPC, "Keystead check PC") is null
+            && model.Devices.Any(device => device.Current && device.Name == "Keystead check PC" && device.Detail == "This PC"),
+            "Rename… renames this PC too");
         model.Section = model.Sections.First();
 
         // Auto-lock, on a clock of its own: locking after the minutes chosen without using

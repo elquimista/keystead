@@ -16,7 +16,7 @@ use keystead_core::api::{
     SetupRequest, SignInRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
     WaitAnswer, WatchTokenRequest,
 };
-use keystead_core::api::{Avatars, PutAvatarRequest};
+use keystead_core::api::{Avatars, DeviceNameRequest, PutAvatarRequest};
 use keystead_core::api::{
     ClaimDeviceTransferRequest, ClaimedAccountSecret, DeviceTransfer, JoinDeviceTransferRequest,
     SendAccountSecretRequest,
@@ -3867,6 +3867,92 @@ async fn an_account_has_at_most_ten_devices() {
         .call(&server, Method::POST, "/v1/device-transfers", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Any of an account's devices renames any of them, itself too, and nobody else's; the
+/// name loses what could make one device look like another.
+#[tokio::test]
+async fn a_device_renames_its_accounts_devices_and_no_one_elses() {
+    let server = Server::new().await;
+    let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
+    assert!(decode::<Health>(body).device_names);
+    let secret = AccountSecret::generate();
+    let alice = set_up(&server, Person::with_secret("Alice", &secret)).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    let mut kit = Person::with_secret("Alice", &secret);
+    let (status, body) = recover(&server, &kit, &kit.keys).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    kit.sign_in(&server).await;
+
+    let rename = async |person: &Person, device: DeviceId, name: &str| {
+        let request = DeviceNameRequest { name: name.into() };
+        let path = format!("/v1/devices/{device}/name");
+        person
+            .call(&server, Method::PUT, &path, json(&request))
+            .await
+    };
+    let name_of = async |person: &Person, device: DeviceId| {
+        let (_, body) = devices(&server, person).await;
+        let list: DeviceList = decode(body);
+        list.devices
+            .into_iter()
+            .find(|listed| listed.device_id == device)
+            .map(|listed| listed.name)
+    };
+
+    // Another of the account's devices, without the override that would turn "Mac" round.
+    let (status, body) = rename(
+        &alice,
+        kit.device_id,
+        "  Alice\u{2019}s \u{202E}caM\u{202C} ",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        name_of(&kit, kit.device_id).await.as_deref(),
+        Some("Alice\u{2019}s caM")
+    );
+    // The account's other devices see the new name where they're told the kit added it.
+    let page = alice.sync(&server, 0, 1000).await;
+    assert_eq!(page.kit_devices[0].name, "Alice\u{2019}s caM");
+
+    // The device itself.
+    let (status, body) = rename(&alice, alice.device_id, "Studio Mac").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        name_of(&kit, alice.device_id).await.as_deref(),
+        Some("Studio Mac")
+    );
+
+    // No name, one only of invisible characters, or a long one: refused, the name kept.
+    for name in ["", " \n ", "\u{200B}\u{202E}", &"x".repeat(101)] {
+        let (status, body) = rename(&alice, alice.device_id, name).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name:?}: {body}");
+    }
+    assert_eq!(
+        name_of(&alice, alice.device_id).await.as_deref(),
+        Some("Studio Mac")
+    );
+
+    // Someone else's device, or one that doesn't exist: as if it weren't there.
+    let (status, _) = rename(&alice, bob.device_id, "Mine now").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = rename(&bob, alice.device_id, "Bob's now").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = rename(&alice, DeviceId::random(), "Nobody's").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        name_of(&bob, bob.device_id).await.as_deref(),
+        Some("Bob's Mac")
+    );
+
+    // Without a session, nothing.
+    let path = format!("/v1/devices/{}/name", alice.device_id);
+    let request = DeviceNameRequest {
+        name: "Anyone's".into(),
+    };
+    let (status, _) = server.call(Method::PUT, &path, None, json(&request)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 /// Adding a device from another passes on what that device has seen, sealed with the

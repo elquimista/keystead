@@ -1361,6 +1361,15 @@ impl Vault {
         Ok(self.vault()?.remove_device(device_id_from(&device_id)?)?)
     }
 
+    /// Renames one of the account's devices, this one or another (0.46.0 and later
+    /// servers); returns the name as the server keeps it, without characters that could
+    /// disguise it.
+    pub fn rename_device(&self, device_id: String, name: String) -> Result<String, CoreError> {
+        Ok(self
+            .vault()?
+            .rename_device(device_id_from(&device_id)?, &name)?)
+    }
+
     /// Starts adding another device to this account; returns the setup line to copy to it.
     /// It expires after ten minutes.
     pub fn start_adding_device(&self) -> Result<String, CoreError> {
@@ -2677,6 +2686,13 @@ pub fn check_for_windows_app_update(
 #[uniffi::export]
 pub fn new_device_id() -> String {
     DeviceId::random().to_string()
+}
+
+/// A device name as the server will keep it: without characters that could disguise it,
+/// and each run of spaces as one. Apps check a new name with it before renaming.
+#[uniffi::export]
+pub fn clean_device_name(name: String) -> String {
+    keystead_core::api::clean_device_name(&name)
 }
 
 /// A random password: `length` characters (see `password_rules`), letters with digits and

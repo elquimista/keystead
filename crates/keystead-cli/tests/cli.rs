@@ -515,6 +515,14 @@ fn a_recovery_kit_restores_an_account_on_another_machine() {
     let devices = commands::devices(&new).unwrap();
     assert_eq!(devices.len(), 2);
     let old_device = devices.iter().find(|device| !device.current).unwrap();
+    let renamed = commands::rename_device(&new, old_device.id, "Lost  Mac").unwrap();
+    assert_eq!(renamed, "Lost Mac");
+    assert!(
+        commands::devices(&old)
+            .unwrap()
+            .iter()
+            .any(|device| device.current && device.name == "Lost Mac")
+    );
     commands::remove_device(&new, old_device.id).unwrap();
     assert!(
         commands::sync(&old).is_err(),

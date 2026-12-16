@@ -118,7 +118,7 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// List your devices, or remove a lost one
+    /// List your devices, rename them, or remove a lost one
     Devices {
         #[command(subcommand)]
         action: Option<DevicesCommand>,
@@ -492,6 +492,8 @@ enum DevicesCommand {
     Add,
     /// Remove one of your other devices, such as a lost one; it can't sign in any more
     Remove { device_id: String },
+    /// Rename one of your devices, this one or another
+    Rename { device_id: String, name: String },
     /// Say you added a device with your Recovery Kit yourself, so it's not warned about
     WasMe { device_id: String },
 }
@@ -1043,6 +1045,15 @@ fn run(cli: Cli) -> Result<()> {
             })?;
             commands::remove_device(&home, device)?;
             println!("Removed {device_id}. It can't sign in any more.");
+        }
+        Command::Devices {
+            action: Some(DevicesCommand::Rename { device_id, name }),
+        } => {
+            let device = device_id.parse().map_err(|_| {
+                anyhow::anyhow!("{device_id} isn't a device id; see `keystead devices`")
+            })?;
+            let name = commands::rename_device(&home, device, &name)?;
+            println!("Renamed {device_id} to {name}.");
         }
         Command::Users => {
             let rows = commands::users(&home)?

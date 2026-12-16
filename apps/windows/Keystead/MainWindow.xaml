@@ -2124,7 +2124,7 @@
                                 </DockPanel>
                             </Border>
 
-                            <TextBlock Text="Devices" FontWeight="SemiBold" Margin="2,20,0,8" />
+                            <TextBlock x:Name="DevicesHeading" Text="Devices" FontWeight="SemiBold" Margin="2,20,0,8" />
                             <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Add a device…" Padding="14,5"
@@ -2145,9 +2145,13 @@
                                             <Border BorderThickness="0,0,0,1"
                                                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
                                                 <DockPanel Margin="16,8,12,8" MinHeight="32">
-                                                    <Button DockPanel.Dock="Right" Content="Remove…" Padding="12,5"
+                                                    <!-- Remove… keeps the gap between them, so Rename… is flush right
+                                                         on this PC's row, where it's the only button. -->
+                                                    <Button DockPanel.Dock="Right" Content="Remove…" Padding="12,5" Margin="8,0,0,0"
                                                             VerticalAlignment="Center" Click="RemoveDeviceClicked"
                                                             Visibility="{Binding RemoveVisibility}" />
+                                                    <Button DockPanel.Dock="Right" Content="Rename…" Padding="12,5"
+                                                            VerticalAlignment="Center" Click="RenameDeviceClicked" />
                                                     <TextBlock Text="&#xE7F8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                                                FontSize="16" Margin="0,0,14,0" VerticalAlignment="Center" />
                                                     <StackPanel VerticalAlignment="Center">

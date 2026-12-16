@@ -86,6 +86,10 @@ pub struct Health {
     /// the owner's hand-overs (`/v1/key-change`, `/v1/owner/keys`, 0.40.0 and later).
     #[serde(default)]
     pub key_changes: bool,
+    /// Whether a device can rename the account's devices (`PUT /v1/devices/{id}/name`,
+    /// 0.46.0 and later).
+    #[serde(default)]
+    pub device_names: bool,
 }
 
 fn item_format_1() -> u8 {
@@ -268,6 +272,47 @@ pub struct DeviceInfo {
     /// How it was added; absent for devices added before servers kept it (0.38.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_with: Option<AddedWith>,
+}
+
+/// `PUT /v1/devices/{id}/name` (0.46.0 and later): a new name for one of the signed-in
+/// user's devices, this one or another. The server keeps it as [`clean_device_name`] makes
+/// it, and refuses one that's then empty or longer than 100 characters.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeviceNameRequest {
+    pub name: String,
+}
+
+/// A device's name as servers keep it (0.46.0 and later) and apps show it: without control
+/// characters or the invisible ones that change how the text around them reads (direction
+/// marks and overrides, zero-width spaces, a soft hyphen), so they can't make one device
+/// look like another; each run of spaces, tabs or line breaks becomes one space, with none
+/// at either end. Joiners stay, as emoji and some scripts need them. A name only tells
+/// devices apart: nothing goes by it.
+pub fn clean_device_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|&c| c.is_whitespace() || !(c.is_control() || changes_text_unseen(c)))
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Characters that show nothing themselves but change how text reads: Unicode's direction
+/// marks, embeddings, overrides and isolates, zero-width spaces and invisible operators,
+/// the byte order mark and the soft hyphen.
+fn changes_text_unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// `PUT /v1/devices/watch` (0.39.0 and later): the signed-in device's check token, 32
@@ -1249,6 +1294,26 @@ pub struct ErrorBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_names_lose_what_could_disguise_them() {
+        // An override that would show "Ana's Mac" backwards-and-forwards, a zero-width
+        // space, a line break and runs of spaces.
+        assert_eq!(
+            clean_device_name("  Ana\u{2019}s \u{202E}caM\u{202C}\u{200B}\n\t Mini  "),
+            "Ana\u{2019}s caM Mini"
+        );
+        assert_eq!(
+            clean_device_name("Bob\u{0007}\u{FEFF}\u{2066}PC\u{2069}"),
+            "BobPC"
+        );
+        // Joiners stay: emoji and some scripts need them.
+        assert_eq!(
+            clean_device_name("👩\u{200D}💻 Laptop"),
+            "👩\u{200D}💻 Laptop"
+        );
+        assert_eq!(clean_device_name("\u{200F}\u{200E} \n"), "");
+    }
 
     #[test]
     fn sync_entries_are_tagged_by_type() {

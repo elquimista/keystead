@@ -26,6 +26,8 @@ namespace Keystead;
 ///                                                recovering, reveal, kit, aftersetup,
 ///                                                words, typed, approved, printpage,
 ///                                                adddevice, joined, kitdevice,
+///                                                renamedevice, devices (the account
+///                                                page scrolled to them),
 ///                                                section=<name>, select=<login>,
 ///                                                search=<text>, end (the account page
 ///                                                scrolled to its foot), update=<available,
@@ -386,6 +388,16 @@ public partial class App : Application
         if (options.Contains("kitdevice"))
         {
             model.ShowDemoKitDevice();
+        }
+        if (options.Contains("devices"))
+        {
+            await model.LoadDevicesAsync();
+            window.ScrollAccountPageToDevices();
+        }
+        if (options.Contains("renamedevice"))
+        {
+            await model.LoadDevicesAsync();
+            window.ShowDemoRenameDevice();
         }
         // Changing the Recovery Kit: waiting here or elsewhere, the owner's, done, and the
         // owner's change heard.

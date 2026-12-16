@@ -298,6 +298,14 @@ public partial class MainWindow : Window
         AccountPage.ScrollToEnd();
     }
 
+    /// The account page scrolled to its devices, for `--snapshot` with `devices`.
+    internal void ScrollAccountPageToDevices()
+    {
+        UpdateLayout();
+        var top = DevicesHeading.TransformToAncestor(AccountPage).Transform(new Point(0, 0)).Y;
+        AccountPage.ScrollToVerticalOffset(AccountPage.VerticalOffset + top - 8);
+    }
+
     /// Shows the Add a device dialog while it's open: making the line, waiting for the new
     /// device, then the code it shows.
     private void ShowAddDevice()
@@ -802,6 +810,52 @@ public partial class MainWindow : Window
         if (answer == MessageBoxResult.OK)
         {
             await model.RemoveDeviceAsync(device);
+        }
+    }
+
+    private async void RenameDeviceClicked(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is DeviceRow device)
+        {
+            await RenameDeviceAsync(device);
+        }
+    }
+
+#if DEBUG
+    /// Asks for another device's new name, for `--snapshot` with `renamedevice`.
+    internal void ShowDemoRenameDevice()
+    {
+        if (model.Devices.FirstOrDefault(device => !device.Current) is { } device)
+        {
+            _ = RenameDeviceAsync(device);
+        }
+    }
+#endif
+
+    /// A new name for one of the account's devices, this PC or another.
+    private async Task RenameDeviceAsync(DeviceRow device)
+    {
+        if (asking is not null)
+        {
+            return;
+        }
+        var text = device.Current
+            ? "This is how this PC shows in Keystead, on all your devices. Its name in Windows stays as it is."
+            : "This is how it shows in Keystead, on all your devices. The computer's own name stays as it is.";
+        var (answer, name) = await AskForTextAsync(
+            device.Given.Length > 0 ? $"Rename “{device.Given}”" : "Rename device", text, device.Given, "Name", "Rename",
+            typed =>
+            {
+                // As the server will keep it, counted as it counts.
+                var cleaned = KeysteadFfiMethods.CleanDeviceName(typed);
+                return cleaned.Length == 0 ? "Type a name first."
+                    : cleaned == device.Given ? "Type a new name first."
+                    : cleaned.EnumerateRunes().Count() > 100 ? "A name can be up to 100 characters."
+                    : null;
+            });
+        if (answer == 0 && await model.RenameDeviceAsync(device, name) is { } problem)
+        {
+            model.Message = problem;
         }
     }
 

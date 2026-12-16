@@ -57,6 +57,16 @@ enum DebugSnapshots {
                 ("5d-closed", { model.sheet = nil }),
                 ("5e-add-device", { model.sheet = .addDevice }),
                 ("5f-closed", { model.sheet = nil }),
+                // Renaming a device: the sheet, then the list with its new name.
+                ("5f1-rename-device", {
+                    model.section = .people
+                    model.selectedUserID = 1
+                    model.sheet = .renameDevice(model.devices[0])
+                }),
+                ("5f2-device-renamed", {
+                    model.sheet = nil
+                    Task { try? await model.renameDevice(model.devices[0], to: "Studio MacBook Air") }
+                }),
                 ("5g-adding-this-mac", { model.showDemoJoining() }),
                 ("5h-back", { model.showDemoJoining(false) }),
                 ("5i-plain-http", { model.showDemoPlainHTTP() }),

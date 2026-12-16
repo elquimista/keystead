@@ -361,6 +361,11 @@ pub fn remove_device(home: &Path, device: DeviceId) -> Result<()> {
     open(home)?.remove_device(device)
 }
 
+/// Renames one of the account's devices; returns the name as the server keeps it.
+pub fn rename_device(home: &Path, device: DeviceId, name: &str) -> Result<String> {
+    open(home)?.rename_device(device, name)
+}
+
 /// The person added this device with the Recovery Kit themselves: stop warning about it.
 pub fn dismiss_kit_device(home: &Path, device: DeviceId) -> Result<()> {
     open(home)?.dismiss_kit_device(device)

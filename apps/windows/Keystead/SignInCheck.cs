@@ -745,6 +745,31 @@ internal static class SignInCheck
                         + "and the new one counts as added from another device, not the kit");
                 }
 
+                step = "renaming devices";
+                watch.Restart();
+                var renamedTo = vault.RenameDevice(addedDeviceId, " Check \u202Elaptop\u202C ");
+                var thisDevice = vault.Devices().First(device => device.Current).DeviceId;
+                vault.RenameDevice(thisDevice, "Keystead check PC");
+                var deviceNames = vault.Devices().ToDictionary(device => device.DeviceId, device => device.Name);
+                var blankRefused = false;
+                try
+                {
+                    vault.RenameDevice(addedDeviceId, "\u200B ");
+                }
+                catch (CoreException)
+                {
+                    blankRefused = true;
+                }
+                if (renamedTo != "Check laptop" || deviceNames[addedDeviceId] != "Check laptop"
+                    || deviceNames[thisDevice] != "Keystead check PC" || !blankRefused)
+                {
+                    report($"FAILED {step}: renamed to “{renamedTo}”, listed as “{deviceNames[addedDeviceId]}” and "
+                        + $"“{deviceNames[thisDevice]}”, a name of invisible characters refused {blankRefused}");
+                    return false;
+                }
+                report($"Renamed the new device and this one in {Ms(watch)}, the new one without the override that "
+                    + "could disguise it, and a name of invisible characters was refused");
+
                 step = "recovering with the owner's help";
                 watch.Restart();
                 var line = source.StartRecovery(joined.UserId, false);
