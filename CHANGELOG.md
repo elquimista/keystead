@@ -2,6 +2,24 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.47.0
+
+Back and Forward go through the logins you've looked at, and related logins are quicker to add and easier to tell apart. The server works as in 0.46.0, so updating it is optional; the server image is published again as 0.47.0.
+
+**Mac and Windows apps**
+
+- Back and Forward go through the logins you've looked at, each in the list you saw it in: clicked in the list, followed from a related login, or opened from quick search or Keystead's panel in the menu bar or notification area. Logins deleted or no longer shared since are skipped; while a login is edited they wait, and locking forgets them. A mouse's back and forward buttons do the same.
+- Choosing a related login while editing puts the keyboard in its row's label, so you can type what it is (Phone number, Recovery email) at once.
+- A login's related logins show each one's username after its label, to tell apart two accounts at the same place.
+
+**Mac app**
+
+- View › Back (⌘[) and Forward (⌘]), with arrows before the list's title in the toolbar, as in Finder.
+
+**Windows app**
+
+- Back and Forward arrows beside the navigation pane's button (under it with the pane collapsed), Alt+Left and Alt+Right, and a keyboard's Back and Forward keys, as in File Explorer.
+
 ## 0.46.0
 
 Devices can be renamed, from any of your devices, and device names can no longer hide characters that make one device look like another. Renaming needs the server updated to 0.46.0; apps on an older server say so when you try. Everything else works with older servers as before.
