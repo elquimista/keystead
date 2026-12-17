@@ -521,6 +521,9 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         try
         {
             var result = await Task.Run(open.Sync);
+            // First, even if Keystead locked meanwhile: the vault moved to the new keys, and
+            // opens only with the new secret from now on.
+            KeepOrDropNewSecret(result);
             if (vault == open)
             {
                 Me = await Task.Run(open.Identity);

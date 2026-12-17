@@ -68,6 +68,33 @@ struct Fixture {
     restores_fail: Arc<AtomicBool>,
     /// How many logins anyone has saved one at a time (`PUT /v1/items/{id}`).
     single_saves: Arc<AtomicU32>,
+    /// Requests to these paths are done, but their answer is lost once, after letting the
+    /// given number through, as when a proxy in front of a slow server gives up waiting
+    /// (504).
+    lost_answers: LostAnswers,
+}
+
+type LostAnswers = Arc<std::sync::Mutex<Vec<(String, u32)>>>;
+
+/// Does the request, then loses its answer, once for each path asked.
+async fn losing_answers(
+    axum::extract::State(lost): axum::extract::State<LostAnswers>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = request.uri().path().to_owned();
+    let response = next.run(request).await;
+    let mut lost = lost.lock().unwrap();
+    if let Some(at) = lost.iter().position(|(kept, _)| *kept == path) {
+        if lost[at].1 > 0 {
+            lost[at].1 -= 1;
+        } else {
+            lost.remove(at);
+            return axum::http::StatusCode::GATEWAY_TIMEOUT.into_response();
+        }
+    }
+    response
 }
 
 /// Counts requests for `/v1/sync`, and logins saved one at a time.
@@ -193,7 +220,12 @@ impl Fixture {
         let syncs = Arc::new(AtomicU32::new(0));
         let single_saves = Arc::new(AtomicU32::new(0));
         let restores_fail = Arc::new(AtomicBool::new(false));
+        let lost_answers = Arc::new(std::sync::Mutex::new(Vec::new()));
         let router = keystead_server::router(state)
+            .layer(axum::middleware::from_fn_with_state(
+                lost_answers.clone(),
+                losing_answers,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 restores_fail.clone(),
                 failing_restores,
@@ -228,7 +260,21 @@ impl Fixture {
             syncs,
             restores_fail,
             single_saves,
+            lost_answers,
         }
+    }
+
+    /// Loses the answer to the next request to `path`, after the server has done it.
+    fn lose_answer(&self, path: &str) {
+        self.lose_answer_after(path, 0);
+    }
+
+    /// Loses the answer to a request to `path` after `passed` more have gone through.
+    fn lose_answer_after(&self, path: &str, passed: u32) {
+        self.lost_answers
+            .lock()
+            .unwrap()
+            .push((path.to_owned(), passed));
     }
 
     /// Changes the server's database behind its back, as a server that lies would have
@@ -7054,6 +7100,22 @@ fn a_persons_picture_reaches_everyone_signed_and_goes_when_taken_away() {
     );
 }
 
+/// What an app reads from the local copy after each sync, as the Mac's lists do: any
+/// that fails, by name and error.
+fn app_reload(vault: &mut Vault) -> Vec<String> {
+    let mut failed = Vec::new();
+    if let Err(error) = vault.list() {
+        failed.push(format!("list: {error:#}"));
+    }
+    if let Err(error) = vault.to_change() {
+        failed.push(format!("to_change: {error:#}"));
+    }
+    if let Err(error) = vault.folder_roles() {
+        failed.push(format!("folder_roles: {error:#}"));
+    }
+    failed
+}
+
 /// A plain picture of one colour, as an app draws one.
 fn picture(rgb: [u8; 3]) -> Vec<u8> {
     use std::io::Cursor;
@@ -7137,6 +7199,294 @@ fn a_persons_picture_stays_when_they_change_their_kit() {
     alice.set_avatar(&later).unwrap();
     carol.sync().unwrap();
     assert_eq!(carol.avatar(alice_id), Some(later));
+}
+
+#[test]
+fn the_owners_change_finishes_on_the_first_unlock_after_the_wait() {
+    use keystead_core::settings::HealthProblem::Weak;
+
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let (alice_id, bob_id) = (alice.whoami().user_id, bob.whoami().user_id);
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    // Everything an owner's account has: folders shared with members and with a group, a
+    // login of their own, logins shared directly each way, settings, a picture, escrow
+    // from a member, another device and an invite nobody used.
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice.create_group("Ops", &[bob_id, carol_id]).unwrap();
+    alice.create_folder("Staging").unwrap();
+    alice
+        .share_folder_with_group("Staging", "Ops", Role::View)
+        .unwrap();
+    let (overview, details) = login("Staging DB", "staging-pw");
+    let staging = alice.add(Some("Staging"), overview, details).unwrap();
+    let (overview, details) = login("Alice's bank", "4lice");
+    let bank = alice.add(None, overview, details).unwrap();
+    let (overview, details) = login("Shared with Bob", "for-bob");
+    let to_bob = alice.add(None, overview, details).unwrap();
+    alice.share_item(to_bob, bob_id, Role::View).unwrap();
+    bob.sync().unwrap();
+    let (overview, details) = login("From Bob", "from-bob");
+    let from_bob = bob.add(None, overview, details).unwrap();
+    bob.share_item(from_bob, alice_id, Role::Edit).unwrap();
+    bob.set_escrow(true).unwrap();
+    alice.sync().unwrap();
+    alice.ignore_health(bank, &[Weak]).unwrap();
+    alice.set_avatar(&picture([240, 150, 60])).unwrap();
+    let _desktop = add_device_from(&fixture, &mut alice, &alice_secret, "Desktop");
+    alice.invite("Dave").unwrap();
+    alice.sync().unwrap();
+
+    // The owner starts the change, and locks. (The test server has no wait: a sync now
+    // would finish it.)
+    let new_secret = AccountSecret::generate();
+    alice.start_kit_change(&new_secret).unwrap();
+    drop(alice);
+
+    // After the wait, they unlock with the account's secret as the platform keeps it, the
+    // new one too, and the first sync finishes the change.
+    let mut alice = Vault::open(
+        &fixture.profile("alice"),
+        &alice_secret,
+        alice_signer.clone(),
+    )
+    .unwrap();
+    alice.resume_kit_change(&new_secret);
+    let summary = alice.sync().unwrap();
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    assert!(summary.kit_changed, "{:?}", summary.rekey_problems);
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    // The next sync gives the groups she's in their new keys, with hers.
+    let summary = alice.sync().unwrap();
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    for (item, password) in [
+        (aws, "s3cret"),
+        (staging, "staging-pw"),
+        (bank, "4lice"),
+        (to_bob, "for-bob"),
+    ] {
+        assert_eq!(alice.open_item(item).unwrap().1.password, password);
+    }
+    assert_eq!(alice.health_ignored(bank), [Weak].into());
+    // Locked and unlocked again with the new secret, as the platform keeps it now.
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &new_secret, alice_signer).unwrap();
+    alice.sync().unwrap();
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "4lice");
+    assert_eq!(alice.health_ignored(bank), [Weak].into());
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(staging).unwrap().1.password, "staging-pw");
+    // What Bob shared with her comes back through his app, once he has synced.
+    alice.sync().unwrap();
+    assert_eq!(alice.open_item(from_bob).unwrap().1.password, "from-bob");
+}
+
+#[test]
+fn the_owners_change_finishes_when_the_answer_to_finishing_it_is_lost() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let (alice_id, bob_id) = (alice.whoami().user_id, bob.whoami().user_id);
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice.create_group("Ops", &[bob_id, carol_id]).unwrap();
+    alice.create_folder("Staging").unwrap();
+    alice
+        .share_folder_with_group("Staging", "Ops", Role::View)
+        .unwrap();
+    let (overview, details) = login("Staging DB", "staging-pw");
+    let staging = alice.add(Some("Staging"), overview, details).unwrap();
+    let (overview, details) = login("Alice's bank", "4lice");
+    let bank = alice.add(None, overview, details).unwrap();
+    bob.sync().unwrap();
+    let (overview, details) = login("From Bob", "from-bob");
+    let from_bob = bob.add(None, overview, details).unwrap();
+    bob.share_item(from_bob, alice_id, Role::Edit).unwrap();
+    alice.sync().unwrap();
+
+    let new_secret = AccountSecret::generate();
+    alice.start_kit_change(&new_secret).unwrap();
+    drop(alice);
+    let mut alice = Vault::open(
+        &fixture.profile("alice"),
+        &alice_secret,
+        alice_signer.clone(),
+    )
+    .unwrap();
+    alice.resume_kit_change(&new_secret);
+
+    // The server finishes the change, but the answer never reaches her Mac.
+    fixture.lose_answer("/v1/owner/key-change/finish");
+    let first = alice.sync();
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    // The app syncs again, as it does after one with problems.
+    let mut changed = first.as_ref().is_ok_and(|summary| summary.kit_changed);
+    let mut problems = Vec::new();
+    for _ in 0..3 {
+        let summary = alice.sync().unwrap();
+        assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+        changed |= summary.kit_changed;
+        problems.extend(summary.rekey_problems);
+    }
+    assert!(changed, "{problems:?}");
+    assert!(problems.is_empty(), "{problems:?}");
+    for (item, password) in [(aws, "s3cret"), (staging, "staging-pw"), (bank, "4lice")] {
+        assert_eq!(alice.open_item(item).unwrap().1.password, password);
+    }
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &new_secret, alice_signer).unwrap();
+    let summary = alice.sync().unwrap();
+    assert!(summary.rekey_problems.is_empty(), "{summary:?}");
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "4lice");
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(staging).unwrap().1.password, "staging-pw");
+}
+
+#[test]
+fn a_change_the_app_never_heard_was_done_finishes_on_the_next_unlock() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        carol,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice.create_group("Ops", &[bob_id, carol_id]).unwrap();
+    alice.create_folder("Staging").unwrap();
+    alice
+        .share_folder_with_group("Staging", "Ops", Role::View)
+        .unwrap();
+    let (overview, details) = login("Staging DB", "staging-pw");
+    let staging = alice.add(Some("Staging"), overview, details).unwrap();
+    let (overview, details) = login("Alice's bank", "4lice");
+    let bank = alice.add(None, overview, details).unwrap();
+
+    // The sync that finishes the change moves this device to the new keys, but the app
+    // never hears it (it locked meanwhile), so the platform still keeps the old secret as
+    // the account's, and the new one as waiting.
+    let new_secret = AccountSecret::generate();
+    alice.start_kit_change(&new_secret).unwrap();
+    assert!(alice.sync().unwrap().kit_changed);
+    drop(alice);
+
+    // Unlocked with them again: the lists open as before, and the first sync says the
+    // change is done, for the platform to keep the new secret, with nothing failing.
+    let mut alice = Vault::open(
+        &fixture.profile("alice"),
+        &alice_secret,
+        alice_signer.clone(),
+    )
+    .unwrap();
+    alice.resume_kit_change(&new_secret);
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    let summary = alice.sync().unwrap();
+    assert!(summary.kit_changed, "{summary:?}");
+    assert!(summary.rekey_problems.is_empty(), "{summary:?}");
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    let summary = alice.sync().unwrap();
+    assert!(summary.rekey_problems.is_empty(), "{summary:?}");
+    for (item, password) in [(aws, "s3cret"), (staging, "staging-pw"), (bank, "4lice")] {
+        assert_eq!(alice.open_item(item).unwrap().1.password, password);
+    }
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &new_secret, alice_signer).unwrap();
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    let summary = alice.sync().unwrap();
+    assert!(summary.rekey_problems.is_empty(), "{summary:?}");
+    assert_eq!(alice.open_item(bank).unwrap().1.password, "4lice");
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(staging).unwrap().1.password, "staging-pw");
+}
+
+#[test]
+fn a_sync_that_fails_after_moving_to_the_new_keys_leaves_the_next_to_say_so() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    alice.create_folder("Production").unwrap();
+    alice
+        .share_folder("Production", bob_id, Role::Edit)
+        .unwrap();
+    let (overview, details) = login("AWS root", "s3cret");
+    let aws = alice.add(Some("Production"), overview, details).unwrap();
+    alice.create_group("Ops", &[bob_id]).unwrap();
+    alice.sync().unwrap();
+    let new_secret = AccountSecret::generate();
+    let started = alice.start_kit_change(&new_secret).unwrap();
+
+    // The sync that finishes it moves to the new keys, then can't fetch what changed.
+    fixture.lose_answer_after("/v1/sync", 1);
+    assert!(alice.sync().is_err());
+    assert_eq!(alice.whoami().fingerprint, started.fingerprint);
+    // The next one says the change is done, for the platform to keep the new secret.
+    let summary = alice.sync().unwrap();
+    assert!(summary.kit_changed, "{summary:?}");
+    let summary = alice.sync().unwrap();
+    assert!(!summary.kit_changed, "{summary:?}");
+    assert!(summary.rekey_problems.is_empty(), "{summary:?}");
+    drop(alice);
+    let mut alice = Vault::open(&fixture.profile("alice"), &new_secret, alice_signer).unwrap();
+    assert_eq!(app_reload(&mut alice), Vec::<String>::new());
+    alice.sync().unwrap();
+    assert_eq!(alice.open_item(aws).unwrap().1.password, "s3cret");
+    bob.sync().unwrap();
+    assert_eq!(bob.open_item(aws).unwrap().1.password, "s3cret");
 }
 
 #[test]

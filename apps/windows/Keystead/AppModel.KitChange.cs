@@ -251,17 +251,29 @@ internal sealed partial class AppModel
         }
     }
 
+    /// Keeps the new secret as the account's once a sync says the change is done, or drops
+    /// it once one says it ended: at once, whether or not Keystead is still unlocked.
+    private void KeepOrDropNewSecret(SyncResult result)
+    {
+        if (result.KitChanged)
+        {
+            KeepNewSecret();
+        }
+        if (result.KitChangeEnded)
+        {
+            DropNewSecret();
+        }
+    }
+
     /// What a sync said about changes of Recovery Kits.
     private async Task AfterSyncAsync(Vault open, SyncResult result)
     {
         if (result.KitChanged)
         {
-            KeepNewSecret();
             KitChanged = true;
         }
         if (result.KitChangeEnded)
         {
-            DropNewSecret();
             Message = "The change of your Recovery Kit ended without being done: it was cancelled, or it lapsed. "
                 + "Your current kit works as before.";
         }

@@ -7,6 +7,7 @@ use anyhow::{Result, bail};
 use keystead_core::api::{Avatars, PutAvatarRequest};
 use keystead_core::avatars::Avatar;
 use keystead_core::ids::UserId;
+use keystead_core::keys::AccountPublicKeys;
 
 use super::Vault;
 use crate::http::Failure;
@@ -95,12 +96,26 @@ impl Vault {
         self.set_avatar(&[])
     }
 
-    /// Before this account moves to new keys, with a change of its Recovery Kit: keeps its
-    /// picture, which this device took as checked against the old keys, for
-    /// [`Vault::sign_avatar_again`] to sign with the new ones.
-    pub(super) fn keep_avatar_for_new_keys(&mut self) {
-        if let Some(png) = self.avatar(self.profile.user_id) {
-            self.profile.kit_avatar = Some(png.into());
+    /// Before this account moves to `new` keys, with a change of its Recovery Kit: keeps
+    /// its picture, which this device took as checked against the old keys, for
+    /// [`Vault::sign_avatar_again`] to sign with the new ones; unless it's signed with them
+    /// already, as an earlier run of this device did.
+    pub(super) fn keep_avatar_for_new_keys(&mut self, new: &AccountPublicKeys) {
+        let me = self.profile.user_id;
+        let Some(avatar) = self
+            .profile
+            .avatars
+            .iter()
+            .find(|avatar| avatar.user_id == me && !avatar.png.is_empty())
+        else {
+            return;
+        };
+        let signed_with_new = self
+            .profile
+            .trusted_entry(me)
+            .is_some_and(|entry| entry.keys == *new && avatar.verify(entry).is_ok());
+        if !signed_with_new {
+            self.profile.kit_avatar = Some(avatar.png.clone());
         }
     }
 

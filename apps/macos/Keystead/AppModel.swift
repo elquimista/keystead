@@ -2733,6 +2733,15 @@ final class AppModel {
         do {
             let result = try await perform { try $0.sync() }
             launchSteps?.done("synced")
+            // First, even if Keystead locked meanwhile: the vault moved to the new keys, and
+            // opens only with the new secret from now on.
+            if result.kitChanged {
+                keepNewSecret()
+                kitChanged = true
+            }
+            if result.kitChangeEnded {
+                dropNewSecret()
+            }
             lastSyncFailed = false
             // The sync fetched the directory already.
             update(\.users, to: try await perform { try $0.knownUsers() })
@@ -2741,13 +2750,6 @@ final class AppModel {
                 approvedNames += result.approved
             }
             update(\.kitDevices, to: try await perform { try $0.kitDevices() })
-            if result.kitChanged {
-                keepNewSecret()
-                kitChanged = true
-            }
-            if result.kitChangeEnded {
-                dropNewSecret()
-            }
             if !result.revokedInvites.isEmpty {
                 revokedInvites = result.revokedInvites
             }

@@ -26,7 +26,8 @@ use keystead_core::directory::{
 };
 use keystead_core::groups::GroupEntry;
 use keystead_core::items::EncryptedItem;
-use keystead_core::keys::{AccountKeys, AccountSecret};
+use keystead_core::keys::{AccountKeys, AccountPublicKeys, AccountSecret};
+use keystead_core::settings::Settings;
 
 use super::{SyncSummary, Vault};
 use crate::http::Failure;
@@ -48,6 +49,12 @@ pub(super) struct KitRun {
     member: Option<KeyChangeWaiting>,
     /// The owner's change while it waits, as the last sync said (owner only).
     owner: Option<OwnerChangeWaiting>,
+    /// Moved to the new keys on unlocking, as an earlier run had done without its app
+    /// hearing so: the settings as the old keys opened them, for the next sync to seal again
+    /// with the new ones before it says the change is done.
+    resealing: Option<Settings>,
+    /// Moved to the new keys, and no sync has said so yet: one that failed after moving.
+    untold: bool,
 }
 
 impl KitRun {
@@ -135,11 +142,38 @@ impl Vault {
     }
 
     /// The new secret again, after unlocking, while a change started on this device waits:
-    /// a sync finishes the change with it once it's approved, or its wait is over.
+    /// a sync finishes the change with it once it's approved, or its wait is over. If an
+    /// earlier run finished it but its app never heard so (it locked or quit before the
+    /// sync's answer), and still keeps the old secret as the account's, this moves to the
+    /// new keys at once, as what's here opens only with them now; the next sync says the
+    /// change is done, for the platform to keep the new secret.
     pub fn resume_kit_change(&mut self, new_secret: &AccountSecret) {
-        self.kit.new_keys = Some(AccountKeys::derive(new_secret));
+        let new = AccountKeys::derive(new_secret);
+        let new_public = new.public();
+        if self.keys.public() == new_public {
+            return;
+        }
+        if self.moved_to(&new_public) {
+            let settings = self.take_new_keys(new);
+            // The next sync saves it if this can't.
+            let _ = self.save();
+            self.kit.resealing = Some(settings);
+            return;
+        }
+        self.kit.new_keys = Some(new);
         self.kit.since = Some(Instant::now());
         self.prepare_kit_restores();
+    }
+
+    /// Whether this account has moved to `new` already: the owner's keys pinned here, as
+    /// after finishing the hand-over on this device; a member's approved in the directory.
+    fn moved_to(&self, new: &AccountPublicKeys) -> bool {
+        let me = self.profile.user_id;
+        (me == OWNER && self.profile.owner == *new)
+            || self
+                .profile
+                .trusted_entry(me)
+                .is_some_and(|entry| entry.keys == *new)
     }
 
     /// Stops a change of this account's kit before it's done, from any of its devices. On
@@ -190,16 +224,19 @@ impl Vault {
     /// approved, or its wait is over; says so if it ended without. `began` is when the
     /// sync's fetch began.
     pub(super) fn progress_kit_change(&mut self, began: Instant, summary: &mut SyncSummary) {
+        // Moved to the new keys on unlocking: the rest of the move, then say so.
+        if let Some(settings) = self.kit.resealing.take() {
+            self.finish_switch(settings, summary);
+            summary.kit_changed = true;
+            return;
+        }
         let Some(new) = self.kit.new_keys.as_ref() else {
             return;
         };
         let new_public = new.public();
         let me = self.profile.user_id;
         // Done already: approved (a member), or finished in an earlier run (the owner).
-        let done = self
-            .profile
-            .trusted_entry(me)
-            .is_some_and(|entry| entry.keys == new_public);
+        let done = self.moved_to(&new_public);
         if me == OWNER && !done {
             let ready = self.kit.owner.as_ref().filter(|waiting| {
                 waiting.device_id == self.profile.device_id && waiting.handover.to == new_public
@@ -577,6 +614,19 @@ impl Vault {
     /// to sign again once the directory lists the new keys. What was shared with it
     /// directly comes back through others' apps, as after a recovery.
     fn switch_keys(&mut self, new: AccountKeys, summary: &mut SyncSummary) {
+        let settings = self.take_new_keys(new);
+        if let Err(error) = self.save() {
+            summary.rekey_problems.push(format!("{error:#}"));
+        }
+        self.finish_switch(settings, summary);
+    }
+
+    /// The part of moving to the new keys this device does on its own, while it still
+    /// holds the old ones: copies of the account's folders and groups for the new keys,
+    /// kept to give them, the old personal key wrapped for the new keys, its picture kept
+    /// to sign again; then the new keys are this vault's. Returns the settings as the old
+    /// keys open them, to seal again. Until a sync says the change is done, each says so.
+    fn take_new_keys(&mut self, new: AccountKeys) -> Settings {
         let me = self.profile.user_id;
         let new_public = new.public();
         let settings = self.settings();
@@ -584,19 +634,34 @@ impl Vault {
         self.kit.new_keys = Some(new);
         self.prepare_kit_restores();
         let Some(new) = self.kit.new_keys.take() else {
-            return;
+            return settings;
         };
         let earlier = new_public.wrap_personal_key(&self.keys.personal_key(), me);
-        self.keep_avatar_for_new_keys();
+        self.keep_avatar_for_new_keys(&new_public);
+        // The groups' copies here are for the new keys once given to them (by an earlier
+        // run, when unlocking), for the old ones until then.
+        let mut keyring = self.profile.group_keyring(&new);
+        for (&group_id, record) in &self.profile.groups {
+            if !keyring.contains(group_id) {
+                let _ = self
+                    .profile
+                    .add_group_keys(&mut keyring, &self.keys, group_id, record);
+            }
+        }
+        self.groups = keyring;
         self.keys = new;
         if let Ok(wrapped) = earlier
             && self.profile.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
         {
             self.profile.recovered_personal_keys.push(wrapped);
         }
-        if let Err(error) = self.save() {
-            summary.rekey_problems.push(format!("{error:#}"));
-        }
+        self.kit.untold = true;
+        settings
+    }
+
+    /// The rest of moving to the new keys, with the server: the account's folders and
+    /// groups given to them, and its settings sealed again.
+    fn finish_switch(&mut self, settings: Settings, summary: &mut SyncSummary) {
         self.give_kit_restores(summary);
         if settings != Default::default()
             && let Err(error) = self.change_settings(settings)
@@ -662,6 +727,12 @@ impl Vault {
             });
         }
         Ok(true)
+    }
+
+    /// Whether this account moved to new keys and no sync has said so yet, as after one
+    /// that failed once it had: true once, for the sync to say so.
+    pub(super) fn kit_change_untold(&mut self) -> bool {
+        std::mem::take(&mut self.kit.untold)
     }
 
     /// That the team's owner changed their Recovery Kit, until the person dismisses it.

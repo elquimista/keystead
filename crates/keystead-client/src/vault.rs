@@ -2106,6 +2106,10 @@ impl Vault {
         }
         self.synced = Some((self.profile.changes, self.requests, Instant::now()));
         summary.kit_devices = self.kit_devices();
+        // Moved to new keys in this sync, or in one that failed afterwards: said once.
+        if self.kit_change_untold() {
+            summary.kit_changed = true;
+        }
         Ok(summary)
     }
 

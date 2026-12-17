@@ -529,9 +529,12 @@ and `PUT /v1/groups/{id}/members/{user}/secret`, which the server allows for one
 the device that changed the account's keys), keeps the old personal key wrapped for the
 new keys as after a recovery to seal its own items again, seals its settings again, and
 signs the person's picture again (see A person's picture). What was shared with it
-directly comes back through others' apps, as after a recovery. A
-sync that no longer shows the change, begun after the app had the new keys, means it
-ended: the platform drops the new secret.
+directly comes back through others' apps, as after a recovery. The sync that moves it says
+so, for the platform to keep the new secret instead of the old; if the app never hears it
+(it locked, or the sync failed afterwards), the next sync says so, and a device unlocked
+with the old secret and the new one moves to the new keys at once, as what it has opens
+only with them. A sync that no longer shows the change, begun after the app had the new
+keys, means it ended: the platform drops the new secret.
 
 **The owner's change.** Nobody can vouch for the owner's new keys, so the old keys hand
 over to them: `POST /v1/owner/key-change`, `{"handover": {"revision", "from", "to",
