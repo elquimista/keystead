@@ -2,6 +2,20 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.47.1
+
+Fixes for changing a Recovery Kit: your picture stays, and an app that locked while the change was finishing no longer says "decryption failed" when unlocked again. The server works as in 0.47.0, so updating it is optional; the server image is published again as 0.47.1.
+
+**Mac and Windows apps**
+
+- Your picture stays when you change your Recovery Kit. It was signed with your old keys, so everyone's apps dropped it and showed your initial instead; the device that makes the change now signs it again with the new keys. If yours is already gone, set it again once.
+- Setting a picture works again after one was dropped, after a change of your kit or a recovery. It used to fail every time with "another of your devices kept setting your picture first".
+- If Keystead locked, or a sync failed, while the sync that finishes a change of your kit was running, the app kept the old kit's secret. The next unlock then opened with keys that no longer fit, the lists didn't load, and the app said "decryption failed" until it was quit and opened again. The app now keeps the new secret as soon as a sync says the change is done, and an unlock that still has the old one moves to the new keys at once.
+
+**Format**
+
+- `docs/format.md` says how the device that changes a kit signs the person's picture again, and how it finishes a change its app never heard was done.
+
 ## 0.47.0
 
 Back and Forward go through the logins you've looked at, and related logins are quicker to add and easier to tell apart. The server works as in 0.46.0, so updating it is optional; the server image is published again as 0.47.0.
