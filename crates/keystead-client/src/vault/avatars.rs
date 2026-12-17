@@ -32,7 +32,8 @@ impl Vault {
 
     /// Sets your picture, a PNG as [`crate::icons::avatar_png`] drew it, for everyone in
     /// the team; empty takes it away. Another of your devices having set it first, it tries
-    /// once more over theirs.
+    /// once more over theirs; so it does over one the server has that no longer counts,
+    /// signed with keys this account had before a recovery.
     pub fn set_avatar(&mut self, png: &[u8]) -> Result<()> {
         if !self.server_takes_avatars() {
             bail!(NEEDS_0_28);
@@ -44,13 +45,13 @@ impl Vault {
             .iter()
             .find(|entry| entry.user_id == me)
             .map_or(0, |entry| entry.revision);
+        let mut base_version = self
+            .profile
+            .avatars
+            .iter()
+            .find(|avatar| avatar.user_id == me)
+            .map_or(0, |avatar| avatar.version);
         for _ in 0..2 {
-            let base_version = self
-                .profile
-                .avatars
-                .iter()
-                .find(|avatar| avatar.user_id == me)
-                .map_or(0, |avatar| avatar.version);
             let avatar = Avatar::sign(&self.keys, me, revision, base_version + 1, png.to_vec());
             avatar.check()?;
             let request = PutAvatarRequest {
@@ -65,12 +66,22 @@ impl Vault {
                     avatars.sort_by_key(|kept| kept.user_id);
                     self.profile
                         .replace(|profile| &mut profile.avatars, avatars);
+                    // This one replaces any still to be signed with new keys.
+                    if self.profile.kit_avatar.is_some() {
+                        self.profile.kit_avatar = None;
+                    }
                     self.save()?;
                     return Ok(());
                 }
                 Err(Failure::Status { code: 404, .. }) => bail!(NEEDS_0_28),
                 Err(Failure::Status { code: 409, .. }) => {
                     let latest: Avatars = self.call(|client| client.get("/v1/avatars", &[]))??;
+                    // Over the version the server has, whether or not it still counts here.
+                    base_version = latest
+                        .avatars
+                        .iter()
+                        .find(|avatar| avatar.user_id == me)
+                        .map_or(0, |avatar| avatar.version);
                     self.take_avatars(latest.avatars);
                 }
                 Err(error) => return Err(error.into()),
@@ -82,6 +93,32 @@ impl Vault {
     /// Takes your picture away, for everyone in the team.
     pub fn remove_avatar(&mut self) -> Result<()> {
         self.set_avatar(&[])
+    }
+
+    /// Before this account moves to new keys, with a change of its Recovery Kit: keeps its
+    /// picture, which this device took as checked against the old keys, for
+    /// [`Vault::sign_avatar_again`] to sign with the new ones.
+    pub(super) fn keep_avatar_for_new_keys(&mut self) {
+        if let Some(png) = self.avatar(self.profile.user_id) {
+            self.profile.kit_avatar = Some(png.into());
+        }
+    }
+
+    /// After a change of this account's Recovery Kit: its picture, signed with the old keys,
+    /// counts for nobody once the directory lists the new ones, so this device signs it
+    /// again with them, as the next version. Until it can, each sync tries again.
+    pub(super) fn sign_avatar_again(&mut self) {
+        let Some(png) = self.profile.kit_avatar.clone() else {
+            return;
+        };
+        let me = self.profile.user_id;
+        let listed = self
+            .profile
+            .trusted_entry(me)
+            .is_some_and(|entry| entry.keys == self.keys.public());
+        if listed {
+            let _ = self.set_avatar(png.as_slice());
+        }
     }
 
     /// Takes in everyone's pictures as the server gave them, keeping only those whose

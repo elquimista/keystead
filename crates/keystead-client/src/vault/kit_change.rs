@@ -573,8 +573,9 @@ impl Vault {
     /// Moves this account to its new keys while this device still holds the old ones: the
     /// account's folders and groups get copies for the new keys (kept in the profile first,
     /// so none is lost if giving them back fails), the old personal key goes with the new
-    /// keys to open what it sealed, and the settings are sealed again. What was shared with
-    /// it directly comes back through others' apps, as after a recovery.
+    /// keys to open what it sealed, and the settings are sealed again. Its picture is kept
+    /// to sign again once the directory lists the new keys. What was shared with it
+    /// directly comes back through others' apps, as after a recovery.
     fn switch_keys(&mut self, new: AccountKeys, summary: &mut SyncSummary) {
         let me = self.profile.user_id;
         let new_public = new.public();
@@ -586,6 +587,7 @@ impl Vault {
             return;
         };
         let earlier = new_public.wrap_personal_key(&self.keys.personal_key(), me);
+        self.keep_avatar_for_new_keys();
         self.keys = new;
         if let Ok(wrapped) = earlier
             && self.profile.recovered_personal_keys.len() < MAX_RECOVERED_KEYS

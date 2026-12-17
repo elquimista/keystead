@@ -174,6 +174,11 @@ pub struct Profile {
     /// whatever a sync takes away meanwhile. Only the new keys open them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kit_restores: Vec<KitRestore>,
+    /// This account's picture, from when a change of its Recovery Kit moved it to new keys
+    /// until this device has signed it again with them: signed with the old ones, it counts
+    /// for nobody once the directory lists the new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit_avatar: Option<Bytes>,
     pub cursor: i64,
     pub folders: BTreeMap<FolderId, FolderRecord>,
     pub items: BTreeMap<ItemId, EncryptedItem>,
@@ -430,6 +435,7 @@ impl Profile {
             earlier_owners: Vec::new(),
             owner_change_notice: None,
             kit_restores: Vec::new(),
+            kit_avatar: None,
             cursor: 0,
             folders: BTreeMap::new(),
             items: BTreeMap::new(),

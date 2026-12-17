@@ -527,8 +527,9 @@ before taking the rest of that sync in: it still holds the old keys, so it gives
 account's folders and groups to the new ones itself (`PUT /v1/folders/{id}/members/{user}/key`
 and `PUT /v1/groups/{id}/members/{user}/secret`, which the server allows for oneself from
 the device that changed the account's keys), keeps the old personal key wrapped for the
-new keys as after a recovery to seal its own items again, and seals its settings again.
-What was shared with it directly comes back through others' apps, as after a recovery. A
+new keys as after a recovery to seal its own items again, seals its settings again, and
+signs the person's picture again (see A person's picture). What was shared with it
+directly comes back through others' apps, as after a recovery. A
 sync that no longer shows the change, begun after the app had the new keys, means it
 ended: the platform drops the new secret.
 
@@ -1829,7 +1830,10 @@ so the server can't put a picture on someone, nor change one. Apps keep a pictur
 it verifies against its owner's approved directory entry (see Directory), at the revision
 the entry has now, and never take an older version than one they have: an earlier picture
 was signed too. A picture signed with keys someone had before a recovery counts as none
-until they set one again.
+until they set one again, over the version the server has. After a change of their
+Recovery Kit (see Changing a Recovery Kit), the device that made it, which checked their
+picture against the old keys, signs it again with the new ones as the next version, once
+the directory lists them, so it stays.
 
 `GET /v1/avatars` gives `Avatars`, `{"avatars": [Avatar, ...]}`, everyone's as each last set
 it, with a tag (see `/v1/sync`) so a device gets the list only when it changed.

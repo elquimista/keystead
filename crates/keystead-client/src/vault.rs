@@ -2095,6 +2095,8 @@ impl Vault {
             let rekeyed = self.rekey_folders(folders, &mut summary);
             self.do_recovery_duties(duties, &rekeyed, &mut summary);
         }
+        // This account's picture, signed with its new keys now the directory lists them.
+        self.sign_avatar_again();
         self.keep_seen_copy();
         let now = Instant::now();
         if watch_due(self.watch_tried, self.profile.watch_token.is_some(), now) {

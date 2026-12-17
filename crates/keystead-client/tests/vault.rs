@@ -7054,6 +7054,133 @@ fn a_persons_picture_reaches_everyone_signed_and_goes_when_taken_away() {
     );
 }
 
+/// A plain picture of one colour, as an app draws one.
+fn picture(rgb: [u8; 3]) -> Vec<u8> {
+    use std::io::Cursor;
+
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([rgb[0], rgb[1], rgb[2], 255]))
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .unwrap();
+    keystead_client::icons::avatar_png(&bytes).unwrap()
+}
+
+#[test]
+fn a_persons_picture_stays_when_they_change_their_kit() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        mut carol,
+        ..
+    } = team(&fixture);
+    let (alice_id, bob_id) = (alice.whoami().user_id, bob.whoami().user_id);
+    let carol_id = carol.whoami().user_id;
+    alice
+        .approve(carol_id, &carol.whoami().fingerprint)
+        .unwrap();
+    let (alices, bobs) = (picture([240, 150, 60]), picture([30, 90, 220]));
+    alice.set_avatar(&alices).unwrap();
+    bob.set_avatar(&bobs).unwrap();
+    carol.sync().unwrap();
+    assert_eq!(carol.avatar(alice_id), Some(alices.clone()));
+    assert_eq!(carol.avatar(bob_id), Some(bobs.clone()));
+
+    // The owner's change: their device signs their picture again with the new keys.
+    let owner_secret = AccountSecret::generate();
+    alice.start_kit_change(&owner_secret).unwrap();
+    let summary = alice.sync().unwrap();
+    assert!(summary.kit_changed, "{:?}", summary.rekey_problems);
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    alice.sync().unwrap();
+    assert_eq!(alice.avatar(alice_id), Some(alices.clone()));
+
+    // A member's change, once the owner approves it.
+    let bob_secret = AccountSecret::generate();
+    let started = bob.start_kit_change(&bob_secret).unwrap();
+    bob.sync().unwrap();
+    alice
+        .approve_recovery(bob_id, &started.fingerprint)
+        .unwrap();
+    let summary = bob.sync().unwrap();
+    assert!(summary.kit_changed, "{:?}", summary.rekey_problems);
+    assert!(
+        summary.rekey_problems.is_empty(),
+        "{:?}",
+        summary.rekey_problems
+    );
+    bob.sync().unwrap();
+    assert_eq!(bob.avatar(bob_id), Some(bobs.clone()));
+
+    // Everyone sees both pictures, checked against the new keys: a device added from
+    // either new kit, which fetches them afresh, and Carol's.
+    let owner = alice.whoami().fingerprint;
+    for mut vault in [
+        from_kit(&fixture, "Alice's laptop", &owner_secret, None).unwrap(),
+        from_kit(&fixture, "Bob's laptop", &bob_secret, Some(&owner)).unwrap(),
+    ] {
+        vault.sync().unwrap();
+        assert_eq!(vault.avatar(alice_id), Some(alices.clone()));
+        assert_eq!(vault.avatar(bob_id), Some(bobs.clone()));
+    }
+    carol.sync().unwrap();
+    carol.sync().unwrap();
+    assert_eq!(carol.avatar(alice_id), Some(alices.clone()));
+    assert_eq!(carol.avatar(bob_id), Some(bobs.clone()));
+
+    // And either sets a new one over it.
+    let later = picture([20, 160, 90]);
+    alice.set_avatar(&later).unwrap();
+    carol.sync().unwrap();
+    assert_eq!(carol.avatar(alice_id), Some(later));
+}
+
+#[test]
+fn after_a_recovery_the_old_picture_is_gone_and_a_new_one_can_be_set() {
+    use keystead_client::{claim_recovery, finish_recovery};
+
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    bob.set_avatar(&picture([30, 90, 220])).unwrap();
+
+    // Bob loses everything, and comes back with the owner's help: whoever has his old keys
+    // may have set that picture, so it counts as none.
+    let line = alice.start_recovery(bob_id, false).unwrap();
+    let secret = AccountSecret::generate();
+    let signer: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
+    let device_id = DeviceId::random();
+    let claim = claim_recovery(
+        &line,
+        &new_device(&fixture, &secret, device_id, signer.clone()),
+    )
+    .unwrap();
+    alice.approve_recovery(bob_id, &claim.fingerprint).unwrap();
+    let mut new_bob = finish_recovery(
+        &fixture.profile("new-bob"),
+        new_device(&fixture, &secret, device_id, signer),
+        &line,
+    )
+    .unwrap();
+    new_bob.sync().unwrap();
+    assert_eq!(new_bob.avatar(bob_id), None);
+    alice.sync().unwrap();
+    assert_eq!(alice.avatar(bob_id), None);
+
+    // A new one goes over the old one on the server, signed with his new keys.
+    let new = picture([200, 40, 120]);
+    new_bob.set_avatar(&new).unwrap();
+    assert_eq!(new_bob.avatar(bob_id), Some(new.clone()));
+    alice.sync().unwrap();
+    assert_eq!(alice.avatar(bob_id), Some(new));
+}
+
 /// Waits as a device does, on a thread of its own, for up to `seconds`: what it came to,
 /// and how long it took.
 fn wait_aside(
