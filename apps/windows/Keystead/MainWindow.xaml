@@ -28,12 +28,23 @@
                 </Setter.Value>
             </Setter>
             <EventSetter Event="ContextMenuOpening" Handler="NavMenuOpening" />
+            <!-- A heading isn't a place: a click on it goes nowhere, but its + still works. -->
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="NavItemPressed" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsHeader}" Value="True">
-                    <Setter Property="IsEnabled" Value="False" />
                     <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListViewItem">
+                                <ContentPresenter Margin="{TemplateBinding Padding}" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                     <Setter Property="MinHeight" Value="0" />
                     <Setter Property="ToolTip" Value="{x:Null}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsInert}" Value="True">
+                    <Setter Property="IsEnabled" Value="False" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -721,6 +732,11 @@
              at the right. Without Mica, Windows' own title bar stays above, and this row holds
              only the buttons. -->
         <Grid x:Name="TitleBar" Height="48">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="CaptionColumn" Width="138" />
+            </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                 <StackPanel x:Name="TitleNav" Orientation="Horizontal">
                     <Button Style="{StaticResource IconButton}" Width="40" Click="NavToggleClicked"
@@ -742,6 +758,84 @@
                     <TextBlock x:Name="TitleText" Margin="12,0,0,1" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
+            <!-- The page's search in the middle, as Windows 11's own apps put it in their
+                 title bar, with what the page makes beside it: a login, an invite, a group,
+                 or Delete all in Recently deleted. Only the one for the page shown. -->
+            <Grid x:Name="TitleSearch" Grid.Column="1" MaxWidth="460" Margin="16,0" VerticalAlignment="Center">
+                <Grid x:Name="LoginsSearchBar" Visibility="Collapsed">
+                    <Button x:Name="NewLoginButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
+                            ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <Grid Margin="0,0,40,0">
+                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="SearchBox" Padding="10,5,30,6"
+                             Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
+                             TextChanged="SearchChanged" PreviewKeyDown="SearchKeyDown"
+                             AutomationProperties.Name="Search" />
+                    <TextBlock x:Name="SearchHint" Text="Search" IsHitTestVisible="False"
+                               Margin="12,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                               VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+                <Grid x:Name="DeletedSearchBar" Visibility="Collapsed">
+                    <Button x:Name="PurgeAllButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="PurgeAllClicked"
+                            ToolTip="Delete everything here for good now"
+                            AutomationProperties.Name="Delete all">
+                        <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <Grid Margin="0,0,40,0">
+                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="DeletedSearchBox" Padding="10,5,30,6"
+                             Text="{Binding DeletedSearch, UpdateSourceTrigger=PropertyChanged}"
+                             TextChanged="DeletedSearchChanged" PreviewKeyDown="DeletedSearchKeyDown"
+                             AutomationProperties.Name="Search deleted logins" />
+                    <TextBlock x:Name="DeletedSearchHint" Text="Search deleted logins" IsHitTestVisible="False"
+                               Margin="12,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                               VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+                <Grid x:Name="PeopleSearchBar" Visibility="Collapsed">
+                    <Button x:Name="InviteButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
+                            ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
+                        <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <Grid Margin="0,0,40,0">
+                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="PeopleSearchBox" Padding="10,5,30,6" local:Hint.Text="Search people"
+                                 Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Search people" />
+                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" Margin="0,0,10,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+                <Grid x:Name="GroupsSearchBar" Visibility="Collapsed">
+                    <Button x:Name="NewGroupButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
+                            ToolTip="New group" AutomationProperties.Name="New group">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <Grid Margin="0,0,40,0">
+                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="GroupsSearchBox" Padding="10,5,30,6" local:Hint.Text="Search groups"
+                                 Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Search groups" />
+                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" Margin="0,0,10,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+            </Grid>
         </Grid>
 
         <!-- No account on this PC yet. -->
@@ -1040,7 +1134,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Navigation pane. -->
-            <DockPanel Margin="4,4,4,0">
+            <DockPanel Margin="4,4,4,4">
                 <ListView x:Name="FooterList" FocusVisualStyle="{x:Null}" DockPanel.Dock="Bottom" Background="Transparent"
                          BorderThickness="0" Margin="0,4,0,4" SelectionChanged="FooterChanged"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -1052,13 +1146,26 @@
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem x:Name="AccountEntry" Style="{StaticResource NavItemBase}"
-                                 ToolTip="Your account">
-                        <StackPanel Orientation="Horizontal">
+                                 HorizontalContentAlignment="Stretch" ToolTip="Your account">
+                        <DockPanel>
+                            <!-- Sync now and Lock beside your name, as the Mac's sidebar ends: a
+                                 ring while it syncs, and when it last did in its tooltip. -->
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="4,0,-8,0"
+                                        Visibility="{Binding NavLabelVisibility}">
+                                <Grid Width="30" Height="30">
+                                    <Button x:Name="SyncButton" Style="{StaticResource IconButton}" Width="30" Height="30"
+                                            Content="&#xE895;" Click="SyncNowClicked" AutomationProperties.Name="Sync now" />
+                                    <local:ProgressRing x:Name="SyncRing" Width="14" Height="14" Visibility="Collapsed"
+                                                        ToolTip="Syncing…" />
+                                </Grid>
+                                <Button Style="{StaticResource IconButton}" Width="30" Height="30" Content="&#xE72E;"
+                                        Click="LockClicked" ToolTip="Lock (Ctrl+L)" AutomationProperties.Name="Lock" />
+                            </StackPanel>
                             <!-- Your picture, or your initials, as Windows 11's own apps show you. -->
                             <local:PersonCircle Width="20" Height="20" Margin="-2,0" VerticalAlignment="Center"
                                                 PersonName="{Binding Me.Name}" Picture="{Binding MyPicture}" />
                             <TextBlock Text="{Binding Me.Name}" Style="{StaticResource NavLabel}" />
-                        </StackPanel>
+                        </DockPanel>
                     </ListViewItem>
                 </ListView>
                 <!-- When the entries above scroll, a line keeps them apart from Lock, as Windows
@@ -1101,10 +1208,22 @@
                                     <TextBlock Text="{Binding Title}" Style="{StaticResource NavLabel}" />
                                 </DockPanel>
                                 <Grid Visibility="{Binding HeaderVisibility}">
-                                    <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
-                                               Margin="0,10,0,2"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <!-- The heading's words, and the Folders heading's + (New folder,
+                                         Ctrl+Shift+N too), centred on one line: a pixel lower than its
+                                         box would sit, as measured, so the +'s ink centres on the
+                                         words'. Not with the pane folded to icons, where a folder's
+                                         menu has New folder. -->
+                                    <DockPanel Height="16" Margin="0,10,0,2"
+                                               Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24"
+                                                Margin="0,-3,-6,-5" FontSize="12" VerticalAlignment="Center"
+                                                Content="&#xE710;" Click="NewFolderHeaderClicked"
+                                                ToolTip="New folder (Ctrl+Shift+N)" AutomationProperties.Name="New folder"
+                                                Visibility="{Binding AddVisibility}" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </DockPanel>
                                     <!-- Collapsed to icons: a line in place of the heading. -->
                                     <Border Width="16" Margin="0,9,0,8" BorderThickness="0,1,0,0"
                                             HorizontalAlignment="Left"
@@ -1119,8 +1238,8 @@
 
             <!-- The layer: the list and the login, or the account page. -->
             <Border Grid.Column="1" Background="{DynamicResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,1"
-                    CornerRadius="8,0,0,8">
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0"
+                    CornerRadius="8,0,0,0">
                 <DockPanel>
                 <!-- A device added with the Recovery Kit: a warning InfoBar over every page, as
                      the Mac says it on every page, until it's removed or it was you. -->
@@ -1249,36 +1368,9 @@
 
                         <!-- The list, with its search. -->
                         <DockPanel>
-                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
-                                <Button x:Name="NewLoginButton" HorizontalAlignment="Right" Width="32" Height="32"
-                                        MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
-                                        ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
-                                    <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                                </Button>
-                                <Grid Margin="0,0,40,0">
-                                <TextBox x:Name="SearchBox" Padding="10,5,30,6"
-                                         Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
-                                         TextChanged="SearchChanged" PreviewKeyDown="SearchKeyDown"
-                                         AutomationProperties.Name="Search" />
-                                <TextBlock x:Name="SearchHint" Text="Search" IsHitTestVisible="False"
-                                           Margin="12,0,0,0" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                                <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                           VerticalAlignment="Center" Margin="0,0,10,0"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Grid>
-                            <Grid DockPanel.Dock="Top" Margin="14,2,14,4">
-                                <TextBlock Text="{Binding ListTitle}" FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis" Margin="0,0,64,0" />
-                                <TextBlock Text="{Binding CountText}" HorizontalAlignment="Right"
-                                           VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </Grid>
                             <!-- What To change and Password health are for. -->
                             <TextBlock x:Name="ListAboutText" DockPanel.Dock="Top" Text="{Binding ListAbout}"
-                                       FontSize="12" TextWrapping="Wrap" Margin="14,0,14,6"
+                                       FontSize="12" TextWrapping="Wrap" Margin="14,10,14,6"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <!-- Above the list rather than over it, so Password health's folded
                                  Ignored group shows under it. -->
@@ -1301,7 +1393,7 @@
                             <ListView x:Name="LoginList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Rows}"
                                      SelectionMode="Extended" SelectionChanged="LoginListSelectionChanged"
                                      ItemContainerStyle="{StaticResource LoginItem}"
-                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      VirtualizingPanel.IsVirtualizing="True"
                                      VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                                      VirtualizingPanel.VirtualizationMode="Recycling"
@@ -1510,32 +1602,6 @@
                                         </Button>
                                     </StackPanel>
                                 </Grid>
-                                <WrapPanel DockPanel.Dock="Top" Margin="14,10,14,0">
-                                    <Button Style="{StaticResource CommandButton}" Click="CopyPasswordClicked"
-                                            Visibility="{Binding Selected.PasswordVisibility}"
-                                            ToolTip="Copy the password, cleared after 30 seconds (Ctrl+C)">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
-                                            <TextBlock Text="Copy password" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource CommandButton}" Click="CopyUsernameClicked"
-                                            Visibility="{Binding Selected.UsernameVisibility}"
-                                            ToolTip="Copy the username (Ctrl+B)">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE77B;" Style="{StaticResource CommandGlyph}" />
-                                            <TextBlock Text="Copy username" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource CommandButton}" Click="OpenWebsiteClicked"
-                                            Visibility="{Binding Selected.WebsiteVisibility}"
-                                            ToolTip="Open the website in your browser (Ctrl+U)">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8A7;" Style="{StaticResource CommandGlyph}" />
-                                            <TextBlock Text="Open website" />
-                                        </StackPanel>
-                                    </Button>
-                                </WrapPanel>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                                     <StackPanel Margin="20,10,20,20">
                                         <Border x:Name="ArchivedBar" Margin="0,0,0,10" Padding="12,9"
@@ -1900,39 +1966,11 @@
                         </Grid.ColumnDefinitions>
 
                         <DockPanel>
-                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
-                                <Button x:Name="PurgeAllButton" HorizontalAlignment="Right" Width="32" Height="32"
-                                        MinWidth="0" MinHeight="0" Padding="0" Click="PurgeAllClicked"
-                                        ToolTip="Delete everything here for good now"
-                                        AutomationProperties.Name="Delete all">
-                                    <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                                </Button>
-                                <Grid Margin="0,0,40,0">
-                                <TextBox x:Name="DeletedSearchBox" Padding="10,5,30,6"
-                                         Text="{Binding DeletedSearch, UpdateSourceTrigger=PropertyChanged}"
-                                         TextChanged="DeletedSearchChanged" PreviewKeyDown="DeletedSearchKeyDown"
-                                         AutomationProperties.Name="Search deleted logins" />
-                                <TextBlock x:Name="DeletedSearchHint" Text="Search deleted logins" IsHitTestVisible="False"
-                                           Margin="12,0,0,0" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                                <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                           VerticalAlignment="Center" Margin="0,0,10,0"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Grid>
-                            <Grid DockPanel.Dock="Top" Margin="14,2,14,4">
-                                <TextBlock Text="Recently deleted" FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis" Margin="0,0,64,0" />
-                                <TextBlock Text="{Binding DeletedCountText}" HorizontalAlignment="Right"
-                                           VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </Grid>
                             <Grid>
                                 <ListView x:Name="DeletedList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding DeletedRows}"
                                          SelectionMode="Extended" SelectionChanged="DeletedListSelectionChanged"
                                          ItemContainerStyle="{StaticResource DeletedItem}"
-                                         Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                         Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                          VirtualizingPanel.IsVirtualizing="True"
                                          VirtualizingPanel.VirtualizationMode="Recycling"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -2054,30 +2092,13 @@
                             <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
                         <DockPanel>
-                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
-                                <Button x:Name="InviteButton" HorizontalAlignment="Right" Width="32" Height="32"
-                                        MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
-                                        ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
-                                    <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                                </Button>
-                                <Grid Margin="0,0,40,0">
-                                    <TextBox x:Name="PeopleSearchBox" Padding="10,5,30,6" local:Hint.Text="Search people"
-                                             Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Search people" />
-                                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                               VerticalAlignment="Center" Margin="0,0,10,0"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Grid>
-                            <TextBlock DockPanel.Dock="Top" Text="People" FontWeight="SemiBold" Margin="14,2,14,4" />
                             <TextBlock x:Name="PeopleEmpty" DockPanel.Dock="Top" Text="{Binding PeopleEmptyText}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ListView x:Name="PeopleList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding PeopleRows}"
                                      SelectedItem="{Binding SelectedPerson}"
                                      ItemContainerStyle="{StaticResource TeamItem}"
-                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      AutomationProperties.Name="People">
                                 <ListView.ItemTemplate>
@@ -2164,30 +2185,13 @@
                             <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
                         <DockPanel>
-                            <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
-                                <Button x:Name="NewGroupButton" HorizontalAlignment="Right" Width="32" Height="32"
-                                        MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
-                                        ToolTip="New group" AutomationProperties.Name="New group">
-                                    <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                                </Button>
-                                <Grid Margin="0,0,40,0">
-                                    <TextBox x:Name="GroupsSearchBox" Padding="10,5,30,6" local:Hint.Text="Search groups"
-                                             Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Search groups" />
-                                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                               VerticalAlignment="Center" Margin="0,0,10,0"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                </Grid>
-                            </Grid>
-                            <TextBlock DockPanel.Dock="Top" Text="Groups" FontWeight="SemiBold" Margin="14,2,14,4" />
                             <TextBlock x:Name="GroupsEmpty" DockPanel.Dock="Top" Text="{Binding GroupsEmptyText}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ListView x:Name="GroupList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding GroupRows}"
                                      SelectedItem="{Binding SelectedGroup}"
                                      ItemContainerStyle="{StaticResource TeamItem}"
-                                     Background="Transparent" BorderThickness="0" Padding="4,0,4,4"
+                                     Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      AutomationProperties.Name="Groups">
                                 <ListView.ItemTemplate>
@@ -2584,28 +2588,28 @@
             <GridSplitter x:Name="PaneEdge" Grid.Column="0" Width="8" Margin="0,0,-4,0" HorizontalAlignment="Right"
                           Style="{StaticResource PaneEdge}" ResizeBehavior="CurrentAndNext"
                           DragCompleted="PaneEdgeMoved" />
-
-            <!-- Status bar: what was just copied, and syncing, with Sync now beside when it last
-                 did, as the Mac's sidebar has its sync button at its foot: a ring while it syncs. -->
-            <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="14,1,8,2">
-                <TextBlock Text="{Binding Notice}" FontSize="12" TextTrimming="CharacterEllipsis"
-                           Margin="0,0,200,0" VerticalAlignment="Center" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <TextBlock Text="{Binding SyncStatus}" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <Grid Width="28" Height="26" Margin="4,0,0,0">
-                        <Button x:Name="SyncButton" Style="{StaticResource IconButton}" Width="28" Height="26"
-                                FontSize="12" Content="&#xE895;" Click="SyncNowClicked"
-                                ToolTip="Syncs on its own every few minutes. Sync now (F5)"
-                                AutomationProperties.Name="Sync now" />
-                        <local:ProgressRing x:Name="SyncRing" Width="14" Height="14" Visibility="Collapsed"
-                                            ToolTip="Syncing…" />
-                    </Grid>
-                </StackPanel>
-            </Grid>
         </Grid>
 
         <!-- Why something failed, or what to know about it. -->
+        <!-- What was just done, as copying, floating over the window's foot as the Mac's notice
+             does, and gone after a few seconds, or with the clipboard after 30; the pointer
+             goes through it to what's under. -->
+        <Border x:Name="NoticeToast" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="24,0,24,18" MaxWidth="560" Padding="12,8,16,8" CornerRadius="8" BorderThickness="1"
+                IsHitTestVisible="False" Visibility="Collapsed"
+                Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.16" />
+            </Border.Effect>
+            <DockPanel>
+                <TextBlock Text="&#xE930;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                           Margin="0,0,10,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
         <!-- What went wrong, or what to know, as an InfoBar: a warning, or information for news,
              as after joining; its ✕ closes it, as the Mac's banner's does. -->
         <Border x:Name="MessageBar" Grid.Row="2" Margin="8,4,8,8" Padding="12,6,6,6" CornerRadius="4" BorderThickness="1"

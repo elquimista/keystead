@@ -40,6 +40,11 @@ internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string
     int Depth = 0, NavFold? Fold = null, bool IsLevel = false, bool Archived = false)
 {
     public bool IsHeader => Kind == NavKind.Header;
+    /// The Folders heading, with New folder's + beside it.
+    public bool HasAdd => Kind == NavKind.Header && Title == "Folders";
+    /// A heading with nothing to press on it.
+    public bool IsInert => IsHeader && !HasAdd;
+    public Visibility AddVisibility => HasAdd ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EntryVisibility => IsHeader ? Visibility.Collapsed : Visibility.Visible;
     public Visibility HeaderVisibility => IsHeader ? Visibility.Visible : Visibility.Collapsed;
     /// Folders inside folders step in, as in File Explorer's navigation pane.

@@ -18,19 +18,24 @@ logins, People, Groups, Recently deleted, your account) rise in. Motion follows 
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
-archive; locking and your account at its foot), whose edge drags it wider or narrower, as
-File Explorer's does, which collapses to icons in a narrow
-window; the list with its search, each login's username and, outside a folder's own list,
+archive; your account at its foot, with Sync now and Lock beside your name as the Mac's
+sidebar ends, Lock its own row only when the pane is folded to icons), whose edge drags it
+wider or narrower, as File Explorer's does, which collapses to icons in a narrow
+window; the list, each login's username and, outside a folder's own list,
 where it lives (its folder, whose it is, or who it's shared with), or in the Archive why
 and when it was archived, as the Mac's lists say, its edge dragged to make it wider or
 narrower (the same in People and Groups, and kept, as the pane's width is, in
-`settings.json`), short of crowding the login beside it; and the selected login, with a command bar and its
-details in a card. Spacing is compact. The window runs up into its title bar over Mica,
+`settings.json`), short of crowding the login beside it; and the selected login, with a command bar
+(Edit, Share and more) and its details in a card, each row with its own copy and open buttons,
+as on the Mac. The page's search is in the title bar, as Windows 11's own apps put it, its
+hint saying how many there are ("Search 14 logins"), with what the page makes beside it: a
+new login, an invite, a group, or Delete all in Recently deleted. Spacing is compact. The window runs up into its title bar over Mica,
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
 layouts; before Windows 11 22H2 or in a high contrast theme, Windows' title bar stays and
-the buttons have a row under it. The status bar says when it last synced, with Sync now beside it (F5), as the Mac's sidebar
-has its sync button. What went wrong, or what to know, shows in an InfoBar at the window's
+the buttons have a row under it. There's no status bar: Sync now's tooltip says when it last
+synced (F5 syncs too), and what was just done, as copying, floats over the window's foot
+for a few seconds, or until the clipboard clears, as the Mac's notice does. What went wrong, or what to know, shows in an InfoBar at the window's
 foot, a warning or (as after joining) information, with ✕ to close it, as the Mac's banner;
 every question is asked in the window's own dialog. Menus show each command's icon, as Windows 11's do;
 folders to move a login to (or share) are a tree, each by its own name, searched by name;
@@ -148,7 +153,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   and one-time codes kept. `--check` exports, refuses a wrong passphrase, reads the file
   back and has the guest import it.
 - **Folders**, as on the Mac (`AppModel.Folders.cs`, `MainWindow.Folders.cs`): New folder,
-  under the folders in the navigation pane (Ctrl+Shift+N), makes one only you can see
+  the + by the Folders heading in the navigation pane (Ctrl+Shift+N), makes one only you can see
   until you share it. A folder's right-click menu has New folder inside… (named "Parent /
   Name", starting out shared like its parent unless that's unticked), Share… (Access… for
   someone who doesn't manage it), Rename… (the folders inside it you manage follow) and
@@ -161,7 +166,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   open after locking and restarting, kept in `settings.json` by folder ID, never by name.
   Showing a folder, such as one just made inside another, opens those it's inside. A level
   that's no folder of its own, as older imports left above the folders they made, shows
-  too, with New folder inside…. The list is titled with a folder's whole name.
+  too, with New folder inside….
 - **Several folders at once**, as on the Mac: Ctrl- or Shift-click folders in the
   navigation pane to select them together, as Mail's mailboxes; the list shows their
   logins together, under "2 folders", and right-clicking one of them offers Delete 2
@@ -524,7 +529,8 @@ account page's Security section, with `wrongpassword` (a wrong one typed) and
 `askpassword` (its dialog); `setpassword` opens Use a Keystead password's dialog, and `signout` Sign out's. The page
 `chooseunlock` is Choose how to unlock Keystead, with `choosepassword` choosing the
 password.
-`message=<text>` shows a message in the InfoBar at the window's foot. Snapshots draw without motion, unless `motion=<ms>` keeps it on and draws that long
+`message=<text>` shows a message in the InfoBar at the window's foot, and `notice=<text>`
+what was just done, floating over it. Snapshots draw without motion, unless `motion=<ms>` keeps it on and draws that long
 after the page shows, or after `then=<page>` follows it, to see it part way. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a

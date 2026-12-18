@@ -93,7 +93,7 @@ public partial class MainWindow
                 Add("Delete folder…", MenuIcons.Delete, () => AskToDeleteFolderAsync(folder));
             }
         }
-        else if (entry.Kind == NavKind.NewFolder)
+        else if (entry.HasAdd)
         {
             Add("New folder…", MenuIcons.NewFolder, () => NewFolderAsync(parent: null), gesture: "Ctrl+Shift+N");
         }

@@ -227,6 +227,11 @@ public partial class App : Application
         {
             model.Message = message;
         }
+        // `notice=<text>`: what was just done, floating over the window's foot.
+        if (Option("notice") is { } notice)
+        {
+            model.ShowDemoNotice(notice);
+        }
 #endif
 #if DEBUG
         if (page == Phase.ChooseUnlock)

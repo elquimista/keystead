@@ -59,6 +59,8 @@ public partial class MainWindow
             WindowChrome.SetWindowChrome(this, null);
         }
         TitleIdentity.Visibility = ContentInTitleBar ? Visibility.Visible : Visibility.Collapsed;
+        // Room for Windows' own minimize, maximize and close, beside the search.
+        CaptionColumn.Width = new GridLength(ContentInTitleBar ? 138 : 0);
         FitFrame();
         ShowTitleBar();
     }

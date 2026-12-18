@@ -425,7 +425,8 @@ internal static class EditCheck
         // Folders: a new one, shared; one inside it shared alike; both renamed at once; then
         // deleted together, the login inside going to Recently deleted.
         NavEntry Folder(string name) => model.Sections.First(entry => entry.Folder == name);
-        Check(model.Sections.Any(entry => entry.Kind == NavKind.NewFolder), "New folder is under the folders");
+        Check(model.Sections.Any(entry => entry.HasAdd) && model.Sections.All(entry => entry.Kind != NavKind.NewFolder),
+            "New folder is a + by the Folders heading, not a row of its own");
         Check(await model.CreateFolderAsync("Clients", null, shareLikeParent: false) is null && model.ShownFolder == "Clients"
             && model.ManagesFolder("Clients"), "New folder makes one of yours, and shows it");
         var folderTargets = (await model.FolderSharingAsync("Clients"))!.Targets;

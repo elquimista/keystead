@@ -196,6 +196,8 @@ public partial class MainWindow : Window
         KitNotice.Visibility = Visible(model.KitDevices.Count > 0);
         ShowKitChange();
         ShowSync();
+        ShowTitleSearch();
+        ShowNotice();
         MovePlaceIn(phaseChanged);
     }
 
@@ -204,6 +206,39 @@ public partial class MainWindow : Window
     {
         SyncButton.Visibility = Visible(!model.IsSyncing);
         SyncRing.Visibility = Visible(model.IsSyncing);
+        // When it last synced, where the status bar said it.
+        SyncButton.ToolTip = "Syncs on its own every few minutes. Sync now (F5)"
+            + (model.SyncStatus.Length > 0 && !model.IsSyncing ? $"\n{model.SyncStatus}" : "");
+        // Lock has a row of its own only with the pane folded to icons, where it can't sit
+        // beside your name.
+        LockEntry.Visibility = Visible(!model.NavExpanded);
+    }
+
+    /// The page's search in the title bar, with what the page makes beside it; its hint
+    /// says how many there are, as the line over the list did.
+    private void ShowTitleSearch()
+    {
+        var unlocked = model.Phase == Phase.Unlocked;
+        LoginsSearchBar.Visibility = Visible(unlocked && model.ShowsLogins);
+        DeletedSearchBar.Visibility = Visible(unlocked && model.IsDeletedPage);
+        PeopleSearchBar.Visibility = Visible(unlocked && model.IsPeoplePage);
+        GroupsSearchBar.Visibility = Visible(unlocked && model.IsGroupsPage);
+        SearchHint.Text = model.CountText.Length > 0 ? $"Search {model.CountText}" : "Search";
+        var deleted = model.DeletedRows.Count;
+        DeletedSearchHint.Text = model.DeletedCountText.Length == 0 ? "Search deleted logins"
+            : deleted == 1 ? "Search 1 deleted login" : $"Search {deleted:N0} deleted logins";
+    }
+
+    /// What was just done, floating over the window's foot while it lasts.
+    private void ShowNotice()
+    {
+        var shown = model.Phase == Phase.Unlocked && model.Notice.Length > 0;
+        if (shown && NoticeToast.Visibility != Visibility.Visible && Animates)
+        {
+            RiseIn(NoticeToast, 12);
+        }
+        NoticeToast.Visibility = Visible(shown);
+        NoticeText.Text = model.Notice;
     }
 
     private async void SyncNowClicked(object sender, RoutedEventArgs e)
@@ -1111,6 +1146,31 @@ public partial class MainWindow : Window
         model.ShowPlaces([.. SectionList.SelectedItems.OfType<NavEntry>()], clicked);
         Update();
     }
+
+    /// A heading isn't a place: pressing it goes nowhere, but the Folders heading's + works.
+    private void NavItemPressed(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListViewItem { DataContext: NavEntry { IsHeader: true } }
+            && !(e.OriginalSource is DependencyObject pressed && FindParent<Button>(pressed) is not null))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private static T? FindParent<T>(DependencyObject child) where T : DependencyObject
+    {
+        for (var at = child; at is not null; at = at is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+            ? System.Windows.Media.VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at))
+        {
+            if (at is T found)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private async void NewFolderHeaderClicked(object sender, RoutedEventArgs e) => await NewFolderAsync(parent: null);
 
     private void FooterChanged(object sender, SelectionChangedEventArgs e)
     {

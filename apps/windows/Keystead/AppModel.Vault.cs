@@ -224,7 +224,7 @@ internal sealed partial class AppModel
         private set => Set(ref archivedNote, value);
     }
 
-    /// What was just copied, in the status bar.
+    /// What was just done, as copying, floating over the window's foot while it lasts.
     private string notice = "";
     public string Notice
     {
@@ -300,7 +300,6 @@ internal sealed partial class AppModel
         {
             entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
         }
-        entries.Add(new(NavKind.NewFolder, "New folder", "\uE8F4"));
         if (items.Any(item => item.ArchivedAt is not null))
         {
             // With the archived folders under it, as Mail nests mailboxes.
@@ -854,6 +853,11 @@ internal sealed partial class AppModel
         var word = item.PasswordLabel.Length > 0 ? item.PasswordLabel : "Password";
         return capital ? word : word.ToLower(System.Globalization.CultureInfo.CurrentCulture);
     }
+
+#if DEBUG
+    /// `--snapshot … notice=<text>`: what was just done, as after copying.
+    public void ShowDemoNotice(string text) => Noted(text, secret: false);
+#endif
 
     private void Noted(string text, bool secret)
     {
