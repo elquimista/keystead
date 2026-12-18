@@ -35,8 +35,8 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   lives in three files). Pushing the tag publishes the server image to
   `ghcr.io/elquimista/keystead-server` and attaches the Mac app to the tag's GitHub release
   (`.github/workflows/release.yml`), signed with the owner's Apple Development certificate
-  from repository secrets, not notarized, and the Windows app as x64 and ARM64 zips
-  (`.github/workflows/windows.yml`), not signed. Tagging, pushing and the secrets are the
+  from repository secrets, not notarized, and the Windows app as x64 and ARM64 installers and
+  zips (`.github/workflows/windows.yml`), not signed. Tagging, pushing and the secrets are the
   user's call.
 - Compatibility: a new app must keep working with older servers, checking what the server
   can do (`item_format` in `/v1/health`, or a 404) and saying what to update instead of
@@ -61,7 +61,7 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   prompts, so a person runs them, on the PC's desktop; a Debug build with `--nohello` sets
   up and unlocks with a Keystead password instead, so it can be tried without them.
   `scripts\package.ps1` makes a
-  release's zip for the PC's processor; its version comes from the root `Cargo.toml`
+  release's zip and installer (with Inno Setup) for the PC's processor; its version comes from the root `Cargo.toml`
 
 ## Rules
 

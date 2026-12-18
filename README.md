@@ -438,10 +438,12 @@ tag's GitHub release are never replaced; delete one there first to replace it on
   `Keystead-0.2.1.zip` and its SHA-256 checksum to the release;
 - builds the Windows app on the tagged commit with the
   [Windows workflow](.github/workflows/windows.yml), on an x64 and an ARM64 runner, checks
-  each starts and is the tag's version, and attaches `Keystead-0.2.1-windows-x64.zip` and
-  `Keystead-0.2.1-windows-arm64.zip`, with their checksums, to the release.
+  each starts and is the tag's version, and attaches the installers,
+  `Keystead-0.2.1-windows-x64-setup.exe` and `Keystead-0.2.1-windows-arm64-setup.exe`, and
+  the portable `Keystead-0.2.1-windows-x64.zip` and `Keystead-0.2.1-windows-arm64.zip`, with
+  their checksums, to the release.
 
-Each zip's build provenance is recorded, so `gh attestation verify Keystead-0.2.1.zip --repo
+Each zip's and installer's build provenance is recorded, so `gh attestation verify Keystead-0.2.1.zip --repo
 elquimista/keystead` shows this workflow built it from the tag.
 
 The image doesn't wait for the apps, and the apps don't wait for each other: GitHub's macOS
@@ -514,10 +516,11 @@ and a signing step in the Windows workflow, kept to tag runs as the Mac app's ce
 is. Signed builds also start with fewer warnings as the certificate gains SmartScreen's
 trust.
 
-The workflow builds each zip with `apps/windows/scripts/package.ps1`, which anyone can run
-on a Windows PC to make the same zip for that kind of processor (see
-[apps/windows/README.md](apps/windows/README.md)). Running the Windows workflow by hand from
-the Actions tab keeps both zips for a week, to try a build before a release.
+The workflow builds each zip and installer with `apps/windows/scripts/package.ps1`, which
+anyone can run on a Windows PC with Inno Setup to make the same for that kind of processor
+(see [apps/windows/README.md](apps/windows/README.md)); it installs Inno Setup, a version
+pinned by its SHA-256, from Inno Setup's own GitHub releases. Running the Windows workflow by
+hand from the Actions tab keeps them for a week, to try a build before a release.
 
 ## License
 

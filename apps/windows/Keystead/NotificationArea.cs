@@ -143,14 +143,17 @@ internal sealed class NotificationArea : IDisposable
 }
 
 /// One Keystead per Windows user and build: starting it again while it runs, as from the
-/// Start menu with its window closed, shows that one's window instead.
+/// Start menu with its window closed, shows that one's window instead. Its installer, to
+/// update or uninstall it, asks it to quit, as the icon's Quit does (installer\Keystead.iss).
 internal static class SingleInstance
 {
     private static Mutex? running;
     private static EventWaitHandle? show;
+    private static EventWaitHandle? quit;
 
     private static string RunningName => $@"Local\{AppIdentity.Name} running";
     private static string ShowName => $@"Local\{AppIdentity.Name} show";
+    private static string QuitName => $@"Local\{AppIdentity.Name} quit";
 
     /// True for the first; the others ask it to show its window and quit.
     public static bool Claim()
@@ -170,11 +173,14 @@ internal static class SingleInstance
         return false;
     }
 
-    /// Shows the window when another start asks.
-    public static void Listen(Action showWindow)
+    /// Shows the window when another start asks, and quits when the installer does.
+    public static void Listen(Action showWindow, Action quitApp)
     {
         show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Application.Current?.Dispatcher.BeginInvoke(showWindow),
+            null, Timeout.Infinite, executeOnlyOnce: false);
+        quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitName);
+        ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Application.Current?.Dispatcher.BeginInvoke(quitApp),
             null, Timeout.Infinite, executeOnlyOnce: false);
     }
 }

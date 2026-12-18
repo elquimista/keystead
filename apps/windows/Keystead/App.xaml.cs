@@ -165,7 +165,7 @@ public partial class App : Application
                 var withoutHelloWindow = new MainWindow(withoutHello);
                 withoutHelloWindow.Show();
                 StartNotificationArea(withoutHello, withoutHelloWindow);
-                SingleInstance.Listen(() => notificationArea?.ShowWindow());
+                SingleInstance.Listen(() => notificationArea?.ShowWindow(), withoutHelloWindow.Quit);
                 break;
             case ["--demo", "--autolocktest"]:
                 // As the Mac's -autoLockTest: the time since Keystead was last used, every
@@ -188,7 +188,7 @@ public partial class App : Application
                 var window = new MainWindow(model);
                 window.Show();
                 StartNotificationArea(model, window);
-                SingleInstance.Listen(() => notificationArea?.ShowWindow());
+                SingleInstance.Listen(() => notificationArea?.ShowWindow(), window.Quit);
                 model.Updates.StartAutomaticChecks();
                 break;
         }

@@ -2,11 +2,12 @@ name: Windows app
 
 # Packages the Windows app for x64 and ARM64 PCs, each on a runner of its kind, with
 # apps/windows/scripts/package.ps1: Keystead.exe on its own, with .NET inside it, zipped
-# with its checksum, once it has started and reported the workspace's version and the
-# core's. Runs on pull requests, beside every release (on the tagged commit), and by hand
-# from the Actions tab, where the zips are kept for a week to try on a PC.
+# with its checksum, and its installer, Keystead-<version>-windows-<arch>-setup.exe, with
+# its own, once each has started and reported the workspace's version and the core's. Runs
+# on pull requests, beside every release (on the tagged commit), and by hand from the
+# Actions tab, where they're kept for a week to try on a PC.
 #
-# On a release it keeps the zips for the release workflow, which attaches them to the tag's
+# On a release it keeps them for the release workflow, which attaches them to the tag's
 # GitHub release once CI has passed. They aren't signed yet: there's no Windows
 # code-signing certificate, so SmartScreen asks the first time each version opens.
 on:
@@ -53,16 +54,35 @@ jobs:
         run: >
           cargo install uniffi-bindgen-cs --locked
           --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "v0.12.1+v0.32.2"
+      # Inno Setup, for the installer: a version from its own GitHub release, checked against
+      # the SHA-256 GitHub lists for it, installed where the next step finds it. Its compiler
+      # is x86, which ARM64 Windows runs.
+      - name: Install Inno Setup
+        run: |
+          $installer = "$env:RUNNER_TEMP\innosetup-6.7.4.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") {
+            Write-Output "::error::innosetup-6.7.4.exe isn't the one pinned here (SHA-256 $hash)"
+            exit 1
+          }
+          Start-Process $installer -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          if (-not (Test-Path "$env:RUNNER_TEMP\InnoSetup\ISCC.exe")) {
+            Write-Output "::error::Inno Setup didn't install"
+            exit 1
+          }
       - name: Package the app
-        run: apps\windows\scripts\package.ps1 -Architecture ${{ matrix.architecture }}
+        run: apps\windows\scripts\package.ps1 -Architecture ${{ matrix.architecture }} -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
       - name: Check it's the tag's version
         if: inputs.publish
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          $zip = "apps\windows\build\publish\Keystead-$version-windows-${{ matrix.architecture }}.zip"
-          if (-not (Test-Path $zip)) {
-            Write-Output "::error::There's no ${zip}: the app's version, from Cargo.toml, isn't the tag's."
-            exit 1
+          $name = "apps\windows\build\publish\Keystead-$version-windows-${{ matrix.architecture }}"
+          foreach ($file in "$name.zip", "$name-setup.exe") {
+            if (-not (Test-Path $file)) {
+              Write-Output "::error::There's no ${file}: the app's version, from Cargo.toml, isn't the tag's."
+              exit 1
+            }
           }
       - name: Keep it for the release workflow, or to try
         if: inputs.publish || github.event_name == 'workflow_dispatch'

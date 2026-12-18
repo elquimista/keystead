@@ -392,19 +392,29 @@ Mac's Debug app has its own app id: a Debug build never touches a Release build'
 
 ## Installing
 
-Each release on GitHub has the app for x64 PCs, `Keystead-<version>-windows-x64.zip`, and
-for PCs with an ARM processor, such as a Snapdragon, `Keystead-<version>-windows-arm64.zip`
-(Settings › System › About says which a PC has). Each holds one file, `Keystead.exe`, with
-.NET inside it, so nothing else needs installing. Drag it out of the zip to a folder of its
-own, open it there, and pin it to Start or the taskbar if you like. When a newer version
-is out, Keystead says so (in versions after 0.36.0); to update, replace the exe with the new version's.
+Each release on GitHub has the app for x64 PCs and for PCs with an ARM processor, such as a
+Snapdragon (Settings › System › About says which a PC has), two ways:
+
+- **Installed** (0.50.0 and later): `Keystead-<version>-windows-x64-setup.exe`, or
+  `-arm64-setup.exe`, installs Keystead for you alone, without an administrator, to
+  `%LOCALAPPDATA%\Programs\Keystead`, with a shortcut in the Start menu and an entry in
+  Settings › Apps to uninstall it (`installer\Keystead.iss`). To update, open the next
+  version's setup: it closes Keystead first if it's running.
+- **Portable**: `Keystead-<version>-windows-x64.zip`, or `-arm64.zip`, holds one file,
+  `Keystead.exe`. Drag it out of the zip to a folder of its own, open it there, and pin it to
+  Start or the taskbar if you like. To update, replace the exe with the new version's.
+
+Either way .NET is inside, so nothing else needs installing, and when a newer version is out,
+Keystead says so (in versions after 0.36.0).
 It needs Windows 10 version 2004 or later, or Windows 11, with
 Windows Hello (a PIN is enough) and a TPM, which every Windows 11 PC has.
 
-It isn't signed yet, so the first time each version opens, Windows says it protected your
-PC: choose **More info**, then **Run anyway**. The first start also takes a moment longer,
-while it unpacks its libraries to `%TEMP%\.net\Keystead`. Your account isn't in the exe:
-it stays in `%LOCALAPPDATA%\Keystead`, so replacing or moving the exe keeps it.
+It isn't signed yet, so the first time each version's setup or portable exe opens, Windows
+says it protected your PC: choose **More info**, then **Run anyway**. The portable exe's first
+start also takes a moment longer, while it unpacks its libraries to `%TEMP%\.net\Keystead`;
+the installed app is a folder that needs no unpacking. Your account isn't in either: it stays
+in `%LOCALAPPDATA%\Keystead`, so updating, uninstalling, moving the exe or going from one to
+the other keeps it. The two are the same app, so only one runs at a time.
 
 ## Building
 
@@ -445,12 +455,15 @@ where a newer .NET is too. The app's version is the workspace's, read from the r
 powershell -ExecutionPolicy Bypass -File apps\windows\scripts\package.ps1
 ```
 
-makes the zip a release has, for the PC's kind of processor, in `apps\windows\build\publish`:
-it builds the core optimized, publishes `Keystead.exe` on its own with .NET inside it
-(self-contained and single-file, as `Keystead.csproj` explains), checks that
-`Keystead.exe --version` loads the core and reports the workspace's version, then zips it
-with its SHA-256 checksum. The [Windows workflow](../../.github/workflows/windows.yml) runs
-it on an x64 and an ARM64 runner for every pull request and release. `Keystead.exe
+makes the zip and the installer a release has, for the PC's kind of processor, in
+`apps\windows\build\publish`: it builds the core optimized, publishes `Keystead.exe` on its
+own with .NET inside it (self-contained and single-file, as `Keystead.csproj` explains),
+checks that `Keystead.exe --version` loads the core and reports the workspace's version, then
+zips it with its SHA-256 checksum; then publishes it again as a folder, checks that the same
+way, and makes the installer from it with Inno Setup 6 (`winget install JRSoftware.InnoSetup`,
+or `-Iscc <path to ISCC.exe>`), with its checksum. The
+[Windows workflow](../../.github/workflows/windows.yml) runs it on an x64 and an ARM64 runner
+for every pull request and release. `Keystead.exe
 --version` prints the app's version, the core's and the processor it runs as.
 
 The icons, `Keystead\Assets\Keystead.ico` and `Keystead-Dev.ico` (with the Mac's Dev

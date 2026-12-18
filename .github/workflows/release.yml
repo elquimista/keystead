@@ -118,11 +118,11 @@ jobs:
 
           ## Windows app
 
-          Download **Keystead-$VERSION-windows-x64.zip**, or **Keystead-$VERSION-windows-arm64.zip** if Settings › System › About lists an ARM processor, such as a Snapdragon. Open it, drag Keystead.exe to a folder of its own, and open it there. It needs Windows 10 version 2004 or later, or Windows 11, with Windows Hello (a PIN is enough) and a TPM; .NET is inside it.
+          Download **Keystead-$VERSION-windows-x64-setup.exe**, or **Keystead-$VERSION-windows-arm64-setup.exe** if Settings › System › About lists an ARM processor, such as a Snapdragon, and open it. It installs Keystead for you alone, without an administrator, with a shortcut in the Start menu; to update, open the next version's setup. Or, to keep Keystead in a folder of your own without installing it, download **Keystead-$VERSION-windows-x64.zip** or **-arm64.zip**, drag Keystead.exe out of it, and open it there. Either way, your account stays when you update. It needs Windows 10 version 2004 or later, or Windows 11, with Windows Hello (a PIN is enough) and a TPM; .NET is inside it.
 
           It isn't signed yet, so the first time it opens, Windows says it protected your PC. Choose **More info**, then **Run anyway**. Each new version asks once.
 
-          To check the download, compare \`(Get-FileHash Keystead-$VERSION-windows-x64.zip).Hash\` in PowerShell with the .sha256 file beside it, or use \`gh attestation verify\` as for the Mac app.
+          To check the download, compare \`(Get-FileHash Keystead-$VERSION-windows-x64-setup.exe).Hash\` in PowerShell with the .sha256 file beside it, or use \`gh attestation verify\` as for the Mac app.
 
           ## Server
 
@@ -176,8 +176,8 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" mac-app/*
           gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
 
-  # Attaches the Windows app's zips, for x64 and ARM64 PCs, and their checksums to the tag's
-  # GitHub release, with their build provenance, as mac-release does for the Mac app.
+  # Attaches the Windows app's installers and zips, for x64 and ARM64 PCs, and their checksums
+  # to the tag's GitHub release, with their build provenance, as mac-release does for the Mac app.
   windows-release:
     needs: [release-page, windows]
     runs-on: ubuntu-latest
@@ -194,7 +194,9 @@ jobs:
       - name: Record how they were built
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
-          subject-path: windows-app/*.zip
+          subject-path: |
+            windows-app/*.zip
+            windows-app/*.exe
       - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}
