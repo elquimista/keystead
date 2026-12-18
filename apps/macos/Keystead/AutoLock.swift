@@ -2,7 +2,7 @@ import AppKit
 
 /// Locks Keystead so its keys don't stay in memory while it isn't being used:
 ///
-/// - after a few minutes without using Keystead (5 unless changed in Settings), whatever
+/// - after a while without using Keystead (5 minutes unless changed in Settings), whatever
 ///   else is happening on the Mac. Using means a click, key press or scroll in Keystead's
 ///   window or menu bar panel, so it counts from the last time you did something here,
 ///   unlocking included;
@@ -13,10 +13,22 @@ import AppKit
 /// and so does quitting.
 @MainActor
 final class AutoLock {
-    /// Minutes without using Keystead before it locks; 0 means never.
+    /// Minutes without using Keystead before it locks; 0 means only when the screen locks or
+    /// the Mac sleeps.
     static let minutesKey = "autoLockMinutes"
     static let defaultMinutes = 5
-    static let choices = [1, 5, 10, 30, 60, 0]
+    static let choices = [1, 5, 10, 30, 60, 120, 240, 0]
+
+    /// A choice as Settings lists it: by what 0 still locks on, not "Never", since it does.
+    static func label(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: "Only when the screen locks"
+        case 1: "1 minute"
+        case 60: "1 hour"
+        case let minutes where minutes % 60 == 0: "\(minutes / 60) hours"
+        default: "\(minutes) minutes"
+        }
+    }
 
     static var minutes: Int {
         SavedSetting.value(forKey: minutesKey) as? Int ?? defaultMinutes
@@ -80,7 +92,7 @@ final class AutoLock {
         #endif
     }
 
-    /// How long Keystead may go unused before it locks; zero for never.
+    /// How long Keystead may go unused before it locks; zero for only when the screen locks.
     private var limit: Duration {
         Self.testing ? .seconds(5) : .seconds(Self.minutes * 60)
     }

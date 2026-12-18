@@ -20,9 +20,21 @@ namespace Keystead;
 /// Locking clears the clipboard too if it still holds a password Keystead copied.
 internal sealed partial class AutoLock
 {
-    /// The choices on the account page, as the Mac's Settings › Security has them; 0 is never.
-    public static readonly int[] Choices = [1, 5, 10, 30, 60, 0];
+    /// The choices on the account page, as the Mac's Settings › Security has them; 0 is only
+    /// when Windows locks, the PC sleeps or its display turns off.
+    public static readonly int[] Choices = [1, 5, 10, 30, 60, 120, 240, 0];
     public const int DefaultMinutes = 5;
+
+    /// A choice as the account page lists it: by what 0 still locks on, not "Never", since it
+    /// does, as the Mac says it.
+    public static string Label(int minutes) => minutes switch
+    {
+        0 => "Only when Windows locks",
+        1 => "1 minute",
+        60 => "1 hour",
+        _ when minutes % 60 == 0 => $"{minutes / 60} hours",
+        _ => $"{minutes} minutes",
+    };
 
     /// Windows' "display on, off or dimmed" power setting.
     private static readonly Guid ConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");

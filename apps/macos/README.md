@@ -459,7 +459,7 @@ account back on a new Mac with a Recovery Kit.
   Transparency, plain. Your name and server come from the profile, which keeps them
   unencrypted, so they show before unlocking.
 - **Auto-lock:** locks after 5 minutes without using Keystead, whatever else happens on the
-  Mac (Settings › Security: 1 to 60 minutes, or never), and at once when the screen locks,
+  Mac (Settings › Security: 1 minute to 4 hours, or only when the screen locks), and at once when the screen locks,
   the Mac or its display sleeps, or another user takes over the screen. Locking this way
   also clears the clipboard if it still holds a password Keystead copied. A Debug build
   launched with `-autoLockTest` prints the time since Keystead was last used every second

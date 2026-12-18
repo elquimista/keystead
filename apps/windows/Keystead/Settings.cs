@@ -67,7 +67,8 @@ internal sealed class Settings : INotifyPropertyChanged
     /// The demo and the edit check change settings without saving them.
     internal bool Saves { get; set; } = true;
 
-    /// Minutes without using Keystead before it locks; 0 for never. One of AutoLock.Choices.
+    /// Minutes without using Keystead before it locks; 0 for only when Windows locks. One of
+    /// AutoLock.Choices.
     public int AutoLockMinutes
     {
         get => autoLockMinutes;

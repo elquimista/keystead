@@ -91,7 +91,7 @@ struct SettingsView: View {
                 Section {
                     Picker("Lock after not using \(appName) for", selection: $autoLockMinutes) {
                         ForEach(AutoLock.choices, id: \.self) { minutes in
-                            Text(minutes == 0 ? "Never" : minutes == 1 ? "1 minute" : "\(minutes) minutes")
+                            Text(AutoLock.label(minutes))
                                 .tag(minutes)
                         }
                     }
@@ -100,7 +100,8 @@ struct SettingsView: View {
                         + "you do in other apps, so its keys don't stay in memory while you work "
                         + "elsewhere. It also locks as soon as the screen locks or the Mac sleeps, "
                         + "and then clears the clipboard if it still holds a password \(appName) "
-                        + "copied.")
+                        + "copied. Only when the screen locks leaves it to the screen lock set in "
+                        + "Lock Screen settings.")
                 }
             }
             .settingsTab()

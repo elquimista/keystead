@@ -282,7 +282,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   picture, has the guest see it after a sync, and removes it.
 - **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a
   click, key press or scroll in its windows, whatever you do in other apps (the account
-  page's Security section: 1 to 60 minutes, or never, kept in `settings.json` beside the
+  page's Security section: 1 minute to 4 hours, or only when Windows locks, kept in `settings.json` beside the
   account's files), and at once when Windows locks, the PC sleeps, its display turns off,
   another user is switched to, or a remote session is left. Locking clears the clipboard
   if it still holds a password Keystead copied. Input after the time was up locks rather

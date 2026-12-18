@@ -558,8 +558,8 @@ internal static class EditCheck
             "Rename… renames this PC too");
         model.Section = model.Sections.First();
 
-        // Auto-lock, on a clock of its own: locking after the minutes chosen without using
-        // Keystead, input counting as using it, and never with Never.
+        // Auto-lock, on a clock of its own: locking after the time chosen without using
+        // Keystead, input counting as using it, and not on its own with Only when Windows locks.
         var minutesBefore = model.Settings.AutoLockMinutes;
         var now = TimeSpan.Zero;
         var autoLock = new AutoLock(model, clock: () => now);
@@ -573,10 +573,18 @@ internal static class EditCheck
         Check(model.Phase == Phase.Unlocked, "so it starts counting again");
         model.Settings.AutoLockMinutes = 7;
         Check(model.Settings.AutoLockMinutes == AutoLock.DefaultMinutes, "only the listed choices can be set");
-        model.Settings.AutoLockMinutes = 0;
-        now += TimeSpan.FromHours(3);
+        Check(string.Join(", ", model.LockChoices.Select(choice => choice.Text))
+                == "1 minute, 5 minutes, 10 minutes, 30 minutes, 1 hour, 2 hours, 4 hours, Only when Windows locks",
+            "the choices go from 1 minute to 4 hours, then Only when Windows locks, as the Mac's");
+        // Last used 4.9 minutes ago: 230 more is still short of 4 hours.
+        model.Settings.AutoLockMinutes = 240;
+        now += TimeSpan.FromMinutes(230);
         autoLock.Check();
-        Check(model.Phase == Phase.Unlocked && model.LockChoices[^1] is { Minutes: 0, Text: "Never" }, "Never never locks");
+        Check(model.Phase == Phase.Unlocked, "4 hours waits 4 hours");
+        model.Settings.AutoLockMinutes = 0;
+        now += TimeSpan.FromHours(30);
+        autoLock.Check();
+        Check(model.Phase == Phase.Unlocked, "Only when Windows locks doesn't lock on its own");
         model.Settings.AutoLockMinutes = 1;
         Check(!autoLock.Used() && model.Phase == Phase.Locked,
             "input after the time was up locks, as the check would have, and goes nowhere");
@@ -587,6 +595,11 @@ internal static class EditCheck
         now += TimeSpan.FromMinutes(1);
         autoLock.Check();
         Check(model.Phase == Phase.Locked, "a minute unused locks with 1 minute chosen");
+        await model.ShowDemoAsync();
+        model.Settings.AutoLockMinutes = 240;
+        now += TimeSpan.FromMinutes(240);
+        autoLock.Check();
+        Check(model.Phase == Phase.Locked, "4 hours unused locks with 4 hours chosen");
         await model.ShowDemoAsync();
         model.Settings.AutoLockMinutes = minutesBefore;
         model.Section = model.Sections.First();

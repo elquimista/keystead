@@ -50,8 +50,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     /// The account page's choices for that, as the Mac's Settings › Security lists them.
     public IReadOnlyList<LockChoice> LockChoices { get; } =
-        [.. AutoLock.Choices.Select(minutes => new LockChoice(minutes,
-            minutes == 0 ? "Never" : minutes == 1 ? "1 minute" : $"{minutes} minutes"))];
+        [.. AutoLock.Choices.Select(minutes => new LockChoice(minutes, AutoLock.Label(minutes)))];
 
     public AppModel()
     {
@@ -647,5 +646,9 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-/// One of the account page's choices for how long Keystead may go unused before it locks.
-internal sealed record LockChoice(int Minutes, string Text);
+/// One of the account page's choices for how long Keystead may go unused before it locks,
+/// read out by screen readers as its words.
+internal sealed record LockChoice(int Minutes, string Text)
+{
+    public override string ToString() => Text;
+}
