@@ -277,6 +277,23 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
         </Style>
+        <!-- A pane's edge to drag, as File Explorer's: nothing drawn but what it lies on, the
+             pointer saying it moves. Its strip is see-through, not empty, so it can be caught. -->
+        <Style x:Key="PaneEdge" TargetType="GridSplitter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="SizeWE" />
+            <!-- Over what's beside it, which would otherwise take the pointer on its half. -->
+            <Setter Property="Panel.ZIndex" Value="1" />
+            <Setter Property="ResizeDirection" Value="Columns" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Border Background="{TemplateBinding Background}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- A card's icon at its left, as Windows 11's Settings puts one on each card. -->
         <Style x:Key="CardGlyph" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
@@ -1225,9 +1242,9 @@
                 <Grid ClipToBounds="True">
                     <Grid x:Name="LoginsPane">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition x:Name="ListColumn" Width="300" MinWidth="220" MaxWidth="520" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MinWidth="300" />
+                            <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
 
                         <!-- The list, with its search. -->
@@ -1404,8 +1421,8 @@
 
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
-                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
-                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                                      Style="{StaticResource PaneEdge}" ResizeBehavior="PreviousAndNext"
+                                      DragCompleted="ListEdgeMoved" />
 
                         <!-- The selected login. -->
                         <Grid Grid.Column="2">
@@ -1877,9 +1894,9 @@
                          or delete for good. -->
                     <Grid x:Name="DeletedPane">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition x:Name="DeletedListColumn" Width="300" MinWidth="220" MaxWidth="520" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MinWidth="300" />
+                            <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
 
                         <DockPanel>
@@ -1949,8 +1966,8 @@
 
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
-                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
-                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                                      Style="{StaticResource PaneEdge}" ResizeBehavior="PreviousAndNext"
+                                      DragCompleted="ListEdgeMoved" />
 
                         <Grid Grid.Column="2">
                             <TextBlock x:Name="NoDeletedSelection" Text="Select a login to see it here."
@@ -2032,9 +2049,9 @@
                          one selected, with what can be done about them. -->
                     <Grid x:Name="PeoplePane">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition x:Name="PeopleListColumn" Width="300" MinWidth="220" MaxWidth="520" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MinWidth="300" />
+                            <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
                         <DockPanel>
                             <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
@@ -2094,8 +2111,8 @@
                         </DockPanel>
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
-                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
-                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                                      Style="{StaticResource PaneEdge}" ResizeBehavior="PreviousAndNext"
+                                      DragCompleted="ListEdgeMoved" />
                         <Grid Grid.Column="2">
                             <TextBlock x:Name="NoPersonSelected" Text="Select someone to see them here."
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2142,9 +2159,9 @@
                          in it and who manages it. -->
                     <Grid x:Name="GroupsPane">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
+                            <ColumnDefinition x:Name="GroupsListColumn" Width="300" MinWidth="220" MaxWidth="520" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" MinWidth="300" />
+                            <ColumnDefinition Width="*" MinWidth="380" />
                         </Grid.ColumnDefinitions>
                         <DockPanel>
                             <Grid DockPanel.Dock="Top" Margin="8,8,8,6">
@@ -2198,8 +2215,8 @@
                         </DockPanel>
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
-                                      Background="Transparent" Focusable="False" ResizeDirection="Columns"
-                                      ResizeBehavior="PreviousAndNext" Template="{x:Null}" />
+                                      Style="{StaticResource PaneEdge}" ResizeBehavior="PreviousAndNext"
+                                      DragCompleted="ListEdgeMoved" />
                         <Grid Grid.Column="2">
                             <TextBlock x:Name="NoGroupSelected" Text="Select a group to see it here."
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2561,6 +2578,12 @@
                 </Grid>
                 </DockPanel>
             </Border>
+
+            <!-- The navigation pane's edge, to drag wider or narrower, as File Explorer's; not
+                 while it's folded to icons. -->
+            <GridSplitter x:Name="PaneEdge" Grid.Column="0" Width="8" Margin="0,0,-4,0" HorizontalAlignment="Right"
+                          Style="{StaticResource PaneEdge}" ResizeBehavior="CurrentAndNext"
+                          DragCompleted="PaneEdgeMoved" />
 
             <!-- Status bar: what was just copied, and syncing, with Sync now beside when it last
                  did, as the Mac's sidebar has its sync button at its foot: a ring while it syncs. -->

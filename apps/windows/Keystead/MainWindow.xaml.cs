@@ -24,6 +24,8 @@ public partial class MainWindow : Window
         DataContext = model;
         Title = AppIdentity.Name;
         StartTitleBar();
+        ShowListWidths();
+        UnlockedPage.LayoutUpdated += (_, _) => FitLists();
         KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
             + "search still work. Quit it from the icon's right-click menu.";
         RecoverWords.After = RecoverButton;
@@ -163,7 +165,7 @@ public partial class MainWindow : Window
                 : model.Section is { } place ? [place] : []);
         FooterList.SelectedItem = model.IsAccountPage ? AccountEntry : null;
         showingPlace = false;
-        NavColumn.Width = new GridLength(model.NavExpanded ? 220 : 48);
+        ShowPaneWidth();
         EmptyList.Visibility = Visible(model.ListIsEmpty);
         ShowEmptyList();
         EaseInDetails();
@@ -927,6 +929,76 @@ public partial class MainWindow : Window
     // MARK: The navigation pane
 
     private void NavToggleClicked(object sender, RoutedEventArgs e) => model.NavExpanded = !model.NavExpanded;
+
+    // MARK: The panes' widths
+
+    private bool? shownNavExpanded;
+
+    /// The navigation pane as wide as its edge was last dragged, or folded to its icons, when
+    /// that changes; left alone otherwise, so a drag isn't undone as the window updates.
+    private void ShowPaneWidth()
+    {
+        if (shownNavExpanded == model.NavExpanded)
+        {
+            return;
+        }
+        shownNavExpanded = model.NavExpanded;
+        var open = model.NavExpanded;
+        NavColumn.MinWidth = open ? Settings.MinPaneWidth : 48;
+        NavColumn.MaxWidth = open ? Settings.MaxPaneWidth : 48;
+        NavColumn.Width = new GridLength(open ? model.Settings.PaneWidth : 48);
+        PaneEdge.Visibility = Visible(open);
+    }
+
+    /// The lists beside the selected login, People and a group: as wide as the last one's
+    /// edge was dragged, the same in each.
+    private void ShowListWidths()
+    {
+        foreach (var pane in ListPanes)
+        {
+            pane.ColumnDefinitions[0].MinWidth = Settings.MinListWidth;
+            pane.ColumnDefinitions[0].Width = new GridLength(model.Settings.ListWidth);
+        }
+        FitLists();
+    }
+
+    private Grid[] ListPanes => [LoginsPane, DeletedPane, PeoplePane, GroupsPane];
+
+    /// A list stops short of crowding what's beside it under its least width, in a narrower
+    /// window or beside a wider pane; with room again, it's as wide as it was dragged. The
+    /// room is the window's column beside the pane, less the layer's edge: the panes inside
+    /// it are laid out as wide as they ask, clipped, so their own width can't say.
+    private void FitLists()
+    {
+        var room = UnlockedPage.ColumnDefinitions[1].ActualWidth - 1;
+        if (room <= 0)
+        {
+            return;
+        }
+        foreach (var pane in ListPanes)
+        {
+            var widest = Math.Clamp(room - pane.ColumnDefinitions[2].MinWidth - 1, Settings.MinListWidth, Settings.MaxListWidth);
+            if (pane.ColumnDefinitions[0].MaxWidth != widest)
+            {
+                pane.ColumnDefinitions[0].MaxWidth = widest;
+            }
+        }
+    }
+
+    private void PaneEdgeMoved(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        model.Settings.PaneWidth = NavColumn.ActualWidth;
+        NavColumn.Width = new GridLength(model.Settings.PaneWidth);
+    }
+
+    private void ListEdgeMoved(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Parent is Grid { ColumnDefinitions.Count: > 0 } pane)
+        {
+            model.Settings.ListWidth = pane.ColumnDefinitions[0].ActualWidth;
+            ShowListWidths();
+        }
+    }
 
     private void LoginBackClicked(object sender, RoutedEventArgs e) => model.GoBack();
 

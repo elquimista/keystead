@@ -12,7 +12,7 @@ internal sealed class Settings : INotifyPropertyChanged
 {
     private sealed record Saved(int AutoLockMinutes, string? QuickSearch = null, bool? KeepRunning = null,
         bool? ToldStillRunning = null, string[]? ExpandedFolders = null, bool? ShowsArchivedFolders = null,
-        string? WindowPlace = null);
+        string? WindowPlace = null, double? PaneWidth = null, double? ListWidth = null);
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static string SavedPath => Path.Combine(AppIdentity.Folder, "settings.json");
@@ -24,6 +24,12 @@ internal sealed class Settings : INotifyPropertyChanged
     private string[] expandedFolders = [];
     private bool showsArchivedFolders = true;
     private string windowPlace = "";
+    private double paneWidth = DefaultPaneWidth;
+    private double listWidth = DefaultListWidth;
+
+    /// The navigation pane's width, and the list's, as their edges are dragged: within these.
+    public const double DefaultPaneWidth = 220, MinPaneWidth = 180, MaxPaneWidth = 360;
+    public const double DefaultListWidth = 300, MinListWidth = 220, MaxListWidth = 520;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -48,6 +54,8 @@ internal sealed class Settings : INotifyPropertyChanged
                 expandedFolders = saved.ExpandedFolders ?? [];
                 showsArchivedFolders = saved.ShowsArchivedFolders ?? true;
                 windowPlace = saved.WindowPlace ?? "";
+                paneWidth = Math.Clamp(saved.PaneWidth ?? DefaultPaneWidth, MinPaneWidth, MaxPaneWidth);
+                listWidth = Math.Clamp(saved.ListWidth ?? DefaultListWidth, MinListWidth, MaxListWidth);
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -170,6 +178,39 @@ internal sealed class Settings : INotifyPropertyChanged
         }
     }
 
+    /// How wide the navigation pane is when open, as its edge was last dragged.
+    public double PaneWidth
+    {
+        get => paneWidth;
+        set
+        {
+            value = Math.Round(Math.Clamp(value, MinPaneWidth, MaxPaneWidth));
+            if (value == paneWidth)
+            {
+                return;
+            }
+            paneWidth = value;
+            Save();
+        }
+    }
+
+    /// How wide the list is beside the selected login, People or a group, as its edge was
+    /// last dragged; the same in each.
+    public double ListWidth
+    {
+        get => listWidth;
+        set
+        {
+            value = Math.Round(Math.Clamp(value, MinListWidth, MaxListWidth));
+            if (value == listWidth)
+            {
+                return;
+            }
+            listWidth = value;
+            Save();
+        }
+    }
+
     private void Save()
     {
         if (!Saves)
@@ -182,7 +223,7 @@ internal sealed class Settings : INotifyPropertyChanged
             var temporary = SavedPath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(
                 new Saved(autoLockMinutes, quickSearch.ToString(), keepRunning, toldStillRunning, expandedFolders,
-                    showsArchivedFolders, windowPlace), Json));
+                    showsArchivedFolders, windowPlace, paneWidth, listWidth), Json));
             File.Move(temporary, SavedPath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

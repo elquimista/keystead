@@ -18,10 +18,13 @@ logins, People, Groups, Recently deleted, your account) rise in. Motion follows 
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
-archive; locking and your account at its foot), which collapses to icons in a narrow
+archive; locking and your account at its foot), whose edge drags it wider or narrower, as
+File Explorer's does, which collapses to icons in a narrow
 window; the list with its search, each login's username and, outside a folder's own list,
 where it lives (its folder, whose it is, or who it's shared with), or in the Archive why
-and when it was archived, as the Mac's lists say; and the selected login, with a command bar and its
+and when it was archived, as the Mac's lists say, its edge dragged to make it wider or
+narrower (the same in People and Groups, and kept, as the pane's width is, in
+`settings.json`), short of crowding the login beside it; and the selected login, with a command bar and its
 details in a card. Spacing is compact. The window runs up into its title bar over Mica,
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
