@@ -343,7 +343,7 @@ internal sealed partial class AppModel
                         ? "This PC's TPM no longer has your Keystead password's key, as after the TPM was cleared. "
                             + "Unlock with Windows Hello, then set the password again on your account page."
                         : "This PC's TPM no longer has your Keystead password's key, as after the TPM was cleared. "
-                            + "Remove Keystead from this PC, then add this PC again from another device, or with your Recovery Kit.");
+                            + "Sign out of Keystead on this PC, then add this PC again from another device, or with your Recovery Kit.");
                 }
                 using var key = TpmPasswordKey.Open(name);
                 if (!key.PublicKey().AsSpan().SequenceEqual(publicKey))

@@ -10,11 +10,17 @@ using System.Windows.Threading;
 namespace Keystead;
 
 /// Grey text in an empty box saying what goes there, as Windows' PlaceholderText does:
-/// `local:Hint.Text="Optional"` on a TextBox.
+/// `local:Hint.Text="Optional"` on a TextBox. It goes inside the box's own template, beside
+/// where the text goes, as WinUI's placeholder does, so it moves, fades and is covered with
+/// the box; a box whose template has no room for it draws it over itself instead.
 internal static class Hint
 {
     public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
         "Text", typeof(string), typeof(Hint), new PropertyMetadata("", TextChanged));
+
+    /// The hint's own text block, inside the box's template.
+    private static readonly DependencyProperty BlockProperty = DependencyProperty.RegisterAttached(
+        "Block", typeof(TextBlock), typeof(Hint));
 
     public static string GetText(DependencyObject box) => (string)box.GetValue(TextProperty);
 
@@ -28,27 +34,79 @@ internal static class Hint
         }
         box.Loaded -= Attach;
         box.Loaded += Attach;
+        box.TextChanged -= BoxTextChanged;
+        box.TextChanged += BoxTextChanged;
         if (box.IsLoaded)
         {
             Attach(box, new RoutedEventArgs());
         }
+        Show(box);
+        HintAdorner.Of(box)?.InvalidateVisual();
+    }
+
+    private static void BoxTextChanged(object sender, TextChangedEventArgs e)
+    {
+        var box = (TextBox)sender;
+        Show(box);
         HintAdorner.Of(box)?.InvalidateVisual();
     }
 
     private static void Attach(object sender, RoutedEventArgs e)
     {
         var box = (TextBox)sender;
+        box.ApplyTemplate();
+        if (box.Template?.FindName("PART_ContentHost", box) is FrameworkElement host && host.Parent is Panel around)
+        {
+            if (box.GetValue(BlockProperty) is TextBlock shown && shown.Parent == around)
+            {
+                Show(box);
+                return;
+            }
+            var block = new TextBlock { IsHitTestVisible = false, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            block.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
+            Grid.SetRow(block, Grid.GetRow(host));
+            Grid.SetColumn(block, Grid.GetColumn(host));
+            Grid.SetRowSpan(block, Grid.GetRowSpan(host));
+            Grid.SetColumnSpan(block, Grid.GetColumnSpan(host));
+            around.Children.Insert(around.Children.IndexOf(host), block);
+            box.SetValue(BlockProperty, block);
+            Show(box);
+            return;
+        }
         if (HintAdorner.Of(box) is not null || AdornerLayer.GetAdornerLayer(box) is not { } layer)
         {
             return;
         }
         var adorner = new HintAdorner(box);
         layer.Add(adorner);
-        box.TextChanged += (_, _) => adorner.InvalidateVisual();
         box.IsVisibleChanged += (_, _) => adorner.InvalidateVisual();
     }
 
-    /// Draws the hint inside the box while it's empty.
+    /// Shown while the box is empty: in the words' font around the box, also where the box
+    /// takes a code in a typewriter font, since the hint is words, not the code; where the
+    /// box's own text starts, past its border, padding and the text's margin.
+    private static void Show(TextBox box)
+    {
+        if (box.GetValue(BlockProperty) is not TextBlock block)
+        {
+            return;
+        }
+        var text = GetText(box);
+        block.Text = text;
+        block.Visibility = box.Text.Length == 0 && text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        block.FontFamily = VisualTreeHelper.GetParent(box) is { } around
+            ? (FontFamily)around.GetValue(TextElement.FontFamilyProperty)
+            : box.FontFamily;
+        block.FontSize = box.FontSize;
+        block.FontStyle = box.FontStyle;
+        block.FontStretch = box.FontStretch;
+        var lines = box.AcceptsReturn || box.TextWrapping != TextWrapping.NoWrap;
+        block.VerticalAlignment = lines ? VerticalAlignment.Top : VerticalAlignment.Center;
+        block.Margin = new Thickness(box.BorderThickness.Left + box.Padding.Left + 2,
+            lines ? box.BorderThickness.Top + box.Padding.Top + 1 : 0, box.Padding.Right + 4, 0);
+    }
+
+    /// Draws the hint over the box while it's empty, where its template has no room for it.
     private sealed class HintAdorner(TextBox box) : Adorner(box)
     {
         public static HintAdorner? Of(TextBox box) =>
@@ -62,8 +120,6 @@ internal static class Hint
                 return;
             }
             var brush = box.TryFindResource("TextFillColorTertiaryBrush") as Brush ?? Brushes.Gray;
-            // In the words' font around the box, also where the box takes a code in a
-            // typewriter font: the hint is words, not the code.
             var font = VisualTreeHelper.GetParent(box) is { } around
                 ? (FontFamily)around.GetValue(TextElement.FontFamilyProperty)
                 : box.FontFamily;
@@ -76,7 +132,6 @@ internal static class Hint
                 MaxLineCount = 1,
                 Trimming = TextTrimming.CharacterEllipsis,
             };
-            // Where the box's own text starts: its border, padding and the text's margin.
             var left = box.BorderThickness.Left + box.Padding.Left + 2;
             var top = box.AcceptsReturn || box.TextWrapping != TextWrapping.NoWrap
                 ? box.BorderThickness.Top + box.Padding.Top + 1

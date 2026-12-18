@@ -15,6 +15,8 @@ internal sealed record RecoveryKit(string[] Words, string Name, string Server, s
 internal sealed record DeviceRow(string Id, string Name, string Detail, bool Current, string Given)
 {
     public Visibility RemoveVisibility => Current ? Visibility.Collapsed : Visibility.Visible;
+    /// Sign out…, on this PC's own row.
+    public Visibility SignOutVisibility => Current ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// Recovering an account: with the Recovery Kit's words, or with the owner's help; the kit

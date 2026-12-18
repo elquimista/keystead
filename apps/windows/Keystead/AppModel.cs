@@ -407,7 +407,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             Message = device.HasPassword
                 ? "Windows Hello no longer has Keystead's key, as after its PIN was reset. Use your Keystead password."
                 : "Windows Hello no longer has Keystead's key, as after its PIN was reset. "
-                    + "Remove Keystead from this PC, then add this PC again from another device, or with your Recovery Kit.";
+                    + "Sign out of Keystead on this PC, then add this PC again from another device, or with your Recovery Kit.";
             return (false, default!);
         }
         var signature = await WindowsHello.SignAsync(hello, device.Challenge);
@@ -510,6 +510,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     // MARK: Unlocked
 
+    private int syncsRunning;
+    /// Whether a sync is running, for the pane's Sync to turn while it does.
+    public bool IsSyncing => syncsRunning > 0;
+
     /// Fetches what changed on the server, then shows the logins again.
     public async Task SyncAsync()
     {
@@ -518,6 +522,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             return;
         }
         SyncStatus = "Syncing…";
+        syncsRunning++;
+        Notify(nameof(IsSyncing));
         try
         {
             var result = await Task.Run(open.Sync);
@@ -552,18 +558,23 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 Message = $"Couldn't sync ({Describe(error)}). Showing the copy on this PC.";
             }
         }
+        finally
+        {
+            syncsRunning--;
+            Notify(nameof(IsSyncing));
+        }
     }
 
-    /// Removes Keystead's account from this PC: tells the server to forget this device,
+    /// Signs out of this PC, as the Mac's Sign Out: tells the server to forget this device,
     /// then deletes the profile, the device file and both keys. Coming back means adding
     /// this PC again, or the Recovery Kit.
-    public async Task RemoveFromThisPCAsync()
+    public async Task SignOutAsync()
     {
         if (vault is not { } open)
         {
             return;
         }
-        Show("Removing…");
+        Show("Signing out…");
         string? notTold;
         try
         {
@@ -585,7 +596,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Me = null;
         Message = notTold is null
             ? null
-            : $"Removed, but the server couldn't be told ({notTold}). This PC stays in your device list until you remove it from another device.";
+            : $"Signed out, but the server couldn't be told ({notTold}). This PC stays in your device list until you remove it from another device.";
         Phase = Phase.Welcome;
     }
 

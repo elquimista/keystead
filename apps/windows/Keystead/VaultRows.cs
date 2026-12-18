@@ -334,10 +334,15 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
 }
 
 /// A login the selected one goes with, or one of yours that links to it, with its label and
-/// username, which tells apart two accounts at the same place: a click shows it.
-internal sealed class RelatedRow(string id, string label, ItemSummary? target)
+/// username, which tells apart two accounts at the same place: a click shows it. Its tile is
+/// the list's, website icon or picture and all.
+internal sealed class RelatedRow(string id, string label, ItemSummary? target, LoginRow? row)
 {
     public string Id { get; } = id;
+    /// What its tile shows: the login's row in the list, or a question mark for one not shared with you.
+    public object Tile => (object?)row ?? this;
+    public ImageSource? Image => null;
+    public Visibility ImageVisibility => Visibility.Collapsed;
     public bool CanShow => target is not null;
     /// Shared with you without the login it goes with: named by its label.
     public string Title => target?.Name ?? (label.Length > 0 ? label : "Related login");

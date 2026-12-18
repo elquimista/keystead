@@ -42,8 +42,8 @@ internal static class EditCheck
         var link = model.Warning?.Details.FirstOrDefault(part => part.Login is not null);
         Check(link is { Text: "Bank of Example", Login: "7" }, "the login sharing its password is a link");
         model.ShowLogin(link!.Login!);
-        Check(model.Section?.Kind == NavKind.AllLogins && model.Selected?.Name == "Bank of Example",
-            "which shows that login, in All logins as it isn't on To change");
+        Check(model.Section is { Kind: NavKind.Folder, Folder: "Finance" } && model.Selected?.Name == "Bank of Example",
+            "which shows that login where it lives, in Finance, as it isn't on To change");
         model.Section = Place(NavKind.ToChange);
         model.Selected = Row("AWS root");
         await model.KeepPasswordAsync();
@@ -303,6 +303,22 @@ internal static class EditCheck
         model.StopEditing();
         await Settled();
         Check(model.CanGoBack, "and come back once it's done");
+
+        // Shown from a list it isn't in, as a related login is followed, a login opens where it
+        // lives, as on the Mac: its folder, or No folder for one of yours outside folders.
+        var elsewhere = model.Rows.First(row => row.Item is { Folder: not null and not "Finance", ArchivedAt: null }).Item;
+        var loose = model.Rows.First(row => row.Item is { Folder: null, SharedWithMe: false, ArchivedAt: null }).Item;
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.Folder && entry.Folder == "Finance");
+        await Settled();
+        model.ShowLogin(elsewhere.Id);
+        await Settled();
+        Check(model.Section is { Kind: NavKind.Folder } shownIn && shownIn.Folder == elsewhere.Folder
+            && model.Selected?.Id == elsewhere.Id, "a login shown from a list it isn't in opens in its folder");
+        model.ShowLogin(loose.Id);
+        await Settled();
+        Check(model.Section?.Kind == NavKind.NoFolder && model.Selected?.Id == loose.Id, "and one outside folders in No folder");
+        model.Section = model.Sections.First();
+        await Settled();
 
         // History: the versions, an earlier one's fields, and restoring it.
         Check(!AppModel.CanSeeHistory(Row("Analytics").Item), "a login you can only view has no History");

@@ -80,7 +80,7 @@ internal sealed class DeviceStore
         ?? throw new InvalidDataException("device.json is empty");
 
     /// Forgets the account on this PC: the profile and the device file. The keys go
-    /// separately (see `AppModel.RemoveFromThisPCAsync`).
+    /// separately (see `AppModel.SignOutAsync`).
     public void ForgetAccount()
     {
         if (Directory.Exists(AppIdentity.Folder))

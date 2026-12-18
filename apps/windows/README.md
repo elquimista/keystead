@@ -6,8 +6,15 @@ invite, claiming a new server, adding this PC from another device, or recovering
 account), unlocks with Windows Hello or a Keystead password, and locks when you step away.
 The welcome page offers those four as cards, as Settings lays out choices, each with an
 icon and a line on what it's for, as the Mac's welcome does; each page of setting up has
-the app's icon over it (Recover's gives way when the window is too short for the page).
-A wait shows a spinning ring, as Windows 11's ProgressRing (`ProgressRing.cs`).
+the app's icon centred over it, as the Mac's (Recover's gives way when the window is too short for the page).
+A wait shows a spinning ring, as Windows 11's ProgressRing (`ProgressRing.cs`). Pages move
+as Windows 11's do (`MainWindow.Motion.cs`): setting up slides each page in from the right
+going on and from the left going back, while the app's icon goes from where it was to its
+place on the next page, shrinking from the welcome page's size or growing back to it, the
+page keeping to its foot, as the Mac's does; the welcome page and the lock screen rise into
+place a part at a time; once unlocked, the window and each page of another kind (the
+logins, People, Groups, Recently deleted, your account) rise in. Motion follows Windows'
+"Animation effects" setting.
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
@@ -17,7 +24,9 @@ details in a card. Spacing is compact. The window runs up into its title bar ove
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
 layouts; before Windows 11 22H2 or in a high contrast theme, Windows' title bar stays and
-the buttons have a row under it. Menus show each command's icon, as Windows 11's do;
+the buttons have a row under it. The status bar says when it last synced, with Sync now beside it (F5), as the Mac's sidebar
+has its sync button. Menus show each command's icon, as Windows 11's do;
+folders to move a login to (or share) are a tree, each by its own name, searched by name;
 settings that are on or off are toggle switches, as in Settings, and each card on the
 account page has its icon; a password's eye is inside its box where you type one to get
 in, as Windows' own password boxes have it. When the pane's entries don't all fit, they
@@ -61,7 +70,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   chooses a related login, or the login of the mailbox or account it signs in with,
   searches as quick search does, the typed letters in bold, the best match first and
   chosen as it's typed, so Enter takes it; a related login chosen gets a row whose label
-  is ready to type, and its page lists each with its label and username. Copying from a
+  is ready to type, and its page lists each with its tile, label and username. A click on
+  one shows it in the list shown if it's there, else where it lives, as on the Mac: its
+  folder, opened in the pane; No folder or Shared with me; the Archive for an archived one. Copying from a
   shown secret goes through the same clipboard as the copy buttons. Leaving a login with
   changes, or closing the window, asks whether to save them; locking drops them, as on
   the Mac. A server too old for a field says so on it instead of failing on Save.
@@ -70,6 +81,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   bar over every page says so on the account's other devices, with the device's name and
   when, until it's removed (Remove…) or the person says they added it (It was me), as the
   Mac says it. The account page's devices list says "with the Recovery Kit" beside it.
+  Sign out… on this PC's row of the devices, where another device's row has Remove…, as on
+  the Mac, asks as the Mac's Sign Out does (Enter cancels): this PC forgets the account and
+  its keys, and the server forgets this PC.
   With a 0.39.0 server, a Windows notification says so too, also while Keystead is locked
   (`KitAlerts`): every minute the app asks with this PC's check token, which an unlocked
   sync keeps in the profile (at the first after each unlock, and hourly until the server
@@ -499,10 +513,11 @@ shows the lock screen with your initials, and `picturemenu` opens Change picture
 `unlock=password` unlocks with a Keystead password beside Windows Hello, and
 `unlock=passwordonly` with it alone, on the lock screen, quick search, the panel and the
 account page's Security section, with `wrongpassword` (a wrong one typed) and
-`askpassword` (its dialog); `setpassword` opens Use a Keystead password's dialog. The page
+`askpassword` (its dialog); `setpassword` opens Use a Keystead password's dialog, and `signout` Sign out's. The page
 `chooseunlock` is Choose how to unlock Keystead, with `choosepassword` choosing the
 password.
-Snapshots draw without motion. `several=<login>,<login>,…`
+Snapshots draw without motion, unless `motion=<ms>` keeps it on and draws that long
+after the page shows, or after `then=<page>` follows it, to see it part way. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a
 job's dialog part way). Password health

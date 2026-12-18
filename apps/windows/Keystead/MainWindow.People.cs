@@ -390,7 +390,7 @@ public partial class MainWindow
     {
         var folders = model.FolderNames.Where(model.ManagesFolder).Order(StringComparer.CurrentCultureIgnoreCase).ToList();
         var picked = await PickAsync($"Share a folder with {name}", "Which folder: a few letters of its name find it.", "Next",
-            "No folders match", [.. folders.Select(folder => new PickItem(folder, folder, "", Glyph: ""))]);
+            "No folders match", FolderPicks(folders));
         if (picked is not null)
         {
             await ShowFolderShareAsync(picked, new ShareTarget(with, name, isGroup));

@@ -175,6 +175,11 @@ public partial class App : Application
     private async Task SnapshotAsync(string file, string[] options)
     {
         Keystead.MainWindow.Animations = false;
+#if DEBUG
+        // `motion=<ms>`: motion on, drawn that long after the page shows, or after `then=<page>`
+        // follows it, to check it part way.
+        Keystead.MainWindow.Animations = options.Any(option => option.StartsWith("motion=", StringComparison.Ordinal));
+#endif
         var model = new AppModel();
         var page = model.Phase;
         string? Option(string name) =>
@@ -393,10 +398,15 @@ public partial class App : Application
         {
             window.ScrollAccountPageToEnd();
         }
+
 #if DEBUG
         if (options.Contains("setpassword"))
         {
             window.OpenSetPassword();
+        }
+        if (options.Contains("signout"))
+        {
+            window.AskSignOutForSnapshot();
         }
         if (options.Contains("choosepassword"))
         {
@@ -476,6 +486,19 @@ public partial class App : Application
         if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("askarchive=", StringComparison.Ordinal)))
         {
             window.ShowDemoFolderTree(options);
+        }
+#endif
+#if DEBUG
+        if (Option("motion") is { } motion && int.TryParse(motion, out var after))
+        {
+            if (Option("then") is { } then && Enum.TryParse<Phase>(then, ignoreCase: true, out var next))
+            {
+                await Task.Delay(900);
+                model.ShowForSnapshot(next);
+            }
+            await Task.Delay(after);
+            Snapshot(window, file);
+            return;
         }
 #endif
         // Website icons and one-time codes load behind.

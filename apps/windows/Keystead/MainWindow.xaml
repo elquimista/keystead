@@ -328,12 +328,12 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
         </Style>
-        <!-- The app's mark over each page of setting up, as the Mac's has it over each. -->
+        <!-- The app's mark over each page of setting up, centred, as the Mac's has it over each. -->
         <Style x:Key="PageMark" TargetType="Image">
             <Setter Property="Source" Value="/Assets/AppIcon.png" />
             <Setter Property="Width" Value="48" />
             <Setter Property="Height" Value="48" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="Margin" Value="0,0,0,14" />
             <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality" />
         </Style>
@@ -510,19 +510,17 @@
 
         <!-- A related login while viewing: a click shows it. -->
         <DataTemplate x:Key="RelatedRowTemplate">
+            <!-- Across the card, so the chevron sits at its right edge, as the Mac's rows have it. -->
             <Button Click="RelatedClicked" ToolTip="{Binding Tip}" IsEnabled="{Binding CanShow}"
-                    HorizontalContentAlignment="Stretch" Padding="14,6,10,6" MinHeight="44"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="14,6,12,6" MinHeight="48"
                     Background="Transparent" BorderThickness="0">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                               FontSize="12" VerticalAlignment="Center" Visibility="{Binding ChevronVisibility}"
+                               FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="{Binding ChevronVisibility}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <Border Width="24" Height="24" CornerRadius="4" Background="{Binding TileFill}" Opacity="{Binding Opacity}">
-                        <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="12"
-                                   FontWeight="SemiBold" Foreground="White"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <StackPanel Margin="10,0,8,0" VerticalAlignment="Center">
+                    <ContentControl Content="{Binding Tile}" ContentTemplate="{StaticResource Tile}" Focusable="False"
+                                    VerticalAlignment="Center" Opacity="{Binding Opacity}" />
+                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Detail}" FontSize="12" TextTrimming="CharacterEllipsis"
                                    Visibility="{Binding DetailVisibility}"
@@ -572,8 +570,12 @@
         </DataTemplate>
 
         <!-- A choice in the dialog that picks a folder or a login. -->
+        <!-- A folder that holds one to pick but can't be picked itself: greyed, out of reach. -->
+        <Style x:Key="PickItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="IsEnabled" Value="{Binding Enabled}" />
+        </Style>
         <DataTemplate x:Key="PickTemplate">
-            <Grid Margin="0,4" MinHeight="32">
+            <Grid Margin="{Binding Indent}" MinHeight="32">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="28" />
                     <ColumnDefinition Width="*" />
@@ -729,7 +731,7 @@
         <StackPanel x:Name="WelcomePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="480">
             <!-- The app's mark first, as Windows apps' first screens open. -->
-            <Image Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
+            <Image x:Name="WelcomeMark" Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
                    RenderOptions.BitmapScalingMode="HighQuality" />
             <TextBlock Text="Welcome to Keystead" FontSize="28" FontWeight="SemiBold"
                        HorizontalAlignment="Center" />
@@ -1002,7 +1004,7 @@
         <!-- Setting up, joining or unlocking. -->
         <StackPanel x:Name="WorkingPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
             <!-- The app's mark over a ring and what it's doing, as the Mac's. -->
-            <Image Style="{StaticResource PageMark}" Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,20" />
+            <Image Style="{StaticResource PageMark}" Width="64" Height="64" Margin="0,0,0,20" />
             <local:ProgressRing Width="32" Height="32" />
             <TextBlock x:Name="WorkingStatus" Margin="0,12,0,0" HorizontalAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -1219,7 +1221,8 @@
                         <TextBlock Text="{Binding Updates.NoticeText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
-                <Grid>
+                <!-- Clipped, so a page rising in stays inside the layer. -->
+                <Grid ClipToBounds="True">
                     <Grid x:Name="LoginsPane">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="300" MinWidth="220" MaxWidth="520" />
@@ -2416,11 +2419,15 @@
                                             <Border BorderThickness="0,0,0,1"
                                                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
                                                 <DockPanel Margin="16,8,12,8" MinHeight="32">
-                                                    <!-- Remove… keeps the gap between them, so Rename… is flush right
-                                                         on this PC's row, where it's the only button. -->
+                                                    <!-- Remove… another device; Sign out… of this PC, in the same
+                                                         place, as the Mac's devices list has it. -->
                                                     <Button DockPanel.Dock="Right" Content="Remove…" Padding="12,5" Margin="8,0,0,0"
                                                             VerticalAlignment="Center" Click="RemoveDeviceClicked"
                                                             Visibility="{Binding RemoveVisibility}" />
+                                                    <Button DockPanel.Dock="Right" Content="Sign out…" Padding="12,5" Margin="8,0,0,0"
+                                                            VerticalAlignment="Center" Click="SignOutClicked"
+                                                            Visibility="{Binding SignOutVisibility}"
+                                                            ToolTip="This PC forgets your account: your logins and the keys that open them" />
                                                     <Button DockPanel.Dock="Right" Content="Rename…" Padding="12,5"
                                                             VerticalAlignment="Center" Click="RenameDeviceClicked" />
                                                     <TextBlock Text="&#xE7F8;" Style="{StaticResource CardGlyph}" />
@@ -2434,19 +2441,6 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                            </Border>
-                            <Border Style="{StaticResource Card}" Margin="0,8,0,0">
-                                <DockPanel Margin="16,10,12,10">
-                                    <Button DockPanel.Dock="Right" Content="Remove…" Padding="14,5"
-                                            VerticalAlignment="Center" Click="RemoveClicked" />
-                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE74D;" />
-                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock x:Name="RemoveTitle" Text="Remove Keystead from this PC" />
-                                        <TextBlock FontSize="12" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Text="The server forgets this PC, and its copy of your logins and its keys are deleted." />
-                                    </StackPanel>
-                                </DockPanel>
                             </Border>
 
                             <!-- Quick search's shortcut and keeping Keystead by the clock, as the
@@ -2564,12 +2558,23 @@
                 </DockPanel>
             </Border>
 
-            <!-- Status bar: what was just copied, and syncing. -->
-            <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="14,4,14,5">
+            <!-- Status bar: what was just copied, and syncing, with Sync now beside when it last
+                 did, as the Mac's sidebar has its sync button at its foot: a ring while it syncs. -->
+            <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="14,1,8,2">
                 <TextBlock Text="{Binding Notice}" FontSize="12" TextTrimming="CharacterEllipsis"
-                           Margin="0,0,160,0" />
-                <TextBlock Text="{Binding SyncStatus}" FontSize="12" HorizontalAlignment="Right"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                           Margin="0,0,200,0" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <TextBlock Text="{Binding SyncStatus}" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Grid Width="28" Height="26" Margin="4,0,0,0">
+                        <Button x:Name="SyncButton" Style="{StaticResource IconButton}" Width="28" Height="26"
+                                FontSize="12" Content="&#xE895;" Click="SyncNowClicked"
+                                ToolTip="Syncs on its own every few minutes. Sync now (F5)"
+                                AutomationProperties.Name="Sync now" />
+                        <local:ProgressRing x:Name="SyncRing" Width="14" Height="14" Visibility="Collapsed"
+                                            ToolTip="Syncing…" />
+                    </Grid>
+                </StackPanel>
             </Grid>
         </Grid>
 
@@ -2826,7 +2831,7 @@
              button does it; Escape is the last, Cancel. -->
         <Grid x:Name="AskOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
-            <Border Width="480" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <Border x:Name="AskBox" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
                     CornerRadius="8" BorderThickness="1" Margin="24"
                     Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
@@ -3081,6 +3086,7 @@
                     <Grid Margin="20,0,20,12">
                         <ListView x:Name="PickList" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" MinHeight="120"
                                   ItemTemplate="{StaticResource PickTemplate}"
+                                  ItemContainerStyle="{StaticResource PickItem}"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                   MouseDoubleClick="PickDoubleClicked" KeyDown="PickListKeyDown" />
                         <TextBlock x:Name="PickEmpty" Margin="0,24" HorizontalAlignment="Center" TextWrapping="Wrap"

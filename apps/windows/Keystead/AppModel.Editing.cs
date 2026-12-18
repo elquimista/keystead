@@ -671,8 +671,10 @@ internal sealed partial class AppModel
     // MARK: Related logins
 
     /// Shows another login, from a related one or the one it signs in with, or one just
-    /// recovered: in the list shown if it's there, else in All logins, or the Archive for an
-    /// archived one.
+    /// recovered: in the list shown if it's there, else where it lives, as the Mac goes and
+    /// File Explorer's Open file location: its folder, opened in the pane; No folder for one
+    /// of yours outside folders, Shared with me for one shared with you directly; the Archive
+    /// for an archived one, unless its folder is archived, which shows it.
     public void ShowLogin(string id)
     {
         if (Find(id) is not { } item)
@@ -685,8 +687,8 @@ internal sealed partial class AppModel
             Several = [];
             if (!ShowsLogins || !rows.Any(row => row.Id == id))
             {
-                var kind = item.ArchivedAt is null ? NavKind.AllLogins : NavKind.Archive;
-                section = Sections.FirstOrDefault(entry => entry.Kind == kind) ?? Sections.FirstOrDefault();
+                ForgetSeveralFolders();
+                section = HomeOf(item) ?? Sections.FirstOrDefault(entry => entry.Kind == NavKind.AllLogins) ?? Sections.FirstOrDefault();
                 search = "";
                 Notify(nameof(Search));
                 Notify(nameof(Section));
@@ -695,6 +697,24 @@ internal sealed partial class AppModel
             selectAfterReload = id;
             Refilter();
         });
+    }
+
+    /// Where a login lives in the navigation pane, its folder opened to show.
+    private NavEntry? HomeOf(ItemSummary item)
+    {
+        var inArchivedFolder = item.Folder is { } folder && ArchivedFolderContaining(folder) is not null;
+        if (item.Folder is { } home && (item.ArchivedAt is null || inArchivedFolder))
+        {
+            if (Reveal(home))
+            {
+                BuildSections();
+            }
+            return Sections.FirstOrDefault(entry => entry.Kind == NavKind.Folder && entry.Folder == home);
+        }
+        var kind = item.ArchivedAt is not null ? NavKind.Archive
+            : item.Folder is null && item.SharedWithMe ? NavKind.SharedWithMe
+            : NavKind.NoFolder;
+        return Sections.FirstOrDefault(entry => entry.Kind == kind);
     }
 
     /// The logins a list of related ones could pick from: all yours but this one and those

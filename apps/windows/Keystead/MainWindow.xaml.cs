@@ -24,7 +24,6 @@ public partial class MainWindow : Window
         DataContext = model;
         Title = AppIdentity.Name;
         StartTitleBar();
-        RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
         KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
             + "search still work. Quit it from the icon's right-click menu.";
         RecoverWords.After = RecoverButton;
@@ -72,6 +71,10 @@ public partial class MainWindow : Window
     /// Shows the page for the model's phase, and what it has to say.
     private void Update()
     {
+        if (model.Phase != shownPhase)
+        {
+            NoteLeavingMark();
+        }
         WelcomePage.Visibility = Shown(Phase.Welcome);
         JoinPage.Visibility = Shown(Phase.JoinTeam);
         NewServerPage.Visibility = Shown(Phase.NewServer);
@@ -119,9 +122,12 @@ public partial class MainWindow : Window
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
         ShowTitleBar();
         ShowPassword();
-        if (model.Phase != shownPhase)
+        var phaseChanged = model.Phase != shownPhase;
+        if (phaseChanged)
         {
+            var from = shownPhase;
             shownPhase = model.Phase;
+            MovePageIn(from, model.Phase);
             if (model.Phase == Phase.ChooseUnlock)
             {
                 OpenUnlockChoice();
@@ -181,6 +187,23 @@ public partial class MainWindow : Window
         ShowEditing();
         KitNotice.Visibility = Visible(model.KitDevices.Count > 0);
         ShowKitChange();
+        ShowSync();
+        MovePlaceIn(phaseChanged);
+    }
+
+    /// Sync now, in the status bar: a ring in its place while a sync runs.
+    private void ShowSync()
+    {
+        SyncButton.Visibility = Visible(!model.IsSyncing);
+        SyncRing.Visibility = Visible(model.IsSyncing);
+    }
+
+    private async void SyncNowClicked(object sender, RoutedEventArgs e)
+    {
+        if (!model.IsSyncing)
+        {
+            await model.SyncAsync();
+        }
     }
 
     /// Changing the Recovery Kit: the bars over every page, and the account page's card.
@@ -1141,21 +1164,35 @@ public partial class MainWindow : Window
 
     private async void KitDeviceWasMeClicked(object sender, RoutedEventArgs e) => await model.KitDeviceWasMeAsync();
 
-    private async void RemoveClicked(object sender, RoutedEventArgs e)
+    /// Signing out, as the Mac's Sign Out sheet asks it: what this PC forgets, the Recovery
+    /// Kit to show first, and a warning for an owner on their only device. Enter cancels;
+    /// signing out takes a deliberate click.
+    private async void SignOutClicked(object sender, RoutedEventArgs e)
     {
-        var answer = MessageBox.Show(
-            this,
-            "The server forgets this PC, and Keystead deletes its copy of your logins and its keys here. "
-                + "To use Keystead on this PC again, add it to your account again, or use your Recovery Kit.",
-            $"Remove {AppIdentity.Name} from this PC?",
-            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK)
+        var text = "This PC forgets your account: your logins and the keys that open them. Your team and the "
+            + "server keep everything else, and the server forgets this PC.\n\nTo use your account on this PC "
+            + "again, add it from another device, or use your Recovery Kit.";
+        if (model.Me is { IsOwner: true } me && !model.Devices.Any(device => !device.Current))
         {
-            await model.RemoveFromThisPCAsync();
+            var host = Uri.TryCreate(me.Server, UriKind.Absolute, out var server) ? server.Host : me.Server;
+            text += $"\n\nYou're the owner, and this is your only device. Without your Recovery Kit, nobody could "
+                + $"invite or approve people on {host} again.";
+        }
+        switch (await AskAsync($"Sign out of {AppIdentity.Name}?", text, ["Sign out", "Show Recovery Kit…", "Cancel"], accent: 2))
+        {
+            case 0:
+                await model.SignOutAsync();
+                break;
+            case 1:
+                await model.ShowRecoveryKitAsync();
+                break;
         }
     }
 
 #if DEBUG
+    /// `--snapshot … signout`: Sign out's dialog.
+    internal void AskSignOutForSnapshot() => SignOutClicked(this, new RoutedEventArgs());
+
     /// `--kitalerttest`: a made-up notification, as one about a device added with the kit.
     internal void ShowKitAlertTest() => new KitAlerts(model, this).ShowTest();
 #endif

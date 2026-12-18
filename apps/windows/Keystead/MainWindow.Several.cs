@@ -133,7 +133,7 @@ public partial class MainWindow
         var targets = model.SeveralMoveTargets();
         var picked = await PickAsync(
             $"Move {count:N0} logins", "Where they go: a few letters of a folder's name find it.", "Move", "No folders match",
-            targets.Select(target => new PickItem(target.Folder ?? "", target.Name, "", Glyph: "")).ToList());
+            FolderPicks(targets.Select(target => target.Folder)));
         if (picked is null || !model.HasSeveral)
         {
             return;

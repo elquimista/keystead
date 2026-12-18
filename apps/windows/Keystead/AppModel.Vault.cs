@@ -591,7 +591,8 @@ internal sealed partial class AppModel
         // the logins whose phone number is on this account, to think of before closing it.
         foreach (var link in item.Related)
         {
-            RelatedRows.Add(new RelatedRow(link.Login, link.Label, Find(link.Login)));
+            var target = Find(link.Login);
+            RelatedRows.Add(new RelatedRow(link.Login, link.Label, target, target is null ? null : Row(target)));
         }
         var linking = items
             .Where(other => other.Id != item.Id && other.Related.Any(link => link.Login == item.Id)
@@ -601,7 +602,7 @@ internal sealed partial class AppModel
             .ToList();
         foreach (var other in linking)
         {
-            RelatedRows.Add(new RelatedRow(other.Id, other.Related.First(link => link.Login == item.Id).Label, other));
+            RelatedRows.Add(new RelatedRow(other.Id, other.Related.First(link => link.Login == item.Id).Label, other, Row(other)));
         }
         RelatedNote = item.Related.Length == 0
             ? "Logins of yours that link to this one: think of them before closing it. Others may link to it too."

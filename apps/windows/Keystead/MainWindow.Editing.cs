@@ -843,7 +843,7 @@ public partial class MainWindow
         var targets = model.MoveTargets();
         var picked = await PickAsync(
             $"Move “{item.Name}”", "Where it goes: a few letters of a folder's name find it.", "Move", "No folders match",
-            targets.Select(target => new PickItem(target.Folder ?? "", target.Name, "", Glyph: "\uE8B7")).ToList());
+            FolderPicks(targets.Select(target => target.Folder)));
         if (picked is null)
         {
             return;
@@ -1198,8 +1198,14 @@ public partial class MainWindow
         askDefault = accent;
         AskButtons.Children.Clear();
         // As wide as Windows' own dialogs make them, and wider for a longer label: they share
-        // the width evenly.
-        AskButtons.MinWidth = buttons.Length * 130;
+        // the width evenly, the dialog widening for them up to the 548 Windows' widen to.
+        var typeface = new Typeface(FontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var each = Math.Max(130, buttons.Max(label => new FormattedText(label, CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight, typeface, TryFindResource("ControlContentThemeFontSize") as double? ?? 14,
+            Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace) + 34);
+        AskButtons.MinWidth = buttons.Length * each;
+        AskBox.Width = Math.Clamp(buttons.Length * each + 8 * (buttons.Length - 1) + 48, 480, 548);
         for (var index = 0; index < buttons.Length; index++)
         {
             var answer = index;
@@ -1327,8 +1333,11 @@ public partial class MainWindow
     // MARK: Picking a folder or a login
 
     /// A folder or a group, or a login, which shows the letters typed in bold, as quick search does.
-    private sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "")
+    /// Folders step in by how deep they are; one that can't be picked shows greyed.
+    private sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "",
+        int Depth = 0, bool Enabled = true, bool ShowsDetail = true)
     {
+        public Thickness Indent => new(Depth * 20, 4, 0, 4);
         /// A login, for what's typed.
         public static PickItem Of(ItemSummary login, string query) => new(login.Id, login.Name, "", Login: login, Query: query);
 
@@ -1346,10 +1355,47 @@ public partial class MainWindow
 
         public Visibility GlyphVisibility => Login is null ? Visibility.Visible : Visibility.Collapsed;
         public Visibility TileVisibility => Login is null ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility DetailVisibility => DetailRuns.Any(run => run.Text.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility DetailVisibility => ShowsDetail && DetailRuns.Any(run => run.Text.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
         public Brush? TileFill => Login is { } login ? Tiles.Fill(login) : null;
         public string TileText => Login is { } login ? Tiles.Face(login).Text : "";
         public FontFamily TileFont => Login is { } login ? Tiles.Face(login).Font : Tiles.LetterFont;
+    }
+
+    /// Folders to pick from as a tree, as the navigation pane and File Explorer's show them:
+    /// each by its own name under the one it's inside, stepped in, rather than by its whole
+    /// path. One that can't be picked but holds one that can shows greyed, so the tree still
+    /// reads. Searching finds them by name, each with where it is under it. No folder last.
+    private static List<PickItem> FolderPicks(IEnumerable<string?> targets)
+    {
+        var all = targets.ToList();
+        var names = all.OfType<string>().ToHashSet();
+        var shown = new HashSet<string>(names);
+        foreach (var name in names)
+        {
+            for (var above = AppModel.ParentFolder(name); above is not null; above = AppModel.ParentFolder(above))
+            {
+                shown.Add(above);
+            }
+        }
+        var inside = shown.ToLookup(AppModel.ParentFolder);
+        var order = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        var picks = new List<PickItem>();
+        void Add(string? parent, int depth)
+        {
+            foreach (var name in inside[parent].OrderBy(AppModel.LastPart, order))
+            {
+                var where = AppModel.ParentFolder(name) is { } above ? $"In {above}" : "";
+                picks.Add(new PickItem(name, AppModel.LastPart(name), where, Glyph: "\uE8B7", Depth: depth,
+                    Enabled: names.Contains(name), ShowsDetail: false));
+                Add(name, depth + 1);
+            }
+        }
+        Add(null, 0);
+        if (all.Contains(null))
+        {
+            picks.Add(new PickItem("", "No folder", "", Glyph: "\uE8B7"));
+        }
+        return picks;
     }
 
     private TaskCompletionSource<string?>? picking;
@@ -1393,17 +1439,20 @@ public partial class MainWindow
     {
         var query = PickSearch.Text;
         var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // Searching a tree lists what's found flat, each saying where it is.
         List<PickItem> shown = pickLogins is { } find
             ? [.. find(query).Select(login => PickItem.Of(login, query))]
+            : words.Length == 0 ? pickAll
             : pickAll
-                .Where(item => words.All(word => item.Title.Contains(word, StringComparison.CurrentCultureIgnoreCase)
+                .Where(item => item.Enabled && words.All(word => item.Title.Contains(word, StringComparison.CurrentCultureIgnoreCase)
                     || item.Detail.Contains(word, StringComparison.CurrentCultureIgnoreCase)))
+                .Select(item => item with { Depth = 0, ShowsDetail = true })
                 .ToList();
         PickList.ItemsSource = shown;
-        PickList.SelectedIndex = shown.Count > 0 ? 0 : -1;
+        PickList.SelectedIndex = shown.FindIndex(item => item.Enabled);
         PickEmpty.Text = pickAll.Count == 0 ? "There's nowhere else for it to go." : pickEmpty;
         PickEmpty.Visibility = Visible(shown.Count == 0);
-        PickButton.IsEnabled = shown.Count > 0;
+        PickButton.IsEnabled = shown.Any(item => item.Enabled);
     }
 
     private void PickSearchChanged(object sender, TextChangedEventArgs e) => FilterPicks();
@@ -1415,19 +1464,31 @@ public partial class MainWindow
         switch (e.Key)
         {
             case Key.Down when count > 0:
-                PickList.SelectedIndex = Math.Min(count - 1, PickList.SelectedIndex + 1);
-                PickList.ScrollIntoView(PickList.SelectedItem);
+                StepPick(+1);
                 e.Handled = true;
                 break;
             case Key.Up when count > 0:
-                PickList.SelectedIndex = Math.Max(0, PickList.SelectedIndex - 1);
-                PickList.ScrollIntoView(PickList.SelectedItem);
+                StepPick(-1);
                 e.Handled = true;
                 break;
             case Key.Enter:
                 Picked(PickList.SelectedItem as PickItem);
                 e.Handled = true;
                 break;
+        }
+    }
+
+    /// The next one that can be picked, up or down, past the greyed ones.
+    private void StepPick(int step)
+    {
+        for (var index = PickList.SelectedIndex + step; index >= 0 && index < PickList.Items.Count; index += step)
+        {
+            if (PickList.Items[index] is PickItem { Enabled: true })
+            {
+                PickList.SelectedIndex = index;
+                PickList.ScrollIntoView(PickList.SelectedItem);
+                return;
+            }
         }
     }
 
@@ -1454,7 +1515,7 @@ public partial class MainWindow
 
     private void Picked(PickItem? item)
     {
-        if (picking is not { } waiting)
+        if (picking is not { } waiting || item is { Enabled: false })
         {
             return;
         }
