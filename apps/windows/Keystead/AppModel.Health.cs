@@ -37,7 +37,14 @@ internal sealed partial class AppModel
     public bool ShowsIgnoredHealth
     {
         get => showsIgnoredHealth;
-        set => Set(ref showsIgnoredHealth, value);
+        set
+        {
+            if (showsIgnoredHealth != value)
+            {
+                Set(ref showsIgnoredHealth, value);
+                ShowListRows();
+            }
+        }
     }
 
     private PasswordWarning? warning;

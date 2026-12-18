@@ -122,7 +122,34 @@ internal sealed partial class AppModel
     public IReadOnlyList<LoginRow> Rows
     {
         get => rows;
-        private set => Set(ref rows, value);
+        private set
+        {
+            Set(ref rows, value);
+            ShowListRows();
+        }
+    }
+
+    /// What the list shows: the rows, with Password health's ignored logins at the end after
+    /// a row that folds them, left out while it's folded. One flat list rather than a group,
+    /// which would have the window make every row, not only those in view: half a second to
+    /// show 500 there.
+    public IReadOnlyList<object> ListRows { get; private set; } = [];
+
+    private void ShowListRows()
+    {
+        var ignored = rows.Where(row => row.IsIgnored).ToList();
+        var shown = new List<object>(rows.Count + 1);
+        shown.AddRange(ignored.Count == 0 ? rows : rows.Where(row => !row.IsIgnored));
+        if (ignored.Count > 0)
+        {
+            shown.Add(new IgnoredFold(ignored.Count));
+            if (ShowsIgnoredHealth)
+            {
+                shown.AddRange(ignored);
+            }
+        }
+        ListRows = shown;
+        Notify(nameof(ListRows));
     }
 
     private LoginRow? selected;
@@ -971,6 +998,12 @@ internal sealed partial class AppModel
         ReturnToPlace();
         Phase = Phase.Unlocked;
     }
+
+    /// For `--measure`: how many logins there are, and the list's work for a keystroke, done
+    /// again for what's typed now.
+    public int ItemCount => items.Length;
+
+    public void RefilterForMeasure() => Refilter();
 #endif
 }
 

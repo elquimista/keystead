@@ -27,7 +27,9 @@ and when it was archived, as the Mac's lists say, its edge dragged to make it wi
 narrower (the same in People and Groups, and kept, as the pane's width is, in
 `settings.json`), short of crowding the login beside it; and the selected login, with a command bar
 (Edit, Share and more) and its details in a card, each row with its own copy and open buttons,
-as on the Mac. The page's search is in the title bar, as Windows 11's own apps put it, its
+as on the Mac, at most as wide as the account page's cards, beside the list, so on a wide
+screen a value's buttons stay near it. Password health's Ignored is a row at the end of its
+list rather than a group, which would have WPF make every row, not only those in view. The page's search is in the title bar, as Windows 11's own apps put it, its
 hint saying how many there are ("Search 14 logins"), with what the page makes beside it: a
 new login, an invite, a group, or Delete all in Recently deleted. Spacing is compact. The window runs up into its title bar over Mica,
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
@@ -565,6 +567,22 @@ locks after 5 seconds of it, as the Mac's `-autoLockTest` does. `--nohello` runs
 on a PC without Windows Hello, so setting up with a throwaway server offers the Keystead
 password alone, and nothing shows Windows Hello's prompts. `--passwordtest` makes a
 Keystead password's TPM key, signs with the right password and a wrong one, and deletes it.
+
+To see how the window copes with a big team, as the Mac's `-demo big -measure` does,
+`--demo big` adds 5,000 logins (a tenth on To change, a tenth on Password health), and
+`--demo big --measure` prints how long the list's search takes per keystroke (its own work,
+and until the window has drawn the list, with how many rows it made), quick search per
+keystroke, a click that picks or follows a login or picks a place, each step of opening the
+window and the memory used, then quits; `--demo --measure` does it with the demo's 15.
+Build optimized, in folders of its own, for numbers that mean something:
+
+```powershell
+dotnet build apps\windows\Keystead\Keystead.csproj -c Debug -p:Optimize=true -p:OutputPath=bin\Measure\ -p:IntermediateOutputPath=obj\Measure\
+Start-Process apps\windows\Keystead\bin\Measure\Keystead.exe '--demo', 'big', '--measure' -Wait -RedirectStandardOutput measure.txt
+```
+
+It needs the PC's desktop, as snapshots do. The Rust core's side, opening and listing a
+vault with that many logins, is `cargo run --release -p keystead-client --example vault_bench -- 5000`.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R
 18090:127.0.0.1:18090 <user>@<pc>` makes it `127.0.0.1:18090` on the PC for that

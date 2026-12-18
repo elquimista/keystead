@@ -21,6 +21,9 @@ public partial class MainWindow : Window
     {
         this.model = model;
         InitializeComponent();
+#if DEBUG
+        DebugMeasure.Mark("its markup is read");
+#endif
         openUnderDrag.Tick += OpenUnderDrag;
         WatchDialogs();
         DataContext = model;

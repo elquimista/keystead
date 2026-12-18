@@ -97,7 +97,7 @@ internal sealed class DemoLogins : ILoginSource
     /// is old, and ignored; AWS root's is reused with Bank of Example's and old; Redis's is
     /// weak; Bank of Example's is weak and reused with AWS root's. A login saved with a new
     /// password leaves the list, as it would.
-    private static readonly (string Id, bool Weak, string[] Reused, double? YearsOld)[] Findings =
+    private readonly List<(string Id, bool Weak, string[] Reused, double? YearsOld)> findings =
     [
         ("2", false, [], 1.6),
         ("4", false, ["7"], 1.2),
@@ -109,8 +109,36 @@ internal sealed class DemoLogins : ILoginSource
     /// you to view, under a level that's no folder, as older imports left.
     public static bool Nested { get; set; }
 
+    /// 5,000 logins more, for `--measure`, as the Mac's `-demo big`: in Production, a folder
+    /// inside it, Staging and no folder in turn, a tenth on To change and a tenth on Password
+    /// health.
+    public static bool Big { get; set; }
+
     public DemoLogins()
     {
+        if (Big)
+        {
+            folders.Add(new("f6", "Production / Databases", Role.Manage));
+            folders.Add(new("f7", "Staging", Role.Manage));
+            folderShares["Production / Databases"] = ([new(1, "Sam Rivera", Role.Manage, true)], []);
+            folderShares["Staging"] = ([new(1, "Sam Rivera", Role.Manage, true)], []);
+            string?[] places = ["Production", "Production / Databases", "Staging", null];
+            for (var index = 0; index < 5000; index++)
+            {
+                var id = $"big{index}";
+                logins.Add(Login(id, $"Login {index}", $"user{index}@example.com", $"https://site{index}.example.com",
+                    folder: places[index % places.Length], code: index % 5 == 0)
+                    with { SharedWith = index % 7 == 0 ? ["Mo Chen"] : [] });
+                if (index % 10 == 0)
+                {
+                    exposed.Add((id, 5));
+                }
+                if (index % 10 == 5)
+                {
+                    findings.Add((id, true, [], null));
+                }
+            }
+        }
         if (Nested)
         {
             folders.Add(new("f4", "Production / Staging", Role.Manage));
@@ -1169,7 +1197,7 @@ internal sealed class DemoLogins : ILoginSource
                 .Where(login => login.ArchivedAt is null && login.SignIn.Length == 0 && login.Role != Role.View)
                 .ToList();
             var found = new List<HealthLogin>();
-            foreach (var (id, weak, reused, yearsOld) in Findings)
+            foreach (var (id, weak, reused, yearsOld) in findings)
             {
                 if (checkable.FirstOrDefault(login => login.Id == id) is not { } login || Changed(id))
                 {

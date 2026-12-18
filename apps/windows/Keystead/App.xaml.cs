@@ -51,6 +51,9 @@ namespace Keystead;
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
+///   Keystead.exe --demo [big] [--measure]        with big, 5,000 more; with --measure, prints
+///                                                how long searching and clicks take, then
+///                                                quits (Debug builds only; DebugMeasure)
 ///   Keystead.exe --version                       prints the app's version, the core's and
 ///                                                the processor it runs as: X64 or Arm64
 ///
@@ -63,6 +66,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+#if DEBUG
+        DebugMeasure.Mark("the app starts");
+#endif
         base.OnStartup(e);
         switch (e.Args)
         {
@@ -112,6 +118,40 @@ public partial class App : Application
                 StartNotificationArea(demo, demoWindow);
                 _ = demo.ShowDemoAsync();
                 demo.Updates.ShowDemo();
+                break;
+            case ["--demo", "big"]:
+            case ["--demo", "big", "--measure"]:
+            case ["--demo", "--measure"]:
+                DemoLogins.Big = e.Args.Contains("big");
+                var big = new AppModel();
+                DebugMeasure.Mark("the model is made");
+                var bigWindow = new MainWindow(big, live: false);
+                DebugMeasure.Mark("the window is made");
+                var shownAfter = TimeSpan.Zero;
+                bigWindow.SourceInitialized += (_, _) => DebugMeasure.Mark("the window has its handle");
+                bigWindow.Loaded += (_, _) => DebugMeasure.Mark("the window is laid out");
+                bigWindow.ContentRendered += (_, _) =>
+                {
+                    DebugMeasure.Mark("the window is drawn");
+                    shownAfter = DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
+                };
+                bigWindow.Show();
+                if (e.Args.Contains("--measure"))
+                {
+                    Dispatcher.InvokeAsync(async () =>
+                    {
+                        foreach (var line in await DebugMeasure.RunAsync(big, bigWindow, () => shownAfter))
+                        {
+                            Console.WriteLine(line);
+                        }
+                        Shutdown(0);
+                    });
+                }
+                else
+                {
+                    StartNotificationArea(big, bigWindow);
+                    _ = big.ShowDemoAsync();
+                }
                 break;
             case ["--nohello"]:
                 // As on a PC without Windows Hello: setting up offers the Keystead password

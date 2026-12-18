@@ -18,7 +18,7 @@ public partial class MainWindow
         {
             return;
         }
-        var picked = LoginList.SelectedItems.Cast<LoginRow>().ToHashSet();
+        var picked = LoginList.SelectedItems.OfType<LoginRow>().ToHashSet();
         model.SelectRows([.. model.Rows.Where(picked.Contains)]);
     }
 

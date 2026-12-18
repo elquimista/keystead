@@ -40,27 +40,6 @@ public partial class MainWindow
             IgnoreHealthButton.ToolTip = warning.IgnoreTip;
         }
         shownWarning = warning;
-        ShowGroups();
-    }
-
-    /// Groups Password health's list while it has ignored logins, which fold at its end;
-    /// every other list is one group, with no heading.
-    private void ShowGroups()
-    {
-        var view = CollectionViewSource.GetDefaultView(model.Rows);
-        if (view is not { CanGroup: true })
-        {
-            return;
-        }
-        var grouped = model.IsHealthPage && model.Rows.Any(row => row.IsIgnored);
-        if (grouped != view.GroupDescriptions.Count > 0)
-        {
-            view.GroupDescriptions.Clear();
-            if (grouped)
-            {
-                view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(LoginRow.Group)));
-            }
-        }
     }
 
     private async void ChangePasswordClicked(object sender, RoutedEventArgs e) => await model.ChangePasswordAsync();

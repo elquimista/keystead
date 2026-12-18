@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using Keystead.Core;
 
@@ -112,6 +113,25 @@ internal sealed class NavCount : Observable
     public Visibility Visibility => value > 0 ? Visibility.Visible : Visibility.Collapsed;
 }
 
+/// Password health's Ignored heading: a row of the list, before the logins whose every
+/// problem you ignore, that folds them away.
+internal sealed class IgnoredFold(int count)
+{
+    public int Count { get; } = count;
+    public string Text => $"Ignored ({Count:N0})";
+
+    public override string ToString() => Spoken.Join("Ignored", Count.ToString("N0"));
+}
+
+/// The list's rows: a login's style, or the Ignored heading's.
+internal sealed class ListRowStyles : StyleSelector
+{
+    public Style? Login { get; set; }
+    public Style? Fold { get; set; }
+
+    public override Style? SelectStyle(object item, DependencyObject container) => item is IgnoredFold ? Fold : Login;
+}
+
 /// A login in the list, with its tile. The website icon loads when the row first asks.
 internal sealed class LoginRow : INotifyPropertyChanged
 {
@@ -161,10 +181,6 @@ internal sealed class LoginRow : INotifyPropertyChanged
     public string? NoteTip { get; private set; }
     /// Under Ignored on Password health: greyed, with what you ignore.
     public bool IsIgnored { get; private set; }
-    /// Which part of the list it's in: "" for the list itself, or the folded group at its
-    /// end, which only Password health has.
-    public string Group => IsIgnored ? "Ignored" : "";
-
     public Visibility NoteVisibility => Shown(Note.Length > 0);
     public double RowOpacity => IsIgnored ? 0.6 : 1;
 
@@ -185,7 +201,7 @@ internal sealed class LoginRow : INotifyPropertyChanged
         foreach (var property in new[]
         {
             nameof(Detail), nameof(DetailVisibility), nameof(Note), nameof(NoteTip), nameof(NoteVisibility),
-            nameof(IsIgnored), nameof(Group), nameof(RowOpacity),
+            nameof(IsIgnored), nameof(RowOpacity),
         })
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
