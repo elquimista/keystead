@@ -299,29 +299,30 @@ internal partial class PanelWindow : Window
         }
         list.Picked = list.Rows.ToList().IndexOf(row);
         menu.Items.Clear();
-        void Add(string header, Func<Task> action, bool enabled = true)
+        // With the main window's menus' icons.
+        void Add(string header, string glyph, Func<Task> action, bool enabled = true)
         {
-            var item = new MenuItem { Header = header, IsEnabled = enabled };
+            var item = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), IsEnabled = enabled };
             item.Click += async (_, _) => await action();
             menu.Items.Add(item);
         }
-        Add("Copy username", () => CopyAsync(row, QuickCopy.Username), row.HasUsername);
+        Add("Copy username", MenuIcons.Username, () => CopyAsync(row, QuickCopy.Username), row.HasUsername);
         if (row.Item.SignIn.Length == 0)
         {
-            Add($"Copy {QuickRow.PasswordWord(row.Item)}", () => CopyAsync(row, QuickCopy.Password));
+            Add($"Copy {QuickRow.PasswordWord(row.Item)}", MenuIcons.Copy, () => CopyAsync(row, QuickCopy.Password));
         }
-        Add("Copy one-time code", () => CopyAsync(row, QuickCopy.OneTimeCode), row.Item.HasOneTimeCode);
-        Add("Copy website address", () => CopyAsync(row, QuickCopy.Website), row.Item.Url.Length > 0);
+        Add("Copy one-time code", MenuIcons.Code, () => CopyAsync(row, QuickCopy.OneTimeCode), row.Item.HasOneTimeCode);
+        Add("Copy website address", MenuIcons.Link, () => CopyAsync(row, QuickCopy.Website), row.Item.Url.Length > 0);
         if (row.Item.Fields.Length > 0)
         {
             menu.Items.Add(new Separator());
             foreach (var field in row.Item.Fields)
             {
-                Add($"Copy {field}", () => CopyAsync(row, QuickCopy.Field, field));
+                Add($"Copy {field}", MenuIcons.Copy, () => CopyAsync(row, QuickCopy.Field, field));
             }
         }
         menu.Items.Add(new Separator());
-        Add($"Open in {AppIdentity.Name}", () =>
+        Add($"Open in {AppIdentity.Name}", MenuIcons.OpenWebsite, () =>
         {
             Close(giveBack: false);
             openWindow();

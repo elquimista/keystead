@@ -144,6 +144,11 @@ public partial class MainWindow : Window
         LockedServer.Text = model.LockedName is null ? "" : $"{AppIdentity.Name} is locked · {model.LockedServer}";
         MessageBar.Visibility = string.IsNullOrEmpty(model.Message) ? Visibility.Collapsed : Visibility.Visible;
         MessageText.Text = model.Message ?? "";
+        MessageGlyph.Text = model.MessageIsNews ? "\uE946" : "\uE7BA";
+        MessageGlyph.SetResourceReference(ForegroundProperty,
+            model.MessageIsNews ? "AccentTextFillColorPrimaryBrush" : "SystemFillColorCautionBrush");
+        MessageBar.SetResourceReference(Border.BackgroundProperty,
+            model.MessageIsNews ? "SystemFillColorAttentionBackgroundBrush" : "SystemFillColorCautionBackgroundBrush");
 
         // The unlocked window.
         LoginsPane.Visibility = Visible(model.ShowsLogins);
@@ -248,10 +253,8 @@ public partial class MainWindow : Window
             await model.ShowNewKitAsync();
             return;
         }
-        var answer = MessageBox.Show(
-            this, model.ChangeKitText, "Change your Recovery Kit?",
-            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK)
+        // In the window's own dialog, as the Mac's sheet asks: Change kit, or Cancel.
+        if (await AskAsync("Change your Recovery Kit?", model.ChangeKitText, ["Change kit", "Cancel"]) == 0)
         {
             await model.StartKitChangeAsync();
         }
@@ -265,10 +268,8 @@ public partial class MainWindow : Window
             ? "Your current kit works as before, and the new one won't."
             : "Your current kit works as before. If someone else started it, they have your kit's words: change it "
                 + "yourself afterwards.";
-        var answer = MessageBox.Show(
-            this, text, "Cancel the change of your Recovery Kit?",
-            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK)
+        // As the Mac asks it: Cancel change, or Keep it, which Enter takes.
+        if (await AskAsync("Cancel the change of your Recovery Kit?", text, ["Cancel change", "Keep it"], accent: 1) == 0)
         {
             await model.CancelKitChangeAsync();
         }
@@ -294,6 +295,8 @@ public partial class MainWindow : Window
         UpdateButton.ToolTip = updates.Available is not null ? "Open its page, with the app and what changed" : null;
         // A check that failed says so with Windows' caution sign, as the recovery bar does.
         UpdateGlyph.Text = updates.StatusIsFailure ? "\uE7BA" : "\uE895";
+        UpdateGlyph.Visibility = Visible(!updates.IsChecking);
+        UpdateRing.Visibility = Visible(updates.IsChecking);
         UpdateGlyph.SetResourceReference(TextBlock.ForegroundProperty,
             updates.StatusIsFailure ? "SystemFillColorCautionBrush" : "TextFillColorPrimaryBrush");
     }
@@ -313,6 +316,8 @@ public partial class MainWindow : Window
     private void DownloadUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.OpenPage();
 
     private void DismissUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.Dismiss();
+
+    private void DismissMessageClicked(object sender, RoutedEventArgs e) => model.Message = null;
 
     /// For snapshots: the account page scrolled to its foot, where Updates is.
     internal void ScrollAccountPageToEnd()
@@ -715,9 +720,9 @@ public partial class MainWindow : Window
             await model.JoinAsync(chosen);
             if (model.Phase == Phase.Unlocked && model.Me is { } me)
             {
-                model.Message = chosen.Key is null
+                model.Tell(chosen.Key is null
                     ? $"Joined. Read your fingerprint to the team's owner, who approves you: {me.Fingerprint}"
-                    : "Joined. Your team owner's Keystead approves you on its own.";
+                    : "Joined. Your team owner's Keystead approves you on its own.");
             }
         });
     }
@@ -865,13 +870,9 @@ public partial class MainWindow : Window
         {
             return;
         }
-        var answer = MessageBox.Show(
-            this,
+        if (await AskAsync($"Remove {device.Name}?",
             $"“{device.Name}” is signed out for good: it can't sign in or sync any more. To use it again, "
-                + "add it to your account again.",
-            $"Remove {device.Name}?",
-            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK)
+                + "add it to your account again.", ["Remove", "Cancel"], accent: 1) == 0)
         {
             await model.RemoveDeviceAsync(device);
         }
@@ -1153,10 +1154,7 @@ public partial class MainWindow : Window
             return;
         }
         var name = device.Name.Length > 0 ? device.Name : "this device";
-        var answer = MessageBox.Show(
-            this, model.RemoveKitDeviceText, $"Remove {name}?",
-            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK)
+        if (await AskAsync($"Remove {name}?", model.RemoveKitDeviceText, ["Remove", "Cancel"], accent: 1) == 0)
         {
             await model.RemoveKitDeviceAsync();
         }

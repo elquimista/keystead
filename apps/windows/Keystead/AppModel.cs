@@ -85,7 +85,25 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     public string? Message
     {
         get => message;
-        set => Set(ref message, value);
+        set
+        {
+            messageIsNews = false;
+            Set(ref message, value);
+            Notify(nameof(MessageIsNews));
+        }
+    }
+
+    private bool messageIsNews;
+    /// Whether the message is news rather than a problem, as after joining: information,
+    /// not a warning.
+    public bool MessageIsNews => messageIsNews && message is not null;
+
+    /// Says something that went well, shown as information rather than a warning.
+    public void Tell(string news)
+    {
+        Message = news;
+        messageIsNews = true;
+        Notify(nameof(MessageIsNews));
     }
 
     private Identity? me;
@@ -620,6 +638,9 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         CoreException.Failed failed => failed.message,
         CoreException.InvalidInput invalid => invalid.message,
         CoreException.WrongPassphrase wrong => wrong.message,
+        // CLIPBRD_E_CANT_OPEN to CLIPBRD_E_CANT_CLOSE, after every retry: in words.
+        System.Runtime.InteropServices.COMException { HResult: >= unchecked((int)0x800401D0) and <= unchecked((int)0x800401D4) } =>
+            "Another app is using the clipboard. Try copying again.",
         _ => error.Message,
     };
 

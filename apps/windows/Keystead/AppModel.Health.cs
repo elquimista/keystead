@@ -358,14 +358,31 @@ internal sealed partial class AppModel
         {
             var unignored = Unignored(entry);
             var ignored = unignored.Length == 0;
-            row.ShowFor(null,
+            row.ShowFor(RowDetail(row.Item, kind),
                 ignored ? "Ignored: " + Short(entry.Ignored).ToLowerInvariant() : Short(unignored),
                 HealthTip(entry, ignored ? entry.Ignored : unignored), ignored);
         }
         else
         {
-            row.ShowFor(null, "", null, ignored: false);
+            row.ShowFor(RowDetail(row.Item, kind), "", null, ignored: false);
         }
+    }
+
+    /// A row's second line, as the Mac's lists have it: an archived login's why and when;
+    /// otherwise how it signs in, if not with a password, its username and, outside a
+    /// folder's own list, where it lives. Null for the row's own line, as in a folder.
+    private string? RowDetail(ItemSummary item, NavKind kind)
+    {
+        if (kind == NavKind.Archive || item.ArchivedAt is not null)
+        {
+            var when = item.ArchivedAt is { } at ? $"Archived {Day(at)}" : "";
+            return string.Join(" · ", new[] { item.ArchiveReason, when }.Where(part => part.Length > 0));
+        }
+        if (kind == NavKind.Folder && severalFolders.Count < 2)
+        {
+            return null;
+        }
+        return string.Join(" · ", new[] { item.SignInName, item.Username, SearchHighlight.Place(item) }.Where(part => part.Length > 0));
     }
 
     /// What To change and Password health say with nothing on them, and above their logins.

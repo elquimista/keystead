@@ -19,13 +19,17 @@ logins, People, Groups, Recently deleted, your account) rise in. Motion follows 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
 archive; locking and your account at its foot), which collapses to icons in a narrow
-window; the list with its search; and the selected login, with a command bar and its
+window; the list with its search, each login's username and, outside a folder's own list,
+where it lives (its folder, whose it is, or who it's shared with), or in the Archive why
+and when it was archived, as the Mac's lists say; and the selected login, with a command bar and its
 details in a card. Spacing is compact. The window runs up into its title bar over Mica,
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
 layouts; before Windows 11 22H2 or in a high contrast theme, Windows' title bar stays and
 the buttons have a row under it. The status bar says when it last synced, with Sync now beside it (F5), as the Mac's sidebar
-has its sync button. Menus show each command's icon, as Windows 11's do;
+has its sync button. What went wrong, or what to know, shows in an InfoBar at the window's
+foot, a warning or (as after joining) information, with ✕ to close it, as the Mac's banner;
+every question is asked in the window's own dialog. Menus show each command's icon, as Windows 11's do;
 folders to move a login to (or share) are a tree, each by its own name, searched by name;
 settings that are on or off are toggle switches, as in Settings, and each card on the
 account page has its icon; a password's eye is inside its box where you type one to get
@@ -516,7 +520,7 @@ account page's Security section, with `wrongpassword` (a wrong one typed) and
 `askpassword` (its dialog); `setpassword` opens Use a Keystead password's dialog, and `signout` Sign out's. The page
 `chooseunlock` is Choose how to unlock Keystead, with `choosepassword` choosing the
 password.
-Snapshots draw without motion, unless `motion=<ms>` keeps it on and draws that long
+`message=<text>` shows a message in the InfoBar at the window's foot. Snapshots draw without motion, unless `motion=<ms>` keeps it on and draws that long
 after the page shows, or after `then=<page>` follows it, to see it part way. `several=<login>,<login>,…`
 selects several (in Recently deleted too), with `ask=deleteseveral`, `ask=archiveseveral`,
 `severalmenu`, `iconmenu`, `sharing`, `icons` (their icons changing part way) or `job` (a

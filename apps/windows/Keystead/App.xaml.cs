@@ -222,6 +222,13 @@ public partial class App : Application
 #endif
         model.ShowForSnapshot(page);
 #if DEBUG
+        // `message=<text>`: what the bar at the window's foot says, as after a failed sync.
+        if (Option("message") is { } message)
+        {
+            model.Message = message;
+        }
+#endif
+#if DEBUG
         if (page == Phase.ChooseUnlock)
         {
             model.ShowDemoUnlockAction("Join");

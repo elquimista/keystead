@@ -2530,7 +2530,11 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Check now" Padding="14,5"
                                             VerticalAlignment="Center" Click="UpdateButtonClicked" />
-                                    <TextBlock x:Name="UpdateGlyph" Text="&#xE895;" Style="{StaticResource CardGlyph}" />
+                                    <!-- Its icon, or a ring while it asks GitHub. -->
+                                    <Grid DockPanel.Dock="Left" Margin="2,0,20,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="UpdateGlyph" Text="&#xE895;" Style="{StaticResource CardGlyph}" Margin="0" />
+                                        <local:ProgressRing x:Name="UpdateRing" Width="20" Height="20" Visibility="Collapsed" />
+                                    </Grid>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="{Binding Updates.StatusTitle}" />
                                         <TextBlock Text="{Binding Updates.StatusDetail}" FontSize="12" TextWrapping="Wrap"
@@ -2579,10 +2583,18 @@
         </Grid>
 
         <!-- Why something failed, or what to know about it. -->
-        <Border x:Name="MessageBar" Grid.Row="2" Padding="20,10"
-                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-            <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
+        <!-- What went wrong, or what to know, as an InfoBar: a warning, or information for news,
+             as after joining; its ✕ closes it, as the Mac's banner's does. -->
+        <Border x:Name="MessageBar" Grid.Row="2" Margin="8,4,8,8" Padding="12,6,6,6" CornerRadius="4" BorderThickness="1"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="12"
+                        VerticalAlignment="Top" Click="DismissMessageClicked" ToolTip="Close"
+                        AutomationProperties.Name="Close the message" />
+                <TextBlock x:Name="MessageGlyph" DockPanel.Dock="Left" FontSize="16" Margin="0,7,12,0"
+                           VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                <TextBlock x:Name="MessageText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,5,8,5" />
+            </DockPanel>
         </Border>
 
         <!-- The Recovery Kit, as a dialog over the window, as Windows' own dialogs are: the

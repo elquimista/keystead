@@ -314,11 +314,15 @@ internal static class EditCheck
         await Settled();
         Check(model.Section is { Kind: NavKind.Folder } shownIn && shownIn.Folder == elsewhere.Folder
             && model.Selected?.Id == elsewhere.Id, "a login shown from a list it isn't in opens in its folder");
+        Check(!model.Rows.First(row => row.Id == elsewhere.Id).Detail.EndsWith(" · " + elsewhere.Folder, StringComparison.Ordinal),
+            "its folder's own list doesn't say where it lives");
         model.ShowLogin(loose.Id);
         await Settled();
         Check(model.Section?.Kind == NavKind.NoFolder && model.Selected?.Id == loose.Id, "and one outside folders in No folder");
         model.Section = model.Sections.First();
         await Settled();
+        Check(model.Rows.First(row => row.Id == elsewhere.Id).Detail.EndsWith(" · " + elsewhere.Folder, StringComparison.Ordinal),
+            "All logins says where each login lives, after its username, as the Mac's list does");
 
         // History: the versions, an earlier one's fields, and restoring it.
         Check(!AppModel.CanSeeHistory(Row("Analytics").Item), "a login you can only view has no History");
