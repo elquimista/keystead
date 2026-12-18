@@ -91,7 +91,7 @@ public partial class App : Application
 #if DEBUG
             case ["--kitalerttest"]:
                 var tested = new AppModel();
-                var testWindow = new MainWindow(tested, autoUnlock: false);
+                var testWindow = new MainWindow(tested, live: false);
                 testWindow.Show();
                 testWindow.ShowKitAlertTest();
                 break;
@@ -107,7 +107,7 @@ public partial class App : Application
                 break;
             case ["--demo"]:
                 var demo = new AppModel();
-                var demoWindow = new MainWindow(demo, autoUnlock: false);
+                var demoWindow = new MainWindow(demo, live: false);
                 demoWindow.Show();
                 StartNotificationArea(demo, demoWindow);
                 _ = demo.ShowDemoAsync();
@@ -131,7 +131,7 @@ public partial class App : Application
                 // As the Mac's -autoLockTest: the time since Keystead was last used, every
                 // second on stderr, and locking after 5 seconds of it.
                 var watched = new AppModel();
-                var watchedWindow = new MainWindow(watched, autoUnlock: false);
+                var watchedWindow = new MainWindow(watched, live: false);
                 watchedWindow.Show();
                 watchedWindow.StartAutoLock(testing: true);
                 _ = watched.ShowDemoAsync();
@@ -264,7 +264,7 @@ public partial class App : Application
             return;
         }
 #endif
-        var window = new MainWindow(model, autoUnlock: false);
+        var window = new MainWindow(model, live: false);
         if (options.Contains("narrow"))
         {
             window.Width = 860;

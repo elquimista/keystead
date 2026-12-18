@@ -271,7 +271,8 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   once their Keystead has checked it against your approved keys. The lock screen is laid
   out as Windows' sign-in screen: your picture (your initials), name and "Keystead is
   locked · your server", read from the profile, which keeps them unencrypted, then Unlock
-  with Windows Hello, with its face, as the Mac's says Unlock with Touch ID. Needs a
+  with Windows Hello, with its face, as the Mac's says Unlock with Touch ID. Windows Hello
+  waits for it, a click or Enter, rather than asking as soon as the window opens. Needs a
   0.28.0 server; with an older one, the section says so. `--check` sets the owner's
   picture, has the guest see it after a sync, and removes it.
 - **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a

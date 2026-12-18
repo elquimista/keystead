@@ -263,16 +263,6 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     // MARK: Locking
 
-    /// Unlocks as the window opens: with Windows Hello, which asks, unless this PC unlocks
-    /// with a Keystead password, whose field then waits for it.
-    public async Task UnlockOnOpenAsync()
-    {
-        if (!UnlocksWithPassword)
-        {
-            await UnlockAsync();
-        }
-    }
-
     /// Unlocks with `password`, the Keystead password, or with Windows Hello, which asks;
     /// then opens the vault from this PC's copy and syncs behind it. A password that isn't
     /// the one says so under its field, to try again.

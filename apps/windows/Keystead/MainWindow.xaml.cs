@@ -14,8 +14,10 @@ public partial class MainWindow : Window
     /// The invite pasted on the join page, once it reads as one.
     private Invitation? invite;
 
-    /// `autoUnlock` off keeps Windows Hello from asking as the window opens, for snapshots.
-    internal MainWindow(AppModel model, bool autoUnlock = true)
+    /// `live` off, for the demo, the checks and snapshots, leaves out what only a real run
+    /// does: opening where the window was left, saying when a device is added with the
+    /// Recovery Kit, and locking when you step away.
+    internal MainWindow(AppModel model, bool live = true)
     {
         this.model = model;
         InitializeComponent();
@@ -43,16 +45,15 @@ public partial class MainWindow : Window
         // What's copied from a secret being edited goes as the login's page copies one.
         SecretBox.CopySecret = model.CopyTypedSecret;
         SecretBox.KeepSecret(NotesBox);
-        if (autoUnlock)
+        if (live)
         {
             // Opens where you left it.
             ReturnToWindowPlace();
             // Says when a device is added with the Recovery Kit, also while locked.
             kitAlerts = new KitAlerts(model, this);
             kitAlerts.Start();
-            // Asks as soon as the window shows, as the Mac app does on opening; with a
-            // Keystead password, its field waits instead.
-            Loaded += async (_, _) => await model.UnlockOnOpenAsync();
+            // Windows Hello waits for Unlock, a click or Enter, rather than asking as soon as
+            // the window shows.
             // Locks when you step away: Keystead goes unused, Windows locks, the PC sleeps.
             // Once the window has its handle, which hears when the display turns off.
             SourceInitialized += (_, _) => StartAutoLock(testing: false);
