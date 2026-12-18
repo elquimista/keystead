@@ -465,7 +465,7 @@
                 <Border Style="{StaticResource EditDivider}" />
                 <Grid Style="{StaticResource EditRow}" Background="Transparent" AllowDrop="True" DragOver="FieldDragOver" Drop="FieldDropped">
                     <!-- The name narrower by the handle's width, so the value lines up with the
-                         boxes above it. -->
+                         boxes above it, and 8 short of the value's box, as boxes side by side are. -->
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="116" />
@@ -478,7 +478,7 @@
                                Cursor="SizeAll" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                ToolTip="Drag to move this field, or press Alt+Up or Alt+Down in its name"
                                MouseMove="FieldHandleMouseMove" AutomationProperties.Name="Move this field" />
-                    <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-4,0,6,0"
+                    <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="-4,0,19,0"
                              VerticalAlignment="Center" local:Hint.Text="Name" ToolTip="The field's name, such as PIN"
                              AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown"
                              PreviewKeyDown="FieldNameKeyDown" />
@@ -510,7 +510,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox Text="{Binding Label, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,10,0"
+                    <!-- 8 short of the login's button, as boxes side by side are. -->
+                    <TextBox Text="{Binding Label, UpdateSourceTrigger=PropertyChanged}" Margin="-11,0,19,0"
                              VerticalAlignment="Center" local:Hint.Text="Label"
                              ToolTip="What it is to this login, such as Phone number or Recovery email"
                              AutomationProperties.Name="Label" KeyDown="EditFieldKeyDown" />
@@ -661,7 +662,9 @@
                     <TextBlock Grid.Column="1" Margin="0,10,8,10" VerticalAlignment="Top"
                                Text="{Binding ShownValue}" FontFamily="{Binding ValueFont}" Opacity="{Binding ValueOpacity}"
                                TextWrapping="{Binding Wrapping}" TextTrimming="{Binding Trimming}" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4">
+                    <!-- As tall as its buttons, so Changed stays on the value's line in a row
+                         that has none. -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4" MinHeight="32">
                         <Border Height="20" Margin="0,0,6,0" Padding="6,0" CornerRadius="4" VerticalAlignment="Center"
                                 Visibility="{Binding ChangedVisibility}"
                                 Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
@@ -769,17 +772,13 @@
                         <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                     <Grid Margin="0,0,40,0">
-                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="SearchBox" Padding="10,5,30,6"
+                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="SearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
                              TextChanged="SearchChanged" PreviewKeyDown="SearchKeyDown"
                              AutomationProperties.Name="Search" />
                     <TextBlock x:Name="SearchHint" Text="Search" IsHitTestVisible="False"
                                Margin="12,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                               VerticalAlignment="Center" Margin="0,0,10,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Grid>
                 <Grid x:Name="DeletedSearchBar" Visibility="Collapsed">
@@ -790,17 +789,13 @@
                         <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                     <Grid Margin="0,0,40,0">
-                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="DeletedSearchBox" Padding="10,5,30,6"
+                    <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="DeletedSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding DeletedSearch, UpdateSourceTrigger=PropertyChanged}"
                              TextChanged="DeletedSearchChanged" PreviewKeyDown="DeletedSearchKeyDown"
                              AutomationProperties.Name="Search deleted logins" />
                     <TextBlock x:Name="DeletedSearchHint" Text="Search deleted logins" IsHitTestVisible="False"
                                Margin="12,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                               VerticalAlignment="Center" Margin="0,0,10,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Grid>
                 <Grid x:Name="PeopleSearchBar" Visibility="Collapsed">
@@ -810,13 +805,9 @@
                         <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                     <Grid Margin="0,0,40,0">
-                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="PeopleSearchBox" Padding="10,5,30,6" local:Hint.Text="Search people"
+                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="PeopleSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search people"
                                  Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="Search people" />
-                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                   FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" Margin="0,0,10,0"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Grid>
                 <Grid x:Name="GroupsSearchBar" Visibility="Collapsed">
@@ -826,13 +817,9 @@
                         <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                     <Grid Margin="0,0,40,0">
-                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="GroupsSearchBox" Padding="10,5,30,6" local:Hint.Text="Search groups"
+                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="GroupsSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search groups"
                                  Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="Search groups" />
-                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                   FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" Margin="0,0,10,0"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Grid>
             </Grid>
@@ -2721,12 +2708,13 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Bottom" Padding="24" CornerRadius="0,0,8,8"
                             BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                        <!-- Send, then Cancel, in Windows' order, as every other dialog here has it. -->
                         <UniformGrid Columns="2" HorizontalAlignment="Right" Width="260">
-                            <Button x:Name="AddDeviceCancelButton" Content="Cancel" Margin="0,0,4,0"
-                                    HorizontalAlignment="Stretch" Click="AddDeviceCancelClicked" />
-                            <Button x:Name="SendButton" Content="Send" Margin="4,0,0,0" HorizontalAlignment="Stretch"
+                            <Button x:Name="SendButton" Content="Send" Margin="0,0,4,0" HorizontalAlignment="Stretch"
                                     Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="SendClicked"
                                     ToolTip="{Binding ApprovalTip}" />
+                            <Button x:Name="AddDeviceCancelButton" Content="Cancel" Margin="4,0,0,0"
+                                    HorizontalAlignment="Stretch" Click="AddDeviceCancelClicked" />
                         </UniformGrid>
                     </Border>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">

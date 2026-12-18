@@ -96,11 +96,12 @@ public partial class MainWindow
 
     private Grid ValueRow(string label, string value)
     {
+        // The value where a login's are, by its own column: not the style's indent as well.
         var row = new Grid { Style = (Style)FindResource("SettingRow") };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         var name = new TextBlock { Text = label, Style = (Style)FindResource("SettingLabel") };
-        var shown = new TextBlock { Text = value, Style = (Style)FindResource("SettingValue") };
+        var shown = new TextBlock { Text = value, Style = (Style)FindResource("SettingValue"), Margin = new Thickness(0) };
         Grid.SetColumn(shown, 1);
         row.Children.Add(name);
         row.Children.Add(shown);

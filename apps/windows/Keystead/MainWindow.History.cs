@@ -282,12 +282,14 @@ public partial class MainWindow
         {
             fields.Add(new("Website", version.Url, changed.Contains("website")));
         }
-        // Each as it was then: hidden, or shown as the username is.
+        // Each as it was then: hidden, in the password's typewriter font, or shown as the
+        // username is.
         foreach (var field in version.Fields)
         {
             fields.Add(new(field.Name, field.Value, changed.Contains("custom fields"))
             {
                 IsSecret = field.Hidden,
+                IsMono = field.Hidden,
                 LabelTip = field.Name,
                 CopyWhat = $"{field.Name} {of}",
             });

@@ -573,12 +573,13 @@ internal sealed partial class AppModel
         {
             Add(Details, new(DetailKind.Website, "Website", item.Url) { CanCopy = true, CanOpen = WebsiteUri(item.Url) is not null });
         }
-        // Each hidden like the password, or shown as the username is.
+        // Each hidden like the password, in its typewriter font when shown, as on the Mac, or
+        // shown as the username is.
         foreach (var field in item.Fields)
         {
             Add(Details, item.ShownField(field) is { } value
                 ? new(DetailKind.Field, field, value) { FieldName = field, CanCopy = true }
-                : new(DetailKind.Field, field, "", secret: true) { FieldName = field, CanCopy = true });
+                : new(DetailKind.Field, field, "", secret: true) { FieldName = field, CanCopy = true, IsMono = true });
         }
         if (item.Description.Length > 0)
         {

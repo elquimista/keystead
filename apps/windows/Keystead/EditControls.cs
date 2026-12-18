@@ -141,6 +141,75 @@ internal static class Hint
     }
 }
 
+/// A search box's magnifier at its right, as Windows 11's own search boxes have it:
+/// `local:SearchGlyph.Shown="True"` on a TextBox. It goes in a column of the box's own template
+/// after the one the box's clear button shows in once something is typed, so the ✕ sits just
+/// left of the magnifier rather than on it, and the text stops short of both.
+internal static class SearchGlyph
+{
+    public static readonly DependencyProperty ShownProperty = DependencyProperty.RegisterAttached(
+        "Shown", typeof(bool), typeof(SearchGlyph), new PropertyMetadata(false, ShownChanged));
+
+    /// The magnifier, once it's in the box's template.
+    private static readonly DependencyProperty GlyphProperty = DependencyProperty.RegisterAttached(
+        "Glyph", typeof(TextBlock), typeof(SearchGlyph));
+
+    public static bool GetShown(DependencyObject box) => (bool)box.GetValue(ShownProperty);
+
+    public static void SetShown(DependencyObject box, bool value) => box.SetValue(ShownProperty, value);
+
+    private static void ShownChanged(DependencyObject target, DependencyPropertyChangedEventArgs e)
+    {
+        if (target is not TextBox box || e.NewValue is not true)
+        {
+            return;
+        }
+        box.Loaded -= Attach;
+        box.Loaded += Attach;
+        if (box.IsLoaded)
+        {
+            Attach(box, new RoutedEventArgs());
+        }
+    }
+
+    private static void Attach(object sender, RoutedEventArgs e)
+    {
+        var box = (TextBox)sender;
+        box.ApplyTemplate();
+        if (box.Template?.FindName("PART_ContentHost", box) is not FrameworkElement host
+            || host.Parent is not Grid around
+            || box.GetValue(GlyphProperty) is TextBlock shown && shown.Parent == around)
+        {
+            return;
+        }
+        // The template's columns: the text, then the clear button. The magnifier gets a third,
+        // and the box's border and fill reach under it.
+        around.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var columns = around.ColumnDefinitions.Count;
+        foreach (UIElement child in around.Children)
+        {
+            if (Grid.GetColumn(child) == 0 && Grid.GetColumnSpan(child) == columns - 1)
+            {
+                Grid.SetColumnSpan(child, columns);
+            }
+        }
+        var glyph = new TextBlock
+        {
+            Text = "\uE721",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 14,
+            IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 10, 0),
+        };
+        glyph.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        Grid.SetColumn(glyph, columns - 1);
+        Grid.SetRowSpan(glyph, Math.Max(1, around.RowDefinitions.Count));
+        around.Children.Add(glyph);
+        box.SetValue(GlyphProperty, glyph);
+    }
+}
+
 /// A secret's box, hidden as dots until its eye shows it, then in a typewriter font to tell
 /// l from 1, as the login's page shows secrets: the password, a one-time code's secret, a
 /// custom field's value. Several lines, shown, are edited on their lines; hidden, they're

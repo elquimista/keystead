@@ -67,13 +67,9 @@
             <DockPanel x:Name="UnlockedPanel">
                 <!-- The magnifier at its right, as the window's search box has it. -->
                 <Grid DockPanel.Dock="Top" Margin="12,0,12,6">
-                    <TextBox x:Name="SearchBox" Padding="10,5,30,6"
+                    <TextBox x:Name="SearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
                              local:Hint.Text="Search logins" AutomationProperties.Name="Search logins" />
-                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                               FontSize="14" IsHitTestVisible="False" HorizontalAlignment="Right"
-                               VerticalAlignment="Center" Margin="0,0,10,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </Grid>
                 <StackPanel x:Name="HintPanel" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="14,6,14,2" />
                 <Grid>
