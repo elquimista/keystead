@@ -192,20 +192,20 @@ public partial class MainWindow
     private List<Control> IconMenuItems()
     {
         var free = model.IconChanging is null;
-        MenuItem Item(string header, string? tip, bool enabled, RoutedEventHandler click)
+        MenuItem Item(string header, string glyph, string? tip, bool enabled, RoutedEventHandler click)
         {
-            var item = new MenuItem { Header = header, ToolTip = tip, IsEnabled = free && enabled };
+            var item = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), ToolTip = tip, IsEnabled = free && enabled };
             item.Click += click;
             return item;
         }
         return
         [
-            Item("Use site icons", AppModel.UseSiteIconsTip, model.CanUseSeveralSiteIcons,
+            Item("Use site icons", MenuIcons.SiteIcons, AppModel.UseSiteIconsTip, model.CanUseSeveralSiteIcons,
                 async (_, _) => await model.UseSiteIconsAsync()),
-            Item("Paste image", "Puts the picture you copied on each of their tiles", model.CanChangeSeveralIcons,
+            Item("Paste image", MenuIcons.Paste, "Puts the picture you copied on each of their tiles", model.CanChangeSeveralIcons,
                 async (_, _) => await PasteImageOnSeveralAsync()),
             new Separator(),
-            Item("Reset icons", null, model.CanResetSeveralIcons, async (_, _) => await model.ResetIconsAsync()),
+            Item("Reset icons", MenuIcons.Reset, null, model.CanResetSeveralIcons, async (_, _) => await model.ResetIconsAsync()),
         ];
     }
 
@@ -259,24 +259,24 @@ public partial class MainWindow
     private void OpenSeveralMenu(ListViewItem item, PlacementMode placement)
     {
         var menu = new ContextMenu { PlacementTarget = item, Placement = placement };
-        MenuItem Add(string header, RoutedEventHandler click, bool enabled, string gesture = "")
+        MenuItem Add(string header, string glyph, RoutedEventHandler click, bool enabled, string gesture = "")
         {
-            var entry = new MenuItem { Header = header, IsEnabled = enabled, InputGestureText = gesture };
+            var entry = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), IsEnabled = enabled, InputGestureText = gesture };
             entry.Click += click;
             menu.Items.Add(entry);
             return entry;
         }
-        Add("Share…", ShareSeveralClicked, model.CanShareSeveral);
-        Add("Move to folder…", MoveSeveralClicked, model.CanMoveSeveral);
-        Add(model.UnarchivesSeveral ? "Unarchive" : "Archive…", ArchiveSeveralClicked, model.CanArchiveSeveral);
-        var icon = new MenuItem { Header = "Icon", IsEnabled = model.CanChangeSeveralIcons };
+        Add("Share…", MenuIcons.Share, ShareSeveralClicked, model.CanShareSeveral);
+        Add("Move to folder…", MenuIcons.Move, MoveSeveralClicked, model.CanMoveSeveral);
+        Add(model.UnarchivesSeveral ? "Unarchive" : "Archive…", MenuIcons.Archive, ArchiveSeveralClicked, model.CanArchiveSeveral);
+        var icon = new MenuItem { Header = "Icon", Icon = MenuIcons.Of(MenuIcons.Icon), IsEnabled = model.CanChangeSeveralIcons };
         foreach (var entry in IconMenuItems())
         {
             icon.Items.Add(entry);
         }
         menu.Items.Add(icon);
         menu.Items.Add(new Separator());
-        Add(model.DeleteSeveralTitle(), DeleteSeveralClicked, model.CanDeleteSeveral, gesture: "Del");
+        Add(model.DeleteSeveralTitle(), MenuIcons.Delete, DeleteSeveralClicked, model.CanDeleteSeveral, gesture: "Del");
         menu.IsOpen = true;
 #if DEBUG
         openMenu = menu;

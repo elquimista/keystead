@@ -9,7 +9,13 @@ Unlocked, it shows your logins the way Windows 11's own apps lay things out, not
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
 archive; locking and your account at its foot), which collapses to icons in a narrow
 window; the list with its search; and the selected login, with a command bar and its
-details in a card. Spacing is compact.
+details in a card. Spacing is compact. The window runs up into its title bar over Mica,
+as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
+app's icon and name, and Windows' own minimize, maximize and close, with their snap
+layouts; before Windows 11 22H2 or in a high contrast theme, Windows' title bar stays and
+the buttons have a row under it. Menus show each command's icon, as Windows 11's do;
+settings that are on or off are toggle switches, as in Settings; a password's eye is inside
+its box where you type one to get in, as Windows' own password boxes have it.
 
 - Passwords, one-time codes and custom fields copy to this PC's clipboard only: marked so
   Windows leaves them out of its clipboard history (Win+V) and doesn't sync them to your
@@ -29,7 +35,7 @@ details in a card. Spacing is compact.
   double-click copies the password too. Ctrl+F searches, F5 syncs and
   Ctrl+L locks.
 - **Back and forward**, as the Mac's View › Back and Forward (`AppModel.Visits`): ← and →
-  beside the navigation pane's button, Alt+Left and Alt+Right, a keyboard's Back and
+  beside the navigation pane's button in the title bar, Alt+Left and Alt+Right, a keyboard's Back and
   Forward keys or a mouse's side buttons, as File Explorer goes back, go through the
   logins shown, each in the place it was shown in: a click in the list, a related login
   followed or quick search. Logins deleted or no longer shared since are passed over;
@@ -236,7 +242,8 @@ details in a card. Spacing is compact.
   sees it beside your name, in People, groups, sharing and the notification icon's panel,
   once their Keystead has checked it against your approved keys. The lock screen is laid
   out as Windows' sign-in screen: your picture (your initials), name and "Keystead is
-  locked · your server", read from the profile, which keeps them unencrypted. Needs a
+  locked · your server", read from the profile, which keeps them unencrypted, then Unlock
+  with Windows Hello, with its face, as the Mac's says Unlock with Touch ID. Needs a
   0.28.0 server; with an older one, the section says so. `--check` sets the owner's
   picture, has the guest see it after a sync, and removes it.
 - **Auto-lock**, as on the Mac (`AutoLock`): Keystead locks after 5 minutes without a
@@ -273,9 +280,9 @@ details in a card. Spacing is compact.
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
   (`Keystead-Windows/0.36.0`). A release counts once the zip for this PC's processor is on
-  it. Then a notice above your account in the navigation pane (its icon when the pane is
-  collapsed) says so, with Download… opening the release's page; a closed notice stays
-  closed until a newer version. The account page's Updates section shows the version and
+  it. Then an InfoBar over the window's pages says so on one line, as the Mac's notice
+  does, with Download… opening the release's page; a closed notice stays closed until a
+  newer version. The account page's Updates section shows the version and
   the last check, checks now, and turns checking on its own off. What it found and when
   stay in `updates.json` beside the account's files, nothing secret, and stay when
   Keystead is removed from the PC. Nothing is downloaded or installed by the app itself.
@@ -495,7 +502,8 @@ job's dialog part way). Password health
 (`section=Password health`) has `ignoredopen` (Ignored opened), `checking` (its first check
 still running) and `oldserver` (a server before 0.13.0 and 0.24.0). It draws what's inside
 the window, on the colour Windows puts behind it, with a pop-up or menu that's open drawn
-where it shows; the title bar and Mica need a screen capture.
+where it shows, and the title bar's buttons and name; Windows' minimize, maximize and
+close, and Mica, need a screen capture.
 
 `Keystead.exe --editcheck` (Debug builds) goes through To change and Password health
 (Keep it, Ignore, Stop ignoring, and Change password taking a login off), then adds,

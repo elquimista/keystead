@@ -45,9 +45,9 @@ public partial class MainWindow
             return;
         }
         var menu = new ContextMenu { PlacementTarget = item, Placement = placement };
-        MenuItem Add(string header, Func<Task> click, bool enabled = true, string gesture = "")
+        MenuItem Add(string header, string glyph, Func<Task> click, bool enabled = true, string gesture = "")
         {
-            var entryItem = new MenuItem { Header = header, IsEnabled = enabled, InputGestureText = gesture };
+            var entryItem = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), IsEnabled = enabled, InputGestureText = gesture };
             entryItem.Click += async (_, _) => await click();
             menu.Items.Add(entryItem);
             return entryItem;
@@ -56,12 +56,12 @@ public partial class MainWindow
         {
             // One of several selected together: they're deleted together, as on the Mac.
             var several = model.SeveralFolders.ToArray();
-            Add($"Delete {several.Length} folders…", () => AskToDeleteFoldersAsync(several), several.All(model.ManagesFolder));
+            Add($"Delete {several.Length} folders…", MenuIcons.Delete, () => AskToDeleteFoldersAsync(several), several.All(model.ManagesFolder));
         }
         else if (entry is { Kind: NavKind.Folder, IsLevel: true, Archived: false, Folder: { } level })
         {
             // A level that's no folder of its own: a folder can be made inside it.
-            Add("New folder inside…", () => NewFolderAsync(level));
+            Add("New folder inside…", MenuIcons.NewFolder, () => NewFolderAsync(level));
         }
         else if (entry is { Kind: NavKind.Folder, IsLevel: false, Folder: { } folder })
         {
@@ -72,30 +72,30 @@ public partial class MainWindow
                 if (model.ManagesFolder(archived))
                 {
                     Add(archived == folder ? "Unarchive folder" : $"Unarchive “{AppModel.LastPart(archived)}”",
-                        () => model.UnarchiveFolderAsync(archived));
+                        MenuIcons.Archive, () => model.UnarchiveFolderAsync(archived));
                     menu.Items.Add(new Separator());
                 }
             }
             else
             {
-                Add("New folder inside…", () => NewFolderAsync(folder));
+                Add("New folder inside…", MenuIcons.NewFolder, () => NewFolderAsync(folder));
             }
-            Add(manages ? "Share…" : "Access…", () => ShowFolderShareAsync(folder));
+            Add(manages ? "Share…" : "Access…", manages ? MenuIcons.Share : MenuIcons.Access, () => ShowFolderShareAsync(folder));
             if (manages)
             {
                 menu.Items.Add(new Separator());
-                Add("Rename…", () => RenameFolderAsync(folder));
+                Add("Rename…", MenuIcons.Rename, () => RenameFolderAsync(folder));
                 if (model.ArchivedFolderContaining(folder) is null)
                 {
                     // Something to archive: an empty folder is for deleting.
-                    Add("Archive folder…", () => ArchiveFolderAsync(folder), model.CanArchiveFolder(folder));
+                    Add("Archive folder…", MenuIcons.Archive, () => ArchiveFolderAsync(folder), model.CanArchiveFolder(folder));
                 }
-                Add("Delete folder…", () => AskToDeleteFolderAsync(folder));
+                Add("Delete folder…", MenuIcons.Delete, () => AskToDeleteFolderAsync(folder));
             }
         }
         else if (entry.Kind == NavKind.NewFolder)
         {
-            Add("New folder…", () => NewFolderAsync(parent: null), gesture: "Ctrl+Shift+N");
+            Add("New folder…", MenuIcons.NewFolder, () => NewFolderAsync(parent: null), gesture: "Ctrl+Shift+N");
         }
         else
         {

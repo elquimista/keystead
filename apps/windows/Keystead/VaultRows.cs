@@ -185,6 +185,7 @@ internal sealed class LoginRow : INotifyPropertyChanged
     public Visibility UnarchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is not null);
     /// Share… for its managers; Access… for everyone else, to see who has it.
     public string ShareHeader => AppModel.Manages(Item) ? "Share…" : "Access…";
+    public string ShareGlyph => AppModel.Manages(Item) ? MenuIcons.Share : MenuIcons.Access;
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 

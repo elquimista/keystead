@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Keystead;
 
@@ -61,9 +62,14 @@ internal static class Hint
                 return;
             }
             var brush = box.TryFindResource("TextFillColorTertiaryBrush") as Brush ?? Brushes.Gray;
+            // In the words' font around the box, also where the box takes a code in a
+            // typewriter font: the hint is words, not the code.
+            var font = VisualTreeHelper.GetParent(box) is { } around
+                ? (FontFamily)around.GetValue(TextElement.FontFamilyProperty)
+                : box.FontFamily;
             var formatted = new FormattedText(
                 text, CultureInfo.CurrentCulture, box.FlowDirection,
-                new Typeface(box.FontFamily, box.FontStyle, FontWeights.Normal, box.FontStretch),
+                new Typeface(font, box.FontStyle, FontWeights.Normal, box.FontStretch),
                 box.FontSize, brush, VisualTreeHelper.GetDpi(box).PixelsPerDip)
             {
                 MaxTextWidth = Math.Max(1, box.ActualWidth - box.Padding.Left - box.Padding.Right - 8),
@@ -109,6 +115,8 @@ internal sealed class SecretBox : DockPanel
         TextWrapping = TextWrapping.Wrap,
     };
     private readonly Button eye;
+    private readonly Grid boxes = new();
+    private bool eyeInside;
     private readonly TextBlock hint = new()
     {
         IsHitTestVisible = false,
@@ -136,10 +144,24 @@ internal sealed class SecretBox : DockPanel
             VerticalAlignment = VerticalAlignment.Center,
             Focusable = true,
         };
-        eye.Click += (_, _) => Shown = !Shown;
+        eye.Click += (_, _) =>
+        {
+            Shown = !Shown;
+            // Inside the box, typing goes on where it was, as Windows' own reveal button keeps it.
+            if (eyeInside)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    Box.Focus();
+                    if (Box is TextBox typed)
+                    {
+                        typed.CaretIndex = typed.Text.Length;
+                    }
+                });
+            }
+        };
         SetDock(eye, Dock.Right);
         Children.Add(eye);
-        var boxes = new Grid();
         boxes.Children.Add(hidden);
         boxes.Children.Add(shown);
         boxes.Children.Add(hint);
@@ -188,6 +210,57 @@ internal sealed class SecretBox : DockPanel
     {
         get => (string)GetValue(WhatProperty);
         set => SetValue(WhatProperty, value);
+    }
+
+    /// The eye inside the box, at its right edge, as Windows 11's own password boxes show
+    /// theirs: for a password typed to get in or to protect a file, where the box stands
+    /// alone and lines up with the button under it. Off, the eye is beside the box, among a
+    /// login's other buttons, as on the Mac.
+    public bool EyeInside
+    {
+        get => eyeInside;
+        set
+        {
+            if (eyeInside == value)
+            {
+                return;
+            }
+            eyeInside = value;
+            Children.Remove(eye);
+            boxes.Children.Remove(eye);
+            if (value)
+            {
+                eye.Width = 28;
+                eye.Height = 24;
+                eye.FontSize = 12;
+                eye.Margin = new Thickness(0, 0, 4, 0);
+                eye.HorizontalAlignment = HorizontalAlignment.Right;
+                boxes.Children.Add(eye);
+            }
+            else
+            {
+                eye.Width = 32;
+                eye.Height = 32;
+                eye.FontSize = 14;
+                eye.Margin = new Thickness(4, 0, 0, 0);
+                eye.HorizontalAlignment = HorizontalAlignment.Stretch;
+                Children.Insert(0, eye);
+            }
+            hint.Margin = new Thickness(12, 0, value ? 34 : 0, 0);
+            // The text stops short of the eye: the theme's padding, wider at the right.
+            var padding = value ? new Thickness(10, 5, 34, 6) : (Thickness?)null;
+            foreach (var box in new Control[] { hidden, shown })
+            {
+                if (padding is { } inside)
+                {
+                    box.Padding = inside;
+                }
+                else
+                {
+                    box.ClearValue(Control.PaddingProperty);
+                }
+            }
+        }
     }
 
     /// The box that takes typing now, to focus it.

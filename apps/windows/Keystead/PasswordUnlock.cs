@@ -17,6 +17,7 @@ internal sealed class PasswordUnlock : StackPanel
         What = "the password",
         Placeholder = "Keystead password",
         Margin = new Thickness(0, 0, 0, 0),
+        EyeInside = true,
     };
     private readonly TextBlock problem = new()
     {
@@ -33,6 +34,25 @@ internal sealed class PasswordUnlock : StackPanel
     };
     private AppModel? model;
     private string? shownProblem;
+
+    private const string HelloWords = "Unlock with Windows Hello";
+    private readonly StackPanel helloContent = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Children =
+        {
+            new TextBlock
+            {
+                Text = "\uEB68",
+                FontFamily = Tiles.IconFont,
+                FontSize = 16,
+                VerticalAlignment = VerticalAlignment.Center,
+                // The face sits high in its glyph: down to the words' middle.
+                Margin = new Thickness(0, 3, 8, 0),
+            },
+            new TextBlock { Text = HelloWords, VerticalAlignment = VerticalAlignment.Center },
+        },
+    };
 
     public PasswordUnlock()
     {
@@ -70,10 +90,6 @@ internal sealed class PasswordUnlock : StackPanel
 
     private static readonly DependencyProperty AutomationPropertiesName =
         System.Windows.Automation.AutomationProperties.NameProperty;
-
-    /// What the button says for Windows Hello alone: "Unlock" on the lock screen, "Unlock
-    /// with Windows Hello" in the small windows.
-    public string HelloText { get; set; } = "Unlock";
 
     /// The button's padding, as the window it's in has its buttons.
     public Thickness ButtonPadding
@@ -117,7 +133,9 @@ internal sealed class PasswordUnlock : StackPanel
         var password = model.UnlocksWithPassword;
         box.Visibility = password ? Visibility.Visible : Visibility.Collapsed;
         other.Visibility = password && model.UnlocksWithHello ? Visibility.Visible : Visibility.Collapsed;
-        unlock.Content = password ? "Unlock" : HelloText;
+        // For Windows Hello, its face and its name, as the Mac's says Unlock with Touch ID.
+        unlock.Content = password ? "Unlock" : helloContent;
+        unlock.SetValue(AutomationPropertiesName, password ? "Unlock" : HelloWords);
         unlock.Margin = new Thickness(0, password ? 16 : 0, 0, 0);
         unlock.HorizontalAlignment = password ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         var checking = model.CheckingPassword;

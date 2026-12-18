@@ -62,30 +62,59 @@
                     Value="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
         </Style>
 
+        <!-- A menu command's icon, as Windows 11's menus have them (MenuIcons.cs). -->
+        <Style x:Key="MenuGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="16" />
+        </Style>
         <ContextMenu x:Key="LoginMenu">
             <MenuItem Header="Copy password" InputGestureText="Ctrl+C" Click="CopyPasswordClicked"
-                      Visibility="{Binding PasswordVisibility}" />
+                      Visibility="{Binding PasswordVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8C8;" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="Copy username" InputGestureText="Ctrl+B" Click="CopyUsernameClicked"
-                      Visibility="{Binding UsernameVisibility}" />
+                      Visibility="{Binding UsernameVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE77B;" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="Copy one-time code" InputGestureText="Ctrl+T" Click="CopyCodeClicked"
-                      Visibility="{Binding CodeVisibility}" />
+                      Visibility="{Binding CodeVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE916;" /></MenuItem.Icon>
+            </MenuItem>
             <Separator Visibility="{Binding WebsiteVisibility}" />
             <MenuItem Header="Open website" InputGestureText="Ctrl+U" Click="OpenWebsiteClicked"
-                      Visibility="{Binding WebsiteVisibility}" />
+                      Visibility="{Binding WebsiteVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8A7;" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="Copy website address" InputGestureText="Ctrl+Shift+U" Click="CopyWebsiteClicked"
-                      Visibility="{Binding WebsiteVisibility}" />
+                      Visibility="{Binding WebsiteVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE71B;" /></MenuItem.Icon>
+            </MenuItem>
             <Separator />
             <MenuItem Header="Edit" InputGestureText="Ctrl+E" Click="EditClicked"
-                      Visibility="{Binding ChangeVisibility}" />
-            <MenuItem Header="{Binding ShareHeader}" Click="ShareLoginClicked" />
+                      Visibility="{Binding ChangeVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE70F;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="{Binding ShareHeader}" Click="ShareLoginClicked">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="{Binding ShareGlyph}" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="History…" InputGestureText="Ctrl+H" Click="HistoryClicked"
-                      Visibility="{Binding ChangeVisibility}" />
-            <MenuItem Header="Move to folder…" Click="MoveClicked" Visibility="{Binding MoveVisibility}" />
-            <MenuItem Header="Archive…" Click="ArchiveClicked" Visibility="{Binding ArchiveVisibility}" />
-            <MenuItem Header="Unarchive" Click="UnarchiveClicked" Visibility="{Binding UnarchiveVisibility}" />
+                      Visibility="{Binding ChangeVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE81C;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Move to folder…" Click="MoveClicked" Visibility="{Binding MoveVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8DE;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Archive…" Click="ArchiveClicked" Visibility="{Binding ArchiveVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE7B8;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Unarchive" Click="UnarchiveClicked" Visibility="{Binding UnarchiveVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE7B8;" /></MenuItem.Icon>
+            </MenuItem>
             <Separator Visibility="{Binding ChangeVisibility}" />
             <MenuItem Header="Delete…" InputGestureText="Del" Click="DeleteClicked"
-                      Visibility="{Binding ChangeVisibility}" />
+                      Visibility="{Binding ChangeVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE74D;" /></MenuItem.Icon>
+            </MenuItem>
         </ContextMenu>
         <Style x:Key="LoginItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
             <Setter Property="Padding" Value="10,0" />
@@ -104,8 +133,12 @@
 
         <!-- A login in Recently deleted: recovering it or deleting it for good, as on the Mac. -->
         <ContextMenu x:Key="DeletedMenu">
-            <MenuItem Header="Recover" Click="RecoverLoginClicked" />
-            <MenuItem Header="Delete…" InputGestureText="Del" Click="PurgeClicked" />
+            <MenuItem Header="Recover" Click="RecoverLoginClicked">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE777;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Delete…" InputGestureText="Del" Click="PurgeClicked">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE74D;" /></MenuItem.Icon>
+            </MenuItem>
         </ContextMenu>
         <Style x:Key="DeletedItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
             <Setter Property="Padding" Value="10,0" />
@@ -154,6 +187,88 @@
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
             <Setter Property="FontSize" Value="14" />
+        </Style>
+
+        <!-- On and off, as Windows 11's Settings has it: a toggle switch, saying On or Off
+             before it, in the theme's own switch colours; the knob slides across. -->
+        <Style x:Key="ToggleSwitch" TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+            <Setter Property="Foreground" Value="{DynamicResource ToggleSwitchContentForeground}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" Background="Transparent" SnapsToDevicePixels="True">
+                            <TextBlock x:Name="StateText" Text="Off" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Grid Width="40" Height="20" VerticalAlignment="Center">
+                                <Border x:Name="Track" CornerRadius="10" BorderThickness="1"
+                                        Background="{DynamicResource ToggleSwitchFillOff}"
+                                        BorderBrush="{DynamicResource ToggleSwitchStrokeOff}" />
+                                <Ellipse x:Name="Knob" Width="12" Height="12" Margin="4,0,0,0"
+                                         HorizontalAlignment="Left" VerticalAlignment="Center"
+                                         Fill="{DynamicResource ToggleSwitchKnobFillOff}">
+                                    <Ellipse.RenderTransform>
+                                        <TranslateTransform />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Grid>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <!-- The knob grows under the pointer, as Windows 11's does. -->
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Knob" Property="Width" Value="14" />
+                                <Setter TargetName="Knob" Property="Height" Value="14" />
+                                <Setter TargetName="Knob" Property="Margin" Value="3,0,0,0" />
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffPointerOver}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="StateText" Property="Text" Value="On" />
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOn}" />
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOn}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOn}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" To="20" Duration="0:0:0.1"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" To="0" Duration="0:0:0.1"
+                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOnPointerOver}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource ToggleSwitchContentForegroundDisabled}" />
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffDisabled}" />
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffDisabled}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffDisabled}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsEnabled" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOnDisabled}" />
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOnDisabled}" />
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnDisabled}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="Card" TargetType="Border">
@@ -514,14 +629,44 @@
         </DataTemplate>
     </Window.Resources>
     <!-- One page per state of AppModel.Phase; the code behind shows the one that's current. -->
-    <Grid>
+    <Grid x:Name="WindowRoot">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- The title bar, as Windows 11's own apps have one (MainWindow.TitleBar.cs): the
+             pane's button, Back and Forward at the top left, where Windows 11's apps put Back,
+             then the app's icon and name; Windows draws its own minimize, maximize and close
+             at the right. Without Mica, Windows' own title bar stays above, and this row holds
+             only the buttons. -->
+        <Grid x:Name="TitleBar" Height="48">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                <StackPanel x:Name="TitleNav" Orientation="Horizontal">
+                    <Button Style="{StaticResource IconButton}" Width="40" Click="NavToggleClicked"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            ToolTip="Collapse or expand the navigation pane"
+                            AutomationProperties.Name="Navigation" Content="&#xE700;" />
+                    <Button x:Name="BackButton" Style="{StaticResource NavArrowButton}" Click="LoginBackClicked"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            IsEnabled="{Binding CanGoBack}" ToolTip="Back to the login you were on (Alt+Left)"
+                            AutomationProperties.Name="Back" Content="&#xE72B;" />
+                    <Button x:Name="ForwardButton" Style="{StaticResource NavArrowButton}" Click="LoginForwardClicked"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            IsEnabled="{Binding CanGoForward}" ToolTip="Forward to the login you went back from (Alt+Right)"
+                            AutomationProperties.Name="Forward" Content="&#xE72A;" />
+                </StackPanel>
+                <StackPanel x:Name="TitleIdentity" Orientation="Horizontal" Margin="10,0,0,0">
+                    <Image Source="/Assets/AppIcon.png" Width="16" Height="16" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock x:Name="TitleText" Margin="12,0,0,1" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
         <!-- No account on this PC yet. -->
-        <StackPanel x:Name="WelcomePage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="WelcomePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="380">
             <!-- The app's mark first, as Windows apps' first screens open. -->
             <Image Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
@@ -543,7 +688,7 @@
         </StackPanel>
 
         <!-- Joining a team with an invite. -->
-        <StackPanel x:Name="JoinPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="JoinPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
             <TextBlock Text="Join a team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
@@ -562,7 +707,7 @@
         </StackPanel>
 
         <!-- Claiming a server that's just been set up. -->
-        <StackPanel x:Name="NewServerPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="NewServerPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
             <TextBlock Text="Set up a new team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
@@ -582,7 +727,7 @@
         </StackPanel>
 
         <!-- Adding this PC to an account another device has: the line it shows. -->
-        <StackPanel x:Name="AddThisPcPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="AddThisPcPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="480">
             <TextBlock Text="Add this PC" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
@@ -602,7 +747,7 @@
         </StackPanel>
 
         <!-- Recovering with the Recovery Kit: 24 boxes laid out like the kit, as on the Mac. -->
-        <ScrollViewer x:Name="RecoverPage" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <ScrollViewer x:Name="RecoverPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="560" Margin="0,12">
                 <TextBlock Text="Recover your account" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
@@ -648,7 +793,7 @@
         </ScrollViewer>
 
         <!-- Recovering with the owner's help: their line. -->
-        <StackPanel x:Name="RecoverWithHelpPage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="RecoverWithHelpPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="480">
             <TextBlock Text="Recover with your owner's help" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
@@ -666,7 +811,7 @@
         <!-- How this PC will unlock, after each setup form, as the Mac's Choose How to Unlock:
              Windows Hello, or a Keystead password with it, or alone where Windows Hello isn't
              set up or can't be used, as over Remote Desktop. -->
-        <StackPanel x:Name="UnlockChoicePage" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel x:Name="UnlockChoicePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
             <TextBlock Text="Choose how to unlock Keystead" FontSize="24" FontWeight="SemiBold" />
             <TextBlock x:Name="UnlockChoiceNote" Margin="0,4,0,12" TextWrapping="Wrap"
@@ -678,9 +823,9 @@
                     <RadioButton x:Name="ChoosePassword" Content="Windows Hello or a Keystead password"
                                  GroupName="UnlockChoice" Margin="0,6,0,0" Checked="UnlockChoiceChanged" />
                     <StackPanel x:Name="ChoicePasswordFields" Margin="28,10,0,4">
-                        <local:SecretBox x:Name="ChoicePassword" What="the password"
+                        <local:SecretBox x:Name="ChoicePassword" EyeInside="True" What="the password"
                                          Placeholder="Password, at least 8 characters" />
-                        <local:SecretBox x:Name="ChoiceAgain" Margin="0,8,0,0" What="the password"
+                        <local:SecretBox x:Name="ChoiceAgain" EyeInside="True" Margin="0,8,0,0" What="the password"
                                          Placeholder="The same password again" />
                     </StackPanel>
                 </StackPanel>
@@ -694,7 +839,7 @@
         </StackPanel>
 
         <!-- Waiting for the owner to approve this PC's new keys, then finishing. -->
-        <Grid x:Name="WaitingPage" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
+        <Grid x:Name="WaitingPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
             <StackPanel x:Name="WaitingPanel">
                 <TextBlock x:Name="WaitingTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="WaitingNote" Margin="0,4,0,16" TextWrapping="Wrap"
@@ -744,7 +889,7 @@
         <!-- Locked: Windows Hello unlocks, or the Keystead password. -->
         <!-- As Windows' own sign-in screen lays it out: your picture (your initials), your name,
              and the way in; Keystead and your server under it, as the Mac's has them. -->
-        <StackPanel x:Name="LockedPage" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <StackPanel x:Name="LockedPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
             <TextBlock x:Name="LockedGlyph" Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="44"
                        HorizontalAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -757,14 +902,14 @@
         </StackPanel>
 
         <!-- Setting up, joining or unlocking. -->
-        <StackPanel x:Name="WorkingPage" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <StackPanel x:Name="WorkingPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="True" Width="220" />
             <TextBlock x:Name="WorkingStatus" Margin="0,12,0,0" HorizontalAlignment="Center" />
         </StackPanel>
 
         <!-- Unlocked: the navigation pane, then the list and the selected login on a layer,
              as Windows 11's own apps lay out; the account page in place of both. -->
-        <Grid x:Name="UnlockedPage" MouseUp="UnlockedPageMouseUp">
+        <Grid x:Name="UnlockedPage" Grid.Row="1" MouseUp="UnlockedPageMouseUp">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
@@ -776,19 +921,6 @@
 
             <!-- Navigation pane. -->
             <DockPanel Margin="4,4,4,0">
-                <!-- Its button, then Back and Forward through the logins shown, at the top left
-                     as Windows 11's apps put Back; under each other with the pane collapsed. -->
-                <WrapPanel DockPanel.Dock="Top" Margin="2,0,0,4">
-                    <Button Style="{StaticResource IconButton}" Width="40" Click="NavToggleClicked"
-                            ToolTip="Collapse or expand the navigation pane"
-                            AutomationProperties.Name="Navigation" Content="&#xE700;" />
-                    <Button x:Name="BackButton" Style="{StaticResource NavArrowButton}" Click="LoginBackClicked"
-                            IsEnabled="{Binding CanGoBack}" ToolTip="Back to the login you were on (Alt+Left)"
-                            AutomationProperties.Name="Back" Content="&#xE72B;" />
-                    <Button x:Name="ForwardButton" Style="{StaticResource NavArrowButton}" Click="LoginForwardClicked"
-                            IsEnabled="{Binding CanGoForward}" ToolTip="Forward to the login you went back from (Alt+Right)"
-                            AutomationProperties.Name="Forward" Content="&#xE72A;" />
-                </WrapPanel>
                 <ListView x:Name="FooterList" FocusVisualStyle="{x:Null}" DockPanel.Dock="Bottom" Background="Transparent"
                          BorderThickness="0" Margin="0,4,0,4" SelectionChanged="FooterChanged"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -809,32 +941,6 @@
                         </StackPanel>
                     </ListViewItem>
                 </ListView>
-                <!-- A newer Keystead is out: an InfoBar above your account, as Windows 11's own
-                     apps show one, with the Mac app's words. -->
-                <Border x:Name="UpdateNotice" DockPanel.Dock="Bottom" Margin="4,8,4,0" Padding="12,10,4,12"
-                        CornerRadius="4" BorderThickness="1"
-                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
-                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="28" Height="28"
-                                VerticalAlignment="Top" Margin="4,-6,0,0" FontSize="10" Content="&#xE711;"
-                                Click="DismissUpdateClicked" ToolTip="Hide until a newer version is out"
-                                AutomationProperties.Name="Close" />
-                        <TextBlock DockPanel.Dock="Left" Text="&#xE896;" FontSize="16" Margin="0,1,10,0"
-                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                   Foreground="{DynamicResource SystemFillColorAttentionBrush}" />
-                        <StackPanel>
-                            <TextBlock Text="{Binding Updates.NoticeText}" TextWrapping="Wrap" />
-                            <Button Content="Download…" Padding="12,4" Margin="0,8,0,0" HorizontalAlignment="Left"
-                                    Click="DownloadUpdateClicked" ToolTip="Open its page, with the app and what changed" />
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-                <!-- With the pane collapsed to icons, the notice is its icon. -->
-                <Button x:Name="UpdateIcon" DockPanel.Dock="Bottom" Style="{StaticResource IconButton}" Width="40"
-                        HorizontalAlignment="Left" Margin="0,8,0,0" Content="&#xE896;" Click="DownloadUpdateClicked"
-                        Foreground="{DynamicResource SystemFillColorAttentionBrush}"
-                        AutomationProperties.Name="Download the new version" />
                 <ListView x:Name="SectionList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Sections}"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
@@ -983,6 +1089,28 @@
                         <TextBlock x:Name="RevokedInvitesGlyph" DockPanel.Dock="Left" Text="&#xE715;" FontSize="16" Margin="0,1,10,0"
                                    VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
                         <TextBlock x:Name="RevokedInvitesText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+                <!-- A newer Keystead is out: an informational InfoBar over every page, as Windows
+                     11's own apps show one, on one line, with the Mac app's words. -->
+                <Border x:Name="UpdateNotice" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Download…" Padding="12,4" Click="DownloadUpdateClicked"
+                                    ToolTip="Open its page, with the app and what changed" />
+                            <Button Padding="8,4" Margin="8,0,0,0" Click="DismissUpdateClicked"
+                                    ToolTip="Hide until a newer version is out" AutomationProperties.Name="Dismiss">
+                                <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE896;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   Foreground="{DynamicResource SystemFillColorAttentionBrush}" />
+                        <TextBlock Text="{Binding Updates.NoticeText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
                 <Grid>
@@ -1450,8 +1578,13 @@
                                     <ProgressBar x:Name="SavingBar" IsIndeterminate="True" Width="60" Margin="12,0,0,0"
                                                  VerticalAlignment="Center" />
                                 </StackPanel>
-                                <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
-                                    <StackPanel Margin="20,12,20,20">
+                                <!-- A line under Save once the form scrolls under it, as Windows 11's apps
+                                     edge a header that stays while the page scrolls. -->
+                                <Border x:Name="EditorEdge" DockPanel.Dock="Top" Margin="0,11,0,0" BorderThickness="0,1,0,0"
+                                        Opacity="0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" Focusable="False"
+                                              ScrollChanged="EditorScrolled">
+                                    <StackPanel Margin="20,0,20,20">
                                         <Border Style="{StaticResource Card}">
                                             <StackPanel>
                                                 <Grid Style="{StaticResource EditRow}">
@@ -2134,7 +2267,7 @@
                             <Border x:Name="EscrowCard" Style="{StaticResource Card}" Margin="0,8,0,0">
                                 <DockPanel Margin="16,10,12,10">
                                     <CheckBox x:Name="EscrowBox" DockPanel.Dock="Right" VerticalAlignment="Center"
-                                              Click="EscrowClicked" Content="On" Margin="12,0,0,0"
+                                              Click="EscrowClicked" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               AutomationProperties.Name="Let your team's owner recover your own logins" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Let your team's owner recover your own logins" />
@@ -2226,7 +2359,7 @@
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <DockPanel Margin="16,10,12,10">
-                                    <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Content="On" Margin="12,0,0,0"
+                                    <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               IsChecked="{Binding Settings.KeepRunning}"
                                               AutomationProperties.Name="Keep running in the notification area" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -2293,7 +2426,7 @@
                             </Border>
                             <Border Style="{StaticResource Card}" Margin="0,8,0,0">
                                 <DockPanel Margin="16,10,12,10">
-                                    <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Content="On" Margin="12,0,0,0"
+                                    <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               IsChecked="{Binding Updates.Automatic}"
                                               AutomationProperties.Name="Check for updates automatically" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -2320,7 +2453,7 @@
         </Grid>
 
         <!-- Why something failed, or what to know about it. -->
-        <Border x:Name="MessageBar" Grid.Row="1" Padding="20,10"
+        <Border x:Name="MessageBar" Grid.Row="2" Padding="20,10"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
@@ -2328,7 +2461,7 @@
 
         <!-- The Recovery Kit, as a dialog over the window, as Windows' own dialogs are: the
              smoke takes the pointer, and Tab goes round inside it. -->
-        <Grid x:Name="KitOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}">
+        <Grid x:Name="KitOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}">
             <Border Width="580" MaxHeight="660" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
                     CornerRadius="8" BorderThickness="1" Margin="24"
@@ -2414,7 +2547,7 @@
 
         <!-- Adding another device to this account, as a dialog like the kit's: the line to
              paste there, then the code it shows. -->
-        <Grid x:Name="AddDeviceOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}">
+        <Grid x:Name="AddDeviceOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}">
             <Border Width="540" MaxHeight="660" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
                     CornerRadius="8" BorderThickness="1" Margin="24"
@@ -2479,7 +2612,7 @@
         <!-- History…, as the Mac's History sheet: the login's versions, newest first, and every
              field of the one picked, with what it changed marked. Before the question dialog,
              which asks over it before restoring. -->
-        <Grid x:Name="HistoryOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="HistoryOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="780" MaxHeight="680" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2570,7 +2703,7 @@
         <!-- A question about a login, as Windows' own dialogs ask: whether to save changes,
              delete, archive or move it, or a name for its password or account. The first
              button does it; Escape is the last, Cancel. -->
-        <Grid x:Name="AskOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="AskOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="480" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2601,7 +2734,7 @@
              and Stop. -->
         <!-- Importing from a KeePass file, or exporting to one: a passphrase, then what would
              be imported, then what was. -->
-        <Grid x:Name="PortOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="PortOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="520" MaxHeight="640" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2635,8 +2768,8 @@
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     <TextBlock x:Name="PortFileName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
-                                <local:SecretBox x:Name="PortPassphrase" What="the passphrase" KeyDown="PortFieldKeyDown" />
-                                <local:SecretBox x:Name="PortAgain" Margin="0,8,0,0" What="the passphrase"
+                                <local:SecretBox x:Name="PortPassphrase" EyeInside="True" What="the passphrase" KeyDown="PortFieldKeyDown" />
+                                <local:SecretBox x:Name="PortAgain" EyeInside="True" Margin="0,8,0,0" What="the passphrase"
                                                  Placeholder="The same passphrase again" KeyDown="PortFieldKeyDown" />
                             </StackPanel>
                             <StackPanel x:Name="PortPreview">
@@ -2677,7 +2810,7 @@
 
         <!-- Helping someone recover, approving their new Recovery Kit, or sending a new
              invite: a line to send, waiting for it to be used, then a fingerprint to check. -->
-        <Grid x:Name="HelpOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="HelpOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="540" MaxHeight="640" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2742,7 +2875,7 @@
         </Grid>
 
         <!-- A new group: its name, and the approved people in it. -->
-        <Grid x:Name="GroupOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="GroupOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="480" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2776,7 +2909,7 @@
             </Border>
         </Grid>
 
-        <Grid x:Name="JobOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="JobOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2801,7 +2934,7 @@
 
         <!-- Picking a folder to move a login to, or a login to link: a few letters find it,
              the arrows choose, Enter takes it. -->
-        <Grid x:Name="PickOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="PickOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="500" MaxHeight="600" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2839,7 +2972,7 @@
         <!-- Share…, as the Mac's Share sheet: whom with and which role, then who has the
              login directly and its groups, whose roles its managers change. Access… shows
              the same lists to everyone else. -->
-        <Grid x:Name="ShareOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="ShareOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="500" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2931,7 +3064,7 @@
 
         <!-- Setting the Keystead password, or changing it, as the Mac's KeysteadPasswordSheet:
              the password twice; saving asks as this PC unlocks now. -->
-        <Grid x:Name="SetPasswordOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="SetPasswordOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="460" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2954,9 +3087,9 @@
                     <StackPanel Margin="24,22,24,20">
                         <TextBlock x:Name="SetPasswordTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="SetPasswordText" Margin="0,8,0,12" TextWrapping="Wrap" />
-                        <local:SecretBox x:Name="NewPassword" What="the password" Placeholder="Password, at least 8 characters"
+                        <local:SecretBox x:Name="NewPassword" EyeInside="True" What="the password" Placeholder="Password, at least 8 characters"
                                          KeyDown="SetPasswordFieldKeyDown" />
-                        <local:SecretBox x:Name="NewPasswordAgain" Margin="0,8,0,0" What="the password"
+                        <local:SecretBox x:Name="NewPasswordAgain" EyeInside="True" Margin="0,8,0,0" What="the password"
                                          Placeholder="The same password again" KeyDown="SetPasswordFieldKeyDown" />
                         <TextBlock x:Name="SetPasswordFoot" Margin="2,10,0,0" TextWrapping="Wrap" FontSize="12" />
                     </StackPanel>
@@ -2966,7 +3099,7 @@
 
         <!-- The Keystead password, asked for what needs the account secret while unlocked, as the
              Mac's PasswordPrompt: it stays up until the password is right or it's cancelled. -->
-        <Grid x:Name="PasswordOverlay" Grid.RowSpan="2" Background="{DynamicResource SmokeFillColorDefaultBrush}"
+        <Grid x:Name="PasswordOverlay" Grid.RowSpan="3" Background="{DynamicResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed">
             <Border Width="440" HorizontalAlignment="Center" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained"
@@ -2989,7 +3122,7 @@
                     <StackPanel Margin="24,22,24,20">
                         <TextBlock Text="Enter your Keystead password" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="PasswordWhy" Margin="0,8,0,12" TextWrapping="Wrap" />
-                        <local:SecretBox x:Name="PasswordAsked" What="the password" Placeholder="Keystead password"
+                        <local:SecretBox x:Name="PasswordAsked" EyeInside="True" What="the password" Placeholder="Keystead password"
                                          KeyDown="PasswordFieldKeyDown" />
                         <TextBlock x:Name="PasswordAskedProblem" Margin="2,8,0,0" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />

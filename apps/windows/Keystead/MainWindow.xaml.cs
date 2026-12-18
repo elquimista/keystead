@@ -23,6 +23,7 @@ public partial class MainWindow : Window
         WatchDialogs();
         DataContext = model;
         Title = AppIdentity.Name;
+        StartTitleBar();
         RemoveTitle.Text = $"Remove {AppIdentity.Name} from this PC";
         KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
             + "search still work. Quit it from the icon's right-click menu.";
@@ -116,6 +117,7 @@ public partial class MainWindow : Window
         LockedPage.Visibility = Shown(Phase.Locked);
         WorkingPage.Visibility = Shown(Phase.Working);
         UnlockedPage.Visibility = Shown(Phase.Unlocked);
+        ShowTitleBar();
         ShowPassword();
         if (model.Phase != shownPhase)
         {
@@ -261,9 +263,7 @@ public partial class MainWindow : Window
     private void ShowUpdates()
     {
         var updates = model.Updates;
-        UpdateNotice.Visibility = Visible(updates.ShowsNotice && model.NavExpanded);
-        UpdateIcon.Visibility = Visible(updates.ShowsNotice && !model.NavExpanded);
-        UpdateIcon.ToolTip = $"{updates.NoticeText} Download…";
+        UpdateNotice.Visibility = Visible(updates.ShowsNotice);
         UpdateButton.Content = updates.IsChecking ? "Checking…"
             : updates.Available is not null ? "Download…"
             : "Check now";

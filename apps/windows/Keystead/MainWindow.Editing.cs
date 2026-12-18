@@ -742,6 +742,9 @@ public partial class MainWindow
         }
     }
 
+    private void EditorScrolled(object sender, ScrollChangedEventArgs e) =>
+        EditorEdge.Opacity = EditorScroll.VerticalOffset > 0 ? 1 : 0;
+
     // MARK: More: moving, archiving, deleting
 
     /// More, beside Edit: History…, Move to folder…, Archive… or Unarchive, then Delete…, as
@@ -753,26 +756,26 @@ public partial class MainWindow
             return;
         }
         var menu = new ContextMenu();
-        MenuItem Add(string header, RoutedEventHandler click, bool enabled = true, string gesture = "")
+        MenuItem Add(string header, string glyph, RoutedEventHandler click, bool enabled = true, string gesture = "")
         {
-            var entry = new MenuItem { Header = header, IsEnabled = enabled, InputGestureText = gesture };
+            var entry = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), IsEnabled = enabled, InputGestureText = gesture };
             entry.Click += click;
             menu.Items.Add(entry);
             return entry;
         }
-        Add("History…", HistoryClicked, AppModel.CanSeeHistory(item), gesture: "Ctrl+H");
+        Add("History…", MenuIcons.History, HistoryClicked, AppModel.CanSeeHistory(item), gesture: "Ctrl+H");
         menu.Items.Add(new Separator());
-        Add("Move to folder…", MoveClicked, AppModel.CanMove(item));
+        Add("Move to folder…", MenuIcons.Move, MoveClicked, AppModel.CanMove(item));
         if (item.ArchivedAt is null)
         {
-            Add("Archive…", ArchiveClicked);
+            Add("Archive…", MenuIcons.Archive, ArchiveClicked);
         }
         else
         {
-            Add("Unarchive", UnarchiveClicked);
+            Add("Unarchive", MenuIcons.Archive, UnarchiveClicked);
         }
         menu.Items.Add(new Separator());
-        Add("Delete…", DeleteClicked, gesture: "Del");
+        Add("Delete…", MenuIcons.Delete, DeleteClicked, gesture: "Del");
         Open(menu, MoreButton, fromRight: true);
     }
 

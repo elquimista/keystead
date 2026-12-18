@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace Keystead;
 
@@ -77,6 +78,18 @@ internal static partial class Placement
         return GetMonitorInfoW(monitor, ref info) ? info.rcWork : new Rect32 { Right = 1280, Bottom = 800 };
     }
 
+    /// How thick Windows makes a window's resizing frame at its screen's scale, in the
+    /// window's units: as much as a maximized window's edges sit beyond the screen.
+    public static double FrameThickness(Window window)
+    {
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var pixels = GetSystemMetricsForDpi(SizeFrameHeight, (uint)dpi.PixelsPerInchY)
+            + GetSystemMetricsForDpi(PaddedBorderWidth, (uint)dpi.PixelsPerInchY);
+        return pixels / dpi.DpiScaleY;
+    }
+
+    private const int SizeFrameHeight = 33, PaddedBorderWidth = 92;
+
     private const int NoSize = 0x1, NoZOrder = 0x4, NoActivate = 0x10;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -108,6 +121,9 @@ internal static partial class Placement
 
     [LibraryImport("user32.dll")]
     private static partial IntPtr GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetricsForDpi(int index, uint dpi);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
