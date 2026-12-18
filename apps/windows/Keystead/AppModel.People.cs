@@ -416,6 +416,8 @@ internal sealed class PersonRow(User? user, PendingInvitation? invite, bool isMe
     public string Name => User?.Name ?? Invite!.Name;
     public string Title => IsMe ? $"{Name} (you)" : Name;
     public string Status => User is { } person ? AppModel.StatusOf(person) : "Invited · hasn't joined yet";
+
+    public override string ToString() => Spoken.Join(Title, Status);
     /// Joined, and waiting for the owner: said in the caution colour.
     public bool Waiting => User is { Approved: false, Removed: false };
     public string Initials => Tiles.Initials(Name);
@@ -430,6 +432,8 @@ internal sealed class GroupRow(GroupSummary group)
     public GroupSummary Group { get; } = group;
     public string Name => Group.Name;
     /// "3 people · you manage it".
+    public override string ToString() => Spoken.Join(Name, Summary);
+
     public string Summary
     {
         get

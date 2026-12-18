@@ -14,6 +14,8 @@ internal sealed record RecoveryKit(string[] Words, string Name, string Server, s
 /// keeps it, empty for one without; `Name` is what shows.
 internal sealed record DeviceRow(string Id, string Name, string Detail, bool Current, string Given)
 {
+    public override string ToString() => Spoken.Join(Name, Detail);
+
     public Visibility RemoveVisibility => Current ? Visibility.Collapsed : Visibility.Visible;
     /// Sign out…, on this PC's own row.
     public Visibility SignOutVisibility => Current ? Visibility.Visible : Visibility.Collapsed;

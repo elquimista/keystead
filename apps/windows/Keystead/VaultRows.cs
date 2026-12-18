@@ -36,6 +36,16 @@ internal enum NavKind
 /// changes without making the entry another, and so is a folder's fold. A folder inside
 /// another is titled by the last part of its name and steps in by its depth; a level is
 /// one that's no folder of its own, as older imports left above the folders they made.
+/// What a screen reader says for a row of a list: its words, joined as a sentence would
+/// list them, commas for the dots between them on screen, which would be read out. A row
+/// with no name of its own is read out by its type's, "Keystead.LoginRow", so every row a
+/// list shows has one. Never a secret's value: a password is "Password".
+internal static class Spoken
+{
+    public static string Join(params string?[] parts) =>
+        string.Join(", ", parts.Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Replace(" · ", ", ")));
+}
+
 internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null,
     int Depth = 0, NavFold? Fold = null, bool IsLevel = false, bool Archived = false)
 {
@@ -52,6 +62,9 @@ internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string
     public Visibility FoldVisibility => Fold is null ? Visibility.Collapsed : Visibility.Visible;
     /// A folder's whole name, "Production / Staging", in its tooltip.
     public string Tip => Folder ?? Title;
+
+    public override string ToString() => Spoken.Join(Tip, Count is { Visibility: Visibility.Visible } count ? count.Text : null,
+        Archived ? "archived" : null);
 }
 
 /// Whether a folder with folders inside it shows them, as Windows 11's navigation view
@@ -154,6 +167,8 @@ internal sealed class LoginRow : INotifyPropertyChanged
 
     public Visibility NoteVisibility => Shown(Note.Length > 0);
     public double RowOpacity => IsIgnored ? 0.6 : 1;
+
+    public override string ToString() => Spoken.Join(Name, Detail, Note, IsIgnored ? "ignored" : null);
 
     /// What its row says in the list shown: on To change, who lost access in place of the
     /// username; on Password health, what's wrong; elsewhere, nothing more.
@@ -295,6 +310,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
 
     public string ShownValue => IsSecret && !Shown ? "••••••••••••" : Value;
     public FontFamily ValueFont => IsMono ? MonoFont : SystemFonts.MessageFontFamily;
+
+    public override string ToString() => IsSecret ? Label : Spoken.Join(Label, Value, Note);
     public TextWrapping Wrapping => IsMultiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
     public TextTrimming Trimming => IsMultiline ? TextTrimming.None : TextTrimming.CharacterEllipsis;
     public Thickness DividerThickness => ShowsDivider ? new Thickness(0, 1, 0, 0) : new Thickness(0);
@@ -356,6 +373,8 @@ internal sealed class RelatedRow(string id, string label, ItemSummary? target, L
     public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ChevronVisibility => CanShow ? Visibility.Visible : Visibility.Collapsed;
     public string Tip => target is null ? "Shared with you without the login it goes with" : $"Show “{target.Name}”";
+
+    public override string ToString() => Spoken.Join(Title, Detail);
     public Brush TileFill => target is not null ? Tiles.Fill(target) : Tiles.Fill(Unknown);
     public string TileText => target is not null ? Tiles.Face(target).Text : "?";
     public FontFamily TileFont => target is not null ? Tiles.Face(target).Font : Tiles.LetterFont;
@@ -377,6 +396,8 @@ internal sealed class DeletedRow(DeletedLogin login)
     public string Name => Login.Name;
     public string Deleted => $"Deleted by {Login.DeletedBy} on {AppModel.Day(Login.DeletedAt)}";
     public string Detail => Login.Folder is { } folder ? $"{Deleted} · {folder}" : Deleted;
+
+    public override string ToString() => Spoken.Join(Name, Detail);
     public Visibility DetailVisibility => Visibility.Visible;
     public Brush TileFill => Tiles.Gray;
     public string TileText => Tiles.Initial(Login.Name);

@@ -364,5 +364,7 @@ public partial class MainWindow
 /// A login in the Share dialog for several: greyed, with why, if it stays as it is.
 internal sealed record ShareLoginRow(LoginRow Row, string? Stays)
 {
+    public override string ToString() => Spoken.Join(Row.ToString(), Stays);
+
     public double Opacity => Stays is null ? 1 : 0.5;
 }

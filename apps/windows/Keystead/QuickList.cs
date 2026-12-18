@@ -32,6 +32,8 @@ internal sealed class QuickRow(ItemSummary item, LoginRow login, SearchHighlight
     public string? Header { get; } = header;
     public Visibility HeaderVisibility => Header is null ? Visibility.Collapsed : Visibility.Visible;
 
+    public override string ToString() => Login.ToString();
+
     public bool Picked
     {
         get => picked;

@@ -413,4 +413,6 @@ internal sealed class ImportRow(string? folder, bool created, uint logins, IRead
         : created ? "A new folder, yours alone until you share it" : "A folder you have";
     public Thickness Indent => new(depth * 18, 0, 0, 0);
     public string Count => logins == 1 ? "1 login" : $"{logins:N0} logins";
+
+    public override string ToString() => Spoken.Join(folder ?? Name, created ? "new folder" : null, Count);
 }

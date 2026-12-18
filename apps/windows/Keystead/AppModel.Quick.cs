@@ -129,4 +129,7 @@ internal sealed partial class AppModel
 }
 
 /// One of the account page's choices for quick search's shortcut.
-internal sealed record ShortcutChoice(QuickSearchShortcut Shortcut, string Text);
+internal sealed record ShortcutChoice(QuickSearchShortcut Shortcut, string Text)
+{
+    public override string ToString() => Text;
+}

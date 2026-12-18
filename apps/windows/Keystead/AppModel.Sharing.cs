@@ -12,7 +12,10 @@ internal sealed record ShareState(
 }
 
 /// Someone or a group a login can be shared with.
-internal sealed record ShareTarget(ShareWith With, string Name, bool IsGroup);
+internal sealed record ShareTarget(ShareWith With, string Name, bool IsGroup)
+{
+    public override string ToString() => Spoken.Join(Name, IsGroup ? "group" : null);
+}
 
 /// Sharing a login, as the Mac's Share sheet does: with an approved person or a group, with a
 /// role, without the rest of its folder. Who has it directly is listed below, where its

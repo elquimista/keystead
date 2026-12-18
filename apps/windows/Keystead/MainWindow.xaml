@@ -517,7 +517,7 @@
                              AutomationProperties.Name="Label" KeyDown="EditFieldKeyDown" />
                     <Button Grid.Column="1" Margin="-11,0,0,0" HorizontalAlignment="Left" Padding="8,4,10,4"
                             HorizontalContentAlignment="Left" Click="RelinkClicked"
-                            ToolTip="Choose another login">
+                            ToolTip="Choose another login" AutomationProperties.Name="{Binding Title}">
                         <StackPanel Orientation="Horizontal">
                             <Border Width="20" Height="20" CornerRadius="3" Background="{Binding TileFill}">
                                 <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="10"
@@ -542,7 +542,7 @@
             <!-- Across the card, so the chevron sits at its right edge, as the Mac's rows have it. -->
             <Button Click="RelatedClicked" ToolTip="{Binding Tip}" IsEnabled="{Binding CanShow}"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="14,6,12,6" MinHeight="48"
-                    Background="Transparent" BorderThickness="0">
+                    Background="Transparent" BorderThickness="0" AutomationProperties.Name="{Binding Title}">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="{Binding ChevronVisibility}"
@@ -764,13 +764,9 @@
             <!-- The page's search in the middle, as Windows 11's own apps put it in their
                  title bar, with what the page makes beside it: a login, an invite, a group,
                  or Delete all in Recently deleted. Only the one for the page shown. -->
+            <!-- Each page's search, then what it makes, in that order for Tab as on screen. -->
             <Grid x:Name="TitleSearch" Grid.Column="1" MaxWidth="460" Margin="16,0" VerticalAlignment="Center">
                 <Grid x:Name="LoginsSearchBar" Visibility="Collapsed">
-                    <Button x:Name="NewLoginButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
-                            ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
-                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
                     <Grid Margin="0,0,40,0">
                     <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="SearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
@@ -780,14 +776,13 @@
                                Margin="12,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     </Grid>
+                    <Button x:Name="NewLoginButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
+                            ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
                 </Grid>
                 <Grid x:Name="DeletedSearchBar" Visibility="Collapsed">
-                    <Button x:Name="PurgeAllButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="PurgeAllClicked"
-                            ToolTip="Delete everything here for good now"
-                            AutomationProperties.Name="Delete all">
-                        <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
                     <Grid Margin="0,0,40,0">
                     <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="DeletedSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding DeletedSearch, UpdateSourceTrigger=PropertyChanged}"
@@ -797,30 +792,36 @@
                                Margin="12,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     </Grid>
+                    <Button x:Name="PurgeAllButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="PurgeAllClicked"
+                            ToolTip="Delete everything here for good now"
+                            AutomationProperties.Name="Delete all">
+                        <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
                 </Grid>
                 <Grid x:Name="PeopleSearchBar" Visibility="Collapsed">
-                    <Button x:Name="InviteButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
-                            ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
-                        <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
                     <Grid Margin="0,0,40,0">
                         <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="PeopleSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search people"
                                  Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="Search people" />
                     </Grid>
+                    <Button x:Name="InviteButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
+                            ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
+                        <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
                 </Grid>
                 <Grid x:Name="GroupsSearchBar" Visibility="Collapsed">
-                    <Button x:Name="NewGroupButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
-                            ToolTip="New group" AutomationProperties.Name="New group">
-                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
                     <Grid Margin="0,0,40,0">
                         <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="GroupsSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search groups"
                                  Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="Search groups" />
                     </Grid>
+                    <Button x:Name="NewGroupButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
+                            ToolTip="New group" AutomationProperties.Name="New group">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
                 </Grid>
             </Grid>
         </Grid>
@@ -964,7 +965,7 @@
                     <!-- As secret as a password, so hidden as one until asked for. -->
                     <local:RecoveryWordsInput x:Name="RecoverWords" Grid.Row="1" Margin="-6,0" Changed="RecoverFormChanged" />
                     <Button Grid.Row="0" HorizontalAlignment="Right" Style="{StaticResource CommandButton}" Margin="0,0,-8,4"
-                            Click="RecoverShowWordsClicked">
+                            Click="RecoverShowWordsClicked" AutomationProperties.Name="{Binding Text, ElementName=RecoverShowText}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="RecoverShowGlyph" Text="&#xE890;" Style="{StaticResource CommandGlyph}" />
                             <TextBlock x:Name="RecoverShowText" Text="Show" />
@@ -1045,7 +1046,7 @@
                     <!-- For the code to type on the other device, not the fingerprint read to the owner. -->
                     <Button x:Name="CopyCodeButton" DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0"
                             VerticalAlignment="Center" Click="CopyJoiningCodeClicked"
-                            ToolTip="Copy the code, to paste on your other device">
+                            ToolTip="Copy the code, to paste on your other device" AutomationProperties.Name="{Binding Text, ElementName=CopyCodeText}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="CopyCodeGlyph" Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
                             <!-- As wide as "Copied", so the code doesn't move when it says so. -->
@@ -1120,20 +1121,23 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Navigation pane. -->
-            <DockPanel Margin="4,4,4,4">
+            <!-- Navigation pane. Its foot comes first here, to dock it, but after the places for Tab,
+                 as on screen. -->
+            <DockPanel Margin="4,4,4,4" KeyboardNavigation.TabNavigation="Local">
                 <ListView x:Name="FooterList" FocusVisualStyle="{x:Null}" DockPanel.Dock="Bottom" Background="Transparent"
                          BorderThickness="0" Margin="0,4,0,4" SelectionChanged="FooterChanged"
+                         AutomationProperties.Name="Your account" KeyboardNavigation.TabIndex="1"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListViewItem x:Name="LockEntry" Style="{StaticResource NavItemBase}"
-                                 ToolTip="Lock (Ctrl+L)">
+                                 ToolTip="Lock (Ctrl+L)" AutomationProperties.Name="Lock">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE72E;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="Lock" Style="{StaticResource NavLabel}" />
                         </StackPanel>
                     </ListViewItem>
                     <ListViewItem x:Name="AccountEntry" Style="{StaticResource NavItemBase}"
-                                 HorizontalContentAlignment="Stretch" ToolTip="Your account">
+                                 HorizontalContentAlignment="Stretch" ToolTip="Your account"
+                                 AutomationProperties.Name="{Binding Me.Name, StringFormat='Your account: {0}'}">
                         <DockPanel>
                             <!-- Sync now and Lock beside your name, as the Mac's sidebar ends: a
                                  ring while it syncs, and when it last did in its tooltip. -->
@@ -1160,7 +1164,8 @@
                 <Border x:Name="NavFooterLine" DockPanel.Dock="Bottom" Height="1" Margin="8,4,8,0" SnapsToDevicePixels="True"
                         Background="{DynamicResource DividerStrokeColorDefaultBrush}" Visibility="Collapsed" />
                 <ListView x:Name="SectionList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Sections}"
-                         ScrollViewer.ScrollChanged="SectionListScrolled"
+                         ScrollViewer.ScrollChanged="SectionListScrolled" AutomationProperties.Name="Places"
+                         KeyboardNavigation.TabIndex="0"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
                          Background="Transparent" BorderThickness="0"
@@ -1531,7 +1536,7 @@
                                     <Button x:Name="ArchiveSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
                                             Click="ArchiveSeveralClicked" />
                                     <Button x:Name="IconSeveralButton" HorizontalAlignment="Stretch" Margin="0,8,0,0"
-                                            Click="IconSeveralClicked" ToolTip="Change their tiles' icons">
+                                            Click="IconSeveralClicked" ToolTip="Change their tiles' icons" AutomationProperties.Name="Icon">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="Icon" />
                                             <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
@@ -1569,15 +1574,19 @@
                                     <!-- Edit, and what's needed less often in More, beside the name. -->
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                                                 Margin="8,0,-6,0">
+                                        <!-- Named for screen readers, which don't read an icon and words
+                                             inside a button as its name. -->
                                         <Button x:Name="EditButton" Style="{StaticResource CommandButton}"
-                                                Click="EditClicked" ToolTip="Edit this login (Ctrl+E)">
+                                                Click="EditClicked" ToolTip="Edit this login (Ctrl+E)"
+                                                AutomationProperties.Name="Edit">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE70F;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Edit" />
                                             </StackPanel>
                                         </Button>
                                         <Button x:Name="ShareLoginButton" Style="{StaticResource CommandButton}"
-                                                Click="ShareLoginClicked" ToolTip="Share this login with someone or a group">
+                                                Click="ShareLoginClicked" ToolTip="Share this login with someone or a group"
+                                                AutomationProperties.Name="{Binding Text, ElementName=ShareLoginLabel}">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="ShareLoginGlyph" Text="&#xE8FA;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock x:Name="ShareLoginLabel" Text="Share" />
@@ -1813,7 +1822,7 @@
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <Button x:Name="PasswordNameButton" Style="{StaticResource MenuLabel}"
-                                                            Click="PasswordNameClicked">
+                                                            Click="PasswordNameClicked" AutomationProperties.Name="{Binding PasswordName}">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="{Binding PasswordName}" TextTrimming="CharacterEllipsis" MaxWidth="96" />
                                                             <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
@@ -1879,7 +1888,7 @@
                                                 <Grid Style="{StaticResource EditRow}">
                                                     <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
                                                             Click="AddFieldClicked"
-                                                            ToolTip="A field of its own, such as a PIN or a recovery code, hidden like the password">
+                                                            ToolTip="A field of its own, such as a PIN or a recovery code, hidden like the password" AutomationProperties.Name="Add field">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                                                        FontSize="12" Margin="0,1,8,0" VerticalAlignment="Center" />
@@ -2041,14 +2050,14 @@
                                         <local:ProgressRing x:Name="DeletedBar"
                                                      Margin="0,0,10,0" VerticalAlignment="Center" />
                                         <Button x:Name="RecoverLoginButton" Style="{StaticResource CommandButton}"
-                                                Click="RecoverLoginClicked" ToolTip="Recover it for everyone who had it">
+                                                Click="RecoverLoginClicked" ToolTip="Recover it for everyone who had it" AutomationProperties.Name="Recover">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE777;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Recover" />
                                             </StackPanel>
                                         </Button>
                                         <Button x:Name="PurgeButton" Style="{StaticResource CommandButton}"
-                                                Click="PurgeClicked" ToolTip="Delete it for good now (Del)">
+                                                Click="PurgeClicked" ToolTip="Delete it for good now (Del)" AutomationProperties.Name="Delete…">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE74D;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Delete…" />
@@ -2139,13 +2148,13 @@
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,0">
-                                        <Button x:Name="ApprovePersonButton" Style="{StaticResource CommandButton}" Click="ApprovePersonClicked">
+                                        <Button x:Name="ApprovePersonButton" Style="{StaticResource CommandButton}" Click="ApprovePersonClicked" AutomationProperties.Name="Approve">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE930;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Approve" />
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="SharePersonButton" Style="{StaticResource CommandButton}" Click="SharePersonFolderClicked">
+                                        <Button x:Name="SharePersonButton" Style="{StaticResource CommandButton}" Click="SharePersonFolderClicked" AutomationProperties.Name="Share a folder">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE8F4;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Share a folder" />
@@ -2231,13 +2240,13 @@
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,0">
-                                        <Button x:Name="AddToGroupButton" Style="{StaticResource CommandButton}" Click="AddToGroupClicked">
+                                        <Button x:Name="AddToGroupButton" Style="{StaticResource CommandButton}" Click="AddToGroupClicked" AutomationProperties.Name="Add person">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE8FA;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Add person" />
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="ShareGroupButton" Style="{StaticResource CommandButton}" Click="ShareGroupFolderClicked">
+                                        <Button x:Name="ShareGroupButton" Style="{StaticResource CommandButton}" Click="ShareGroupFolderClicked" AutomationProperties.Name="Share a folder">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE8F4;" Style="{StaticResource CommandGlyph}" />
                                                 <TextBlock Text="Share a folder" />
@@ -2256,7 +2265,7 @@
                     </Grid>
 
                     <!-- Your account, as a settings page. -->
-                    <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Account">
                         <StackPanel Margin="28,20,28,28" MaxWidth="760" HorizontalAlignment="Stretch">
                             <TextBlock Text="Account" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16" />
                             <!-- You, first, as Windows Settings' Accounts page opens: your picture (drop one on
@@ -2264,7 +2273,7 @@
                             <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                                 <DockPanel Margin="16">
                                     <Button x:Name="ChangePictureButton" DockPanel.Dock="Right" VerticalAlignment="Center"
-                                            Padding="14,5" Click="ChangePictureClicked">
+                                            Padding="14,5" Click="ChangePictureClicked" AutomationProperties.Name="Change picture">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="Change picture" />
                                             <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
@@ -2657,14 +2666,14 @@
                                 </ItemsControl>
                             </Border>
                             <DockPanel Margin="0,12,0,0">
-                                <Button Padding="11,5" Click="KitShowWordsClicked">
+                                <Button Padding="11,5" Click="KitShowWordsClicked" AutomationProperties.Name="{Binding Text, ElementName=KitShowText}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock x:Name="KitShowGlyph" Text="&#xE890;" Style="{StaticResource CommandGlyph}" />
                                         <TextBlock x:Name="KitShowText" Text="Show words" />
                                     </StackPanel>
                                 </Button>
                                 <Button Padding="11,5" Margin="8,0,0,0" Click="KitCopyClicked"
-                                        ToolTip="Copy only the 24 words, to this PC's clipboard">
+                                        ToolTip="Copy only the 24 words, to this PC's clipboard" AutomationProperties.Name="Copy words">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
                                         <TextBlock Text="Copy words" />
@@ -2733,7 +2742,7 @@
                                 <TextBlock Text="1. Paste this line on the new device" FontWeight="SemiBold" Margin="0,16,0,6" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0" VerticalAlignment="Top"
-                                            Click="CopyLineClicked" ToolTip="Copy the line, to this PC's clipboard">
+                                            Click="CopyLineClicked" ToolTip="Copy the line, to this PC's clipboard" AutomationProperties.Name="Copy">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
                                             <TextBlock Text="Copy" />
@@ -2996,7 +3005,7 @@
                                 <TextBlock x:Name="HelpLineHeading" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Padding="11,5" Margin="8,0,0,0" VerticalAlignment="Top"
-                                            Click="HelpCopyClicked" ToolTip="Copy the line, cleared from the clipboard after 30 seconds">
+                                            Click="HelpCopyClicked" ToolTip="Copy the line, cleared from the clipboard after 30 seconds" AutomationProperties.Name="Copy">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="&#xE8C8;" Style="{StaticResource CommandGlyph}" />
                                             <TextBlock Text="Copy" />

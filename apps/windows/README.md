@@ -230,7 +230,11 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - **Finish** (`MainWindow.Polish.cs`), as Windows 11's own apps have it: each page starts
   with the keyboard where you'd type first (the welcome page's first choice, each form's
   first field, Unlock, and once unlocked the search box), and Enter presses each form's
-  main button; on Recover, Show comes after the 24 words in the Tab order. Dialogs ease in
+  main button; on Recover, Show comes after the 24 words in the Tab order. Elsewhere Tab
+  goes as the window is laid out: the title bar, the navigation pane top to bottom, the
+  list, the login. Screen readers read each row of a list by its words ("Bank of Example,
+  sam.rivera, Finance"; a hidden secret by its name alone, never its value) and each
+  button by what it does. Dialogs ease in
   and give the keyboard back where it was when they close. A login's details ease in as
   it's picked, all following Windows' Animation effects setting. Copy buttons turn into a
   checkmark for a moment. An empty list says why, with a way on (Clear search, New login).

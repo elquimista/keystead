@@ -16,6 +16,8 @@ internal sealed class HistoryEntryRow(HistoryEntry entry)
     public ulong Version => Entry.Version;
     public string Title => Entry.Current ? "Now" : Day(Entry);
     public string Detail => Changes(Entry);
+
+    public override string ToString() => Spoken.Join(Title, Entry.Author, Detail);
     public double Opacity => Entry.Readable ? 1 : 0.5;
     public string Initials { get; } = string.Concat(entry.Author
         .Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -62,6 +64,8 @@ internal sealed class HistoryField(string label, string value, bool changed) : I
     public string Value { get; } = value;
     public bool Changed { get; } = changed;
     public bool IsSecret { get; init; }
+
+    public override string ToString() => Spoken.Join(Label, IsSecret ? null : Value, Changed ? "changed" : null);
     /// A custom field's name, whole, for its label's tooltip: a long one ends in … on its line.
     public string? LabelTip { get; init; }
     public bool IsMono { get; init; }

@@ -21,6 +21,8 @@ internal sealed class AccessRow(ShareWith with, string name, Role role, string n
     public string RemoveTitle => With.UserId is not null && Note.Length > 0 ? "Leave" : $"Remove {Name}";
     public string MenuName => $"{Name}'s access: {RoleLabel}";
 
+    public override string ToString() => Spoken.Join(Name + Note, RoleLabel);
+
     public string Initials { get; } = string.Concat(name
         .Split(' ', StringSplitOptions.RemoveEmptyEntries)
         .Take(2)
