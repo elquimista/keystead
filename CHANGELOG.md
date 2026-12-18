@@ -2,6 +2,26 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.49.0
+
+Auto-lock's Never is named for what it does, with 2 and 4 hours before it, and the Windows app works with screen readers and the keyboard, keeps up with thousands of logins, and gets a round of fixes. The server works as in 0.48.0, so updating it is optional; the server image is published again as 0.49.0.
+
+**Mac and Windows apps**
+
+- Never, among the times Keystead may go unused before it locks, only ever turned the timer off: Keystead still locked when the screen locked or the computer slept. It now says so: "Only when the screen locks" on the Mac and "Only when Windows locks" on Windows, and the note under it adds that locking is then left to the computer's own settings. If you chose it, it stays chosen.
+- 2 hours and 4 hours join the choices, for those who find an hour too short; 60 minutes reads "1 hour" beside them. The default stays 5 minutes.
+
+**Windows app**
+
+- Screen readers such as Narrator read each login in the list by its name and the line under it, each place in the navigation pane by its name and count, and each row of a login's details by what it is and its value, a hidden secret by its name alone, never its value. They used to read the app's internal names ("Keystead.LoginRow"). Edit, Share, Approve, Add field and other buttons of an icon and words have names too.
+- Tab goes through the window as it's laid out: the title bar, then the navigation pane top to bottom, the list and the login.
+- Password health keeps up with a big team: with 500 logins listed, it shows them and follows each key typed in its search in about 20 ms, rather than over a quarter of a second. Its Ignored logins still fold at the end of its list.
+- On a wide screen, a login's details stop at the account page's width, beside the list, so a value's copy and show buttons stay near it.
+- Typing in a search box shows its clear button beside the magnifier, not on top of it.
+- A login's icon can be any of the Mac's 40: server, database, router, bank, money, building, computer, laptop and chart showed only as the login's letter on Windows.
+- A custom field shown, such as a PIN, is in the password's typewriter font, as on the Mac and in History. While editing, a custom field's name and a related login's label no longer run under the box beside them.
+- A person's Escrow, and an invite's dates, line up where a login's values go; History's Changed badge stays on its value's line; Add a device's buttons read Send, then Cancel, as the other dialogs'.
+
 ## 0.48.0
 
 The Windows app gets a thorough finish, closer to Windows 11's own apps and to the Mac app: the page's search in the title bar, panes you can drag wider or narrower, motion between pages, and Windows Hello waiting for you to unlock. The server and the Mac app work as in 0.47.1, so updating the server is optional; the server image is published again as 0.48.0.
