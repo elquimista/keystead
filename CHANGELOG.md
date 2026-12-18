@@ -2,6 +2,23 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.48.0
+
+The Windows app gets a thorough finish, closer to Windows 11's own apps and to the Mac app: the page's search in the title bar, panes you can drag wider or narrower, motion between pages, and Windows Hello waiting for you to unlock. The server and the Mac app work as in 0.47.1, so updating the server is optional; the server image is published again as 0.48.0.
+
+**Windows app**
+
+- The window runs up into its title bar over Mica, as Windows 11's own apps do: the navigation pane's button, Back and Forward at the left, and the page's search in the middle, its hint saying how many there are ("Search 14 logins"), with what the page makes beside it: a login, an invite, a group, or Delete all in Recently deleted. On Windows 10 or in a high contrast theme, Windows' own title bar stays, with these in a row under it.
+- More room for your logins: no status bar (what was just done, as copying, floats over the window's foot for a moment, as on the Mac, and Sync now's tooltip says when it last synced), no line over each list repeating the pane's choice, and no Copy password, Copy username and Open website row over a login's details, whose rows each have those buttons, as on the Mac.
+- The navigation pane and the list can be dragged wider or narrower, and keep their widths; the list stops short of crowding the login beside it. Sync now and Lock sit beside your name at the pane's foot, as the Mac's sidebar ends, and New folder is a + by the Folders heading. When folders don't all fit, they scroll under a line over Lock.
+- Pages move as Windows 11's do: setting up slides each page in, the app's icon shrinking or growing into its place as on the Mac; the welcome page and the lock screen rise into place; once unlocked, each page of another kind rises in. Placeholder text moves and fades with its box. Motion follows Windows' Animation effects setting.
+- Windows Hello waits for Unlock with Windows Hello, a click or Enter, rather than asking as soon as Keystead opens.
+- The welcome page offers its four ways in as cards saying what each is for, with the Mac's note on where the keys are kept. Setting up shows the app's icon over each page, keeps Continue dimmed until the boxes are filled, and shows a spinning ring while it waits, as every wait now does.
+- The list says where each login lives, as the Mac's does: its folder, whose it is, or who it's shared with; in the Archive, why and when it was archived. A related login shows its own icon, and following one, or the login sharing a password, opens it in its folder when it isn't in the list shown.
+- Sign out… (as the Mac says it, not Remove) is on this PC's row of your devices and asks as the Mac's does, offering to show your Recovery Kit first and warning an owner on their only device. Every question is asked in the window's own dialog, and what went wrong shows in an InfoBar you can close.
+- Move to folder and sharing a folder list folders as a tree, each by its own name. People counts who waits for your approval, as the Mac's sidebar does.
+- Menus show each command's icon; settings that are on or off are toggle switches; the account page's cards each have an icon; a password's eye is inside its box where you type one to get in; the update notice is a one-line bar; and a copy another app's hold on the clipboard stops says so in words.
+
 ## 0.47.1
 
 Fixes for changing a Recovery Kit: your picture stays, and an app that locked while the change was finishing no longer says "decryption failed" when unlocked again. The server works as in 0.47.0, so updating it is optional; the server image is published again as 0.47.1.
