@@ -2,6 +2,16 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.50.0
+
+The Windows app can be installed: a setup beside the portable zip. The server and the Mac app work as in 0.49.0, so updating the server is optional; the server image is published again as 0.50.0.
+
+**Windows app**
+
+- Each release has **Keystead-<version>-windows-x64-setup.exe** and **-arm64-setup.exe**. Setup installs Keystead for you alone, without an administrator, to `%LOCALAPPDATA%\Programs\Keystead`, with a shortcut in the Start menu and an entry in Settings › Apps to uninstall it. Installed, Keystead starts without unpacking itself to `%TEMP%` first, as the portable exe does, and Windows asks about it once, when setup opens, rather than each time a new version's exe opens.
+- To update, open the next version's setup. If Keystead is open, setup says so and closes it first, as its Quit does, which asks about anything you're editing and haven't saved; uninstalling does the same once you've said to remove it.
+- Your account stays in `%LOCALAPPDATA%\Keystead` whether you install, update, uninstall, or move between the setup and the portable exe, which remains in each release's zip as before.
+
 ## 0.49.0
 
 Auto-lock's Never is named for what it does, with 2 and 4 hours before it, and the Windows app works with screen readers and the keyboard, keeps up with thousands of logins, and gets a round of fixes. The server works as in 0.48.0, so updating it is optional; the server image is published again as 0.49.0.
