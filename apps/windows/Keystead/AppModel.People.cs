@@ -19,6 +19,9 @@ internal sealed partial class AppModel
     private PendingInvitation[] invites = [];
     private GroupSummary[] groups = [];
     private string peopleProblem = "";
+    /// How many wait for your approval, beside People in the navigation pane as the Mac's
+    /// sidebar counts them: for the owner, who approves.
+    private readonly NavCount peopleCount = new();
 
     private IReadOnlyList<PersonRow> peopleRows = [];
     public IReadOnlyList<PersonRow> PeopleRows
@@ -110,6 +113,7 @@ internal sealed partial class AppModel
             users = fetched;
             invites = open;
             peopleProblem = "";
+            peopleCount.Value = owner ? fetched.Count(user => !user.Approved && !user.Removed) : 0;
         }
         catch (Exception error)
         {
@@ -377,6 +381,7 @@ internal sealed partial class AppModel
     private void ForgetPeople()
     {
         users = [];
+        peopleCount.Value = 0;
         invites = [];
         groups = [];
         peopleProblem = "";

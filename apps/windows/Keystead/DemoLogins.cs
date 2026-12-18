@@ -253,6 +253,14 @@ internal sealed class DemoLogins : ILoginSource
         }
     }
 
+    public int WaitingForApproval()
+    {
+        lock (gate)
+        {
+            return users.Count(user => !user.Approved && !user.Removed);
+        }
+    }
+
     /// Pictures by person: Mo has one; yours is set from the account page.
     private readonly Dictionary<long, byte[]> avatars = new() { [2] = DemoPicture(Color.FromRgb(196, 90, 60)) };
 

@@ -92,6 +92,8 @@ internal interface ILoginSource
 
     /// Everyone on the team, fetched fresh: approved, waiting and removed.
     User[] Users();
+    /// How many people wait for the owner's approval, as the last sync left the team.
+    int WaitingForApproval();
     /// Whether the server keeps people's pictures (0.28.0 and later).
     bool ServerTakesAvatars();
     /// Someone's picture, a PNG, once their signature checked out; null without one.
@@ -272,6 +274,7 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     }
 
     public User[] Users() => vault.Users();
+    public int WaitingForApproval() => vault.KnownUsers().Count(user => !user.Approved && !user.Removed);
     public bool ServerTakesAvatars() => vault.ServerTakesAvatars();
     public byte[]? Avatar(long userId) => vault.Avatar(userId);
     public void SetAvatar(byte[] png) => vault.SetAvatar(png);

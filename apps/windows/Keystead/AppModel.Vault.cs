@@ -197,6 +197,8 @@ internal sealed partial class AppModel
     /// What the list says when it's empty.
     /// The empty list's icon, its line on what goes there, and its way on.
     public string EmptyGlyph { get; private set; } = "";
+    /// Password health's first check still running: a ring in place of the icon.
+    public bool EmptyBusy { get; private set; }
     public string EmptyHint { get; private set; } = "";
     public EmptyActions EmptyAction { get; private set; }
 
@@ -246,7 +248,9 @@ internal sealed partial class AppModel
         {
             return;
         }
-        var (newItems, newFolders, newToChange) = await Task.Run(() => (from.Items(), from.FolderSummaries(), from.ToChange()));
+        var owner = IsOwner;
+        var (newItems, newFolders, newToChange, waiting) = await Task.Run(() =>
+            (from.Items(), from.FolderSummaries(), from.ToChange(), owner ? from.WaitingForApproval() : 0));
         if (source != from)
         {
             return;
@@ -258,6 +262,7 @@ internal sealed partial class AppModel
         ItemsRevision++;
         folderList = newFolders;
         SetToChange(newToChange);
+        peopleCount.Value = waiting;
         var ids = newItems.Select(item => item.Id).ToHashSet();
         rowCache = rowCache.Where(pair => ids.Contains(pair.Key)).ToDictionary();
         EditedLoginGone();
@@ -316,7 +321,7 @@ internal sealed partial class AppModel
         entries.Add(new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"));
         // The team, under its heading, as the Mac's sidebar ends.
         entries.Add(new(NavKind.Header, "Team", ""));
-        entries.Add(new(NavKind.People, "People", "\uE716"));
+        entries.Add(new(NavKind.People, "People", "\uE716", Count: peopleCount));
         entries.Add(new(NavKind.Groups, "Groups", "\uE902"));
 
         var place = section;
@@ -414,10 +419,11 @@ internal sealed partial class AppModel
         (EmptyGlyph, EmptyHint, EmptyAction) = words.Length > 0
             ? ("\uE721", "Check the spelling, or try fewer letters.", EmptyActions.ClearSearch)
             : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
-            : empty.Length > 0 ? ("\uE73E", "", EmptyActions.None)
+            : empty.Length > 0 ? (kind == NavKind.Health && health is null ? "\uE7BA" : "\uE73E", "", EmptyActions.None)
             : kind == NavKind.Folder ? ("\uE8B7", addsHere ? "Add a login here, or drag logins onto the folder." : "", addsHere ? EmptyActions.NewLogin : EmptyActions.None)
             : ("\uE8D7", addsHere ? "Add your first, or import them from a KeePass file on your account page." : "",
                 addsHere ? EmptyActions.NewLogin : EmptyActions.None);
+        EmptyBusy = words.Length == 0 && kind == NavKind.Health && health is null && !healthFailed;
         Notify(nameof(EmptyGlyph));
         ListAbout = ListIsEmpty ? "" : about;
         // Several selected stay selected, those still listed, unless a login is edited.

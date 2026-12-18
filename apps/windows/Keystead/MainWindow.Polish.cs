@@ -176,6 +176,8 @@ public partial class MainWindow
     private void ShowEmptyList()
     {
         EmptyGlyph.Text = model.EmptyGlyph;
+        EmptyGlyph.Visibility = Visible(!model.EmptyBusy);
+        EmptyRing.Visibility = Visible(model.EmptyBusy);
         EmptyHint.Text = model.EmptyHint;
         EmptyHint.Visibility = Visible(model.EmptyHint.Length > 0);
         EmptyAction.Visibility = Visible(model.EmptyAction != EmptyActions.None);

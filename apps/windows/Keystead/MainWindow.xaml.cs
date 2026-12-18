@@ -699,6 +699,11 @@ public partial class MainWindow : Window
         });
     }
 
+    /// Set up needs the server, its setup code and your name, as the Mac's does.
+    private void NewServerChanged(object sender, TextChangedEventArgs e) =>
+        SetUpButton.IsEnabled = ServerAddress.Text.Trim().Length > 0 && SetupCode.Text.Trim().Length > 0
+            && OwnerName.Text.Trim().Length > 0;
+
     private async void SetUpClicked(object sender, RoutedEventArgs e)
     {
         var (server, code, name) = (ServerAddress.Text.Trim(), SetupCode.Text.Trim(), OwnerName.Text.Trim());
@@ -723,6 +728,25 @@ public partial class MainWindow : Window
     {
         model.Message = null;
         model.Phase = Phase.RecoverWithHelp;
+    }
+
+    /// The longest page: its mark gives way when the window is too short for the page with
+    /// it, so Continue shows without scrolling, and comes back once there's room.
+    private void RecoverPageScrolled(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)
+        {
+            return;
+        }
+        var markHeight = RecoverMark.Height + RecoverMark.Margin.Bottom;
+        if (RecoverMark.Visibility == Visibility.Visible && e.ExtentHeight > e.ViewportHeight + 0.5)
+        {
+            RecoverMark.Visibility = Visibility.Collapsed;
+        }
+        else if (RecoverMark.Visibility != Visibility.Visible && e.ExtentHeight + markHeight <= e.ViewportHeight)
+        {
+            RecoverMark.Visibility = Visibility.Visible;
+        }
     }
 
     /// Recover needs the server and all 24 words.
@@ -752,6 +776,9 @@ public partial class MainWindow : Window
         await model.ChooseUnlockAsync("Recover",
             () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words));
     }
+
+    private void RecoveryLineChanged(object sender, TextChangedEventArgs e) =>
+        RecoverWithHelpButton.IsEnabled = RecoveryLine.Text.Trim().Length > 0;
 
     private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e)
     {
@@ -958,6 +985,10 @@ public partial class MainWindow : Window
             });
         }
     }
+
+    /// The line over Lock shows while the pane's entries don't all fit.
+    private void SectionListScrolled(object sender, ScrollChangedEventArgs e) =>
+        NavFooterLine.Visibility = Visible(e.ExtentHeight > e.ViewportHeight + 0.5);
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {

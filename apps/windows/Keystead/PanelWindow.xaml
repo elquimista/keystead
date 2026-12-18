@@ -157,7 +157,7 @@
             <StackPanel x:Name="OtherPanel" VerticalAlignment="Center" Margin="24" Visibility="Collapsed">
                 <TextBlock x:Name="OtherText" TextWrapping="Wrap" TextAlignment="Center"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                <ProgressBar x:Name="OtherBar" IsIndeterminate="True" Margin="40,14,40,0" />
+                <local:ProgressRing x:Name="OtherBar" Width="24" Height="24" Margin="0,14,0,0" />
             </StackPanel>
         </Grid>
 

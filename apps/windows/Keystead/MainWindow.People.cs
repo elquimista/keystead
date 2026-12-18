@@ -407,11 +407,12 @@ public partial class MainWindow
         var help = new MenuItem
         {
             Header = user.KitChange ? "Approve new kit…" : user.Recovering ? "Continue recovery…" : "Help recover…",
+            Icon = MenuIcons.Of(user.KitChange ? MenuIcons.Approve : MenuIcons.Recover),
         };
         help.Click += async (_, _) => await ShowHelpAsync(user);
         menu.Items.Add(help);
         menu.Items.Add(new Separator());
-        var remove = new MenuItem { Header = "Remove from team…" };
+        var remove = new MenuItem { Header = "Remove from team…", Icon = MenuIcons.Of(MenuIcons.RemovePerson) };
         remove.Click += async (_, _) => await RemoveUserAsync(user);
         menu.Items.Add(remove);
         Open(menu, PersonMoreButton, fromRight: true);
@@ -741,12 +742,16 @@ public partial class MainWindow
             more.Click += (_, _) =>
             {
                 var menu = new ContextMenu();
-                var manage = new MenuItem { Header = member.IsManager ? "Stop managing the group" : "Make manager" };
+                var manage = new MenuItem
+                {
+                    Header = member.IsManager ? "Stop managing the group" : "Make manager",
+                    Icon = MenuIcons.Of(MenuIcons.Manager),
+                };
                 manage.Click += async (_, _) => await GroupProblemAsync(model.SetGroupManagerAsync(group, member, !member.IsManager));
                 menu.Items.Add(manage);
                 if (!member.IsMe)
                 {
-                    var remove = new MenuItem { Header = "Remove from group" };
+                    var remove = new MenuItem { Header = "Remove from group", Icon = MenuIcons.Of(MenuIcons.RemovePerson) };
                     remove.Click += async (_, _) => await GroupProblemAsync(model.RemoveFromGroupAsync(group, member));
                     menu.Items.Add(remove);
                 }
@@ -820,24 +825,24 @@ public partial class MainWindow
             return;
         }
         var menu = new ContextMenu();
-        void Add(string header, Func<Task> click)
+        void Add(string header, string glyph, Func<Task> click)
         {
-            var item = new MenuItem { Header = header };
+            var item = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph) };
             item.Click += async (_, _) => await click();
             menu.Items.Add(item);
         }
         if (group.CanManage)
         {
-            Add("Rename…", () => RenameGroupAsync(group));
+            Add("Rename…", MenuIcons.Rename, () => RenameGroupAsync(group));
         }
         if (group.IsMember)
         {
-            Add("Leave…", () => LeaveGroupAsync(group));
+            Add("Leave…", MenuIcons.Leave, () => LeaveGroupAsync(group));
         }
         if (group.CanManage)
         {
             menu.Items.Add(new Separator());
-            Add("Delete group…", () => DeleteGroupAsync(group));
+            Add("Delete group…", MenuIcons.Delete, () => DeleteGroupAsync(group));
         }
         Open(menu, GroupMoreButton, fromRight: true);
     }

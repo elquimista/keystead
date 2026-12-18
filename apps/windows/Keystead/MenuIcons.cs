@@ -26,6 +26,11 @@ internal static class MenuIcons
     public const string SiteIcons = "";
     public const string Paste = "";
     public const string Reset = "";
+    public const string Approve = "\uE930";
+    public const string RemovePerson = "\uE8F8";
+    public const string Leave = "\uF3B1";
+    public const string Manager = "\uE7EF";
+    public const string Browse = "\uE838";
 
     /// The glyph at the menu's icon size.
     public static TextBlock Of(string glyph) => new() { Text = glyph, FontFamily = Tiles.IconFont, FontSize = 16 };

@@ -62,20 +62,20 @@ public partial class MainWindow
     private void ChangePictureClicked(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = ChangePictureButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        void Add(string header, RoutedEventHandler click, bool enabled = true)
+        void Add(string header, string glyph, RoutedEventHandler click, bool enabled = true)
         {
-            var item = new MenuItem { Header = header, IsEnabled = enabled };
+            var item = new MenuItem { Header = header, Icon = MenuIcons.Of(glyph), IsEnabled = enabled };
             item.Click += click;
             menu.Items.Add(item);
         }
-        Add("Browse files…", ChoosePictureClicked);
-        Add("Paste a picture", PastePictureClicked, Clipboard.ContainsImage() || Clipboard.ContainsFileDropList());
+        Add("Browse files…", MenuIcons.Browse, ChoosePictureClicked);
+        Add("Paste a picture", MenuIcons.Paste, PastePictureClicked, Clipboard.ContainsImage() || Clipboard.ContainsFileDropList());
         if (hasWindowsPicture.Value)
         {
-            Add("Use your Windows picture", UseWindowsPictureClicked);
+            Add("Use your Windows picture", MenuIcons.Username, UseWindowsPictureClicked);
         }
         menu.Items.Add(new Separator());
-        Add("Remove picture", RemovePictureClicked, model.MyPicture is not null);
+        Add("Remove picture", MenuIcons.Delete, RemovePictureClicked, model.MyPicture is not null);
         menu.IsOpen = true;
 #if DEBUG
         openMenu = menu;

@@ -4,6 +4,10 @@ The Windows app: WPF on .NET 10, with the same Rust core as the Mac app and the 
 through UniFFI's C# bindings. It sets a PC up with an account (joining a team with an
 invite, claiming a new server, adding this PC from another device, or recovering an
 account), unlocks with Windows Hello or a Keystead password, and locks when you step away.
+The welcome page offers those four as cards, as Settings lays out choices, each with an
+icon and a line on what it's for, as the Mac's welcome does; each page of setting up has
+the app's icon over it (Recover's gives way when the window is too short for the page).
+A wait shows a spinning ring, as Windows 11's ProgressRing (`ProgressRing.cs`).
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
 the Mac app does: a navigation pane (all logins, shared with you, your folders, the
@@ -14,8 +18,10 @@ as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
 layouts; before Windows 11 22H2 or in a high contrast theme, Windows' title bar stays and
 the buttons have a row under it. Menus show each command's icon, as Windows 11's do;
-settings that are on or off are toggle switches, as in Settings; a password's eye is inside
-its box where you type one to get in, as Windows' own password boxes have it.
+settings that are on or off are toggle switches, as in Settings, and each card on the
+account page has its icon; a password's eye is inside its box where you type one to get
+in, as Windows' own password boxes have it. When the pane's entries don't all fit, they
+scroll under a line over Lock, as in Windows 11's navigation view.
 
 - Passwords, one-time codes and custom fields copy to this PC's clipboard only: marked so
   Windows leaves them out of its clipboard history (Win+V) and doesn't sync them to your
@@ -98,7 +104,8 @@ its box where you type one to get in, as Windows' own password boxes have it.
   together (see Several at once). `--check` shares a login with the
   guest it invites, then with a group they're in, changing the role and taking it away.
 - **People and Groups**, as on the Mac (`AppModel.People.cs`, `MainWindow.People.cs`), under
-  Team at the foot of the navigation pane. People lists the team, with who's waiting for
+  Team at the foot of the navigation pane, where People counts, for the owner, who's
+  waiting for approval, as the Mac's sidebar does. People lists the team, with who's waiting for
   approval, recovering, changing their Recovery Kit or removed, and the invites nobody has
   used. The owner invites someone (a line to send them, copied out of clipboard history),
   revokes an invite, approves someone once the fingerprint they read out matches, helps

@@ -63,6 +63,8 @@ public partial class MainWindow
 
         // The account page's row.
         UnlockWaysTitle.Text = $"Unlock with {Lowered(model.UnlockWays)}";
+        // Windows Hello's face, or a key for the password alone, as Settings' sign-in options.
+        UnlockWaysGlyph.Text = model.UnlocksWithHello ? "" : "";
         UnlockWaysText.Text = (model.UnlocksWithHello, model.UnlocksWithPassword) switch
         {
             (true, true) => "Windows Hello unlocks Keystead at the PC, and your Keystead password where Windows Hello "

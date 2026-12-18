@@ -277,6 +277,66 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
         </Style>
+        <!-- A card's icon at its left, as Windows 11's Settings puts one on each card. -->
+        <Style x:Key="CardGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="Margin" Value="2,0,20,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- A card you click to go on, as Windows 11's Settings has them: its icon (the
+             button's Tag), what it is with a line under, and a chevron. -->
+        <Style x:Key="ChoiceCard" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Padding" Value="16,12,14,12" />
+            <Setter Property="MinHeight" Value="64" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Back" Background="{TemplateBinding Background}" CornerRadius="4"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontSize="12" Margin="16,0,0,0"
+                                           VerticalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Style="{StaticResource CardGlyph}"
+                                           Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource ControlFillColorTertiaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ChoiceDetail" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <!-- The app's mark over each page of setting up, as the Mac's has it over each. -->
+        <Style x:Key="PageMark" TargetType="Image">
+            <Setter Property="Source" Value="/Assets/AppIcon.png" />
+            <Setter Property="Width" Value="48" />
+            <Setter Property="Height" Value="48" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+            <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality" />
+        </Style>
         <Style x:Key="Divider" TargetType="Border">
             <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -479,7 +539,7 @@
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
                 <DockPanel MinHeight="44" Margin="14,0,8,0">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <ProgressBar IsIndeterminate="True" Width="32" Margin="0,0,10,0" VerticalAlignment="Center"
+                        <local:ProgressRing Margin="0,0,10,0" VerticalAlignment="Center"
                                      Visibility="{Binding BusyVisibility}" />
                         <TextBlock Text="{Binding FixedText}" ToolTip="{Binding FixedTip}" Margin="0,0,6,0"
                                    VerticalAlignment="Center" Visibility="{Binding FixedVisibility}"
@@ -667,29 +727,58 @@
 
         <!-- No account on this PC yet. -->
         <StackPanel x:Name="WelcomePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    Width="380">
+                    Width="480">
             <!-- The app's mark first, as Windows apps' first screens open. -->
             <Image Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
                    RenderOptions.BitmapScalingMode="HighQuality" />
             <TextBlock Text="Welcome to Keystead" FontSize="28" FontWeight="SemiBold"
                        HorizontalAlignment="Center" />
-            <TextBlock Margin="0,8,0,28" TextWrapping="Wrap" TextAlignment="Center"
+            <TextBlock Margin="0,8,0,24" TextWrapping="Wrap" TextAlignment="Center"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Your team's passwords, shared safely." />
-            <Button x:Name="WelcomeJoinButton" Content="Join a team…" Style="{DynamicResource AccentButtonStyle}"
-                    HorizontalAlignment="Stretch" Padding="12,8" Click="JoinChoiceClicked" />
-            <Button Content="Set up a new team…" HorizontalAlignment="Stretch" Padding="12,8"
-                    Margin="0,8,0,0" Click="NewServerChoiceClicked" />
-            <Button Content="Add this PC…" HorizontalAlignment="Stretch" Padding="12,8"
-                    Margin="0,8,0,0" Click="AddThisPcChoiceClicked"
-                    ToolTip="Already use Keystead on another device? Bring your account here." />
-            <Button Content="Recover your account…" HorizontalAlignment="Stretch" Padding="12,8"
-                    Margin="0,8,0,0" Click="RecoverChoiceClicked" />
+            <!-- Each way in says what it's for, as the Mac's welcome does, on cards as
+                 Windows 11's Settings lays out choices that go on to a page. -->
+            <Button x:Name="WelcomeJoinButton" Style="{StaticResource ChoiceCard}" Tag="&#xE8FA;"
+                    Click="JoinChoiceClicked" AutomationProperties.Name="Join a team"
+                    AutomationProperties.HelpText="With the invite your team's owner sent you.">
+                <StackPanel>
+                    <TextBlock Text="Join a team" />
+                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="With the invite your team's owner sent you." />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE968;" Click="NewServerChoiceClicked"
+                    AutomationProperties.Name="Set up a new team"
+                    AutomationProperties.HelpText="For whoever runs your team's server. You become its owner.">
+                <StackPanel>
+                    <TextBlock Text="Set up a new team" />
+                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="For whoever runs your team's server. You become its owner." />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE977;" Click="AddThisPcChoiceClicked"
+                    AutomationProperties.Name="Add this PC"
+                    AutomationProperties.HelpText="Already use Keystead on another device? Bring your account here.">
+                <StackPanel>
+                    <TextBlock Text="Add this PC" />
+                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="Already use Keystead on another device? Bring your account here." />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE777;" Click="RecoverChoiceClicked"
+                    AutomationProperties.Name="Recover your account"
+                    AutomationProperties.HelpText="With your Recovery Kit, or your team owner's help.">
+                <StackPanel>
+                    <TextBlock Text="Recover your account" />
+                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="With your Recovery Kit, or your team owner's help." />
+                </StackPanel>
+            </Button>
+            <TextBlock Margin="0,16,0,0" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Keystead keeps this PC's keys in its TPM. You'll confirm with Windows Hello, or a Keystead password you choose." />
         </StackPanel>
 
         <!-- Joining a team with an invite. -->
         <StackPanel x:Name="JoinPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
+            <Image Style="{StaticResource PageMark}" />
             <TextBlock Text="Join a team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -709,26 +798,28 @@
         <!-- Claiming a server that's just been set up. -->
         <StackPanel x:Name="NewServerPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
+            <Image Style="{StaticResource PageMark}" />
             <TextBlock Text="Set up a new team" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="The server printed a setup code when it first started. Using it makes you the team's owner." />
             <Label Content="Server address" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,4" />
-            <TextBox x:Name="ServerAddress" local:Hint.Text="https://keys.example.com" />
+            <TextBox x:Name="ServerAddress" TextChanged="NewServerChanged" local:Hint.Text="https://keys.example.com" />
             <Label Content="Setup code" Target="{Binding ElementName=SetupCode}" Padding="0,12,0,4" />
-            <TextBox x:Name="SetupCode" FontFamily="Consolas" local:Hint.Text="The code the server printed" />
+            <TextBox x:Name="SetupCode" FontFamily="Consolas" TextChanged="NewServerChanged" local:Hint.Text="The code the server printed" />
             <Label Content="Your name" Target="{Binding ElementName=OwnerName}" Padding="0,12,0,4" />
-            <TextBox x:Name="OwnerName" local:Hint.Text="Your name, as your team will see it" />
+            <TextBox x:Name="OwnerName" TextChanged="NewServerChanged" local:Hint.Text="Your name, as your team will see it" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
-                <Button Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
-                        Style="{DynamicResource AccentButtonStyle}" Click="SetUpClicked" />
+                <Button x:Name="SetUpButton" Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
+                        Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="SetUpClicked" />
             </StackPanel>
         </StackPanel>
 
         <!-- Adding this PC to an account another device has: the line it shows. -->
         <StackPanel x:Name="AddThisPcPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="480">
+            <Image Style="{StaticResource PageMark}" />
             <TextBlock Text="Add this PC" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -747,8 +838,10 @@
         </StackPanel>
 
         <!-- Recovering with the Recovery Kit: 24 boxes laid out like the kit, as on the Mac. -->
-        <ScrollViewer x:Name="RecoverPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <ScrollViewer x:Name="RecoverPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False"
+                      ScrollChanged="RecoverPageScrolled">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="560" Margin="0,12">
+                <Image x:Name="RecoverMark" Style="{StaticResource PageMark}" />
                 <TextBlock Text="Recover your account" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -795,16 +888,18 @@
         <!-- Recovering with the owner's help: their line. -->
         <StackPanel x:Name="RecoverWithHelpPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="480">
+            <Image Style="{StaticResource PageMark}" />
             <TextBlock Text="Recover with your owner's help" FontSize="24" FontWeight="SemiBold" />
             <TextBlock Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Text="Lost every device and your Recovery Kit? Ask your team's owner to help you recover, then paste the line they send you. You'll get new keys: what's shared with you comes back, and your own logins and folders too if you let the owner keep them in escrow." />
             <TextBox x:Name="RecoveryLine" AcceptsReturn="False" TextWrapping="Wrap" MinHeight="64"
-                     FontFamily="Consolas" local:Hint.Text="Paste the line here" AutomationProperties.Name="The owner's recovery line" />
+                     FontFamily="Consolas" TextChanged="RecoveryLineChanged" local:Hint.Text="Paste the line here"
+                     AutomationProperties.Name="The owner's recovery line" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                 <Button Content="Back" Padding="16,6" IsCancel="True" Click="RecoverChoiceClicked" />
-                <Button Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
-                        Style="{DynamicResource AccentButtonStyle}" Click="RecoverWithHelpClicked" />
+                <Button x:Name="RecoverWithHelpButton" Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
+                        Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="RecoverWithHelpClicked" />
             </StackPanel>
         </StackPanel>
 
@@ -813,6 +908,7 @@
              set up or can't be used, as over Remote Desktop. -->
         <StackPanel x:Name="UnlockChoicePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Width="460">
+            <Image Style="{StaticResource PageMark}" />
             <TextBlock Text="Choose how to unlock Keystead" FontSize="24" FontWeight="SemiBold" />
             <TextBlock x:Name="UnlockChoiceNote" Margin="0,4,0,12" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -841,6 +937,7 @@
         <!-- Waiting for the owner to approve this PC's new keys, then finishing. -->
         <Grid x:Name="WaitingPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Width="540">
             <StackPanel x:Name="WaitingPanel">
+                <Image Style="{StaticResource PageMark}" />
                 <TextBlock x:Name="WaitingTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="WaitingNote" Margin="0,4,0,16" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -866,12 +963,13 @@
                 <DockPanel Margin="0,20,0,0">
                     <Button DockPanel.Dock="Right" Content="Cancel" Padding="16,6" IsCancel="True"
                             Click="CancelWaitingClicked" />
-                    <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                    <local:ProgressRing VerticalAlignment="Center" />
                     <TextBlock x:Name="WaitingStatus" Margin="12,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </DockPanel>
             </StackPanel>
             <StackPanel x:Name="FinishPanel">
+                <Image Style="{StaticResource PageMark}" />
                 <TextBlock Text="Your team's owner approved your new keys" FontSize="24" FontWeight="SemiBold"
                            TextWrapping="Wrap" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
@@ -903,8 +1001,11 @@
 
         <!-- Setting up, joining or unlocking. -->
         <StackPanel x:Name="WorkingPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-            <ProgressBar IsIndeterminate="True" Width="220" />
-            <TextBlock x:Name="WorkingStatus" Margin="0,12,0,0" HorizontalAlignment="Center" />
+            <!-- The app's mark over a ring and what it's doing, as the Mac's. -->
+            <Image Style="{StaticResource PageMark}" Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,20" />
+            <local:ProgressRing Width="32" Height="32" />
+            <TextBlock x:Name="WorkingStatus" Margin="0,12,0,0" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </StackPanel>
 
         <!-- Unlocked: the navigation pane, then the list and the selected login on a layer,
@@ -941,7 +1042,12 @@
                         </StackPanel>
                     </ListViewItem>
                 </ListView>
+                <!-- When the entries above scroll, a line keeps them apart from Lock, as Windows
+                     11's navigation view draws one over its footer. -->
+                <Border x:Name="NavFooterLine" DockPanel.Dock="Bottom" Height="1" Margin="8,4,8,0" SnapsToDevicePixels="True"
+                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" Visibility="Collapsed" />
                 <ListView x:Name="SectionList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Sections}"
+                         ScrollViewer.ScrollChanged="SectionListScrolled"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
                          Background="Transparent" BorderThickness="0"
@@ -1162,6 +1268,8 @@
                                 <TextBlock x:Name="EmptyGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="32"
                                            HorizontalAlignment="Center" Margin="0,0,0,10"
                                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <local:ProgressRing x:Name="EmptyRing" Width="32" Height="32" Margin="0,0,0,12"
+                                                    Visibility="Collapsed" />
                                 <TextBlock Text="{Binding EmptyText}" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold" />
                                 <TextBlock x:Name="EmptyHint" TextWrapping="Wrap" TextAlignment="Center" FontSize="12" Margin="0,4,0,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -1546,7 +1654,7 @@
                                                                 <Button x:Name="SiteIconButton" Click="SiteIconClicked" Padding="10,4" />
                                                                 <Button x:Name="ChooseImageButton" Content="Choose image…" Margin="8,0,0,0" Padding="10,4"
                                                                         Click="ChooseImageClicked" />
-                                                                <ProgressBar x:Name="IconBar" IsIndeterminate="True" Width="40" Margin="10,0,0,0"
+                                                                <local:ProgressRing x:Name="IconBar" Margin="10,0,0,0"
                                                                              VerticalAlignment="Center" Visibility="Collapsed" />
                                                             </StackPanel>
                                                             <TextBlock x:Name="PictureNote" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
@@ -1575,7 +1683,7 @@
                                             IsEnabled="{Binding CanSave}" Click="SaveClicked" ToolTip="Save (Ctrl+S)" />
                                     <Button x:Name="CancelEditButton" Content="Cancel" Width="96" Margin="8,0,0,0"
                                             Click="CancelEditClicked" />
-                                    <ProgressBar x:Name="SavingBar" IsIndeterminate="True" Width="60" Margin="12,0,0,0"
+                                    <local:ProgressRing x:Name="SavingBar" Margin="12,0,0,0"
                                                  VerticalAlignment="Center" />
                                 </StackPanel>
                                 <!-- A line under Save once the form scrolls under it, as Windows 11's apps
@@ -1885,7 +1993,7 @@
                                          on the Mac, and Delete…, beside the name. -->
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                                                 Margin="8,0,-6,0">
-                                        <ProgressBar x:Name="DeletedBar" IsIndeterminate="True" Width="40"
+                                        <local:ProgressRing x:Name="DeletedBar"
                                                      Margin="0,0,10,0" VerticalAlignment="Center" />
                                         <Button x:Name="RecoverLoginButton" Style="{StaticResource CommandButton}"
                                                 Click="RecoverLoginClicked" ToolTip="Recover it for everyone who had it">
@@ -2185,13 +2293,15 @@
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <Grid Style="{StaticResource SettingRow}">
-                                        <TextBlock Text="Server" Style="{StaticResource SettingLabel}" />
-                                        <TextBlock Text="{Binding Me.Server}" Style="{StaticResource SettingValue}" />
+                                        <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE968;" HorizontalAlignment="Left" />
+                                        <TextBlock Text="Server" Style="{StaticResource SettingLabel}" Margin="42,0,0,0" />
+                                        <TextBlock Text="{Binding Me.Server}" Style="{StaticResource SettingValue}" Margin="190,0,0,0" />
                                     </Grid>
                                     <Grid Style="{StaticResource SettingRow}">
                                         <Border Grid.ColumnSpan="2" Style="{StaticResource Divider}" />
-                                        <TextBlock Text="Your fingerprint" Style="{StaticResource SettingLabel}" />
-                                        <TextBlock Text="{Binding Me.Fingerprint}"
+                                        <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE928;" HorizontalAlignment="Left" />
+                                        <TextBlock Text="Your fingerprint" Style="{StaticResource SettingLabel}" Margin="42,0,0,0" />
+                                        <TextBlock Text="{Binding Me.Fingerprint}" Margin="190,0,0,0"
                                                    Style="{StaticResource SettingValue}" FontFamily="Consolas" />
                                     </Grid>
                                 </StackPanel>
@@ -2200,6 +2310,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Sync now" Padding="14,5"
                                             VerticalAlignment="Center" Click="SyncClicked" ToolTip="F5" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE895;" />
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock Text="Sync" />
                                         <TextBlock Text="{Binding SyncStatus}" FontSize="12"
@@ -2215,6 +2326,7 @@
                                     <DockPanel Margin="16,10,12,10">
                                         <Button DockPanel.Dock="Right" Content="Import…" Padding="14,5" MinWidth="96"
                                                 VerticalAlignment="Center" Click="ImportClicked" />
+                                        <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE8B5;" />
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Import from a KeePass file" />
                                             <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2226,6 +2338,7 @@
                                         <DockPanel Margin="16,10,12,10">
                                             <Button DockPanel.Dock="Right" Content="Export…" Padding="14,5" MinWidth="96"
                                                     VerticalAlignment="Center" Click="ExportClicked" ToolTip="{Binding ApprovalTip}" />
+                                            <TextBlock Style="{StaticResource CardGlyph}" Text="&#xEDE1;" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                                 <TextBlock Text="Export to a KeePass file" />
                                                 <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2243,6 +2356,7 @@
                                     <Button DockPanel.Dock="Right" Content="Show…" Padding="14,5"
                                             VerticalAlignment="Center" Click="ShowKitClicked"
                                             ToolTip="{Binding ApprovalTip}" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE192;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Recovery Kit" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2256,6 +2370,7 @@
                                     <Button x:Name="ChangeKitButton" DockPanel.Dock="Right" Content="Change…" Padding="14,5"
                                             VerticalAlignment="Center" Click="ChangeKitClicked"
                                             ToolTip="{Binding ApprovalTip}" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE72C;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock x:Name="ChangeKitTitle" Text="Change Recovery Kit" />
                                         <TextBlock x:Name="ChangeKitDetail" FontSize="12" TextWrapping="Wrap"
@@ -2269,6 +2384,7 @@
                                     <CheckBox x:Name="EscrowBox" DockPanel.Dock="Right" VerticalAlignment="Center"
                                               Click="EscrowClicked" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               AutomationProperties.Name="Let your team's owner recover your own logins" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE777;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Let your team's owner recover your own logins" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2283,6 +2399,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Add a device…" Padding="14,5"
                                             VerticalAlignment="Center" Click="AddDeviceClicked" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE977;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Use Keystead on another device" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2306,8 +2423,7 @@
                                                             Visibility="{Binding RemoveVisibility}" />
                                                     <Button DockPanel.Dock="Right" Content="Rename…" Padding="12,5"
                                                             VerticalAlignment="Center" Click="RenameDeviceClicked" />
-                                                    <TextBlock Text="&#xE7F8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                               FontSize="16" Margin="0,0,14,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="&#xE7F8;" Style="{StaticResource CardGlyph}" />
                                                     <StackPanel VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{Binding Detail}" FontSize="12"
@@ -2323,6 +2439,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button DockPanel.Dock="Right" Content="Remove…" Padding="14,5"
                                             VerticalAlignment="Center" Click="RemoveClicked" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE74D;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock x:Name="RemoveTitle" Text="Remove Keystead from this PC" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2342,6 +2459,7 @@
                                                   ItemsSource="{Binding ShortcutChoices}" DisplayMemberPath="Text"
                                                   SelectedValuePath="Shortcut" SelectedValue="{Binding Settings.QuickSearch}"
                                                   AutomationProperties.Name="Quick search shortcut" />
+                                        <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE721;" />
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Quick search" />
                                             <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2349,7 +2467,7 @@
                                                        Text="Opens a search box over any app: type, and Enter copies a login's password, ready to paste where you were. Shift+Enter copies its username, Alt+Enter its one-time code." />
                                         </StackPanel>
                                     </DockPanel>
-                                    <DockPanel x:Name="ShortcutProblemPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <DockPanel x:Name="ShortcutProblemPanel" Margin="42,8,0,0" Visibility="Collapsed">
                                         <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13"
                                                    Margin="0,1,8,0" VerticalAlignment="Top"
                                                    Foreground="{DynamicResource SystemFillColorCautionBrush}" />
@@ -2362,6 +2480,7 @@
                                     <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               IsChecked="{Binding Settings.KeepRunning}"
                                               AutomationProperties.Name="Keep running in the notification area" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE7E8;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Keep running in the notification area" />
                                         <TextBlock x:Name="KeepRunningText" FontSize="12" TextWrapping="Wrap"
@@ -2386,6 +2505,7 @@
                                         <Button x:Name="AddHelloButton" Content="Use Windows Hello too…" Padding="14,5"
                                                 Margin="8,0,0,0" Click="AddHelloClicked" ToolTip="{Binding ApprovalTip}" />
                                     </StackPanel>
+                                    <TextBlock x:Name="UnlockWaysGlyph" Style="{StaticResource CardGlyph}" Text="&#xEB68;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock x:Name="UnlockWaysTitle" TextWrapping="Wrap" />
                                         <TextBlock x:Name="UnlockWaysText" FontSize="12" TextWrapping="Wrap"
@@ -2399,6 +2519,7 @@
                                               ItemsSource="{Binding LockChoices}" DisplayMemberPath="Text"
                                               SelectedValuePath="Minutes" SelectedValue="{Binding Settings.AutoLockMinutes}"
                                               AutomationProperties.Name="Lock after not using Keystead for" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE916;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Lock after not using Keystead for" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2415,8 +2536,7 @@
                                 <DockPanel Margin="16,10,12,10">
                                     <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Check now" Padding="14,5"
                                             VerticalAlignment="Center" Click="UpdateButtonClicked" />
-                                    <TextBlock x:Name="UpdateGlyph" Text="&#xE895;" FontSize="16" Margin="0,0,14,0"
-                                               VerticalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                    <TextBlock x:Name="UpdateGlyph" Text="&#xE895;" Style="{StaticResource CardGlyph}" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="{Binding Updates.StatusTitle}" />
                                         <TextBlock Text="{Binding Updates.StatusDetail}" FontSize="12" TextWrapping="Wrap"
@@ -2429,6 +2549,7 @@
                                     <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0"
                                               IsChecked="{Binding Updates.Automatic}"
                                               AutomationProperties.Name="Check for updates automatically" />
+                                    <TextBlock Style="{StaticResource CardGlyph}" Text="&#xE787;" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Check for updates automatically" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
@@ -2570,7 +2691,7 @@
                             <TextBlock x:Name="AddDeviceError" Margin="0,12,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                             <StackPanel x:Name="AddDeviceMaking" Orientation="Horizontal" Margin="0,16,0,0">
-                                <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                                <local:ProgressRing VerticalAlignment="Center" />
                                 <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="Making a line for the new device…"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
@@ -2592,7 +2713,7 @@
                                            Text="In Keystead on the new device, choose Add this PC or Add this Mac, and paste it. On the command line, run it." />
                                 <TextBlock x:Name="CodeHeading" FontWeight="SemiBold" Margin="0,18,0,6" />
                                 <StackPanel x:Name="NewDeviceWaiting" Orientation="Horizontal" MinHeight="32">
-                                    <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center" />
+                                    <local:ProgressRing VerticalAlignment="Center" />
                                     <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
                                                Text="Waiting for the new device, for up to ten minutes…"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -2631,7 +2752,7 @@
                                         Style="{DynamicResource AccentButtonStyle}" Click="HistoryDoneClicked" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ProgressBar x:Name="HistoryBar" IsIndeterminate="True" Width="40" VerticalAlignment="Center" />
+                                <local:ProgressRing x:Name="HistoryBar" VerticalAlignment="Center" />
                                 <TextBlock x:Name="HistoryStatus" Margin="10,0,0,0" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
@@ -2644,7 +2765,7 @@
                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                     </StackPanel>
                     <Grid Margin="24,14,24,0">
-                        <ProgressBar x:Name="HistoryLoading" IsIndeterminate="True" Width="80" Margin="0,60" />
+                        <local:ProgressRing x:Name="HistoryLoading" Width="32" Height="32" Margin="0,60" />
                         <TextBlock x:Name="HistoryLoadProblem" TextWrapping="Wrap" Margin="2,8,0,40"
                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                         <DockPanel x:Name="HistoryBody">
@@ -2666,7 +2787,7 @@
                                               SelectionChanged="HistoryVersionPicked" AutomationProperties.Name="Versions" />
                                     <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                                     <Grid Grid.Column="2">
-                                        <ProgressBar x:Name="HistoryOpening" IsIndeterminate="True" Width="60"
+                                        <local:ProgressRing x:Name="HistoryOpening"
                                                      VerticalAlignment="Center" />
                                         <TextBlock x:Name="HistoryOpenProblem" TextWrapping="Wrap" Margin="16"
                                                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
@@ -2751,7 +2872,7 @@
                                 <Button x:Name="PortCancelButton" Content="Cancel" Width="126" Margin="8,0,0,0"
                                         Click="PortCancelClicked" />
                             </StackPanel>
-                            <ProgressBar x:Name="PortBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                            <local:ProgressRing x:Name="PortBar" HorizontalAlignment="Left"
                                          VerticalAlignment="Center" Visibility="Collapsed" />
                         </DockPanel>
                     </Border>
@@ -2823,7 +2944,7 @@
                         <DockPanel>
                             <Button x:Name="HelpCancelButton" DockPanel.Dock="Left" Padding="12,5" Click="HelpCancelClicked" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <ProgressBar x:Name="HelpBar" IsIndeterminate="True" Width="40" Margin="0,0,12,0"
+                                <local:ProgressRing x:Name="HelpBar" Margin="0,0,12,0"
                                              VerticalAlignment="Center" Visibility="Collapsed" />
                                 <Button x:Name="HelpPrimaryButton" MinWidth="126" Padding="16,5"
                                         Style="{DynamicResource AccentButtonStyle}" Click="HelpPrimaryClicked" />
@@ -2853,7 +2974,7 @@
                                 <TextBlock x:Name="HelpLineFoot" Style="{StaticResource SectionFoot}" />
                             </StackPanel>
                             <StackPanel x:Name="HelpWaiting" Orientation="Horizontal" Margin="0,14,0,0">
-                                <ProgressBar IsIndeterminate="True" Width="60" VerticalAlignment="Center" />
+                                <local:ProgressRing VerticalAlignment="Center" />
                                 <TextBlock x:Name="HelpWaitingText" Margin="12,0,0,0" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
@@ -2989,7 +3110,7 @@
                                 <Button x:Name="ShareCancelButton" Content="Cancel" Width="126" Margin="8,0,0,0"
                                         Click="ShareCancelClicked" />
                             </StackPanel>
-                            <ProgressBar x:Name="ShareBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                            <local:ProgressRing x:Name="ShareBar" HorizontalAlignment="Left"
                                          VerticalAlignment="Center" Visibility="Collapsed" />
                         </DockPanel>
                     </Border>
@@ -3080,7 +3201,7 @@
                                         Style="{DynamicResource AccentButtonStyle}" Click="SetPasswordClicked" />
                                 <Button Content="Cancel" Width="126" Margin="8,0,0,0" Click="SetPasswordCancelClicked" />
                             </StackPanel>
-                            <ProgressBar x:Name="SetPasswordBar" IsIndeterminate="True" Width="60" HorizontalAlignment="Left"
+                            <local:ProgressRing x:Name="SetPasswordBar" HorizontalAlignment="Left"
                                          VerticalAlignment="Center" Visibility="Collapsed" />
                         </DockPanel>
                     </Border>
