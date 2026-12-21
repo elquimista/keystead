@@ -2,6 +2,20 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.51.0
+
+The Windows app syncs on its own as soon as something you can see changes, and stays responsive while it imports a KeePass file; the Mac app's download is named for the Mac. The server works as in 0.50.0, so updating it is optional; the server image is published again as 0.51.0.
+
+**Mac app**
+
+- The download is now **Keystead-0.51.0-macos.zip**, named for the Mac as the Windows app's files are named for Windows.
+- Keystead 0.50.0 or earlier on a Mac looks for the old name to tell you about an update, so it won't offer this one or any after it: download Keystead-0.51.0-macos.zip from this page once by hand. From 0.51.0 on, Keystead tells you about updates again.
+
+**Windows app**
+
+- Keystead syncs on its own as soon as something you can see changes, as the Mac app does: a login someone shares with you shows within a second or two, and one they take back leaves your list, without pressing Sync. While unlocked it waits on the server (0.31.0 or later) and syncs when the server says something changed, and at least every 15 minutes; with an older server, every 5 minutes. Before, it synced only when you unlocked, pressed Sync or F5, or came back to the window after a minute.
+- Importing a KeePass file no longer leaves the window not responding until the import is done, which took minutes for a big file: the window answers and shows the import's progress throughout.
+
 ## 0.50.0
 
 The Windows app can be installed: a setup beside the portable zip. The server and the Mac app work as in 0.49.0, so updating the server is optional; the server image is published again as 0.50.0.
