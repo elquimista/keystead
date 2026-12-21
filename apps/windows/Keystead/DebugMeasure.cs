@@ -114,6 +114,49 @@ internal static class DebugMeasure
         return lines;
     }
 
+    /// With `--demo --importtest`: imports the demo's made-up file from the account page, a
+    /// third of a second a login, and meanwhile times, from another thread, how long the window
+    /// takes to answer, as a click would wait: a window that waits on the vault while an import
+    /// holds it doesn't answer until the import is done.
+    public static async Task<List<string>> ImportTestAsync(AppModel model, Window window)
+    {
+        await model.ShowDemoAsync();
+        model.ShowAccount();
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Drawn(window);
+        using var file = await model.ReadImportAsync("export.kdbx", DemoLogins.ImportPassphrase);
+        var plan = await model.PlanImportAsync(file, null);
+        var total = AppModel.ImportTotal(plan);
+        DemoLogins.JobDelay = TimeSpan.FromMilliseconds(300);
+        var done = false;
+        var waits = new List<double>();
+        var sampler = Task.Run(() =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                var asked = Stopwatch.StartNew();
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.Input);
+                lock (waits)
+                {
+                    waits.Add(asked.Elapsed.TotalMilliseconds);
+                }
+                Thread.Sleep(50);
+            }
+        });
+        var importing = Stopwatch.StartNew();
+        var result = await model.ImportAsync(file, null, total);
+        var took = importing.Elapsed;
+        Volatile.Write(ref done, true);
+        await sampler;
+        DemoLogins.JobDelay = TimeSpan.Zero;
+        waits.Sort();
+        return
+        [
+            $"imported {result?.Added ?? 0} of {total} logins in {took.TotalSeconds:N1} s, on the account page",
+            $"the window answered in {waits[waits.Count / 2]:N0} ms at the median and {waits[^1]:N0} ms at worst ({waits.Count} times asked)",
+        ];
+    }
+
     /// Until the window has taken what's changed: past layout and drawing, at the
     /// dispatcher's lowest priority but idle.
     private static async Task Drawn(Window window) =>

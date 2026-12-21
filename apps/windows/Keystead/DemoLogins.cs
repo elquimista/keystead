@@ -292,7 +292,13 @@ internal sealed class DemoLogins : ILoginSource
     /// Pictures by person: Mo has one; yours is set from the account page.
     private readonly Dictionary<long, byte[]> avatars = new() { [2] = DemoPicture(Color.FromRgb(196, 90, 60)) };
 
-    public bool ServerTakesAvatars() => true;
+    public bool ServerTakesAvatars()
+    {
+        lock (vaultLock)
+        {
+            return true;
+        }
+    }
 
     public byte[]? Avatar(long userId)
     {
@@ -614,7 +620,20 @@ internal sealed class DemoLogins : ILoginSource
     }
 
     /// Adds made-up logins as the file's would go: slowly enough to watch, and to Stop.
+    /// The core's vault is one lock: each call waits for the one running, and an import holds
+    /// it from start to end. The demo's import holds this one, and what the window asks while
+    /// it runs waits for it, so a window that waited on the vault would freeze here too.
+    private readonly object vaultLock = new();
+
     public ImportResult Import(ImportFile file, string? unfiled, JobProgress progress)
+    {
+        lock (vaultLock)
+        {
+            return ImportHeld(file, unfiled, progress);
+        }
+    }
+
+    private ImportResult ImportHeld(ImportFile file, string? unfiled, JobProgress progress)
     {
         var plan = PlanImport(file, unfiled);
         var total = plan.Folders.Aggregate(plan.Own, (sum, folder) => sum + folder.Logins);

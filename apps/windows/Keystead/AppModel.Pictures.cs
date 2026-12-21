@@ -92,7 +92,10 @@ internal sealed partial class AppModel
     }
 
     /// Whether the server keeps pictures (0.28.0 and later); the account page says so if not.
-    public bool ServerTakesAvatars => source?.ServerTakesAvatars() ?? true;
+    /// Read with the logins, away from the window: the window asks each time it updates, and
+    /// the vault is one lock, which an import holds for as long as it runs, so asking it there
+    /// froze the window until the import was done.
+    public bool ServerTakesAvatars { get; private set; } = true;
 
     /// Sets your picture from any image: the core draws it 128 pixels square from its middle,
     /// keeping nothing else of it, and signs it. Returns why it couldn't be, or null.

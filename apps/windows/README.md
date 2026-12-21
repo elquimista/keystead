@@ -594,7 +594,12 @@ dotnet build apps\windows\Keystead\Keystead.csproj -c Debug -p:Optimize=true -p:
 Start-Process apps\windows\Keystead\bin\Measure\Keystead.exe '--demo', 'big', '--measure' -Wait -RedirectStandardOutput measure.txt
 ```
 
-It needs the PC's desktop, as snapshots do. The Rust core's side, opening and listing a
+It needs the PC's desktop, as snapshots do. `--demo --importtest` imports the demo's
+made-up file from the account page, a third of a second a login, and prints how long the
+window took to answer meanwhile, asked from another thread: the core's vault is one lock,
+which an import holds throughout (the demo's holds one too), so anything the window asks it
+directly waits until the import is done; reading whether the server keeps pictures that way
+once froze the account page for a whole import. The Rust core's side, opening and listing a
 vault with that many logins, is `cargo run --release -p keystead-client --example vault_bench -- 5000`.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R

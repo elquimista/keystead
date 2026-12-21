@@ -276,12 +276,14 @@ internal sealed partial class AppModel
             return;
         }
         var owner = IsOwner;
-        var (newItems, newFolders, newToChange, waiting) = await Task.Run(() =>
-            (from.Items(), from.FolderSummaries(), from.ToChange(), owner ? from.WaitingForApproval() : 0));
+        var (newItems, newFolders, newToChange, waiting, takesAvatars) = await Task.Run(() =>
+            (from.Items(), from.FolderSummaries(), from.ToChange(), owner ? from.WaitingForApproval() : 0,
+                from.ServerTakesAvatars()));
         if (source != from)
         {
             return;
         }
+        ServerTakesAvatars = takesAvatars;
         items = newItems;
         FindArchivedFolders();
         searchIndex = null;

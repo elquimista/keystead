@@ -54,6 +54,9 @@ namespace Keystead;
 ///   Keystead.exe --demo [big] [--measure]        with big, 5,000 more; with --measure, prints
 ///                                                how long searching and clicks take, then
 ///                                                quits (Debug builds only; DebugMeasure)
+///   Keystead.exe --demo --importtest             imports the demo's file from the account
+///                                                page and prints how long the window took to
+///                                                answer meanwhile (Debug builds only)
 ///   Keystead.exe --version                       prints the app's version, the core's and
 ///                                                the processor it runs as: X64 or Arm64
 ///
@@ -152,6 +155,19 @@ public partial class App : Application
                     StartNotificationArea(big, bigWindow);
                     _ = big.ShowDemoAsync();
                 }
+                break;
+            case ["--demo", "--importtest"]:
+                var importing = new AppModel();
+                var importWindow = new MainWindow(importing, live: false);
+                importWindow.Show();
+                Dispatcher.InvokeAsync(async () =>
+                {
+                    foreach (var line in await DebugMeasure.ImportTestAsync(importing, importWindow))
+                    {
+                        Console.WriteLine(line);
+                    }
+                    Shutdown(0);
+                });
                 break;
             case ["--nohello"]:
                 // As on a PC without Windows Hello: setting up offers the Keystead password
