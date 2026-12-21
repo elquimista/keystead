@@ -495,6 +495,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 
     private void CloseVault()
     {
+        StopAutoSync();
         ForgetLogins();
         vault?.Dispose();
         vault = null;
@@ -508,11 +509,23 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         vault = opened;
         signer = keySigner;
         StartLogins(new VaultSource(opened));
-        Me = await Task.Run(opened.Identity);
+        // So the first sync takes where the server stands, and the first wait goes on from
+        // there rather than answering at once and calling for the same sync again.
+        Me = await Task.Run(() =>
+        {
+            opened.WillWaitForChanges();
+            return opened.Identity();
+        });
         await ReloadAsync();
         ReturnToPlace();
         Phase = Phase.Unlocked;
         await SyncAsync();
+        // Waiting for changes from where that sync left off; not if it locked meanwhile, when
+        // the next unlock waits.
+        if (vault == opened)
+        {
+            StartAutoSync(opened);
+        }
     }
 
     // MARK: Unlocked
@@ -520,9 +533,38 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     private int syncsRunning;
     /// Whether a sync is running, for the pane's Sync to turn while it does.
     public bool IsSyncing => syncsRunning > 0;
+    /// The syncs asked for: one at a time, and one asked for during another runs right after
+    /// it, as on the Mac, now that waiting for changes, the window coming back to the front
+    /// and Sync can each ask at once.
+    private Task? syncing;
+    private bool syncAgain;
+    /// Whether the last sync failed, so waiting for changes tries again less and less often.
+    private bool lastSyncFailed;
 
-    /// Fetches what changed on the server, then shows the logins again.
-    public async Task SyncAsync()
+    /// Fetches what changed on the server, then shows the logins again. Asked for while
+    /// another sync runs, it runs right after that one, and this returns once it has.
+    public Task SyncAsync()
+    {
+        if (syncing is { IsCompleted: false } running)
+        {
+            syncAgain = true;
+            return running;
+        }
+        syncing = SyncWhileAskedAsync();
+        return syncing;
+    }
+
+    private async Task SyncWhileAskedAsync()
+    {
+        do
+        {
+            syncAgain = false;
+            await SyncOnceAsync();
+        }
+        while (syncAgain);
+    }
+
+    private async Task SyncOnceAsync()
     {
         if (vault is not { } open)
         {
@@ -552,6 +594,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 }
                 await LoadKitDevicesAsync();
                 lastSynced = DateTime.Now;
+                lastSyncFailed = false;
                 SyncStatus = $"Synced at {lastSynced:t}";
             }
         }
@@ -561,6 +604,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             {
                 // Tried, so not again as soon as the window comes back to the front.
                 lastSynced = DateTime.Now;
+                lastSyncFailed = true;
                 SyncStatus = "Not synced";
                 Message = $"Couldn't sync ({Describe(error)}). Showing the copy on this PC.";
             }
@@ -581,6 +625,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         {
             return;
         }
+        // No syncing while the server forgets this PC.
+        StopAutoSync();
         Show("Signing out…");
         string? notTold;
         try

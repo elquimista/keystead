@@ -63,6 +63,15 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a
   double-click copies the password too. Ctrl+F searches, F5 syncs and
   Ctrl+L locks.
+- **Syncing** on its own, as the Mac does, as soon as something you can see changes (a
+  login shared with you, someone's change to one), with a server on 0.31.0 or later: while
+  unlocked, the PC waits on the server, one request at a time answered within a minute,
+  away from the window, and syncs when it says something changed, and at least every 15
+  minutes. If waiting fails, it tries again after 5 seconds, then 10, 20 and so on up to 5
+  minutes, and syncs every 5 minutes meanwhile. With an older server, every 5 minutes, or
+  every minute while the owner has invites out. Also when the window comes back to the
+  front after a minute or more; Sync now and F5 sync at once. A sync asked for while one
+  runs waits for it and then runs once.
 - **Back and forward**, as the Mac's View › Back and Forward (`AppModel.Visits`): ← and →
   beside the navigation pane's button in the title bar, Alt+Left and Alt+Right, a keyboard's Back and
   Forward keys or a mouse's side buttons, as File Explorer goes back, go through the
@@ -599,7 +608,11 @@ made-up file from the account page, a third of a second a login, and prints how 
 window took to answer meanwhile, asked from another thread: the core's vault is one lock,
 which an import holds throughout (the demo's holds one too), so anything the window asks it
 directly waits until the import is done; reading whether the server keeps pictures that way
-once froze the account page for a whole import. The Rust core's side, opening and listing a
+once froze the account page for a whole import. `--synctest <server> <setup code>`, with a
+throwaway server, claims it as Alice and has Bob join, in code as `--check` does, opens the
+window as Bob, and prints how long a login Alice shares with him takes to show in his list,
+and to leave it when she takes it back, with nobody pressing Sync; it deletes its keys and
+profiles at the end. The Rust core's side, opening and listing a
 vault with that many logins, is `cargo run --release -p keystead-client --example vault_bench -- 5000`.
 
 From a Mac, the throwaway server can stay on the Mac's localhost: `ssh -R

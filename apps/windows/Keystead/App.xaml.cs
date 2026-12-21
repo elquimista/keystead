@@ -57,6 +57,11 @@ namespace Keystead;
 ///   Keystead.exe --demo --importtest             imports the demo's file from the account
 ///                                                page and prints how long the window took to
 ///                                                answer meanwhile (Debug builds only)
+///   Keystead.exe --synctest <server> <setup code>
+///                                                with a throwaway server: opens the window as
+///                                                someone another person shares a login with,
+///                                                and prints how long it takes to show without
+///                                                Sync (Debug builds only)
 ///   Keystead.exe --version                       prints the app's version, the core's and
 ///                                                the processor it runs as: X64 or Arm64
 ///
@@ -167,6 +172,20 @@ public partial class App : Application
                         Console.WriteLine(line);
                     }
                     Shutdown(0);
+                });
+                break;
+            case ["--synctest", var syncServer, var syncSetupCode]:
+                var syncing = new AppModel();
+                var syncWindow = new MainWindow(syncing, live: false);
+                syncWindow.Show();
+                Dispatcher.InvokeAsync(async () =>
+                {
+                    var lines = await DebugMeasure.SyncTestAsync(syncing, syncServer, syncSetupCode);
+                    foreach (var line in lines)
+                    {
+                        Console.WriteLine(line);
+                    }
+                    Shutdown(lines.Any(line => line.StartsWith("FAILED")) ? 1 : 0);
                 });
                 break;
             case ["--nohello"]:

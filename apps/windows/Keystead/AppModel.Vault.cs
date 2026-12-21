@@ -975,6 +975,109 @@ internal sealed partial class AppModel
         }
     }
 
+    /// Ends the waiting for changes when the vault closes.
+    private CancellationTokenSource? autoSync;
+
+    /// Keeps this PC's copy fresh without a button, as the Mac does. With a server that can
+    /// (0.31.0 and later), it waits on the server and syncs as soon as anything you can see
+    /// changes, such as a login someone shares with you, and at least every 15 minutes, or
+    /// every five while waiting fails. With an older one, every five minutes, or every minute
+    /// while the owner has invites out, so whoever joins with one is approved soon after.
+    private void StartAutoSync(Vault open)
+    {
+        StopAutoSync();
+        autoSync = new CancellationTokenSource();
+        _ = AutoSyncAsync(open, autoSync.Token);
+    }
+
+    private void StopAutoSync()
+    {
+        autoSync?.Cancel();
+        autoSync?.Dispose();
+        autoSync = null;
+    }
+
+    private async Task AutoSyncAsync(Vault open, CancellationToken stop)
+    {
+        bool Going() => !stop.IsCancellationRequested && vault == open;
+        // Waits and syncs that failed in a row: each waits longer before the next try.
+        var failures = 0;
+        try
+        {
+            while (Going())
+            {
+                var outcome = await WaitForChangesAsync(open);
+                if (!Going())
+                {
+                    return;
+                }
+                switch (outcome)
+                {
+                    case WaitOutcome.Changed:
+                        // At most every two seconds, while someone saves a lot at once.
+                        var since = DateTime.Now - lastSynced;
+                        if (since < TimeSpan.FromSeconds(2))
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(2) - since, stop);
+                        }
+                        await SyncAsync();
+                        failures = lastSyncFailed ? failures + 1 : 0;
+                        break;
+                    case WaitOutcome.Quiet:
+                        failures = 0;
+                        if (DateTime.Now - lastSynced >= TimeSpan.FromMinutes(15))
+                        {
+                            await SyncAsync();
+                        }
+                        break;
+                    case WaitOutcome.Unsupported:
+                        failures = 0;
+                        var invited = IsOwner && invites.Length > 0;
+                        await Task.Delay(TimeSpan.FromSeconds(invited ? 60 : 300), stop);
+                        await SyncAsync();
+                        break;
+                    default:
+                        failures++;
+                        // Waits keep failing, as when a proxy cuts them short: sync as before.
+                        if (DateTime.Now - lastSynced >= TimeSpan.FromMinutes(5))
+                        {
+                            await SyncAsync();
+                        }
+                        break;
+                }
+                if (failures > 0)
+                {
+                    // 5 seconds, then 10, 20 and so on, up to five minutes.
+                    var seconds = Math.Min(5 << Math.Min(failures - 1, 6), 300);
+                    await Task.Delay(TimeSpan.FromSeconds(seconds), stop);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Locked or signed out.
+        }
+    }
+
+    /// Waits on the server, up to about a minute, for anything a sync would bring, away from
+    /// the window. The wait holds none of the vault's keys or its lock, so locking meanwhile
+    /// frees them at once. Null if the server couldn't be reached.
+    private static async Task<WaitOutcome?> WaitForChangesAsync(Vault open)
+    {
+        try
+        {
+            return await Task.Run(() =>
+            {
+                using var wait = open.BeginWait();
+                return wait.Wait();
+            });
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// Shows your account, fetching your devices.
     public void ShowAccount()
     {
@@ -983,6 +1086,19 @@ internal sealed partial class AppModel
     }
 
 #if DEBUG
+    /// Opens the window on a vault `--synctest` made, as unlocking does, saving no settings.
+    /// It closes the vault and the key with it.
+    internal Task OpenForCheckAsync(Vault opened, TpmSigner keySigner)
+    {
+        Settings.Saves = false;
+        return OpenedAsync(opened, keySigner);
+    }
+
+    internal void CloseForCheck() => CloseVault();
+
+    /// Whether the list has a login, for `--synctest`.
+    internal bool Lists(string itemId) => items.Any(item => item.Id == itemId);
+
     /// Showing made-up logins, without a server or Windows Hello.
     private bool isDemo;
 
