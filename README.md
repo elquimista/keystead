@@ -435,7 +435,7 @@ tag's GitHub release are never replaced; delete one there first to replace it on
   notes. A pre-release's GitHub release is marked as one;
 - builds the Mac app on the tagged commit with the [macOS workflow](.github/workflows/macos.yml),
   checks it's the tag's version and runs on Apple silicon and Intel, and attaches
-  `Keystead-0.2.1.zip` and its SHA-256 checksum to the release;
+  `Keystead-0.2.1-macos.zip` and its SHA-256 checksum to the release;
 - builds the Windows app on the tagged commit with the
   [Windows workflow](.github/workflows/windows.yml), on an x64 and an ARM64 runner, checks
   each starts and is the tag's version, and attaches the installers,
@@ -443,7 +443,7 @@ tag's GitHub release are never replaced; delete one there first to replace it on
   the portable `Keystead-0.2.1-windows-x64.zip` and `Keystead-0.2.1-windows-arm64.zip`, with
   their checksums, to the release.
 
-Each zip's and installer's build provenance is recorded, so `gh attestation verify Keystead-0.2.1.zip --repo
+Each zip's and installer's build provenance is recorded, so `gh attestation verify Keystead-0.2.1-macos.zip --repo
 elquimista/keystead` shows this workflow built it from the tag.
 
 The image doesn't wait for the apps, and the apps don't wait for each other: GitHub's macOS

@@ -194,7 +194,7 @@ final class Updates {
             ? AppUpdate(
                 version: "0.14.0",
                 page: "https://github.com/elquimista/keystead/releases/tag/v0.14.0",
-                download: "https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0.zip")
+                download: "https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0-macos.zip")
             : nil
         failure = state == .failed
             ? Self.sentence(CoreError.Failed(message: "couldn't reach GitHub: the network is offline"))

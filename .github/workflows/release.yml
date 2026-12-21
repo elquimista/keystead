@@ -110,11 +110,11 @@ jobs:
           cat >> notes.md <<EOF
           ## Mac app
 
-          Download **Keystead-$VERSION.zip**, open it, and move Keystead to Applications. It runs on Macs with Apple silicon or Intel, on macOS 14 or later.
+          Download **Keystead-$VERSION-macos.zip**, open it, and move Keystead to Applications. It runs on Macs with Apple silicon or Intel, on macOS 14 or later.
 
           It isn't notarized yet, so the first time it opens, macOS says it can't check it for malware. In System Settings › Privacy & Security, choose **Open Anyway** next to Keystead. Each new version asks once.
 
-          To check the download, compare \`shasum -a 256 Keystead-$VERSION.zip\` with Keystead-$VERSION.zip.sha256, or confirm this repository's release workflow built it from this tag with \`gh attestation verify Keystead-$VERSION.zip --repo $GITHUB_REPOSITORY\`.
+          To check the download, compare \`shasum -a 256 Keystead-$VERSION-macos.zip\` with Keystead-$VERSION-macos.zip.sha256, or confirm this repository's release workflow built it from this tag with \`gh attestation verify Keystead-$VERSION-macos.zip --repo $GITHUB_REPOSITORY\`.
 
           ## Windows app
 

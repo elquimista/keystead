@@ -168,10 +168,13 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p build/publish
-          ditto -c -k --keepParent "$APP" "build/publish/Keystead-$VERSION.zip"
+          # Named for the Mac, as the Windows app's files are named for Windows; the Mac app's
+          # update check looks for this name (keystead-client's updates.rs).
+          ZIP="Keystead-$VERSION-macos.zip"
+          ditto -c -k --keepParent "$APP" "build/publish/$ZIP"
           cd build/publish
-          shasum -a 256 "Keystead-$VERSION.zip" > "Keystead-$VERSION.zip.sha256"
-          cat "Keystead-$VERSION.zip.sha256"
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+          cat "$ZIP.sha256"
       - name: Keep it for the release workflow
         if: inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

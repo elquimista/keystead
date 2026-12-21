@@ -18,7 +18,7 @@ const RELEASES: &str = "https://github.com/elquimista/keystead/releases/";
 /// as the release workflow names them, since each app's job attaches its zip separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum App {
-    /// `Keystead-<version>.zip`.
+    /// `Keystead-<version>-macos.zip` (0.51.0 and later; before, `Keystead-<version>.zip`).
     Mac,
     /// `Keystead-<version>-windows-x64.zip`.
     WindowsX64,
@@ -30,7 +30,7 @@ impl App {
     /// The name of its zip on a release of `version`.
     fn zip(self, version: &str) -> String {
         match self {
-            App::Mac => format!("Keystead-{version}.zip"),
+            App::Mac => format!("Keystead-{version}-macos.zip"),
             App::WindowsX64 => format!("Keystead-{version}-windows-x64.zip"),
             App::WindowsArm64 => format!("Keystead-{version}-windows-arm64.zip"),
         }
@@ -157,7 +157,10 @@ mod tests {
             "0.13.1",
             &release(
                 "v0.14.0",
-                &["Keystead-0.14.0.zip.sha256", "Keystead-0.14.0.zip"],
+                &[
+                    "Keystead-0.14.0-macos.zip.sha256",
+                    "Keystead-0.14.0-macos.zip",
+                ],
             ),
         )
         .unwrap()
@@ -169,13 +172,13 @@ mod tests {
         );
         assert_eq!(
             update.download,
-            "https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0.zip"
+            "https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0-macos.zip"
         );
     }
 
     #[test]
     fn versions_compare_as_numbers() {
-        let zip = |v: &str| format!("Keystead-{v}.zip");
+        let zip = |v: &str| format!("Keystead-{v}-macos.zip");
         assert!(
             newer(App::Mac, "0.9.0", &release("v0.10.0", &[&zip("0.10.0")]))
                 .unwrap()
@@ -199,7 +202,7 @@ mod tests {
             newer(
                 App::Mac,
                 "0.13.1",
-                &release("v0.13.1", &["Keystead-0.13.1.zip"])
+                &release("v0.13.1", &["Keystead-0.13.1-macos.zip"])
             )
             .unwrap(),
             None
@@ -208,7 +211,7 @@ mod tests {
             newer(
                 App::Mac,
                 "0.14.0",
-                &release("v0.13.1", &["Keystead-0.13.1.zip"])
+                &release("v0.13.1", &["Keystead-0.13.1-macos.zip"])
             )
             .unwrap(),
             None
@@ -225,7 +228,7 @@ mod tests {
             newer(
                 App::Mac,
                 "0.13.1",
-                &release("v0.14.0", &["Keystead-0.13.1.zip"])
+                &release("v0.14.0", &["Keystead-0.13.1-macos.zip"])
             )
             .unwrap(),
             None
@@ -237,14 +240,14 @@ mod tests {
         let both = release(
             "v0.37.0",
             &[
-                "Keystead-0.37.0.zip",
+                "Keystead-0.37.0-macos.zip",
                 "Keystead-0.37.0-windows-x64.zip",
                 "Keystead-0.37.0-windows-x64.zip.sha256",
                 "Keystead-0.37.0-windows-arm64.zip",
             ],
         );
         for (app, zip) in [
-            (App::Mac, "Keystead-0.37.0.zip"),
+            (App::Mac, "Keystead-0.37.0-macos.zip"),
             (App::WindowsX64, "Keystead-0.37.0-windows-x64.zip"),
             (App::WindowsArm64, "Keystead-0.37.0-windows-arm64.zip"),
         ] {
@@ -256,7 +259,7 @@ mod tests {
         }
         // Each app's job attaches its zip on its own: a release with only the Mac app
         // isn't one for Windows yet, nor one with only the x64 zip for an ARM PC.
-        let mac_only = release("v0.37.0", &["Keystead-0.37.0.zip"]);
+        let mac_only = release("v0.37.0", &["Keystead-0.37.0-macos.zip"]);
         assert_eq!(newer(App::WindowsX64, "0.36.0", &mac_only).unwrap(), None);
         let x64_only = release("v0.37.0", &["Keystead-0.37.0-windows-x64.zip"]);
         assert_eq!(newer(App::WindowsArm64, "0.36.0", &x64_only).unwrap(), None);
@@ -265,17 +268,17 @@ mod tests {
 
     #[test]
     fn drafts_and_pre_releases_are_not() {
-        let mut draft = release("v0.14.0", &["Keystead-0.14.0.zip"]);
+        let mut draft = release("v0.14.0", &["Keystead-0.14.0-macos.zip"]);
         draft.draft = true;
         assert_eq!(newer(App::Mac, "0.13.1", &draft).unwrap(), None);
-        let mut pre = release("v0.14.0", &["Keystead-0.14.0.zip"]);
+        let mut pre = release("v0.14.0", &["Keystead-0.14.0-macos.zip"]);
         pre.prerelease = true;
         assert_eq!(newer(App::Mac, "0.13.1", &pre).unwrap(), None);
         assert_eq!(
             newer(
                 App::Mac,
                 "0.13.1",
-                &release("v0.14.0-rc.1", &["Keystead-0.14.0-rc.1.zip"])
+                &release("v0.14.0-rc.1", &["Keystead-0.14.0-rc.1-macos.zip"])
             )
             .unwrap(),
             None
@@ -284,11 +287,12 @@ mod tests {
 
     #[test]
     fn links_elsewhere_are_refused() {
-        let mut elsewhere = release("v0.14.0", &["Keystead-0.14.0.zip"]);
+        let mut elsewhere = release("v0.14.0", &["Keystead-0.14.0-macos.zip"]);
         elsewhere.html_url = "https://example.com/keystead".into();
         assert!(newer(App::Mac, "0.13.1", &elsewhere).is_err());
-        let mut download = release("v0.14.0", &["Keystead-0.14.0.zip"]);
-        download.assets[0].browser_download_url = "https://example.com/Keystead-0.14.0.zip".into();
+        let mut download = release("v0.14.0", &["Keystead-0.14.0-macos.zip"]);
+        download.assets[0].browser_download_url =
+            "https://example.com/Keystead-0.14.0-macos.zip".into();
         assert!(newer(App::Mac, "0.13.1", &download).is_err());
     }
 
@@ -296,8 +300,8 @@ mod tests {
     fn reads_githubs_answer() {
         let answer = r#"{"tag_name":"v0.14.0","html_url":"https://github.com/elquimista/keystead/releases/tag/v0.14.0",
             "draft":false,"prerelease":false,"name":"Keystead 0.14.0","body":"Notes",
-            "assets":[{"name":"Keystead-0.14.0.zip","size":9804619,
-            "browser_download_url":"https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0.zip"}]}"#;
+            "assets":[{"name":"Keystead-0.14.0-macos.zip","size":9804619,
+            "browser_download_url":"https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0-macos.zip"}]}"#;
         let release: Release = serde_json::from_str(answer).unwrap();
         assert_eq!(
             newer(App::Mac, "0.13.1", &release)
