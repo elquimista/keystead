@@ -2,6 +2,15 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.51.1
+
+Quick search on the Mac unlocks in place. The server and the Windows app work as in 0.51.0, so updating the server is optional; the server image is published again as 0.51.1.
+
+**Mac app**
+
+- Locked, quick search unlocks as the menu bar panel does, so Keystead stays behind the app you're in: on a Mac that unlocks with a Keystead password, its field is in quick search, with Use Touch ID under it if that's set up; otherwise Unlock with Touch ID. Before, it asked for the Keystead password in a dialog that brought Keystead and its main window to the front. Return unlocks with what's typed, a wrong password shakes the field, and quick search stays open while macOS asks for Touch ID.
+- If your Mac has Keystead 0.50.0 or earlier, it won't offer this update, as the Mac download was renamed in 0.51.0: download Keystead-0.51.1-macos.zip from this page once by hand.
+
 ## 0.51.0
 
 The Windows app syncs on its own as soon as something you can see changes, and stays responsive while it imports a KeePass file; the Mac app's download is named for the Mac. The server works as in 0.50.0, so updating it is optional; the server image is published again as 0.51.0.
