@@ -2139,6 +2139,9 @@ final class AppModel {
     /// which locks again as soon as it's done.
     @ObservationIgnored private var unlocking = false
     @ObservationIgnored private var awayWhileUnlocking = false
+    /// Unlocking is under way, such as while macOS asks for Touch ID: quick search stays open
+    /// meanwhile.
+    var isUnlocking: Bool { unlocking }
 
     /// This Mac's approval, just given: the account secret it opened, and the context this
     /// Mac's sign-in key signs with.

@@ -423,6 +423,30 @@ enum DebugSnapshots {
                 }),
                 ("6f4-quick-search-url-copied", { pressKey(keyCode: 36, modifiers: [.command, .shift]) }),
                 ("6g-quick-search-closed", { QuickSearch.shared?.close() }),
+                // Locked, on a Mac that unlocks with a Keystead password: its field is in quick
+                // search, as in the menu bar panel, Touch ID under it, rather than a dialog that
+                // brings Keystead and its window to the front.
+                // Locked, on a Mac that unlocks with Touch ID or the Mac's password: the menu bar
+                // panel's button, which macOS asks over.
+                ("6h0-quick-search-locked-mac-password", {
+                    model.showDemoUnlockSetting(.macPassword)
+                    model.showDemoLocked()
+                    QuickSearch.shared?.show()
+                }),
+                ("6h-quick-search-locked", {
+                    QuickSearch.shared?.close()
+                    model.showDemoUnlockSetting(.keysteadPassword(touchID: true))
+                    QuickSearch.shared?.show()
+                }),
+                // Return unlocks with what's typed, and quick search stays, with the logins.
+                ("6h2-quick-search-unlocked-here", {
+                    QuickSearch.shared?.typeDemoPassword("demo")
+                    pressKey(keyCode: 36)
+                }),
+                ("6h3-quick-search-closed-again", {
+                    QuickSearch.shared?.close()
+                    model.showDemoUnlockSetting(.macPassword)
+                }),
                 ("7-notices", { model.showDemoNotices() }),
                 ("w1-welcome", { model.showDemoWelcome(.start) }),
                 // The pointer over a row in the middle, then the first.

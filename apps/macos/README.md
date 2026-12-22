@@ -361,7 +361,11 @@ account back on a new Mac with a Recovery Kit.
   naming it (Return stays the password). The menu bar panel and the main window's search
   field search the same way, the list's results in the same order while something's
   typed.
-  It unlocks with Touch ID first if needed. It uses Carbon's hot key API, which needs no
+  Locked, it unlocks in place, as the menu bar panel does, so Keystead stays behind the app
+  you're in: with a Keystead password, its field (Use Touch ID under it if that's set up);
+  otherwise Unlock with Touch ID, which macOS asks for over it, quick search staying open and
+  taking the keyboard back afterwards. It never asks in a dialog, which would bring
+  Keystead's window to the front. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
 - **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for
   Updates…, the app asks GitHub for this repository's latest release, sending only its name

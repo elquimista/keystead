@@ -1,7 +1,7 @@
 import AppKit
 
 /// Asks for the Keystead password in a dialog, for what needs this Mac's approval while the
-/// window has no field for it, such as exporting or Quick Search unlocking. Like macOS's
+/// window has no field for it, such as exporting. Like macOS's
 /// own password prompts, a wrong password shakes the dialog and clears the field, and the
 /// dialog stays up until the password is right or it's cancelled.
 @MainActor

@@ -89,7 +89,8 @@ final class QuickSearch: NSObject, NSWindowDelegate {
             state: state,
             copy: { [weak self] item, username in
                 self?.copy(username ? .username : .password, of: item, query: state.query)
-            }))
+            },
+            takeKeyboard: { [weak self] in self?.takeKeyboard() }))
         let size = panel.contentView?.fittingSize ?? NSSize(width: 640, height: 400)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
             ?? NSScreen.main
@@ -114,9 +115,25 @@ final class QuickSearch: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // Not while macOS asks for Touch ID or the Mac's password over it, to unlock from here.
+        if model.isUnlocking { return }
         // Clicking anywhere else closes it, like Spotlight.
         close()
     }
+
+    /// After macOS asked for Touch ID or the Mac's password over it: the keyboard back here,
+    /// still without bringing Keystead to the front.
+    private func takeKeyboard() {
+        guard let panel, panel.isVisible, !panel.isKeyWindow else { return }
+        panel.makeKey()
+    }
+
+    #if DEBUG
+    /// Types into quick search's password field, for snapshots.
+    func typeDemoPassword(_ password: String) {
+        state?.password = password
+    }
+    #endif
 
     private func makePanel() -> QuickSearchPanel {
         let panel = QuickSearchPanel(
@@ -241,11 +258,39 @@ final class QuickSearchState {
         selection = min(max(selection + step, 0), count - 1)
     }
 
+    /// The Keystead password being typed, when this Mac unlocks with one; it empties on each
+    /// try.
+    var password = ""
+    /// The password field takes the focus each time this goes up.
+    var passwordFocus = 0
+
+    /// Unlocks here, as the menu bar panel does, so Keystead stays behind the app you're in:
+    /// with the Keystead password typed in quick search, or with Touch ID or the Mac's
+    /// password, which macOS asks for over it. Never the password dialog, which brings
+    /// Keystead and its window to the front.
+    func unlock() async {
+        if case .keysteadPassword = model.unlockSetting {
+            guard !password.isEmpty, !model.checkingPassword else { return }
+            let typed = password
+            password = ""
+            await model.unlock(password: typed)
+            passwordFocus += 1
+        } else {
+            await model.unlock()
+        }
+    }
+
+    /// Touch ID instead of the Keystead password; cancelled, the password field is back.
+    func unlockWithTouchID() async {
+        await model.unlock(askForPassword: false)
+        passwordFocus += 1
+    }
+
     /// Return: unlock first if locked, otherwise hand the picked login to `copy`.
     func activate(copy: (ItemSummary) -> Void) async {
         switch model.phase {
         case .locked:
-            await model.unlock()
+            await unlock()
         case .unlocked:
             let results = results
             if results.indices.contains(selection) {
@@ -260,6 +305,8 @@ final class QuickSearchState {
 struct QuickSearchView: View {
     @Bindable var state: QuickSearchState
     let copy: (ItemSummary, _ username: Bool) -> Void
+    /// Gives quick search the keyboard back after macOS asked for Touch ID over it.
+    var takeKeyboard: () -> Void = {}
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -291,7 +338,10 @@ struct QuickSearchView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
         .onAppear { searchFocused = true }
-        .onChange(of: state.model.phase) { searchFocused = true }
+        .onChange(of: state.model.phase) {
+            takeKeyboard()
+            searchFocused = true
+        }
         // Unlocked from here, the logins load after it opened.
         .onChange(of: state.model.localRevision) { state.refresh() }
     }
@@ -365,13 +415,40 @@ struct QuickSearchView: View {
                 }
             }
         case .locked:
+            // The way in this Mac has, as the menu bar panel offers it: with a Keystead
+            // password, its field (Touch ID beside it if it's set up); otherwise Touch ID or
+            // the Mac's password, which macOS asks for.
             VStack(spacing: 10) {
                 Image(systemName: "lock.fill")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
                 Text("\(appName) is locked")
                     .font(.headline)
-                Button("Unlock") { Task { await state.model.unlock() } }
+                if case .keysteadPassword(let touchID) = state.model.unlockSetting {
+                    PasswordField(
+                        password: $state.password, checking: state.model.checkingPassword,
+                        focusRequests: state.passwordFocus, submit: { Task { await state.unlock() } }
+                    )
+                    .modifier(Shake(times: CGFloat(state.model.wrongPasswords)))
+                    .animation(.linear(duration: 0.4), value: state.model.wrongPasswords)
+                    .onAppear { state.passwordFocus += 1 }
+                    if touchID {
+                        Button {
+                            Task { await state.unlockWithTouchID() }
+                        } label: {
+                            Label("Use Touch ID", systemImage: "touchid")
+                        }
+                        .buttonStyle(.link)
+                    }
+                } else {
+                    Button {
+                        Task { await state.unlock() }
+                    } label: {
+                        Label("Unlock with Touch ID", systemImage: "touchid")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
             }
         case .welcome:
             Text("Set up \(appName) in its window first.")
