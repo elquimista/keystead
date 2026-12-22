@@ -76,6 +76,9 @@ jobs:
     uses: ./.github/workflows/windows.yml
     with:
       publish: true
+    # The key that signs its update feeds, UPDATE_SIGNING_KEY, comes from the `release`
+    # environment its job names, as the Mac app's certificate does.
+    secrets: inherit
 
   # Makes the tag's GitHub release once CI has passed, if there isn't one yet: the version's
   # notes from CHANGELOG.md, then how to install each app. mac-release and windows-release
