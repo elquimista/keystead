@@ -2,6 +2,25 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.52.0
+
+Both apps install updates themselves: Check for Updates downloads the next version and installs it, only if it's signed with Keystead's release key. This is the first version that does, so install it by hand this once. The server works as in 0.51.1, so updating it is optional; the server image is published again as 0.52.0.
+
+**Mac and Windows apps**
+
+- An update is installed only if its release's feed, signed with Keystead's release key, lists it: the right version, for the right app, and the very file the release built. A file changed since, or another release's feed, isn't installed.
+- Keystead 0.51.x tells you about this version and opens its page: download and install it by hand this once. A Mac with 0.50.0 or earlier doesn't offer it: download Keystead-0.52.0-macos.zip from this page.
+
+**Mac app**
+
+- Install…, in Settings › Updates, the menu bar panel and the window's notice, shows what changed, downloads the update, installs it and relaunches Keystead, with Sparkle. An update found by the daily check shows as those notices rather than a window over whatever you're doing.
+- Settings › Updates can download and install updates automatically, installing them when Keystead quits.
+
+**Windows app**
+
+- Install and restart, in the notice over the window, the tray panel and the account page's Updates, downloads the update, showing how far it's got (Stop stops it), and quits as Quit does, asking about anything you're editing. An installed Keystead then runs the new setup without its pages, which opens Keystead again; the portable Keystead.exe puts the new one in its own place and starts it. Cancelled at the question about editing, the update is installed when Keystead next quits.
+- What's new, under the account page's Updates, opens the release's page.
+
 ## 0.51.1
 
 Quick search on the Mac unlocks in place. The server and the Windows app work as in 0.51.0, so updating the server is optional; the server image is published again as 0.51.1.
