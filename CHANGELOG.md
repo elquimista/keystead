@@ -2,6 +2,18 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.52.1
+
+The Windows app's 0.52.0 wasn't published: its release job couldn't sign its update feeds. This release has it, with everything [0.52.0](https://github.com/elquimista/keystead/releases/tag/v0.52.0) brings, chiefly Check for Updates installing updates itself. Nothing else changed; the server works as in 0.52.0, so updating it is optional, and the server image is published again as 0.52.1.
+
+**Windows app**
+
+- Install it by hand this once: Keystead 0.51.x tells you about it and opens its page. From this version on, Keystead installs updates itself. What's new is in 0.52.0's notes.
+
+**Mac app**
+
+- Nothing new. Keystead 0.52.0 offers this version as the first update it installs itself.
+
 ## 0.52.0
 
 Both apps install updates themselves: Check for Updates downloads the next version and installs it, only if it's signed with Keystead's release key. This is the first version that does, so install it by hand this once. The server works as in 0.51.1, so updating it is optional; the server image is published again as 0.52.0.
