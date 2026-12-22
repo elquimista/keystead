@@ -48,6 +48,8 @@ The first time Keystead opens, it offers four ways in:
 | **Add this Mac** | You already use Keystead on another computer. See [Devices](/docs/account/devices/#adding-a-device). |
 | **Recover your account** | You have your Recovery Kit, or your team owner's help. See [Recovery Kit](/docs/account/recovery-kit/#recovering-on-a-new-device). |
 
+!shot mac-welcome | Keystead's welcome screen on a Mac, offering Join a team, Set up a new team, Add this Mac and Recover your account | The welcome screen: four ways in.
+
 Each then asks how you'll unlock Keystead: **Touch ID or your Mac's password**, or **a Keystead password** of your own, for a Mac you use over remote connections, whose apps can type your Mac's password for you. [More on unlocking](/docs/account/unlocking/).
 
 ## Finding your way around

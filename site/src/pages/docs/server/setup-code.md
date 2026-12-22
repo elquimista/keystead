@@ -67,7 +67,7 @@ keystead recovery-kit       # show the words, the server and the fingerprints
 Leave the code out to be asked for it. See [the command line](/docs/cli/).
 :::
 
-!shot mac-welcome | Keystead's welcome screen on a Mac, offering Join a team, Set up a new team, Add this Mac and Recover your account | The welcome screen offers four ways in. "Set up a new team" is for whoever runs the server.
+!pair mac-welcome win-welcome | Keystead's welcome screen on a Mac, offering Join a team, Set up a new team, Add this Mac and Recover your account | Keystead's welcome page on Windows, offering Join a team, Set up a new team, Add this PC and Recover your account | The welcome screen offers four ways in. "Set up a new team" is for whoever runs the server.
 
 ## Save the Recovery Kit, now
 

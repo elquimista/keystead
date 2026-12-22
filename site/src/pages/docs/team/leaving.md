@@ -31,7 +31,7 @@ New keys can't take back what someone already saw. So when someone loses access,
 - **Keep It** keeps the password as it is, for one that doesn't matter or can't be changed;
 - **Keep All**, on the person's page, keeps everything they could see, for someone who only moved teams.
 
-!shot mac-tochange | A login's page in Keystead for Mac with a warning that Pat may still know its password, and Change Password, Keep It and Ignore buttons | A login on To Change. The same card shows what Password Health found.
+!pair mac-tochange win-tochange | A login's page in Keystead for Mac with a warning that Pat may still know its password, and Change Password, Keep It and Ignore buttons | AWS root's page in Keystead for Windows with a warning that Pat Morgan may still know its password, and Change password, Keep it and Ignore | A login on To Change. The same warning shows what Password Health found.
 
 ```sh
 keystead to-change                       # who lost access, and which passwords they could see

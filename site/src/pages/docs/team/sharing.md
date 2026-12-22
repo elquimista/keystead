@@ -51,11 +51,13 @@ keystead folder create Databases --inside Production  # "Production / Databases"
 
 Folders inside folders are named like "Production / Databases" and show nested. After it's made, each has its own access: sharing one never shares another.
 
-!shot mac-access | The Access sheet for a folder in Keystead for Mac, listing its members and their roles | A folder's Access sheet: who's in it, and as what.
+!pair mac-access win-access | The Access sheet for a folder in Keystead for Mac, listing its members and their roles | The Share dialog for the Production folder in Keystead for Windows, listing its members and their roles | A folder's members, and as what.
 
 ## Sharing a single login
 
 **Share…** (the toolbar or the right-click menu on a Mac; **Share** beside **Edit** on Windows) shares one login with an approved person or a group, without the rest of its folder. Select several logins to share them all at once: any you don't manage, or that the person already has, stay as they are, and the sheet says why.
+
+!pair mac-share win-share | The Share sheet for a login in Keystead for Mac, choosing a person and a role | The Share dialog for GitHub in Keystead for Windows: with Jordan Lee, Can edit | Sharing one login, without the rest of its folder.
 
 ```sh
 keystead share Bank 2 --role view

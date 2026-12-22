@@ -60,7 +60,7 @@ This trial runs on your computer only, so nobody else can join it. When you're r
 6. **Try it.** Add a login with **+**, then copy its password: Keystead clears it from the clipboard after 30 seconds. Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> on a Mac, or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> on Windows, for quick search over any app.
 :::
 
-!shot mac-main | Keystead's main window on a Mac: folders and people on the left, logins in the middle, the selected login's details on the right | The Mac app, here with made-up demo data.
+!pair mac-main win-main | Keystead's main window on a Mac: folders and people on the left, logins in the middle, the selected login's details on the right | Keystead's main window on Windows: the navigation pane, the list of logins, and the selected login's details | The app on a Mac and on Windows, here with made-up demo data.
 
 ## Trying it with two people
 

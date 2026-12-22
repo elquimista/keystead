@@ -33,7 +33,7 @@ The password and notes stay hidden until you show them, and are decrypted only t
 
 The server keeps each login's last 10 earlier versions: when each was saved, by whom, and what changed. **History…** (<kbd>⌘</kbd><kbd>Y</kbd> or <kbd>Ctrl</kbd><kbd>H</kbd>) shows them, with their secrets hidden as on the login's page; **Restore This Version…** saves one as a new version. For a login's editors and managers.
 
-!shot mac-history | The History sheet in Keystead for Mac: versions on the left with who saved each and what changed, and the picked version's fields on the right | A login's history: who changed what, and when.
+!pair mac-history win-history | The History sheet in Keystead for Mac: versions on the left with who saved each and what changed, and the picked version's fields on the right | GitHub's History in Keystead for Windows: versions on the left, the picked version's fields on the right | A login's history: who changed what, and when.
 
 ## Recently Deleted
 
@@ -49,6 +49,6 @@ A login whose account is closed or no longer used can be **archived** instead of
 
 A finding you can't do anything about, such as a PIN that can only be six digits, can be **ignored**. It's then listed apart, on each of your devices, and a new kind of problem with that password still shows.
 
-!shot mac-health | Password Health in Keystead for Mac, listing logins with weak, reused or old passwords | Password Health: what to change first.
+!pair mac-health win-health | Password Health in Keystead for Mac, listing logins with weak, reused or old passwords | Password health in Keystead for Windows, listing logins with weak, reused or old passwords | Password Health: what to change first.
 
 [To Change](/docs/team/leaving/#to-change), next to it, lists the passwords someone who lost access could still know.

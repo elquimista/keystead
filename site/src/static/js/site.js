@@ -188,10 +188,11 @@
 
   // ------------------------------------------------------------------ Tabs
 
-  // Picking Mac, Windows or the command line in one set of tabs picks it in every set, and
-  // the next page remembers. Until you pick, Windows PCs see Windows first.
+  // Picking Mac, Windows or the command line in one set of tabs picks it in every set, and in
+  // every pair of pictures, and the next page remembers. Until you pick, Windows PCs see
+  // Windows first.
   var platform = stored("keystead-platform") || (isWindows ? "Windows" : null);
-  var tabSets = document.querySelectorAll("[data-tabs]");
+  var tabSets = document.querySelectorAll("[data-tabs], [data-pair]");
   function selectTab(set, index, focus) {
     var buttons = set.querySelectorAll('[role="tab"]');
     var panes = set.querySelectorAll('[role="tabpanel"]');
@@ -209,8 +210,11 @@
       var i = buttons.findIndex(function (b) { return b.textContent.trim() === label; });
       if (i >= 0) selectTab(set, i, false);
     });
+    if (window.keysteadShowcase && (label === "Mac" || label === "Windows")) window.keysteadShowcase(label);
   }
   tabSets.forEach(function (set) {
+    var list = set.querySelector('[role="tablist"]');
+    if (list) list.hidden = false;
     var buttons = Array.prototype.slice.call(set.querySelectorAll('[role="tab"]'));
     selectTab(set, 0, false);
     buttons.forEach(function (button, i) {
@@ -232,7 +236,6 @@
       });
     });
   });
-  if (platform) selectPlatform(platform);
 
   // The home page's Mac and Windows pictures.
   var switcher = document.querySelector("[data-switch]");
@@ -248,8 +251,12 @@
       });
       if (focus) sButtons[index].focus();
     };
+    window.keysteadShowcase = function (label) { showPicture(label === "Windows" ? 1 : 0, false); };
     sButtons.forEach(function (b, i) {
-      b.addEventListener("click", function () { showPicture(i, false); });
+      b.addEventListener("click", function () {
+        showPicture(i, false);
+        store("keystead-platform", b.textContent.trim());
+      });
       b.addEventListener("keydown", function (event) {
         if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
@@ -257,8 +264,8 @@
         }
       });
     });
-    if (isWindows) showPicture(1, false);
   }
+  if (platform) selectPlatform(platform);
 
   // ------------------------------------------------------------------ On this page
 

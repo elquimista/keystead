@@ -57,6 +57,8 @@ gh attestation verify Keystead-{{version}}-windows-x64-setup.exe --repo elquimis
 
 The first time Keystead opens, its welcome page offers **Join a team**, **Set up a new team**, **Add this PC** and **Recover your account**, as on the Mac. Each then asks how you'll unlock Keystead: Windows Hello, or Windows Hello or a Keystead password; where Windows Hello isn't set up or can't be used, the password alone. See [Invite and join](/docs/team/invite/#joining) and [Unlocking](/docs/account/unlocking/).
 
+!shot win-welcome | Keystead's welcome page on Windows, offering Join a team, Set up a new team, Add this PC and Recover your account | The welcome page: four ways in.
+
 ## Your account stays put
 
 Your account isn't in the app: it stays in `%LOCALAPPDATA%\Keystead`. Updating, uninstalling, moving the exe, or going from the portable exe to the installer keeps it. The two are the same app, so only one runs at a time; starting Keystead again shows its window instead of a second copy.

@@ -29,7 +29,7 @@ keystead invites                 # the invites nobody has used yet, to revoke on
 ```
 :::
 
-!shot mac-invite | The Invite sheet in Keystead for Mac, asking for the new person's name | Inviting someone on a Mac.
+!pair mac-invite win-invite | The Invite sheet in Keystead for Mac, asking for the new person's name | The Invite someone dialog in Keystead for Windows, asking for the new person's name | Inviting someone: a name, then a line to send them.
 
 - **An invite works once, for seven days.** Until it's used, the person shows under People as invited, where you can **revoke** it if it went to the wrong place: its line stops working at once.
 - **Send it privately.** Whoever uses the line first joins as that person.
@@ -47,7 +47,7 @@ keystead invites                 # the invites nobody has used yet, to revoke on
 5. **Save your Recovery Kit**: **People › You** on a Mac, the account page on Windows. It's 24 words that bring your account back if you lose this computer. [Why it matters](/docs/account/recovery-kit/).
 :::
 
-!shot mac-join | The Join a team page in Keystead for Mac, with a box for the invite line | Joining on a Mac: paste the line you were sent.
+!pair mac-join win-join | The Join Your Team page in Keystead for Mac, with a box for the invite line | The Join a team page in Keystead for Windows, with a box for the invite | Joining: paste the whole line you were sent.
 
 What's shared with you appears as the owner, or anyone else, shares folders and logins with you. Nothing is shared until someone does.
 
@@ -67,7 +67,7 @@ keystead users                                   # who's waiting
 keystead approve 3 --fingerprint 3f2a-9c1e-…     # the owner, from the command line
 ```
 
-!shot mac-people | People in Keystead for Mac, listing the team with someone waiting for approval | People shows who's waiting, approved, invited or removed.
+!pair mac-people win-people | People in Keystead for Mac, with Sam waiting for approval and an Approve button by their fingerprint | People in Keystead for Windows, with Alex Kim waiting for approval and an Approve button by their fingerprint | People shows who's waiting, approved, invited or removed.
 
 ## Then share
 

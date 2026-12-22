@@ -214,6 +214,11 @@ class Markdown:
             elif stripped.startswith("!shot "):
                 out.append(self.shot(stripped[6:]))
                 i += 1
+            elif stripped.startswith("!pair "):
+                parts = [p.strip() for p in stripped[6:].split("|")]
+                mac, win = parts[0].split()
+                out.append(pair(mac, win, parts[1], parts[2], parts[3] if len(parts) > 3 else ""))
+                i += 1
             elif stripped.startswith(">"):
                 i = self.quote(lines, i, out)
             elif stripped.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?[\s:|-]+\|?$", lines[i + 1].strip()) and "-" in lines[i + 1]:
@@ -237,7 +242,7 @@ class Markdown:
     def starts_block(self, lines, i):
         s = lines[i].strip()
         return (
-            s.startswith(("```", ":::", ">", "!shot ", "|"))
+            s.startswith(("```", ":::", ">", "!shot ", "!pair ", "|"))
             or re.match(r"#{1,4} ", s)
             or re.match(r"(-|\d+\.) ", s)
         )
@@ -455,33 +460,67 @@ def png_size(path):
     return width, height
 
 
-def figure(name, alt, caption="", classes="shot", eager=False):
-    """A screenshot with its light and dark pictures; CSS shows the one for the theme.
+def frame(name, alt, eager=False):
+    """A screenshot's frame: its light and dark pictures, of which CSS shows the theme's.
 
-    Pictures are src/static/img/shots/<name>-light.png and -dark.png. Mac pictures are drawn
-    at twice their size on screen (Retina), Windows ones at their size.
+    Pictures are src/static/img/shots/<name>-light.png and -dark.png, drawn at twice their
+    size on screen (Retina, and the Windows ones rendered at 200%). One with no light version
+    (the app's demo couldn't draw it in light mode) shows its dark one in both themes.
     """
     shots = SRC / "static/img/shots"
     imgs = []
-    # A picture with no light version (one the app's demo couldn't draw in light mode) shows
-    # its dark one in both themes.
     themes = ("light", "dark") if (shots / f"{name}-light.png").exists() else ("dark",)
     for theme in themes:
         path = shots / f"{name}-{theme}.png"
         if not path.exists():
             raise SystemExit(f"missing screenshot {path.relative_to(SITE)}")
         width, height = png_size(path)
-        if name.startswith("mac-"):
-            width, height = width // 2, height // 2
         loading = "eager" if eager else "lazy"
         only = f' class="only-{theme}"' if len(themes) == 2 else ""
         imgs.append(
-            f'<img{only} src="/img/shots/{name}-{theme}.png" width="{width}" height="{height}" '
+            f'<img{only} src="/img/shots/{name}-{theme}.png" width="{width // 2}" height="{height // 2}" '
             f'alt="{html.escape(alt)}" loading="{loading}" decoding="async">'
         )
-    kind = "mac" if name.startswith("mac-") else "win"
+    return f'<div class="shot-frame">{"".join(imgs)}</div>'
+
+
+def kind(name):
+    return "mac" if name.startswith("mac-") else "win"
+
+
+def figure(name, alt, caption="", classes="shot", eager=False):
+    """One screenshot, with its caption."""
     cap = f"<figcaption>{inline(caption)}</figcaption>" if caption else ""
-    return f'<figure class="{classes} shot-{kind}"><div class="shot-frame">{"".join(imgs)}</div>{cap}</figure>'
+    return f'<figure class="{classes} shot-{kind(name)}">{frame(name, alt, eager)}{cap}</figure>'
+
+
+PAIRS = [0]
+
+
+def pair(mac, win, mac_alt, win_alt, caption="", eager=False):
+    """The same screen on a Mac and on Windows, with a switch between them. The site's script
+    shows the visitor's platform first; without it, both show, one under the other."""
+    PAIRS[0] += 1
+    base = f"pair-{PAIRS[0]}"
+    buttons, panes = [], []
+    for n, (label, name, alt) in enumerate((("Mac", mac, mac_alt), ("Windows", win, win_alt))):
+        pid = f"{base}-{label.lower()}"
+        selected = "true" if n == 0 else "false"
+        tabindex = "" if n == 0 else ' tabindex="-1"'
+        buttons.append(
+            f'<button type="button" role="tab" id="{pid}-tab" aria-controls="{pid}" aria-selected="{selected}"'
+            f'{tabindex} data-platform="{label}">{label}</button>'
+        )
+        panes.append(
+            f'<div class="pair-pane shot-{kind(name)}" role="tabpanel" id="{pid}" aria-labelledby="{pid}-tab" '
+            f'data-platform="{label}" data-label="{label}">{frame(name, alt, eager)}</div>'
+        )
+    cap = f"<figcaption>{inline(caption)}</figcaption>" if caption else ""
+    return (
+        '<figure class="shot shot-pair" data-pair>'
+        f'<div class="platform-switch pair-switch" role="tablist" aria-label="Which app" hidden>{"".join(buttons)}</div>'
+        f'<div class="pair-panes">{"".join(panes)}</div>{cap}</figure>'
+    )
 
 
 # ---------------------------------------------------------------------------------------

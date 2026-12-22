@@ -514,6 +514,17 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 3rem 0; }
 .shot figcaption { margin-top: 14px; color: var(--text-3); font-size: 13.5px; text-align: center; text-wrap: balance; }
 .shot.bare .shot-frame img { box-shadow: none; }
 
+/* The same screen on a Mac and on Windows. Without script both show, labelled; with it, a
+   switch shows one, fading in. */
+.shot-pair .pair-switch { display: flex; width: fit-content; margin: 0 auto 18px; }
+.shot-pair .pair-switch[hidden] { display: none; }
+.pair-pane::before { content: attr(data-label); display: block; margin: 0 0 10px; text-align: center; font-size: 13px; font-weight: 650; color: var(--text-3); }
+.pair-pane + .pair-pane { margin-top: 26px; }
+.js .pair-pane { margin: 0; }
+.js .pair-pane::before { display: none; }
+.js .pair-pane[hidden] { display: none; }
+.js .pair-pane:not([hidden]) { animation: pane-in 0.4s var(--ease); }
+
 .gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; align-items: start; }
 .gallery .shot { margin: 0; }
 @media (max-width: 720px) { .gallery { grid-template-columns: 1fr; } }

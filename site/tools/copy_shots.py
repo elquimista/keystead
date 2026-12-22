@@ -11,16 +11,28 @@ The pictures come from the apps' own demo modes, with made-up data, never a real
         -derivedDataPath build/SiteShots build CODE_SIGN_IDENTITY=- \\
         INFOPLIST_KEY_CFBundleDisplayName=Keystead ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon
 
+  Launch it through LaunchServices, so it's the active app and its windows draw focused (run
+  from a shell, macOS 14 and later keep it behind the app in front, and the pictures show
+  inactive windows), and leave the Mac alone until it quits, about ten minutes a run:
+
+      open -W -n -a build/SiteShots/Build/Products/Debug/Keystead.app --args -demo -snapshot
+      open -W -n -a build/SiteShots/Build/Products/Debug/Keystead.app --args -demo -snapshot \\
+        -NSRequiresAquaSystemAppearance YES
+
   It writes to ~/Library/Containers/io.github.elquimista.Keystead.dev/Data/tmp/snapshots,
   emptied by each run: copy each run's folder away before the next.
 - Windows: the Debug app's `--snapshot <file> <page> [options] light|dark` on a Windows PC
-  (see apps/windows/README.md), with the options listed in WIN below.
+  (see apps/windows/README.md), with the options listed in WIN below. For the site it's built
+  from a throwaway copy of apps/windows/Keystead with two changes: the Release icon in place of
+  the Debug one (in Keystead.csproj, ApplicationIcon and the AppIcon.png resource), and
+  `var dpi = new DpiScale(2, 2);` in App.xaml.cs's Snapshot, so pictures are drawn at 200%.
+  The copy keeps the Debug build's name and folders, so it never touches a real account.
 
     python3 site/tools/copy_shots.py --mac-dark DIR --mac-light DIR --win DIR
 
-Windows pictures lose their title bar, which names the Debug build "Keystead Dev". A Mac
-picture missing in light mode is shown dark in both themes: in December 2026 the light
-`-windowsOnly` pass hung, so the menu bar panel and Settings are dark only.
+Windows pictures lose their title bar, which names the Debug build "Keystead Dev"; pages
+whose content shows that name (the lock screen, the tray panel, the account page) aren't
+used. A picture with no light version is shown dark in both themes.
 """
 
 import argparse
@@ -50,14 +62,33 @@ MAC = {
     "mac-quicksearch": "6h2-quick-search-unlocked-here-quick-search",
     "mac-updates": "s-settings-updates",
     "mac-security": "s-settings-security",
+    "mac-share": "6b-share-login-sheet",
+    "mac-recover": "w5-recover",
+    "mac-addthismac": "w4-add-this-mac",
 }
 
-# The site's name: the Windows snapshot's file, as tools on the PC named it (win-<page>-<theme>),
-# and how many pixels of title bar to cut from its top.
+# The site's name: the Windows snapshot's page, as the PC's script named its files
+# (win-<page>-<theme>.png), and the --snapshot options it was taken with.
 WIN = {
-    "win-main": ("main", 48),  # --snapshot … unlocked select=GitHub
-    "win-quicksearch": ("quicksearch", 0),  # --snapshot … unlocked quicksearch query=aws
+    "win-main": "main",                 # unlocked select=GitHub
+    "win-welcome": "welcome",           # welcome
+    "win-join": "jointeam",             # jointeam
+    "win-setup": "newserver",           # newserver
+    "win-chooseunlock": "chooseunlock", # chooseunlock
+    "win-recover": "recover",           # recover
+    "win-addthispc": "addthispc",       # addthispc
+    "win-quicksearch": "quicksearch",   # unlocked quicksearch query=aws (a window of its own)
+    "win-kit": "kit",                   # unlocked kit aftersetup
+    "win-invite": "invite",             # unlocked section=People invite
+    "win-people": "people",             # unlocked section=People "person=Alex Kim"
+    "win-health": "health",             # unlocked "section=Password health"
+    "win-tochange": "tochange",         # unlocked "select=AWS root"
+    "win-history": "history",           # unlocked select=GitHub history
+    "win-access": "sharefolder",        # unlocked sharefolder=Production
+    "win-share": "share",               # unlocked select=GitHub ask=share
 }
+# Pixels of title bar to cut from the top of the window's pictures, at 200%.
+WIN_TITLE_BAR = 96
 
 
 def crop_top(src, dest, pixels):
@@ -130,7 +161,8 @@ def main():
             else:
                 print(f"no light {name}: it shows dark in both themes")
     if args.win:
-        for name, (page, cut) in WIN.items():
+        for name, page in WIN.items():
+            cut = 0 if page == "quicksearch" else WIN_TITLE_BAR
             for theme in ("light", "dark"):
                 src = args.win / f"win-{page}-{theme}.png"
                 if not src.exists():

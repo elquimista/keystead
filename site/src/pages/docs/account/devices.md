@@ -19,6 +19,8 @@ From a device that already has your account, without the Recovery Kit (needs a 0
 4. **The new device** sets itself up and asks how you'll unlock it. Your devices list it once it has.
 :::
 
+!pair mac-addthismac win-addthispc | The Add This Mac page in Keystead for Mac, with a box for the line from your other device | The Add this PC page in Keystead for Windows, with a box for the line from your other device | On the new device: paste the line, then type its code on the one you have.
+
 The code isn't secret: it only proves you're pairing the device you think. A wrong code changes nothing. From the command line, the new machine runs `keystead add-device <server> <token> --owner <owner's fingerprint>` with the line's values.
 
 What your first device has already seen goes with the account, signed by it, so the new device turns away whatever that one would, such as an older copy of a login (0.32.0 server and both devices).

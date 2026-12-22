@@ -7,7 +7,7 @@ description: What Keystead's Recovery Kit is, where to find it, how to keep it, 
 
 Your Recovery Kit is your account's secret written as **24 words**, with your server's address and your team owner's fingerprint. With it, you can bring your account back on a new device when every device you had is gone. Nobody else can do that for you: the server holds no key that opens your account.
 
-!shot mac-kit | The Recovery Kit sheet in Keystead for Mac: 24 numbered words, hidden, with Show Words, Copy Words, the server and the owner's fingerprint, and Print | The Recovery Kit on a Mac. The words stay hidden until you ask.
+!pair mac-kit win-kit | The Recovery Kit sheet in Keystead for Mac: 24 numbered words, hidden, with Show Words, Copy Words, the server and the owner's fingerprint, and Print | The Save your Recovery Kit dialog in Keystead for Windows: 24 numbered words, hidden, with Show words, Copy words, the server and the owner's fingerprint, and Print | The Recovery Kit. The words stay hidden until you ask.
 
 ::: important For the team's owner, it's everything
 The owner's account exists only on their devices. If they're all lost and there's no Recovery Kit, nobody can invite or approve people on that server any more, and the team has to start over. Save it right after setting up, and add a [second device](/docs/account/devices/#adding-a-device) too.
@@ -38,6 +38,8 @@ Keystead never stores the words anywhere. Apps show them hidden until you ask, a
 4. Choose how to unlock Keystead on this device, and confirm.
 5. Remove the device you lost: see [Devices](/docs/account/devices/#removing-a-lost-device).
 :::
+
+!pair mac-recover win-recover | The Recover your account page in Keystead for Mac, with the server address, the owner's fingerprint and 24 numbered boxes for the words | The Recover your account page in Keystead for Windows, with the server address, the owner's fingerprint and 24 numbered boxes for the words | Recovering: the words go in numbered boxes, laid out like the kit, hidden as you type.
 
 Keystead checks the owner's fingerprint before registering anything, so a server pretending to be yours can't take your account.
 

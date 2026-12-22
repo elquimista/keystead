@@ -51,8 +51,11 @@ pass through as HTML until a blank line. Besides that:
 - `{{version}}` is the release in the root `Cargo.toml`, `{{minor}}` its first two numbers,
   and `{{github}}` the repository's address.
 - `!shot name | alt text | caption` shows a screenshot, `src/static/img/shots/<name>-light.png`
-  and `-dark.png`, the one for the theme in use. Mac pictures are Retina (shown at half
-  their pixels).
+  and `-dark.png`, the one for the theme in use. Pictures are drawn at twice their size on
+  screen (shown at half their pixels).
+- `!pair mac-name win-name | Mac alt text | Windows alt text | caption` shows the same screen
+  on a Mac and on Windows, with a switch between them that follows the tabs' choice, and the
+  visitor's platform until they choose.
 - Containers, closed by `:::`:
   - `::: steps` around an ordered list draws numbered steps along a line;
   - `::: note`, `::: tip`, `::: warning` or `::: important`, optionally with a title after

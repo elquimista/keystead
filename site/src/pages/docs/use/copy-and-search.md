@@ -30,7 +30,7 @@ Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> on a Mac, or <kbd>Ctrl</kbd><
 - **Locked**, it unlocks in place, with Touch ID, Windows Hello or your Keystead password, without bringing Keystead's window to the front.
 - Another shortcut, or none: **Settings › General** on a Mac (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>K</kbd> or <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>K</kbd>), the account page's General section on Windows (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>K</kbd> or <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>K</kbd>).
 
-!shot mac-quicksearch | Keystead's quick search box on a Mac, over the desktop | Quick search, over any app.
+!pair mac-quicksearch win-quicksearch | Keystead's quick search on a Mac: a search field over a list of logins, and the keys for copying each field | Keystead's quick search on Windows, with "aws" typed and AWS root found, and the keys for copying each field | Quick search, over any app. The hints at its foot say which key copies what.
 
 The main window's search and the panels search the same way.
 
