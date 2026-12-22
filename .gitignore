@@ -31,3 +31,6 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Website: what site/build.py makes
+site/dist/

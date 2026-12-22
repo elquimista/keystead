@@ -1,0 +1,87 @@
+---
+title: Download
+full_title: Download Keystead
+description: Download Keystead {{version}} for Mac and Windows, run the server image from GitHub's container registry, or build the command line tool from source.
+class: page-plain
+---
+<section class="page-head">
+  <div class="wrap">
+    <h1>Download Keystead</h1>
+    <p>Version {{version}}. Every release is on <a href="{{github}}/releases">GitHub</a>, with what changed, checksums, and a record of the workflow that built each file.</p>
+  </div>
+</section>
+
+<section class="section-tight">
+  <div class="wrap">
+    <div class="platforms">
+      <div class="platform" data-reveal>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect x="4.5" y="5" width="15" height="10.5" rx="1.6"/><path d="M2.5 18.5h19"/></svg>Mac</h3>
+        <p class="req">macOS 14 or later · Apple silicon or Intel</p>
+        <ul>
+          <li><code>Keystead-{{version}}-macos.zip</code></li>
+          <li>Open it, move Keystead to Applications.</li>
+          <li>Not notarized yet: the first time, choose <strong>Open Anyway</strong> in System Settings › Privacy &amp; Security.</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-primary btn-small" href="{{github}}/releases/latest">Latest release</a>
+          <a class="btn btn-secondary btn-small" href="/docs/apps/mac/">Install guide</a>
+        </div>
+      </div>
+      <div class="platform" data-reveal data-d="1">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg>Windows</h3>
+        <p class="req">Windows 10 version 2004 or later, or Windows 11 · x64 or ARM64</p>
+        <ul>
+          <li>Installer: <code>Keystead-{{version}}-windows-x64-setup.exe</code> or <code>-arm64-setup.exe</code></li>
+          <li>Portable: <code>Keystead-{{version}}-windows-x64.zip</code> or <code>-arm64.zip</code></li>
+          <li>Not signed yet: the first time, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-primary btn-small" href="{{github}}/releases/latest">Latest release</a>
+          <a class="btn btn-secondary btn-small" href="/docs/apps/windows/">Install guide</a>
+        </div>
+      </div>
+      <div class="platform" data-reveal>
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13" width="17" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="7" cy="7.5" r="1.1"/><circle cx="7" cy="16.5" r="1.1"/></svg>Server</h3>
+        <p class="req">Docker on Linux · amd64 or arm64 · 1 CPU and 1 GB of memory</p>
+        <ul>
+          <li><code>ghcr.io/elquimista/keystead-server:{{version}}</code></li>
+          <li>Run it with the repository’s <code>deploy/compose.yaml</code>, pinned in <code>deploy/.env</code>.</li>
+          <li>About 57 MB, without root, on a read-only file system.</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-primary btn-small" href="/docs/quick-start/">Quick start</a>
+          <a class="btn btn-secondary btn-small" href="/docs/server/production/">Deploy guide</a>
+        </div>
+      </div>
+      <div class="platform" data-reveal data-d="1">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m7 10 3 2.5L7 15M12.5 15.5H17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Command line</h3>
+        <p class="req">macOS, Linux or Windows · built from source with Rust</p>
+        <ul>
+          <li><code>cargo build --release -p keystead-cli</code></li>
+          <li>Commands in the spirit of <code>pass</code>: <code>ls</code>, <code>show</code>, <code>add</code>, <code>edit</code>.</li>
+          <li>Everything the apps do, with the same code underneath.</li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-primary btn-small" href="/docs/cli/">Build it</a>
+          <a class="btn btn-secondary btn-small" href="{{github}}">Source</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight">
+  <div class="wrap">
+    <article class="prose download-check" data-reveal>
+      <h2 id="checking-a-download">Checking a download</h2>
+      <p>Each file on a release has its SHA-256 checksum beside it, in a <code>.sha256</code> file, and a record that this repository’s release workflow built it from the release’s tag. Check either:</p>
+      <div class="code" data-lang="sh"><pre><code><span class="c"># On a Mac: compare with the .sha256 file beside the zip</span>
+shasum -a 256 Keystead-{{version}}-macos.zip
+<span class="c"># Anywhere, with the GitHub CLI: was it built from the release's tag?</span>
+gh attestation verify Keystead-{{version}}-macos.zip --repo elquimista/keystead</code></pre></div>
+      <p>On Windows, <code>(Get-FileHash Keystead-{{version}}-windows-x64-setup.exe).Hash</code> in PowerShell gives the checksum. <code>gh</code> is the <a class="ext" href="https://cli.github.com">GitHub CLI</a>.</p>
+      <h2 id="updates">Updates</h2>
+      <p>From 0.52.0, both apps install updates themselves, only when a release is signed with Keystead’s release key. Older versions: install the latest by hand once. <a href="/docs/apps/updates/">How updates work</a>.</p>
+    </article>
+  </div>
+</section>

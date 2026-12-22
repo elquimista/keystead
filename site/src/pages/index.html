@@ -1,0 +1,206 @@
+---
+title: Keystead
+full_title: Keystead · A self-hosted password manager for teams
+description: Keystead is a password manager for teams that run their own server, with native apps for Mac and Windows. Everything is encrypted on your devices; the server stores only what it can't read.
+class: page-home
+---
+<section class="hero">
+  <div class="wrap">
+    <div class="rise" data-jingle>{{mark-hero}}</div>
+    <h1 class="rise">Your team’s passwords, <span class="soft">on your own server.</span></h1>
+    <p class="lede rise">Keystead is a password manager for teams that run their own server, with native apps for Mac and Windows. Everything is encrypted on your devices: the server only stores what it can’t read.</p>
+    <div class="actions rise">
+      <a class="btn btn-primary" href="/docs/quick-start/">Get started <svg class="go" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="btn btn-secondary" href="/download/">Download the apps</a>
+    </div>
+    <p class="hero-meta rise">
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>Mac and Windows apps</span>
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>One small server in Docker</span>
+      <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>No passwords on the server</span>
+    </p>
+    <div class="showcase" data-reveal data-showcase>
+      <div class="platform-switch" role="tablist" aria-label="Which app" hidden data-switch>
+        <button type="button" role="tab" aria-selected="true" aria-controls="show-mac" id="show-mac-tab">Mac</button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="show-win" id="show-win-tab" tabindex="-1">Windows</button>
+      </div>
+      <div id="show-mac" role="tabpanel" aria-labelledby="show-mac-tab">
+        <!-- shot mac-main | Keystead's main window on a Mac: folders and people in the sidebar, a list of logins, and the selected login's details with its password hidden | | shot eager -->
+      </div>
+      <div id="show-win" role="tabpanel" aria-labelledby="show-win-tab" hidden>
+        <!-- shot win-main | Keystead's main window on Windows: the navigation pane, the list of logins, and GitHub's details with its password hidden | | shot -->
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight">
+  <div class="wrap">
+    <div class="paths">
+      <a class="path" href="/docs/quick-start/" data-reveal>
+        <p class="who">For whoever runs the server</p>
+        <h3>Up and running in an afternoon</h3>
+        <p>One small server, in Docker, behind nginx and Cloudflare. It needs 1 CPU and 1 GB of memory, and keeps everything in one SQLite database.</p>
+        <ol>
+          <li>Start the published image with Docker Compose.</li>
+          <li>Claim it with the one-time setup code from its log.</li>
+          <li>Invite your team, one line per person.</li>
+        </ol>
+        <span class="more">Quick start <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+      </a>
+      <a class="path" href="/docs/team/invite/#joining" data-reveal data-d="2">
+        <p class="who">For everyone on the team</p>
+        <h3>No terminal, no sign-up</h3>
+        <p>Your team’s owner sends you an invite line. Paste it into the app, unlock with Touch ID or Windows Hello, and what’s shared with you is there.</p>
+        <ol>
+          <li>Install Keystead for Mac or Windows.</li>
+          <li>Choose Join a team, and paste your invite line.</li>
+          <li>Save your Recovery Kit: 24 words, on paper.</li>
+        </ol>
+        <span class="more">Join your team <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <p class="kicker">What it does</p>
+      <h2>Everything a team needs to share passwords. Nothing it has to trust blindly.</h2>
+      <p>Folders and groups for sharing, roles for who may change what, and keys that change when someone leaves. All of it encrypted on the devices that use it.</p>
+    </div>
+    <div class="features">
+      <div class="feature" data-reveal>
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><path d="M12 14.5v2"/></svg></div>
+        <h3>Encrypted on your devices</h3>
+        <p>Logins are encrypted before they leave your Mac or PC. The server stores and passes along only what it can’t read, and holds no key that opens anything.</p>
+      </div>
+      <div class="feature" data-reveal data-d="1">
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><circle cx="15.5" cy="13" r="1.6"/><path d="M12.6 17.2a3 3 0 0 1 5.8 0"/></svg></div>
+        <h3>Folders, groups and roles</h3>
+        <p>Share whole folders or single logins, with people or groups, to view, edit or manage. People added to a group later get what it has.</p>
+      </div>
+      <div class="feature" data-reveal data-d="2">
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5H6.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7.5a2 2 0 0 0-2-2H16"/><rect x="8" y="3.5" width="8" height="4" rx="1.2"/><path d="M12 11.5v3.5l2 1.5"/></svg></div>
+        <h3>Copy, paste, gone</h3>
+        <p>Copied passwords stay on this computer and clear after 30 seconds. Quick search finds a login from any app in a few keystrokes.</p>
+      </div>
+      <div class="feature" data-reveal>
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3.5v3.5H15M5.5 20.5V17H9"/></svg></div>
+        <h3>New keys when people leave</h3>
+        <p>Take someone out, and their folders and groups get new keys. Passwords they could still know are listed under To Change until they’re changed.</p>
+      </div>
+      <div class="feature" data-reveal data-d="1">
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h2M14 9h2M8 12h2M14 12h2M8 15h2M14 15h2"/></svg></div>
+        <h3>A Recovery Kit, not a reset link</h3>
+        <p>Your account’s secret as 24 words on paper brings it back on a new computer. Lost those too? The owner can help, with your fingerprint read aloud.</p>
+      </div>
+      <div class="feature" data-reveal data-d="2">
+        <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.5c0 4.3-3 7.6-7 9-4-1.4-7-4.7-7-9V6Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg></div>
+        <h3>Keys in the hardware</h3>
+        <p>On a Mac, keys live in the Secure Enclave behind Touch ID; on Windows, in the TPM behind Windows Hello. Nothing to type every morning.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section band">
+  <div class="wrap split">
+    <div class="copy" data-reveal>
+      <p class="kicker">Built for copy and paste</p>
+      <h2>Find it, copy it, and it’s gone in 30 seconds.</h2>
+      <p>Most of the time a password manager is a search and a copy. Quick search opens over whatever you’re in; Return copies the password and puts you straight back, ready to paste.</p>
+      <ul class="checks">
+        <li><span><strong>Letters spread out find it too.</strong> “gacc” finds Google account.</span></li>
+        <li><span><strong>Copied passwords stay put</strong>, out of clipboard history and away from your other devices, then clear.</span></li>
+        <li><span><strong>In the menu bar or by the clock</strong>, a small panel searches and copies without the window.</span></li>
+      </ul>
+    </div>
+    <div data-reveal data-d="2">
+      <div class="keys-demo" aria-hidden="true" data-keys-demo>
+        <span class="mac-only"><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Space</kbd></span>
+        <span class="then">then</span>
+        <kbd>g</kbd><kbd>a</kbd><kbd>c</kbd><kbd>c</kbd>
+        <span class="then">then</span>
+        <kbd>Return</kbd>
+      </div>
+      <!-- shot mac-panel | Keystead's menu bar panel just after copying Bank's password, which clears in 29 seconds | | shot panel bare -->
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <p class="kicker">How it’s built</p>
+      <h2>Your server, your rules. And it still can’t read a thing.</h2>
+      <p>The server never decrypts anything. Cloudflare in front of it sees no more than it does. Here’s the whole path a password takes.</p>
+    </div>
+    <figure class="diagram" data-reveal role="img" aria-label="A Keystead app sends encrypted logins over HTTPS through Cloudflare and nginx to the Keystead server, which stores them encrypted">
+      <svg viewBox="0 0 960 170" aria-hidden="true">
+        <rect class="box box-accent" x="1" y="40" width="190" height="78" rx="14"/>
+        <text x="96" y="74" text-anchor="middle">Your Mac or PC</text>
+        <text class="sub" x="96" y="96" text-anchor="middle">encrypts and decrypts</text>
+        <rect class="box" x="257" y="40" width="190" height="78" rx="14"/>
+        <text x="352" y="74" text-anchor="middle">Cloudflare</text>
+        <text class="sub" x="352" y="96" text-anchor="middle">TLS, rules, proxy</text>
+        <rect class="box" x="513" y="40" width="190" height="78" rx="14"/>
+        <text x="608" y="74" text-anchor="middle">nginx</text>
+        <text class="sub" x="608" y="96" text-anchor="middle">limits, one domain</text>
+        <rect class="box" x="769" y="40" width="190" height="78" rx="14"/>
+        <text x="864" y="74" text-anchor="middle">Keystead server</text>
+        <text class="sub" x="864" y="96" text-anchor="middle">stores what it can’t read</text>
+        <path class="wire" d="M191 79h66M447 79h66M703 79h66"/>
+        <path class="flow" d="M191 79h66M447 79h66M703 79h66"/>
+        <g class="lock"><rect x="217" y="20" width="14" height="11" rx="2.5"/><path class="shackle" d="M219.5 20v-2.5a4.5 4.5 0 0 1 9 0V20"/></g>
+        <g class="lock"><rect x="473" y="20" width="14" height="11" rx="2.5"/><path class="shackle" d="M475.5 20v-2.5a4.5 4.5 0 0 1 9 0V20"/></g>
+        <text class="label" x="224" y="150" text-anchor="middle">HTTPS</text>
+        <text class="label" x="480" y="150" text-anchor="middle">HTTPS</text>
+        <text class="label" x="736" y="150" text-anchor="middle">same machine</text>
+      </svg>
+    </figure>
+    <div class="sees">
+      <div data-reveal><h3>On your devices</h3><p>Your account’s secret, wrapped by the Secure Enclave or Windows Hello. Every password, note, code and folder name, decrypted only there.</p></div>
+      <div data-reveal data-d="1"><h3>On the server, and at Cloudflare</h3><p>People’s names and public keys, group names, who shares what, and encrypted logins. No password, login name, website or folder name.</p></div>
+      <div data-reveal data-d="2"><h3>Between people</h3><p>Fingerprints, invite keys and signed membership, so a server can’t slip in a key that isn’t who it says.</p></div>
+    </div>
+    <p class="center-link" data-reveal><a class="btn btn-secondary btn-small" href="/docs/how-it-works/">How Keystead works <svg class="go" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></p>
+  </div>
+</section>
+
+<section class="section band">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <p class="kicker">Native, not a web page in a window</p>
+      <h2>A Mac app that feels like a Mac app. A Windows app that feels like Windows.</h2>
+      <p>Each follows its own platform, with the same features, the same words and the same Recovery Kit, so people can help each other across both.</p>
+    </div>
+    <div class="gallery">
+      <div data-reveal><!-- shot mac-kit | The Recovery Kit sheet on a Mac, with its 24 words hidden | The Recovery Kit on a Mac, words hidden until asked for. | shot small --></div>
+      <div data-reveal data-d="2"><!-- shot win-quicksearch | Quick search on Windows, with aws typed and AWS root found | Quick search on Windows, with KeePass’s shortcuts. | shot --></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="honest" data-reveal>
+      <div class="icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.5 16.5h15L10 3Z"/><path d="M10 8.5v3.5M10 14.4v.1"/></svg></div>
+      <div>
+        <h3>Early software, said plainly</h3>
+        <p>Keystead hasn’t had an independent security audit yet, and its apps aren’t notarized by Apple or signed for Windows, so each new version asks once to be let through. Keep an <a href="/docs/use/import-export/#exporting">encrypted export</a> of your passwords while it grows up.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="wrap" data-reveal>
+    <h2>Run it for your team.</h2>
+    <p>Start the server on your own computer in a few minutes, then put it on a real one when you’re ready.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="/docs/quick-start/">Quick start <svg class="go" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="btn btn-secondary" href="/docs/server/production/">Deploy to production</a>
+    </div>
+  </div>
+</section>

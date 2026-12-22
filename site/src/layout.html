@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en" data-root="/">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f8f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1110">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:type" content="website">
+<link rel="icon" href="/img/mark.svg" type="image/svg+xml">
+<link rel="icon" href="/img/icon-64.png" sizes="64x64" type="image/png">
+<link rel="apple-touch-icon" href="/img/icon-256.png">
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/theme.js"></script>
+<script src="/js/site.js" defer></script>
+</head>
+<body class="{{body_class}}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="brand" href="/" aria-label="Keystead home">
+      <img src="/img/mark.svg" width="28" height="28" alt="">
+      <span>Keystead</span>
+    </a>
+    <nav class="topnav" aria-label="Main">
+      <a href="/docs/" data-nav="docs">Docs</a>
+      <a href="/docs/quick-start/" data-nav="quick-start">Quick start</a>
+      <a href="/docs/server/production/" data-nav="deploy">Deploy</a>
+      <a href="/download/" data-nav="download">Download</a>
+    </nav>
+    <div class="masthead-tools">
+      <button class="search-button" type="button" data-search-open aria-label="Search the docs" aria-keyshortcuts="Meta+K Control+K /">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.75"/><path d="m13 13 4.25 4.25"/></svg>
+        <span class="search-label">Search</span>
+        <kbd class="search-key" aria-hidden="true"><span data-mod>⌘</span>K</kbd>
+      </button>
+      <button class="icon-button theme-button" type="button" data-theme-button aria-label="Theme: match the system">
+        <svg class="i-auto" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13Z" class="fill"/></svg>
+        <svg class="i-light" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.75v2M10 16.25v2M1.75 10h2M16.25 10h2M4.17 4.17l1.41 1.41M14.42 14.42l1.41 1.41M4.17 15.83l1.41-1.41M14.42 5.58l1.41-1.41"/></svg>
+        <svg class="i-dark" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.4A6.75 6.75 0 0 1 7.6 3.5a6.75 6.75 0 1 0 8.9 8.9Z"/></svg>
+      </button>
+      <a class="icon-button github" href="{{github}}" aria-label="Keystead on GitHub">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      </a>
+      <button class="icon-button menu-button" type="button" data-menu-button aria-expanded="false" aria-controls="drawer" aria-label="Menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path class="l1" d="M3.5 7h13"/><path class="l2" d="M3.5 13h13"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<div class="drawer" id="drawer" hidden>
+  <nav aria-label="Main">
+    <a href="/docs/">Docs</a>
+    <a href="/docs/quick-start/">Quick start</a>
+    <a href="/docs/server/production/">Deploy</a>
+    <a href="/download/">Download</a>
+    <a href="{{github}}">GitHub</a>
+  </nav>
+  {{drawer}}
+</div>
+{{main}}
+<footer class="site-foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/img/mark.svg" width="24" height="24" alt=""><span>Keystead</span></a>
+      <p>A self-hosted password manager for teams, with native apps for Mac and Windows. Version {{version}}.</p>
+      <p class="foot-quiet">This site sets no cookies and loads nothing from anywhere else. Your theme choice stays in your browser.</p>
+    </div>
+    <nav class="foot-links" aria-label="Documentation">
+      <p>Run it</p>
+      <a href="/docs/quick-start/">Quick start</a>
+      <a href="/docs/server/production/">Deploy to production</a>
+      <a href="/docs/server/backups/">Backups</a>
+      <a href="/docs/server/updating/">Updating</a>
+    </nav>
+    <nav class="foot-links" aria-label="Using Keystead">
+      <p>Use it</p>
+      <a href="/download/">Download the apps</a>
+      <a href="/docs/team/invite/">Join with an invite</a>
+      <a href="/docs/account/recovery-kit/">Recovery Kit</a>
+      <a href="/docs/cli/">Command line</a>
+    </nav>
+    <nav class="foot-links" aria-label="Project">
+      <p>Project</p>
+      <a href="{{github}}">Source on GitHub</a>
+      <a href="{{github}}/releases">Releases</a>
+      <a href="{{github}}/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="{{github}}/blob/main/docs/format.md">Data format</a>
+    </nav>
+  </div>
+</footer>
+<dialog class="search" data-search aria-label="Search the docs">
+  <div class="search-box">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.75"/><path d="m13 13 4.25 4.25"/></svg>
+    <input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" data-search-input role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <kbd>esc</kbd>
+  </div>
+  <ul class="search-results" id="search-results" role="listbox" data-search-results></ul>
+  <p class="search-hint"><span><kbd>↑</kbd><kbd>↓</kbd> to pick</span><span><kbd>return</kbd> to open</span><span>Letters spread out work too: “bkp” finds Backups.</span></p>
+</dialog>
+</body>
+</html>
