@@ -435,13 +435,15 @@ tag's GitHub release are never replaced; delete one there first to replace it on
   notes. A pre-release's GitHub release is marked as one;
 - builds the Mac app on the tagged commit with the [macOS workflow](.github/workflows/macos.yml),
   checks it's the tag's version and runs on Apple silicon and Intel, and attaches
-  `Keystead-0.2.1-macos.zip` and its SHA-256 checksum to the release;
+  `Keystead-0.2.1-macos.zip` and its SHA-256 checksum to the release, with
+  `updates-macos.xml`, the feed the Mac app's updates read, signed (see Signing updates);
 - builds the Windows app on the tagged commit with the
   [Windows workflow](.github/workflows/windows.yml), on an x64 and an ARM64 runner, checks
   each starts and is the tag's version, and attaches the installers,
   `Keystead-0.2.1-windows-x64-setup.exe` and `Keystead-0.2.1-windows-arm64-setup.exe`, and
   the portable `Keystead-0.2.1-windows-x64.zip` and `Keystead-0.2.1-windows-arm64.zip`, with
-  their checksums, to the release.
+  their checksums, to the release, with `updates-windows-x64.json` and
+  `updates-windows-arm64.json`, the signed feeds each processor's Windows app reads.
 
 Each zip's and installer's build provenance is recorded, so `gh attestation verify Keystead-0.2.1-macos.zip --repo
 elquimista/keystead` shows this workflow built it from the tag.
@@ -449,12 +451,46 @@ elquimista/keystead` shows this workflow built it from the tag.
 The image doesn't wait for the apps, and the apps don't wait for each other: GitHub's macOS
 runners can queue for a long time. If an app's job fails or never gets a runner, use
 **Re-run failed jobs** on the run; the image and the other app are unaffected, and the app
-is attached when it succeeds. The Mac app's update check offers a release only once its
-Mac zip is there.
+is attached when it succeeds. Each app's updates offer a release only once its feed is
+there; apps before 0.52.0, which only point at the release's page, once its zip is.
 
 After the first release, GitHub may list the image as private: on the repository's
 **Packages** entry, open **Package settings** and change the visibility to public, so
 servers can pull it without logging in.
+
+### Signing updates
+
+From 0.52.0 the apps install updates themselves, but only a release whose feed is signed
+with the release key: an Ed25519 key, as Sparkle's EdDSA, whose public half is built into
+each app (`KEYSTEAD_UPDATE_KEY` in `apps/macos/Config/Base.xcconfig`, `RELEASE_KEY` in
+`crates/keystead-client/src/updates.rs`). The feed lists each file's signature (the Mac zip)
+or SHA-256 (the Windows installers and zips), and the version, so neither a changed file nor
+an older release's feed is installed. Its private half is in the owner's login keychain,
+made with Sparkle's `generate_keys --account keystead`, and in the `release` environment's
+`UPDATE_SIGNING_KEY` secret, which the macOS and Windows workflows sign with: the Mac zip and
+its feed with Sparkle's `sign_update` (`apps/macos/scripts/write-update-feed.sh`), each
+Windows feed with `cargo run -p keystead-client --example sign_update_feed`. Each checks first
+that the key's public half is the one built in, so a wrong secret stops the release rather
+than publishing feeds no app takes; without the secret, the apps' jobs stop with an error and
+nothing is attached. The Windows jobs use the `release` environment for that, as the Mac
+app's does for its certificate, so approving a release lets them all run.
+
+Once, on the owner's Mac:
+
+1. Copy the key from the keychain (macOS may ask to allow it); `generate_keys` is in the
+   `bin` folder of Sparkle's release, `Sparkle-2.11.0.tar.xz`:
+
+   ```sh
+   ./bin/generate_keys --account keystead -x /dev/stdout | pbcopy
+   ```
+
+2. On GitHub, in the repository's **Settings** › **Environments** › **release**, add the
+   environment secret `UPDATE_SIGNING_KEY` and paste it.
+3. Clear the clipboard: `pbcopy < /dev/null`.
+
+Keep a copy of the key somewhere safe, as a password manager's secure note: without it, no
+app takes another update until everyone installs one by hand with a new key built in, and
+anyone with it can make updates the apps would install.
 
 ### Publishing the Mac app
 

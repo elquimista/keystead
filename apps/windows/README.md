@@ -328,13 +328,26 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
-  (`Keystead-Windows/0.36.0`). A release counts once the zip for this PC's processor is on
-  it. Then an InfoBar over the window's pages says so on one line, as the Mac's notice
-  does, with Download… opening the release's page; a closed notice stays closed until a
-  newer version. The account page's Updates section shows the version and
-  the last check, checks now, and turns checking on its own off. What it found and when
-  stay in `updates.json` beside the account's files, nothing secret, and stay when
-  Keystead is removed from the PC. Nothing is downloaded or installed by the app itself.
+  (`Keystead-Windows/0.52.0`): its feed for this PC's processor,
+  `updates-windows-x64.json` or `-arm64.json`, which the core takes only if it's signed with
+  the release key (`keystead-client`'s `updates.rs`; see Signing updates in the repository's
+  README). Then an InfoBar over the window's pages says so on one line, as the Mac's notice
+  does, and the tray panel too, with Install and restart; a closed notice stays closed until a
+  newer version. The account page's Updates section shows the version, the last check and
+  What's new (the release's page), checks now, and turns checking on its own off. Install and
+  restart downloads the installer, for a Keystead installed with it (its folder is the one its
+  entry in Settings › Apps names), or the portable zip, showing how far it's got with Stop;
+  the core keeps it only if its length and SHA-256 are the signed feed's, and the app only if
+  the file says it's that version. Then Keystead quits as its Quit does, asking about anything
+  being edited, and as it quits runs the new installer without its pages (`/relaunch=yes`,
+  which opens Keystead again once it's done), or puts the portable zip's Keystead.exe in its
+  own place (the old one, renamed, is deleted by the new one, started with
+  `--after-update <id>` to wait for it to quit) and starts it. Cancelled at that question, it
+  installs when Keystead next quits; not as Windows shuts down. What it found and when stay
+  in `updates.json` beside the account's files, nothing secret, and stay when Keystead is
+  removed from the PC. Debug builds take `--updatetest <base> <key> [--install]`: a test
+  server's feed and files, checked with a test key, as the core's debug builds allow; sign
+  the feed with `cargo run -p keystead-client --example sign_update_feed -- --test-key …`.
 
 Recovering works as on the Mac:
 
@@ -525,7 +538,7 @@ the new device joined), `kitdevice` (a device added with the Recovery Kit, today
 `kitchangehere`, `kitchangeelsewhere`, `ownerkitchange`, `kitchanged` and `ownerchanged`
 (changing the Recovery Kit: waiting on this PC or another, the owner's, done, and the
 owner's change heard), `end` (the account page scrolled to its foot), and
-`update=<state>` (what a check for updates found: `available`, `uptodate`, `failed`,
+`update=<state>` (what a check for updates found: `available`, `downloading`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add

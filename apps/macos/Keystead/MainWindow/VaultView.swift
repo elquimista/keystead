@@ -5113,9 +5113,9 @@ private struct Notices: View {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle.fill")
                         .foregroundStyle(.tint)
-                    Text("\(appName) \(update.version) is available.")
-                    Button("Download\u{2026}") { model.updates.openPage() }
-                        .help("Open its page, with the app and what changed")
+                    Text("\(appName) \(update) is available.")
+                    Button("Install\u{2026}") { model.updates.checkForUpdates() }
+                        .help("See what changed, then download and install it; \(appName) relaunches")
                     Button {
                         model.updates.dismiss()
                     } label: {

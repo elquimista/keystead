@@ -442,6 +442,8 @@ internal sealed class JobRelay(Action<ulong, ulong> report) : JobProgress
 
     public void Stop() => stopped = true;
 
+    public bool Stopped => stopped;
+
     public bool Advanced(ulong done, ulong total)
     {
         report(done, total);

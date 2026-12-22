@@ -36,6 +36,9 @@ jobs:
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # On a release, the key that signs update feeds is kept in the `release` environment,
+    # which only version tags may use; only its own step sees it. Other builds use none.
+    environment: ${{ inputs.publish && 'release' || '' }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
@@ -84,6 +87,28 @@ jobs:
               exit 1
             }
           }
+      # The feed this app's updates read (keystead-client's updates.rs): the version, and each
+      # file's length and SHA-256, signed with the release key once it's checked to be the one
+      # the app trusts.
+      - name: Sign its update feed
+        if: inputs.publish
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            Write-Output "::error::Set the UPDATE_SIGNING_KEY secret of the release environment to sign updates; see Releasing in README.md."
+            exit 1
+          }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $arch = "${{ matrix.architecture }}"
+          # Absolute: .NET's file calls don't follow PowerShell's location.
+          $publish = Join-Path $PWD "apps\windows\build\publish"
+          $name = "$publish\Keystead-$version-windows-$arch"
+          # The core's profile, so what package.ps1 built is used again.
+          $feed = $env:UPDATE_SIGNING_KEY | cargo run --quiet --profile app -p keystead-client --example sign_update_feed -- "windows-$arch" $version "$name-setup.exe" "$name.zip"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          [IO.File]::WriteAllText("$publish\updates-windows-$arch.json", ($feed -join "`n") + "`n")
+          Get-Content "$publish\updates-windows-$arch.json"
       - name: Keep it for the release workflow, or to try
         if: inputs.publish || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

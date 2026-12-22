@@ -198,7 +198,6 @@ extension View {
 /// own Software Update.
 private struct UpdateSettings: View {
     let updates: Updates
-    @AppStorage(Updates.automaticKey) private var automatic = true
 
     var body: some View {
         Form {
@@ -208,15 +207,20 @@ private struct UpdateSettings: View {
                         ProgressView()
                             .controlSize(.small)
                     } else if updates.available != nil {
-                        Button("Download\u{2026}") { updates.openPage() }
-                            .help("Open its page, with the app and what changed")
+                        Button("Install\u{2026}") { updates.checkForUpdates() }
+                            .help("See what changed, then download and install it; \(appName) relaunches")
                     } else {
-                        Button("Check Now") { Task { await updates.checkNow() } }
+                        Button("Check Now") { updates.checkForUpdates() }
+                            .disabled(!updates.canCheck)
                     }
                 } label: {
                     status
                 }
-                Toggle("Check for updates automatically", isOn: $automatic)
+                Toggle("Check for updates automatically", isOn: Binding(
+                    get: { updates.checksAutomatically }, set: { updates.setChecksAutomatically($0) }))
+                Toggle("Download and install updates automatically", isOn: Binding(
+                    get: { updates.installsAutomatically }, set: { updates.setInstallsAutomatically($0) }))
+                    .disabled(!updates.checksAutomatically)
             } header: {
                 PageHeader(title: appName, subtitle: "Version \(Updates.current)") {
                     Image(nsImage: NSApp.applicationIconImage)
@@ -226,11 +230,11 @@ private struct UpdateSettings: View {
                 }
             } footer: {
                 SettingsFooter("Once a day, \(appName) asks GitHub whether a newer release is out, "
-                    + "sending only its version. Nothing is downloaded until you choose Download.")
+                    + "sending only its version. An update is installed only if it's signed with "
+                    + "\(appName)'s release key and by the same developer as this copy. Installed "
+                    + "automatically, it's downloaded in the background and installed when "
+                    + "\(appName) quits.")
             }
-        }
-        .onChange(of: automatic) {
-            if automatic { Task { await updates.checkIfDue() } }
         }
     }
 
@@ -241,8 +245,8 @@ private struct UpdateSettings: View {
             Text("Checking for updates\u{2026}")
             Text("Asking GitHub for the latest release.")
         } else if let update = updates.available {
-            Text("\(appName) \(update.version) is available")
-            Text("Its page has the app and what changed.")
+            Text("\(appName) \(update) is available")
+            Text("Install\u{2026} shows what changed.")
         } else if let failure = updates.failure {
             Text("Couldn't check for updates")
             Text(failure)

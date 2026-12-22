@@ -367,13 +367,26 @@ account back on a new Mac with a Recovery Kit.
   taking the keyboard back afterwards. It never asks in a dialog, which would bring
   Keystead's window to the front. It uses Carbon's hot key API, which needs no
   Accessibility permission and works in the App Sandbox.
-- **Updates:** once a day (Settings › Updates, on by default) and from Keystead › Check for
-  Updates…, the app asks GitHub for this repository's latest release, sending only its name
-  and version as the user agent (`Keystead-macOS/0.13.1`). When a newer release has the Mac
-  app attached, the window, the menu bar panel and Settings say so, with Download… opening
-  the release's page; a closed notice stays closed until a newer version. Nothing is
-  downloaded or installed by the app itself. The check lives in `keystead-client`
-  (`updates.rs`); `cargo test -p keystead-client updates -- --ignored` asks GitHub for real.
+- **Updates**, with [Sparkle](https://sparkle-project.org) 2.11.0 (a Swift package pinned to
+  that version, `Updates.swift`): once a day (Settings › Updates, on by default) and from
+  Keystead › Check for Updates…, it reads the latest release's feed, `updates-macos.xml`,
+  sending nothing about the Mac. Install… shows Sparkle's window with what changed; Sparkle
+  downloads the zip, installs it only if the feed and the zip are signed with the release key
+  (`KEYSTEAD_UPDATE_KEY` in `Base.xcconfig`, also `SUPublicEDKey`; see Signing updates in the
+  repository's README) and the app with the same team, checked before it's unpacked, and
+  relaunches. An update found on its own shows as a notice in the window and the menu bar
+  panel rather than Sparkle's window over your work (its gentle reminders), and Settings can
+  have it downloaded and installed when Keystead quits. The app is sandboxed, so Sparkle's
+  Installer service replaces it (`SUEnableInstallerLauncherService`, and the mach-lookup
+  exception in `Keystead.entitlements`); its helpers come ad hoc signed, so
+  `scripts/sign-sparkle.sh` signs them as the app is, with the Hardened Runtime, after Xcode
+  embeds Sparkle, and the release workflow again with the team's certificate. Debug builds
+  have no feed: `-updateFeed <url>` gives one a test server's, and `-updateTestInstall` with
+  it downloads what it finds and quits to install it, without Sparkle's window, saying what
+  happened on standard output. Build such a pair with `KEYSTEAD_UPDATE_KEY=<a test key>` (and
+  a higher `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` for the newer one) on
+  xcodebuild's command line, and sign with Sparkle's `sign_update --ed-key-file -`; Info.plist
+  requires the feed to be signed and to name the app's bundle identifier.
 - **Menu bar icon:** a quick panel to search and copy without opening the window. Your
   picture, name and server head it, over the standard search field; before anything is
   typed, the logins you copied lately come first (kept in memory only, until Keystead

@@ -85,6 +85,9 @@ Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\Keystead.exe"; AppUserModel
 
 [Run]
 Filename: "{app}\Keystead.exe"; Description: "Open {#AppTitle}"; Flags: nowait postinstall skipifsilent
+; Keystead's own Install and restart runs Setup without its pages, with /relaunch=yes: it
+; opens Keystead again once it's installed.
+Filename: "{app}\Keystead.exe"; Flags: nowait; Check: RelaunchAfterUpdate
 
 [Code]
 const
@@ -118,6 +121,12 @@ begin
     Waited := Waited + 250;
   end;
   Result := not CheckForMutexes(RunningMutex);
+end;
+
+{ Started by Keystead's Install and restart (Updates.cs), which quit to let it install. }
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|no}') = 'yes');
 end;
 
 { Says on Ready to Install, Setup's one page, that Keystead is open and will be closed. }

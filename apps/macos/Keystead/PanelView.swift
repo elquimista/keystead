@@ -55,12 +55,12 @@ struct PanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle.fill")
                         .foregroundStyle(.tint)
-                    Text("\(appName) \(update.version) is available")
+                    Text("\(appName) \(update) is available")
                         .font(.callout)
                     Spacer()
-                    Button("Download\u{2026}") { model.updates.openPage() }
+                    Button("Install\u{2026}") { model.updates.checkForUpdates() }
                         .controlSize(.small)
-                        .help("Open its page, with the app and what changed")
+                        .help("See what changed, then download and install it; \(appName) relaunches")
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)

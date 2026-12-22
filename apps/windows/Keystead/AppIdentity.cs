@@ -13,6 +13,14 @@ internal static class AppIdentity
     public const string Name = "Keystead";
 #endif
 
+    /// Its setup's AppId (installer\Keystead.iss), by which Settings › Apps knows it: the same
+    /// for every version.
+#if DEBUG
+    public const string SetupId = "{136249A3-EED5-4C4E-ABDF-A5505166FCA1}";
+#else
+    public const string SetupId = "{ADD82E83-5C41-419E-AD0E-668AE4B6416C}";
+#endif
+
     /// Where this build keeps its files: `%LOCALAPPDATA%\Keystead`, or `Keystead Dev`.
     /// Only the Windows user can read their local app data folder.
     public static string Folder { get; } = Path.Combine(

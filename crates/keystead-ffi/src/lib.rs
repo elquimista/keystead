@@ -2632,15 +2632,17 @@ pub fn core_version() -> String {
     keystead_core::VERSION.to_owned()
 }
 
-/// A newer Keystead, with the asking app attached to its GitHub release.
+/// A newer Keystead for the Windows app, from its release's signed feed.
 #[derive(uniffi::Record)]
 pub struct AppUpdate {
-    /// "0.14.0".
+    /// "0.52.0".
     pub version: String,
-    /// The release's page: what changed, and how to install it.
+    /// The release's page: what changed.
     pub page: String,
-    /// The app's zip.
-    pub download: String,
+    /// The installer's size, in bytes, for a Keystead installed with it.
+    pub setup_length: u64,
+    /// The portable zip's size, in bytes.
+    pub portable_length: u64,
 }
 
 impl From<keystead_client::updates::Update> for AppUpdate {
@@ -2648,38 +2650,69 @@ impl From<keystead_client::updates::Update> for AppUpdate {
         AppUpdate {
             version: update.version,
             page: update.page,
-            download: update.download,
+            setup_length: update.setup.length,
+            portable_length: update.portable.length,
         }
     }
 }
 
-/// Asks GitHub whether a newer Keystead than `current` (the app's version) is out with the
-/// Mac app, sending only the app's name and version. Blocks on the network.
-#[uniffi::export]
-pub fn check_for_app_update(current: String) -> Result<Option<AppUpdate>, CoreError> {
-    let user_agent = format!("Keystead-macOS/{current}");
-    let update =
-        keystead_client::updates::check(keystead_client::updates::App::Mac, &current, &user_agent)?;
-    Ok(update.map(AppUpdate::from))
+fn windows_app(arm64: bool) -> keystead_client::updates::App {
+    if arm64 {
+        keystead_client::updates::App::WindowsArm64
+    } else {
+        keystead_client::updates::App::WindowsX64
+    }
 }
 
-/// Asks GitHub whether a newer Keystead than `current` is out with the Windows app for this
-/// PC's processor (`arm64` for an ARM PC, otherwise x64), sending only the app's name and
-/// version. Blocks on the network.
+/// Whether a newer Keystead than `current` is out for the Windows app for this PC's
+/// processor (`arm64` for an ARM PC, otherwise x64): its release's feed, if it's signed with
+/// the release key. Sends only the app's name and version. Blocks on the network.
 #[uniffi::export]
 pub fn check_for_windows_app_update(
     current: String,
     arm64: bool,
 ) -> Result<Option<AppUpdate>, CoreError> {
-    use keystead_client::updates::App;
     let user_agent = format!("Keystead-Windows/{current}");
-    let app = if arm64 {
-        App::WindowsArm64
-    } else {
-        App::WindowsX64
-    };
-    let update = keystead_client::updates::check(app, &current, &user_agent)?;
+    let update = keystead_client::updates::check(windows_app(arm64), &current, &user_agent)?;
     Ok(update.map(AppUpdate::from))
+}
+
+/// Downloads the newest release's installer, or with `portable` its portable zip, to the
+/// file `to`, if it's newer than `current`, after checking its feed's signature again. The
+/// file is kept only if its length and SHA-256 are the signed feed's. `progress` hears
+/// bytes done of the total, and stops the download by returning false. Returns the version
+/// downloaded, or None if there's no newer one now. Blocks on the network.
+#[uniffi::export]
+pub fn download_windows_app_update(
+    current: String,
+    arm64: bool,
+    portable: bool,
+    to: String,
+    progress: Arc<dyn JobProgress>,
+) -> Result<Option<String>, CoreError> {
+    use keystead_client::updates::Kind;
+    let user_agent = format!("Keystead-Windows/{current}");
+    let kind = if portable {
+        Kind::Portable
+    } else {
+        Kind::Setup
+    };
+    Ok(keystead_client::updates::download(
+        windows_app(arm64),
+        &current,
+        &user_agent,
+        kind,
+        std::path::Path::new(&to),
+        &mut |done, total| progress.advanced(done, total),
+    )?)
+}
+
+/// Reads update feeds and files from a test server at `base` (ending in /), checked with
+/// `key` (an Ed25519 public key, base64), instead of the releases'. Debug builds of the core
+/// only; a release build refuses.
+#[uniffi::export]
+pub fn use_test_update_source(base: String, key: String) -> Result<(), CoreError> {
+    Ok(keystead_client::updates::use_test_source(&base, &key)?)
 }
 
 /// A fresh random device id.

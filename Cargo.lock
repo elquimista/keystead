@@ -1742,6 +1742,8 @@ version = "0.51.1"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
+ "ed25519-dalek",
  "image",
  "keepass",
  "keystead-core",

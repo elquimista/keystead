@@ -1,180 +1,234 @@
 import AppKit
 import Observation
+import Sparkle
 
-/// Whether a newer Keystead is out, from this repository's latest GitHub release: once a
-/// day on its own (unless turned off in Settings), or when asked from the app menu. Nothing
-/// is downloaded or installed; Download opens the release's page, which has the app and
-/// what changed.
+/// Updates, with Sparkle: whether a newer Keystead is out, from the latest release's signed
+/// feed (`updates-macos.xml`), once a day on its own (unless turned off in Settings) or when
+/// asked from the app menu or Settings. Install… opens Sparkle's window, with what changed;
+/// Sparkle downloads the update, installs it only if it's signed with the release key and
+/// by the same team as this app, and relaunches. Keystead lives in the menu bar, so an
+/// update found on its own shows as a notice in the menu bar panel and the main window
+/// rather than a window over whatever you're doing (Sparkle's gentle reminders). Settings
+/// can have Sparkle download and install updates on its own too, when Keystead quits.
 @MainActor
 @Observable
-final class Updates {
-    /// Settings › Updates: whether to check once a day on its own.
-    static let automaticKey = "CheckForUpdates"
-    private static let lastCheckedKey = "UpdatesLastChecked"
-    private static let foundKey = "UpdatesFound"
+final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    /// Before Sparkle (0.51.1 and earlier): whether to check once a day on its own. Read once,
+    /// for Sparkle's own setting, then forgotten.
+    private static let oldAutomaticKey = "CheckForUpdates"
+    /// The version a check found that isn't installed yet, kept across launches.
+    private static let foundKey = "UpdatesFoundVersion"
     private static let dismissedKey = "UpdatesDismissed"
-    private static let interval: TimeInterval = 24 * 60 * 60
 
     /// This app's version, as GitHub's releases number them.
     static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
-    /// The newer version the last check found, kept across launches until it's installed.
-    private(set) var available: AppUpdate?
+    /// The newer version a check found, until it's installed.
+    private(set) var available: String?
+    /// Whether a check can start now: not while one is under way, or with no feed (Debug
+    /// builds, unless pointed at one).
+    private(set) var canCheck = false
     private(set) var isChecking = false
     private(set) var lastChecked: Date?
     /// Why the last check failed, as a sentence, until one succeeds.
     private(set) var failure: String?
     /// The version whose notice was closed: it stays closed until a newer one is out.
     private var dismissed: String?
-    @ObservationIgnored private var automaticTask: Task<Void, Never>?
-    @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    /// Sparkle's own settings, mirrored for SwiftUI.
+    private(set) var checksAutomatically = true
+    private(set) var installsAutomatically = false
 
-    init() {
+    @ObservationIgnored private var controller: SPUStandardUpdaterController?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+
+    override init() {
+        super.init()
         let defaults = UserDefaults.standard
-        lastChecked = defaults.object(forKey: Self.lastCheckedKey) as? Date
         dismissed = defaults.string(forKey: Self.dismissedKey)
-        if let found = SavedSetting.value(forKey: Self.foundKey) as? [String: String],
-            let version = found["version"], let page = found["page"], let download = found["download"],
-            Self.isNewer(version), Self.isReleaseLink(page), Self.isReleaseLink(download)
-        {
-            available = AppUpdate(version: version, page: page, download: download)
+        if let found = defaults.string(forKey: Self.foundKey), Self.isNewer(found) {
+            available = found
+        } else {
+            defaults.removeObject(forKey: Self.foundKey)
         }
     }
 
     /// Whether the main window and the menu bar panel mention it.
     var showsNotice: Bool {
         guard let available else { return false }
-        return available.version != dismissed
+        return available != dismissed
     }
 
-    private var automatic: Bool {
-        UserDefaults.standard.object(forKey: Self.automaticKey) as? Bool ?? true
-    }
-
-    /// Checks a little after launch, then whenever a day has passed since the last check:
-    /// asked hourly, and when the app comes to the front.
-    func startAutomaticChecks() {
-        guard automaticTask == nil else { return }
-        automaticTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            while !Task.isCancelled {
-                await self?.checkIfDue()
-                try? await Task.sleep(for: .seconds(60 * 60))
-            }
+    /// Starts Sparkle, which checks a little after launch and then once a day, if that's on.
+    func start() {
+        guard controller == nil, Self.feed != nil else { return }
+        let controller = SPUStandardUpdaterController(
+            startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
+        self.controller = controller
+        let updater = controller.updater
+        // Turned off before Sparkle: stays off.
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.oldAutomaticKey) as? Bool == false {
+            updater.automaticallyChecksForUpdates = false
         }
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                Task { await self.checkIfDue() }
-            }
+        defaults.removeObject(forKey: Self.oldAutomaticKey)
+        observations = [
+            updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
+                MainActor.assumeIsolated { self?.canCheck = updater.canCheckForUpdates }
+            },
+            updater.observe(\.sessionInProgress, options: [.initial, .new]) { [weak self] updater, _ in
+                MainActor.assumeIsolated { self?.isChecking = updater.sessionInProgress }
+            },
+        ]
+        controller.startUpdater()
+        readSettings()
+        #if DEBUG
+        if Self.testsInstall {
+            updater.automaticallyDownloadsUpdates = true
+            updater.checkForUpdatesInBackground()
         }
+        #endif
     }
 
-    /// Checks if checking on its own is on and a day has passed since the last check.
-    func checkIfDue() async {
-        guard automatic, !isChecking else { return }
-        if let lastChecked, Date.now.timeIntervalSince(lastChecked) < Self.interval { return }
-        // A failure is tried again within the hour; only the menu's check says so.
-        _ = try? await check()
+    #if DEBUG
+    /// `-updateTestInstall`, with `-updateFeed`: checks at once, downloads what it finds without
+    /// asking, and quits to install it, as an update set to install automatically is: for
+    /// trying an update end to end without clicking through Sparkle's window.
+    private static var testsInstall: Bool { CommandLine.arguments.contains("-updateTestInstall") }
+    #endif
+
+    /// The feed to read: the release's, or in a Debug build only the one `-updateFeed` names,
+    /// for trying updates with a test server.
+    private static var feed: String? {
+        #if DEBUG
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "-updateFeed"), arguments.indices.contains(index + 1)
+        else { return nil }
+        return arguments[index + 1]
+        #else
+        return Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
+        #endif
     }
 
-    /// From Settings › Updates, which shows what it found, or why it couldn't check.
-    func checkNow() async {
-        guard !isChecking else { return }
-        _ = try? await check()
+    /// From the app menu, Settings, or a notice's Install…: Sparkle's window, with what it
+    /// finds, or the update a check found already and what changed in it.
+    func checkForUpdates() {
+        NSApp.activate()
+        controller?.checkForUpdates(nil)
     }
 
-    /// From the app menu: says what it found in an alert, even when there's nothing new.
-    func checkFromMenu() async {
-        guard !isChecking else { return }
-        let alert = NSAlert()
-        alert.icon = NSApp.applicationIconImage
-        do {
-            if let update = try await check() {
-                alert.messageText = "A new version of \(appName) is available"
-                alert.informativeText = "\(appName) \(update.version) is out; you have \(Self.current). "
-                    + "Its page has the app and what changed."
-                alert.addButton(withTitle: "Download\u{2026}")
-                alert.addButton(withTitle: "Later")
-                NSApp.activate()
-                if alert.runModal() == .alertFirstButtonReturn {
-                    openPage()
-                } else {
-                    dismiss()
-                }
-            } else {
-                alert.messageText = "\(appName) is up to date"
-                alert.informativeText = "\(Self.current) is the newest version."
-                NSApp.activate()
-                alert.runModal()
-            }
-        } catch {
-            alert.alertStyle = .warning
-            alert.messageText = "Couldn't check for updates"
-            alert.informativeText = Self.sentence(error)
-            NSApp.activate()
-            alert.runModal()
-        }
+    func setChecksAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyChecksForUpdates = on
+        readSettings()
     }
 
-    /// Opens the release's page in the browser.
-    func openPage() {
-        guard let available, Self.isReleaseLink(available.page), let url = URL(string: available.page)
-        else { return }
-        NSWorkspace.shared.open(url)
+    func setInstallsAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyDownloadsUpdates = on
+        readSettings()
     }
 
-    /// Whether a link is one of this repository's release pages or downloads. The core
-    /// checks GitHub's answer as it reads it; this checks the links again where they come
-    /// back from saved settings, which anything running as you can change.
-    static func isReleaseLink(_ link: String) -> Bool {
-        guard let url = URL(string: link), url.scheme == "https", url.host == "github.com",
-            url.user == nil, url.password == nil, url.port == nil
-        else { return false }
-        return url.path.hasPrefix("/elquimista/keystead/releases/")
-            && !url.pathComponents.contains("..")
+    private func readSettings() {
+        guard let updater = controller?.updater else { return }
+        checksAutomatically = updater.automaticallyChecksForUpdates
+        installsAutomatically = updater.automaticallyDownloadsUpdates
+        lastChecked = updater.lastUpdateCheckDate
     }
 
     /// Closes the notice until a newer version than this one is out.
     func dismiss() {
         guard let available else { return }
-        dismissed = available.version
-        UserDefaults.standard.set(available.version, forKey: Self.dismissedKey)
+        dismissed = available
+        UserDefaults.standard.set(available, forKey: Self.dismissedKey)
     }
 
-    private func check() async throws -> AppUpdate? {
-        isChecking = true
-        defer { isChecking = false }
-        let current = Self.current
-        let update: AppUpdate?
-        do {
-            update = try await Task.detached { try checkForAppUpdate(current: current) }.value
-        } catch {
-            failure = Self.sentence(error)
-            throw error
-        }
-        failure = nil
-        available = update
-        lastChecked = .now
-        let defaults = UserDefaults.standard
-        defaults.set(lastChecked, forKey: Self.lastCheckedKey)
-        if let update {
-            defaults.set(
-                ["version": update.version, "page": update.page, "download": update.download],
-                forKey: Self.foundKey)
+    private func found(_ version: String?) {
+        available = version
+        if let version {
+            UserDefaults.standard.set(version, forKey: Self.foundKey)
         } else {
-            defaults.removeObject(forKey: Self.foundKey)
+            UserDefaults.standard.removeObject(forKey: Self.foundKey)
         }
-        return update
     }
 
-    /// "couldn't reach GitHub: …" as "Couldn't reach GitHub: ….".
+    // MARK: SPUUpdaterDelegate
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        Self.feed
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        failure = nil
+        found(item.displayVersionString)
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        failure = nil
+        found(nil)
+    }
+
+    func updater(
+        _ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?
+    ) {
+        readSettings()
+        // "No update" comes as an error too; it's not a failure.
+        if let error = error as NSError?, error.domain == SUSparkleErrorDomain,
+            ![SUError.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
+                .map({ Int($0.rawValue) }).contains(error.code)
+        {
+            failure = Self.sentence(error)
+        }
+    }
+
+    func updater(
+        _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+        #if DEBUG
+        if Self.testsInstall {
+            print("update test: downloaded \(item.displayVersionString) (\(item.versionString)); quitting to install it")
+            NSApp.terminate(nil)
+            return true
+        }
+        #endif
+        return false
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        #if DEBUG
+        if Self.testsInstall { print("update test: stopped: \(error)") }
+        #endif
+    }
+
+    /// Skip This Version closes the notice too, until a newer one is out; Later leaves it.
+    func updater(
+        _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        if choice == .skip {
+            dismiss()
+        }
+    }
+
+    // MARK: SPUStandardUserDriverDelegate
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    /// Sparkle's window only when Keystead is in front; otherwise the notices say so.
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        immediateFocus
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        found(update.displayVersionString)
+    }
+
+    /// "The update is improperly signed…" as it is; Sparkle's own words end in a full stop.
     private static func sentence(_ error: Error) -> String {
-        let reason = describe(error)
-        let sentence = reason.prefix(1).uppercased() + reason.dropFirst()
-        return sentence.hasSuffix(".") ? sentence : sentence + "."
+        let reason = (error as NSError).localizedDescription
+        return reason.hasSuffix(".") ? reason : reason + "."
     }
 
     /// Whether `version` is newer than this app's, comparing the numbers ("0.13.10" is newer
@@ -190,16 +244,10 @@ final class Updates {
 
     /// Demo snapshots: what a check might have found, without asking GitHub.
     func showDemo(_ state: DemoState = .available) {
-        available = state == .available
-            ? AppUpdate(
-                version: "0.14.0",
-                page: "https://github.com/elquimista/keystead/releases/tag/v0.14.0",
-                download: "https://github.com/elquimista/keystead/releases/download/v0.14.0/Keystead-0.14.0-macos.zip")
-            : nil
-        failure = state == .failed
-            ? Self.sentence(CoreError.Failed(message: "couldn't reach GitHub: the network is offline"))
-            : nil
+        available = state == .available ? "0.14.0" : nil
+        failure = state == .failed ? "An error occurred in retrieving update information. Please try again later." : nil
         isChecking = state == .checking
+        canCheck = state != .checking
         dismissed = nil
         lastChecked = state == .unchecked ? nil : .now.addingTimeInterval(-5 * 60)
     }

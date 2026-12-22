@@ -329,24 +329,27 @@ public partial class MainWindow : Window
     {
         var updates = model.Updates;
         UpdateNotice.Visibility = Visible(updates.ShowsNotice);
+        UpdateNoticeButton.Content = updates.InstallLabel;
+        UpdateNoticeDismiss.Visibility = Visible(!updates.IsDownloading && !updates.IsReady);
         UpdateButton.Content = updates.IsChecking ? "Checking…"
-            : updates.Available is not null ? "Download…"
+            : updates.Available is not null ? updates.InstallLabel
             : "Check now";
         UpdateButton.IsEnabled = !updates.IsChecking;
-        UpdateButton.ToolTip = updates.Available is not null ? "Open its page, with the app and what changed" : null;
+        UpdateWhatsNew.Visibility = Visible(updates.Available is not null);
         // A check that failed says so with Windows' caution sign, as the recovery bar does.
         UpdateGlyph.Text = updates.StatusIsFailure ? "\uE7BA" : "\uE895";
-        UpdateGlyph.Visibility = Visible(!updates.IsChecking);
-        UpdateRing.Visibility = Visible(updates.IsChecking);
+        UpdateGlyph.Visibility = Visible(!updates.IsChecking && !updates.IsDownloading);
+        UpdateRing.Visibility = Visible(updates.IsChecking || updates.IsDownloading);
         UpdateGlyph.SetResourceReference(TextBlock.ForegroundProperty,
             updates.StatusIsFailure ? "SystemFillColorCautionBrush" : "TextFillColorPrimaryBrush");
     }
 
+    /// Install and restart, Stop or Restart now; or Check now when nothing newer is known.
     private async void UpdateButtonClicked(object sender, RoutedEventArgs e)
     {
         if (model.Updates.Available is not null)
         {
-            model.Updates.OpenPage();
+            await model.Updates.InstallAsync();
         }
         else
         {
@@ -354,7 +357,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DownloadUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.OpenPage();
+    private void WhatsNewClicked(object sender, RoutedEventArgs e) => model.Updates.OpenPage();
 
     private void DismissUpdateClicked(object sender, RoutedEventArgs e) => model.Updates.Dismiss();
 

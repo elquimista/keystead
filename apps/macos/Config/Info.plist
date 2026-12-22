@@ -17,5 +17,31 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Updates, with Sparkle (Updates.swift): each release's feed, which must be signed with
+	     the release key and name this app, as must the zip it points at, checked before it's
+	     unpacked; zips only, never installer packages. The key's public half is
+	     keystead-client's updates.rs RELEASE_KEY too. Checks once a day unless turned off in
+	     Settings, sending nothing about the Mac. -->
+	<key>SUFeedURL</key>
+	<string>$(KEYSTEAD_UPDATE_FEED)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(KEYSTEAD_UPDATE_KEY)</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<!-- The app is sandboxed: Sparkle's Installer service replaces it. -->
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
 </dict>
 </plist>

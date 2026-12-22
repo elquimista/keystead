@@ -159,6 +159,7 @@ internal partial class PanelWindow : Window
 
         UpdateNotice.Visibility = model.Updates.ShowsNotice ? Visibility.Visible : Visibility.Collapsed;
         UpdateText.Text = model.Updates.NoticeText.TrimEnd('.');
+        UpdateButton.Content = model.Updates.InstallLabel;
         MessagePanel.Visibility = model.Message is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         MessageText.Text = model.Message ?? "";
         ScrollToPicked();
@@ -344,10 +345,16 @@ internal partial class PanelWindow : Window
     }
 
 
-    private void DownloadClicked(object sender, RoutedEventArgs e)
+    /// Install and restart, Stop or Restart now, as the window's notice; the window shows
+    /// how the download's going.
+    private async void InstallClicked(object sender, RoutedEventArgs e)
     {
         Close(giveBack: false);
-        model.Updates.OpenPage();
+        if (!model.Updates.IsDownloading)
+        {
+            openWindow();
+        }
+        await model.Updates.InstallAsync();
     }
 
     private void OpenClicked(object sender, RoutedEventArgs e)

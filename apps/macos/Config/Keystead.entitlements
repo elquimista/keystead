@@ -16,5 +16,12 @@
 	     panel: an export of their logins, encrypted. -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!-- Reaches Sparkle's Installer service, which installs updates from outside the sandbox
+	     (Sparkle's guide to sandboxing). -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spks</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spki</string>
+	</array>
 </dict>
 </plist>

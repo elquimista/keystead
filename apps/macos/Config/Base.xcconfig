@@ -10,6 +10,13 @@ PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = $(KEYSTEAD_BUNDLE_ID).dev
 MARKETING_VERSION = 0.51.1
 CURRENT_PROJECT_VERSION = 68
 
+// Updates, with Sparkle (Info.plist): the latest release's signed feed, and the public half
+// of the key that signs it (keystead-client's updates.rs RELEASE_KEY). Debug builds have no
+// feed, so they never update themselves; -updateFeed gives one a test server's.
+KEYSTEAD_UPDATE_FEED = https:/$()/github.com/elquimista/keystead/releases/latest/download/updates-macos.xml
+KEYSTEAD_UPDATE_FEED[config=Debug] =
+KEYSTEAD_UPDATE_KEY = Yu4j/XQ9oNQspC2L3heGs9zMCGRB/cOmRQ2c2DEEQZs=
+
 SDKROOT = macosx
 MACOSX_DEPLOYMENT_TARGET = 14.0
 SWIFT_VERSION = 5.0

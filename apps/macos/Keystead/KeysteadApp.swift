@@ -20,10 +20,10 @@ struct KeysteadApp: App {
         if KitAlerts.testRequested { kitAlerts.postTest() }
         #endif
         #if DEBUG
-        // Demo mode never asks GitHub.
-        if !model.isDemo { model.updates.startAutomaticChecks() }
+        // Demo mode never asks GitHub; a test server, named with -updateFeed, it may.
+        if !model.isDemo || CommandLine.arguments.contains("-updateFeed") { model.updates.start() }
         #else
-        model.updates.startAutomaticChecks()
+        model.updates.start()
         #endif
     }
 
@@ -127,8 +127,8 @@ private struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("Check for Updates\u{2026}") { Task { await model.updates.checkFromMenu() } }
-                .disabled(model.updates.isChecking)
+            Button("Check for Updates\u{2026}") { model.updates.checkForUpdates() }
+                .disabled(!model.updates.canCheck)
         }
         CommandGroup(replacing: .newItem) {
             // In the list shown, as + adds it; in All Logins where it can't go there.

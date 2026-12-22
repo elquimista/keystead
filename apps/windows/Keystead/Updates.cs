@@ -1,19 +1,28 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Threading;
 using Keystead.Core;
+using Microsoft.Win32;
 
 namespace Keystead;
 
-/// Whether a newer Keystead is out, from this repository's latest GitHub release with the
-/// Windows app for this PC's processor, as the Mac app's Updates: once a day on its own
-/// (unless turned off on the account page), or when asked there. Nothing is downloaded or
-/// installed; Download opens the release's page, which has the app and what changed.
+/// Updates, as the Mac app's (which uses Sparkle): whether a newer Keystead is out for this
+/// PC's processor, from the latest release's signed feed, once a day on its own (unless
+/// turned off on the account page) or when asked there; and installing it.
+///
+/// Install and restart downloads the release's installer, for a Keystead installed with it,
+/// or its portable zip, which the core keeps only if it's the file the release key signed
+/// for; checks it's the version it should be; and quits, as the icon's Quit does, which asks
+/// about anything being edited. As Keystead quits, an installed one runs the new installer
+/// without its pages, which opens Keystead again once it's done; a portable one puts the new
+/// Keystead.exe in its own place and starts it. Cancelled at the question about editing, the
+/// update is installed when Keystead next quits.
 internal sealed class Updates : INotifyPropertyChanged
 {
     private static readonly TimeSpan Interval = TimeSpan.FromDays(1);
@@ -24,10 +33,12 @@ internal sealed class Updates : INotifyPropertyChanged
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0")
         .Split('-', '+')[0];
 
+    private static bool Arm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
     /// What's kept between launches, in `updates.json` beside the account's files: nothing
     /// secret, and it stays when Keystead is removed from the PC, as the Mac's settings do.
     private sealed record Saved(bool Automatic, DateTimeOffset? LastChecked, Found? Found, string? Dismissed);
-    private sealed record Found(string Version, string Page, string Download);
+    private sealed record Found(string Version, string Page);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -36,9 +47,12 @@ internal sealed class Updates : INotifyPropertyChanged
     };
     private static string SavedPath => Path.Combine(AppIdentity.Folder, "updates.json");
 
+    /// Where an update waits between its download and Keystead quitting: `%TEMP%\Keystead update`.
+    private static string DownloadFolder => Path.Combine(Path.GetTempPath(), $"{AppIdentity.Name} update");
+
     private bool automatic = true;
     private DateTimeOffset? lastChecked;
-    private AppUpdate? available;
+    private Found? available;
     private bool isChecking;
     private string? failure;
     /// The version whose notice was closed: it stays closed until a newer one is out.
@@ -48,6 +62,18 @@ internal sealed class Updates : INotifyPropertyChanged
     private readonly DispatcherTimer ticking = new() { Interval = TimeSpan.FromSeconds(30) };
     // A property, as Release builds never set it: only the demo does.
     private bool IsDemo { get; set; }
+
+    /// A download under way: how far it's got, and the relay its Stop goes through.
+    private JobRelay? downloading;
+    private ulong downloaded;
+    private ulong downloadTotal;
+    /// An update downloaded and checked, installed as Keystead quits.
+    private sealed record Prepared(string Version, bool Portable, string File);
+    private Prepared? prepared;
+
+    /// Quits Keystead as the icon's Quit does, asking about anything being edited; the app
+    /// sets it.
+    public Action? Quit { get; set; }
 
     public Updates()
     {
@@ -60,10 +86,9 @@ internal sealed class Updates : INotifyPropertyChanged
                 lastChecked = saved.LastChecked;
                 dismissed = saved.Dismissed;
                 // Checked again as read: anything running as you can change the file.
-                if (saved.Found is { } found && IsNewer(found.Version)
-                    && IsReleaseLink(found.Page) && IsReleaseLink(found.Download))
+                if (saved.Found is { } found && IsNewer(found.Version) && IsReleaseLink(found.Page))
                 {
-                    available = new AppUpdate(found.Version, found.Page, found.Download);
+                    available = found;
                 }
             }
         }
@@ -78,11 +103,24 @@ internal sealed class Updates : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// The newer version the last check found, kept across launches until it's installed.
-    public AppUpdate? Available => available;
+    public string? Available => available?.Version;
     public bool IsChecking => isChecking;
-    /// Whether the window mentions it: an update is out and its notice wasn't closed.
-    public bool ShowsNotice => available is { } update && update.Version != dismissed;
-    public string NoticeText => available is { } update ? $"{AppIdentity.Name} {update.Version} is available." : "";
+    public bool IsDownloading => downloading is not null;
+    /// Downloaded and checked: installed as Keystead quits.
+    public bool IsReady => prepared is not null;
+    /// Whether the window mentions it: an update is out and its notice wasn't closed, or it's
+    /// on its way in.
+    public bool ShowsNotice => available is { } update && (update.Version != dismissed || IsDownloading || IsReady);
+
+    public string NoticeText => available is not { } update ? ""
+        : IsDownloading ? $"Downloading {AppIdentity.Name} {update.Version}… {Percent}"
+        : IsReady ? $"{AppIdentity.Name} {update.Version} is ready to install."
+        : $"{AppIdentity.Name} {update.Version} is available.";
+
+    /// What the buttons that install it say.
+    public string InstallLabel => IsDownloading ? "Stop" : IsReady ? "Restart now" : "Install and restart";
+
+    private string Percent => downloadTotal == 0 ? "" : $"{downloaded * 100 / downloadTotal}%";
 
     /// Whether to check once a day on its own.
     public bool Automatic
@@ -107,17 +145,22 @@ internal sealed class Updates : INotifyPropertyChanged
     /// What the last check found, as Windows Update says it.
     public string StatusTitle =>
         isChecking ? "Checking for updates…"
-        : available is { } update ? $"{AppIdentity.Name} {update.Version} is available"
+        : available is { } update ? (IsDownloading ? $"Downloading {AppIdentity.Name} {update.Version}"
+            : IsReady ? $"{AppIdentity.Name} {update.Version} is ready to install"
+            : $"{AppIdentity.Name} {update.Version} is available")
         : failure is not null ? "Couldn't check for updates"
         : lastChecked is not null ? $"{AppIdentity.Name} is up to date"
         : "Not checked yet";
 
     public string StatusDetail =>
         isChecking ? "Asking GitHub for the latest release."
-        : available is not null ? $"You have {Current}. Its page has the app and what changed."
-        : failure ?? (lastChecked is { } checkedAt ? $"Version {Current}, checked {Ago(checkedAt)}." : $"Version {Current}.");
+        : IsDownloading ? $"{Megabytes(downloaded)} of {Megabytes(downloadTotal)}. It's installed only if it's the file Keystead's release signed."
+        : IsReady ? $"It's installed when {AppIdentity.Name} quits; Restart now installs it at once."
+        : failure is not null ? failure
+        : available is not null ? $"You have {Current}. Install and restart downloads it from GitHub, checks it's the file Keystead's release signed, and installs it; {AppIdentity.Name} closes and opens again."
+        : lastChecked is { } checkedAt ? $"Version {Current}, checked {Ago(checkedAt)}." : $"Version {Current}.";
 
-    public bool StatusIsFailure => !isChecking && available is null && failure is not null;
+    public bool StatusIsFailure => !isChecking && !IsDownloading && failure is not null;
 
     /// Checks a little after the window opens, then whenever a day has passed since the
     /// last check: asked hourly, and when you come back to the window.
@@ -140,7 +183,7 @@ internal sealed class Updates : INotifyPropertyChanged
     /// failure is tried again within the hour; only the account page says so.
     public async Task CheckIfDueAsync()
     {
-        if (!automatic || isChecking || IsDemo || hourly is null)
+        if (!automatic || isChecking || IsDownloading || IsDemo || hourly is null)
         {
             return;
         }
@@ -154,13 +197,237 @@ internal sealed class Updates : INotifyPropertyChanged
     /// From the account page, which shows what it found, or why it couldn't check.
     public async Task CheckNowAsync()
     {
-        if (!isChecking && !IsDemo)
+        if (!isChecking && !IsDownloading && !IsDemo)
         {
             await CheckAsync();
         }
     }
 
-    /// Opens the release's page in the browser.
+    /// Install and restart: downloads and checks the update, then quits to install it; Stop
+    /// while it downloads; Restart now once it's ready.
+    public async Task InstallAsync()
+    {
+        if (downloading is { } relay)
+        {
+            relay.Stop();
+            return;
+        }
+        if (prepared is not null)
+        {
+            Quit?.Invoke();
+            return;
+        }
+        if (available is not { } update || isChecking || IsDemo)
+        {
+            return;
+        }
+        var portable = !IsInstalled();
+        var name = $"Keystead-{update.Version}-windows-{(Arm64 ? "arm64" : "x64")}{(portable ? ".zip" : "-setup.exe")}";
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        relay = new JobRelay((done, total) => dispatcher.BeginInvoke(() =>
+        {
+            downloaded = done;
+            downloadTotal = total;
+            NotifyStatus();
+        }));
+        downloading = relay;
+        downloaded = 0;
+        downloadTotal = 0;
+        failure = null;
+        NotifyStatus();
+        string? file = null;
+        try
+        {
+            if (Directory.Exists(DownloadFolder))
+            {
+                Directory.Delete(DownloadFolder, recursive: true);
+            }
+            Directory.CreateDirectory(DownloadFolder);
+            file = Path.Combine(DownloadFolder, name);
+            var current = Current;
+            var arm64 = Arm64;
+            var to = file;
+            var version = await Task.Run(() => KeysteadFfiMethods.DownloadWindowsAppUpdate(current, arm64, portable, to, relay));
+            if (version is null)
+            {
+                // Nothing newer now, as when the release was withdrawn.
+                available = null;
+                Save();
+                return;
+            }
+            var ready = portable ? await Task.Run(() => ExtractExe(to, version)) : to;
+            CheckVersion(ready, version);
+            prepared = new Prepared(version, portable, ready);
+            NotifyStatus();
+            Quit?.Invoke();
+        }
+        catch (Exception error)
+        {
+            // Stopped: nothing to say.
+            failure = relay.Stopped ? null : Sentence(error is CoreException ? AppModel.Describe(error) : error.Message);
+            prepared = null;
+            ForgetDownload(file);
+        }
+        finally
+        {
+            downloading = null;
+            NotifyStatus();
+        }
+    }
+
+    /// As Keystead quits: installs the update downloaded and checked before, if there is one;
+    /// not as Windows shuts down or signs out, when it's left for the next check.
+    public void FinishInstall(bool windowsEnding)
+    {
+        if (prepared is not { } ready)
+        {
+            return;
+        }
+        prepared = null;
+        if (windowsEnding)
+        {
+            return;
+        }
+        try
+        {
+            if (ready.Portable)
+            {
+                // A running exe can't be replaced, but can be renamed: it's deleted once the new
+                // one starts.
+                var exe = Environment.ProcessPath ?? throw new InvalidOperationException("no exe");
+                var old = exe + ".old";
+                if (File.Exists(old))
+                {
+                    File.Delete(old);
+                }
+                File.Move(exe, old);
+                try
+                {
+                    File.Move(ready.File, exe);
+                }
+                catch
+                {
+                    File.Move(old, exe);
+                    throw;
+                }
+                var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+                start.ArgumentList.Add("--after-update");
+                start.ArgumentList.Add(Environment.ProcessId.ToString());
+                Process.Start(start);
+            }
+            else
+            {
+                // Without its pages; it closes this Keystead first if it hasn't yet (see
+                // Keystead.iss), and opens the new one when it's done.
+                var start = new ProcessStartInfo(ready.File) { UseShellExecute = false };
+                foreach (var argument in new[] { "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=yes" })
+                {
+                    start.ArgumentList.Add(argument);
+                }
+                Process.Start(start);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Keystead is quitting, so there's nowhere to say so; the next check offers the
+            // update again.
+        }
+    }
+
+    /// As a portable Keystead that just put this one in its place quits: its old exe, and
+    /// any download left over.
+    public static void CleanUp()
+    {
+        try
+        {
+            if (Environment.ProcessPath is { } exe && File.Exists(exe + ".old"))
+            {
+                File.Delete(exe + ".old");
+            }
+            if (Directory.Exists(DownloadFolder))
+            {
+                Directory.Delete(DownloadFolder, recursive: true);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Still in use, as by the installer that just opened this one: next time.
+        }
+    }
+
+    /// Whether this Keystead was installed with its setup: its folder is the one the setup's
+    /// entry in Settings › Apps names. Otherwise it's the portable exe, kept wherever you put it.
+    private static bool IsInstalled()
+    {
+        using var entry = Registry.CurrentUser.OpenSubKey(
+            $@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{AppIdentity.SetupId}_is1");
+        if (entry?.GetValue("InstallLocation") is not string location || Environment.ProcessPath is not { } exe)
+        {
+            return false;
+        }
+        return string.Equals(Path.GetFullPath(location).TrimEnd('\\'), Path.GetDirectoryName(Path.GetFullPath(exe)),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// The portable zip's Keystead.exe, put beside this one as Keystead.exe.new to take its
+    /// place as Keystead quits.
+    private static string ExtractExe(string zip, string version)
+    {
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Keystead doesn't know where its exe is.");
+        var next = exe + ".new";
+        using (var archive = ZipFile.OpenRead(zip))
+        {
+            var entry = archive.GetEntry("Keystead.exe")
+                ?? throw new InvalidDataException($"The release's zip for {version} has no Keystead.exe.");
+            try
+            {
+                entry.ExtractToFile(next, overwrite: true);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new UnauthorizedAccessException(
+                    $"Keystead can't write to {Path.GetDirectoryName(exe)}, so it can't replace itself there. "
+                    + "Download the new version from its page, or keep Keystead in a folder of your own.");
+            }
+        }
+        File.Delete(zip);
+        return next;
+    }
+
+    /// The file says it's `version`, as the signed feed did: a release's own file for an older
+    /// version, signed then, doesn't stand in for it.
+    private static void CheckVersion(string file, string version)
+    {
+        // Setup's is padded with spaces.
+        var said = FileVersionInfo.GetVersionInfo(file).FileVersion?.Trim();
+        if (!Version.TryParse(said, out var found) || !Version.TryParse(version, out var expected)
+            || (found.Major, found.Minor, found.Build) != (expected.Major, expected.Minor, expected.Build))
+        {
+            File.Delete(file);
+            throw new InvalidDataException($"The download says it's version {said}, not {version}, so it wasn't installed.");
+        }
+    }
+
+    private static void ForgetDownload(string? file)
+    {
+        try
+        {
+            if (file is not null && File.Exists(file))
+            {
+                File.Delete(file);
+            }
+            if (Environment.ProcessPath is { } exe && File.Exists(exe + ".new"))
+            {
+                File.Delete(exe + ".new");
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// Opens the release's page in the browser: what changed.
     public void OpenPage()
     {
         if (available is { } update && IsReleaseLink(update.Page))
@@ -180,9 +447,8 @@ internal sealed class Updates : INotifyPropertyChanged
         }
     }
 
-    /// Whether a link is one of this repository's release pages or downloads. The core
-    /// checks GitHub's answer as it reads it; this checks the links again where they come
-    /// back from `updates.json`.
+    /// Whether a link is one of this repository's release pages. The core checks the feed's
+    /// as it reads it; this checks it again where it comes back from `updates.json`.
     public static bool IsReleaseLink(string link) =>
         Uri.TryCreate(link, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
@@ -199,10 +465,10 @@ internal sealed class Updates : INotifyPropertyChanged
         try
         {
             var current = Current;
-            var arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+            var arm64 = Arm64;
             var update = await Task.Run(() => KeysteadFfiMethods.CheckForWindowsAppUpdate(current, arm64));
             failure = null;
-            available = update;
+            available = update is { } found ? new Found(found.Version, found.Page) : null;
             lastChecked = DateTimeOffset.Now;
             Save();
         }
@@ -223,12 +489,11 @@ internal sealed class Updates : INotifyPropertyChanged
         {
             return;
         }
-        var found = available is { } update ? new Found(update.Version, update.Page, update.Download) : null;
         try
         {
             Directory.CreateDirectory(AppIdentity.Folder);
             var temporary = SavedPath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Saved(automatic, lastChecked, found, dismissed), Json));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new Saved(automatic, lastChecked, available, dismissed), Json));
             File.Move(temporary, SavedPath, overwrite: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -243,6 +508,8 @@ internal sealed class Updates : INotifyPropertyChanged
         var sentence = reason.Length > 0 ? char.ToUpperInvariant(reason[0]) + reason[1..] : reason;
         return sentence.EndsWith('.') ? sentence : sentence + ".";
     }
+
+    private static string Megabytes(ulong bytes) => $"{bytes / 1_048_576.0:0.0} MB";
 
     /// "just now", "5 minutes ago", "3 hours ago", "2 days ago".
     private static string Ago(DateTimeOffset when)
@@ -263,9 +530,12 @@ internal sealed class Updates : INotifyPropertyChanged
     private void NotifyStatus()
     {
         Notify(nameof(IsChecking));
+        Notify(nameof(IsDownloading));
+        Notify(nameof(IsReady));
         Notify(nameof(Available));
         Notify(nameof(ShowsNotice));
         Notify(nameof(NoticeText));
+        Notify(nameof(InstallLabel));
         Notify(nameof(StatusTitle));
         Notify(nameof(StatusDetail));
         Notify(nameof(StatusIsFailure));
@@ -275,23 +545,39 @@ internal sealed class Updates : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
 #if DEBUG
-    internal enum DemoState { Available, UpToDate, Failed, Checking, Unchecked }
+    internal enum DemoState { Available, UpToDate, Failed, Checking, Unchecked, Downloading }
 
     /// Demo and snapshots: what a check might have found, without asking GitHub or saving.
     public void ShowDemo(DemoState state = DemoState.Available)
     {
         IsDemo = true;
-        available = state == DemoState.Available
-            ? new AppUpdate(
-                "0.37.0",
-                "https://github.com/elquimista/keystead/releases/tag/v0.37.0",
-                "https://github.com/elquimista/keystead/releases/download/v0.37.0/Keystead-0.37.0-windows-x64.zip")
+        available = state is DemoState.Available or DemoState.Downloading
+            ? new Found("0.37.0", "https://github.com/elquimista/keystead/releases/tag/v0.37.0")
             : null;
         failure = state == DemoState.Failed ? Sentence("couldn't reach GitHub: the network is offline") : null;
         isChecking = state == DemoState.Checking;
+        downloading = state == DemoState.Downloading ? new JobRelay((_, _) => { }) : null;
+        downloaded = 19_293_798;
+        downloadTotal = 47_799_606;
         dismissed = null;
         lastChecked = state == DemoState.Unchecked ? null : DateTimeOffset.Now.AddMinutes(-5);
         NotifyStatus();
+    }
+
+    /// `--updatetest <base> <key> [--install]`: checks a test server's feed, signed with a test
+    /// key, rather than the releases', and with --install installs what it finds as Install and
+    /// restart does, saying what happened on standard output. Debug builds only, as is the
+    /// core's test source.
+    public async Task TestAsync(bool install)
+    {
+        await CheckAsync();
+        Console.WriteLine($"update test: {StatusTitle}. {StatusDetail}");
+        if (install && available is not null)
+        {
+            Console.WriteLine($"update test: installing as {(IsInstalled() ? "an installed" : "a portable")} Keystead");
+            await InstallAsync();
+            Console.WriteLine($"update test: {StatusTitle}. {StatusDetail}");
+        }
     }
 #endif
 }

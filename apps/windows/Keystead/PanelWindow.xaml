@@ -159,8 +159,9 @@
 
         <!-- A newer Keystead, as the window's notice says. -->
         <DockPanel x:Name="UpdateNotice" Grid.Row="2" Margin="14,8,12,0" Visibility="Collapsed">
-            <Button DockPanel.Dock="Right" Content="Download…" Padding="10,3" Click="DownloadClicked"
-                    ToolTip="Open its page, with the app and what changed" />
+            <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Install and restart" Padding="10,3"
+                    Click="InstallClicked"
+                    ToolTip="Download it, check it's the file Keystead's release signed, and install it; Keystead closes and opens again" />
             <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
                        VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
             <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

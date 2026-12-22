@@ -110,7 +110,7 @@ jobs:
           cat >> notes.md <<EOF
           ## Mac app
 
-          Download **Keystead-$VERSION-macos.zip**, open it, and move Keystead to Applications. It runs on Macs with Apple silicon or Intel, on macOS 14 or later.
+          Download **Keystead-$VERSION-macos.zip**, open it, and move Keystead to Applications. It runs on Macs with Apple silicon or Intel, on macOS 14 or later. Keystead 0.52.0 and later install updates themselves: Keystead › Check for Updates….
 
           It isn't notarized yet, so the first time it opens, macOS says it can't check it for malware. In System Settings › Privacy & Security, choose **Open Anyway** next to Keystead. Each new version asks once.
 
@@ -120,7 +120,9 @@ jobs:
 
           Download **Keystead-$VERSION-windows-x64-setup.exe**, or **Keystead-$VERSION-windows-arm64-setup.exe** if Settings › System › About lists an ARM processor, such as a Snapdragon, and open it. It installs Keystead for you alone, without an administrator, with a shortcut in the Start menu; to update, open the next version's setup. Or, to keep Keystead in a folder of your own without installing it, download **Keystead-$VERSION-windows-x64.zip** or **-arm64.zip**, drag Keystead.exe out of it, and open it there. Either way, your account stays when you update. It needs Windows 10 version 2004 or later, or Windows 11, with Windows Hello (a PIN is enough) and a TPM; .NET is inside it.
 
-          It isn't signed yet, so the first time it opens, Windows says it protected your PC. Choose **More info**, then **Run anyway**. Each new version asks once.
+          It isn't signed yet, so the first time it opens, Windows says it protected your PC. Choose **More info**, then **Run anyway**. Each new version asks once. Keystead 0.52.0 and later install updates themselves, from the account page's Updates.
+
+          The updates-*.xml and updates-*.json files are for the apps' updates: they say what each app should install, signed with Keystead's release key.
 
           To check the download, compare \`(Get-FileHash Keystead-$VERSION-windows-x64-setup.exe).Hash\` in PowerShell with the .sha256 file beside it, or use \`gh attestation verify\` as for the Mac app.
 

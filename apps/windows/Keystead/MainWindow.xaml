@@ -1390,9 +1390,10 @@
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="12,0,0,0">
-                            <Button Content="Download…" Padding="12,4" Click="DownloadUpdateClicked"
-                                    ToolTip="Open its page, with the app and what changed" />
-                            <Button Padding="8,4" Margin="8,0,0,0" Click="DismissUpdateClicked"
+                            <Button x:Name="UpdateNoticeButton" Content="Install and restart" Padding="12,4"
+                                    Click="UpdateButtonClicked"
+                                    ToolTip="Download it, check it's the file Keystead's release signed, and install it; Keystead closes and opens again" />
+                            <Button x:Name="UpdateNoticeDismiss" Padding="8,4" Margin="8,0,0,0" Click="DismissUpdateClicked"
                                     ToolTip="Hide until a newer version is out" AutomationProperties.Name="Dismiss">
                                 <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
                             </Button>
@@ -2558,6 +2559,10 @@
                                         <TextBlock Text="{Binding Updates.StatusTitle}" />
                                         <TextBlock Text="{Binding Updates.StatusDetail}" FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <!-- The release's page, with what changed. -->
+                                        <TextBlock x:Name="UpdateWhatsNew" FontSize="12" Margin="0,2,0,0" Visibility="Collapsed">
+                                            <Hyperlink Click="WhatsNewClicked">What's new</Hyperlink>
+                                        </TextBlock>
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
@@ -2571,7 +2576,7 @@
                                         <TextBlock Text="Check for updates automatically" />
                                         <TextBlock FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Text="Once a day, Keystead asks GitHub whether a newer release is out, sending only its version. Nothing is downloaded until you choose Download." />
+                                                   Text="Once a day, Keystead asks GitHub whether a newer release is out, sending only its version. Nothing is downloaded until you choose Install and restart, and an update is installed only if it's the file Keystead's release signed." />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>

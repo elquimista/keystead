@@ -65,6 +65,10 @@ jobs:
         run: |
           codesign --verify --strict --deep "$APP"
           codesign -dv "$APP" 2>&1 | grep -q 'runtime'
+          # Sparkle's helpers too (scripts/sign-sparkle.sh).
+          for code in "$APP"/Contents/Frameworks/Sparkle.framework{,/Versions/B/Autoupdate,/Versions/B/Updater.app,/Versions/B/XPCServices/Installer.xpc}; do
+            codesign -dv "$code" 2>&1 | grep -q 'runtime'
+          done
           ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP")
           echo "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'
           ! echo "$ENTITLEMENTS" | grep -q 'get-task-allow'
@@ -145,8 +149,12 @@ jobs:
             echo "::error::The certificate's key didn't import as a signing identity."
             exit 1
           fi
+          # Sparkle's helpers first, then the app around them, with the entitlements Xcode built
+          # in: Sparkle's name the app's bundle identifier, which only Xcode fills in.
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
+          scripts/sign-sparkle.sh "$APP" "$IDENTITY" --keychain "$KEYCHAIN" --timestamp
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --options runtime \
-            --timestamp --generate-entitlement-der --entitlements Config/Keystead.entitlements \
+            --timestamp --generate-entitlement-der --entitlements "$RUNNER_TEMP/entitlements.plist" \
             "$APP"
       - name: Check the app is signed by the team, and still ready for notarization
         if: inputs.publish
@@ -163,6 +171,16 @@ jobs:
           ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP")
           echo "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'
           ! echo "$ENTITLEMENTS" | grep -q 'get-task-allow'
+          echo "$ENTITLEMENTS" | grep -q "io.github.elquimista.Keystead-spki"
+          for code in "$APP"/Contents/Frameworks/Sparkle.framework{,/Versions/B/Autoupdate,/Versions/B/Updater.app,/Versions/B/XPCServices/Installer.xpc}; do
+            NESTED=$(codesign -dvv "$code" 2>&1)
+            if ! grep -qx "TeamIdentifier=$TEAM_ID" <<< "$NESTED" \
+              || ! grep -q '^Timestamp=' <<< "$NESTED" \
+              || ! grep -q 'flags=.*runtime' <<< "$NESTED"; then
+              echo "::error::${code#"$APP"/} isn't signed with the team's certificate, the Hardened Runtime and a secure timestamp."
+              exit 1
+            fi
+          done
       - name: Zip the app, with its checksum
         if: inputs.publish
         run: |
@@ -175,6 +193,25 @@ jobs:
           cd build/publish
           shasum -a 256 "$ZIP" > "$ZIP.sha256"
           cat "$ZIP.sha256"
+      # The feed the app's updates read (Sparkle), signed with the release key from the
+      # `release` environment, as is the zip it points at, once the key is checked to be the
+      # one the app trusts. Only these two steps see it.
+      - name: Check the update signing key is the release key
+        if: inputs.publish
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::Set the UPDATE_SIGNING_KEY secret of the release environment to sign updates; see Releasing in README.md."
+            exit 1
+          fi
+          printf '%s' "$UPDATE_SIGNING_KEY" | cargo run --quiet -p keystead-client --example sign_update_feed -- --check-key
+      - name: Sign the update and write its feed
+        if: inputs.publish
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/write-update-feed.sh
       - name: Keep it for the release workflow
         if: inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

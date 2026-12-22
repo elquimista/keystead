@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -62,6 +63,10 @@ namespace Keystead;
 ///                                                someone another person shares a login with,
 ///                                                and prints how long it takes to show without
 ///                                                Sync (Debug builds only)
+///   Keystead.exe --updatetest <base> <key> [--install]
+///                                                checks a test server's update feed, signed
+///                                                with a test key, and with --install installs
+///                                                what it finds (Debug builds only)
 ///   Keystead.exe --version                       prints the app's version, the core's and
 ///                                                the processor it runs as: X64 or Arm64
 ///
@@ -78,7 +83,7 @@ public partial class App : Application
         DebugMeasure.Mark("the app starts");
 #endif
         base.OnStartup(e);
-        switch (e.Args)
+        switch (Arguments(e.Args))
         {
             case ["--check", var server, var setupCode]:
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -219,12 +224,21 @@ public partial class App : Application
                     Shutdown();
                     return;
                 }
+                Updates.CleanUp();
                 var model = new AppModel();
                 var window = new MainWindow(model);
                 window.Show();
                 StartNotificationArea(model, window);
                 SingleInstance.Listen(() => notificationArea?.ShowWindow(), window.Quit);
+                updates = model.Updates;
+                model.Updates.Quit = window.Quit;
                 model.Updates.StartAutomaticChecks();
+#if DEBUG
+                if (updateTest is { } install)
+                {
+                    Dispatcher.InvokeAsync(async () => await model.Updates.TestAsync(install));
+                }
+#endif
                 break;
         }
     }
@@ -237,14 +251,59 @@ public partial class App : Application
         notificationArea = new NotificationArea(model, window);
         window.KeepsRunning = true;
         // Windows shutting down or signing out quits, rather than closing the window.
-        SessionEnding += (_, _) => window.QuitWhenClosed();
+        SessionEnding += (_, _) =>
+        {
+            windowsEnding = true;
+            window.QuitWhenClosed();
+        };
     }
+
+    /// The window's updates, for installing one downloaded already as Keystead quits.
+    private Updates? updates;
+    private bool windowsEnding;
 
     protected override void OnExit(ExitEventArgs e)
     {
         notificationArea?.Dispose();
+        updates?.FinishInstall(windowsEnding);
         base.OnExit(e);
     }
+
+    /// The arguments to act on, after the ones that only say how this start came about:
+    /// `--after-update <id>`, from a portable Keystead that just put this one in its place,
+    /// waits for that one to finish quitting first, so this start isn't handed to it as a
+    /// second one; and in Debug builds `--updatetest <base> <key> [--install]` (see
+    /// Updates.TestAsync).
+    private string[] Arguments(string[] args)
+    {
+        if (args is ["--after-update", var id, .. var rest] && int.TryParse(id, out var quitting))
+        {
+            try
+            {
+                using var process = Process.GetProcessById(quitting);
+                process.WaitForExit(30_000);
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            {
+                // Gone already.
+            }
+            args = rest;
+        }
+#if DEBUG
+        if (args is ["--updatetest", var source, var key, .. var options])
+        {
+            KeysteadFfiMethods.UseTestUpdateSource(source, key);
+            updateTest = options.Contains("--install");
+            args = [];
+        }
+#endif
+        return args;
+    }
+
+#if DEBUG
+    /// With `--updatetest`: whether to install what the test server has, not only check.
+    private bool? updateTest;
+#endif
 
     /// Draws a page of the window, set up as the options say, to a picture.
     private async Task SnapshotAsync(string file, string[] options)
@@ -554,6 +613,7 @@ public partial class App : Application
                 "failed" => Updates.DemoState.Failed,
                 "checking" => Updates.DemoState.Checking,
                 "unchecked" => Updates.DemoState.Unchecked,
+                "downloading" => Updates.DemoState.Downloading,
                 _ => Updates.DemoState.Available,
             });
         }

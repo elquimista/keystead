@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		4B5E00000000000000000101 /* KeysteadCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B5E00000000000000000102 /* KeysteadCore.xcframework */; };
+		4B5E00000000000000000103 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 4B5E00000000000000000A02 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4B5E00000000000000000101 /* KeysteadCore.xcframework in Frameworks */,
+				4B5E00000000000000000103 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -81,6 +83,7 @@
 				4B5E00000000000000000702 /* Sources */,
 				4B5E00000000000000000401 /* Frameworks */,
 				4B5E00000000000000000703 /* Resources */,
+				4B5E00000000000000000705 /* Sign Sparkle's helpers */,
 			);
 			buildRules = (
 			);
@@ -91,6 +94,7 @@
 			);
 			name = Keystead;
 			packageProductDependencies = (
+				4B5E00000000000000000A02 /* Sparkle */,
 			);
 			productName = Keystead;
 			productReference = 4B5E00000000000000000001 /* Keystead.app */;
@@ -120,6 +124,9 @@
 			);
 			mainGroup = 4B5E00000000000000000501;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4B5E00000000000000000A01 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4B5E00000000000000000504 /* Products */;
 			projectDirPath = "";
@@ -159,6 +166,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/scripts/build-core.sh\"\n";
+		};
+		4B5E00000000000000000705 /* Sign Sparkle's helpers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Sign Sparkle's helpers";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/sign-sparkle.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\" \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" $OTHER_CODE_SIGN_FLAGS\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -230,6 +256,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		4B5E00000000000000000A01 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.11.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4B5E00000000000000000A02 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4B5E00000000000000000A01 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4B5E00000000000000000901 /* Project object */;
 }
