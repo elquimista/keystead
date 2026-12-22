@@ -687,6 +687,21 @@ mod tests {
         assert!(!to.exists());
     }
 
+    /// Reads the latest release's Windows feeds for real, as the apps do, and checks they're
+    /// signed with the release key and list both files: `cargo test -p keystead-client updates
+    /// -- --ignored`, once a release with feeds (0.52.0 or later) is out.
+    #[test]
+    #[ignore]
+    fn the_latest_releases_feeds_are_signed() {
+        for app in [App::WindowsX64, App::WindowsArm64] {
+            let update = check(app, "0.0.1", "Keystead-test")
+                .unwrap()
+                .unwrap_or_else(|| panic!("the latest release has no {}", app.feed()));
+            assert!(update.setup.url.starts_with(RELEASES), "{update:?}");
+            assert!(update.portable.url.starts_with(RELEASES), "{update:?}");
+        }
+    }
+
     #[test]
     fn a_test_source_is_for_debug_builds_only() {
         // Tests are debug builds, so it's taken here; a release build's core refuses.

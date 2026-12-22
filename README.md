@@ -488,6 +488,9 @@ Once, on the owner's Mac:
    environment secret `UPDATE_SIGNING_KEY` and paste it.
 3. Clear the clipboard: `pbcopy < /dev/null`.
 
+After a release, `cargo test -p keystead-client updates -- --ignored` reads its Windows feeds
+as the apps do and checks their signatures.
+
 Keep a copy of the key somewhere safe, as a password manager's secure note: without it, no
 app takes another update until everyone installs one by hand with a new key built in, and
 anyone with it can make updates the apps would install.
