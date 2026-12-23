@@ -2,6 +2,38 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.54.0
+
+Both apps unlock, sync and search faster with a big vault, and the server does less work for each device. Update the server and the apps in any order: each works with the other's older versions. The server upgrades its database as it starts, so take a backup first; the sample nginx configuration changed too.
+
+**Mac and Windows apps**
+
+- Unlocking fills the window from this device's own copy of the vault, without waiting for the server, and syncs after. The lock screen reads only a small file kept beside that copy.
+- A sync that finds nothing new leaves the window's lists as they are, and searching thousands of logins is quicker.
+- Changing many logins at once, such as moving, archiving or sharing them or using their sites' icons, saves them in bigger batches.
+- Exporting to KeePass no longer holds up the rest of the app while it makes the file's key.
+
+**Mac app**
+
+- Switching sections and editing keep long lists in place rather than rebuilding them, and pictures on tiles and of people are cached up to a limit.
+
+**Windows app**
+
+- Unlocking while the server can't be reached no longer hangs.
+- The tray panel, quick search, and the lists for sharing and picking logins draw only the rows on screen, so they open quickly with thousands of logins. The window redraws once for a change, not once for each part of it.
+
+**Server**
+
+- Syncs and waits for changes are answered from indexes, never by reading encrypted logins, with separate connections for reading and writing. Settings, pictures and password ages answer `304 Not Modified` when unchanged, and a change wakes only the devices it concerns.
+- `keystead-server backup <file>` copies the database while the server runs. `deploy/backup.sh` uses it, so a backup no longer stops the server.
+- Optional settings: `KEYSTEAD_SQLITE_SYNC=normal` writes faster, at the risk of losing the last moments' changes if the machine loses power (the default is `full`), and `KEYSTEAD_READERS` sets how many connections read (24 unless set).
+- The database gets new columns and indexes as the server starts. Take a backup first: going back to 0.53.0 means restoring it.
+
+**Deploying**
+
+- `deploy/keystead.nginx.conf` speaks HTTP/2, compresses JSON answers, keeps waits for changes open for 65 seconds, allows more per address (30 requests a second for signing in, 200 for everything), and takes 16 MB for the requests that save many logins at once. Copy it to nginx again, with your domain. With the old one, apps still work, but a change to very many logins saves them one by one. For thousands of devices, raise `worker_connections` in `/etc/nginx/nginx.conf`, as the file says.
+- `compose.yaml` raises the server's open-file limit, for many devices waiting at once.
+
 ## 0.53.0
 
 Both apps can duplicate a login. The server works as in 0.52.1, so updating it is optional; the server image is published again as 0.53.0.

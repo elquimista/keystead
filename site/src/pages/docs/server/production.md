@@ -106,8 +106,9 @@ On distributions without `sites-available`, copy it to `/etc/nginx/conf.d/keyste
 What the configuration does:
 
 - **Answers only your domain.** Any other name, such as a domain someone else points at this machine, gets no reply: nginx closes the connection. If `nginx -t` reports a duplicate default server, another site already claims port 443 with `default_server`; remove that word from one of them.
-- **Limits each client address**, by the address Cloudflare passes in `CF-Connecting-IP`: 10 requests a second (bursts of 200) for signing in, joining, setup and recovery, and 50 a second (bursts of 500) for everything. That's far above what a team's apps make, even a large office behind one address. Over a limit, the answer is `429` and the server isn't asked.
-- **Keeps connections open** to the server, lets Cloudflare resume TLS sessions, turns on HSTS and hides nginx's version. Request bodies are limited to 2 MB, as the server's are.
+- **Limits each client address**, by the address Cloudflare passes in `CF-Connecting-IP`: 30 requests a second (bursts of 1,000) for signing in, joining, setup and recovery, and 200 a second (bursts of 5,000) for everything. That's far above what a team's apps make, even a large office behind one address. Over a limit, the answer is `429` and the server isn't asked.
+- **Keeps connections open** to the server, lets apps' waits for changes stay open for a minute, speaks HTTP/2, compresses JSON answers, lets Cloudflare resume TLS sessions, turns on HSTS and hides nginx's version. Request bodies are limited to 2 MB, as the server's are, and 16 MB for the few requests that carry many logins at once.
+- **For many devices at once**, hundreds or thousands each keeping a wait open, raise `worker_connections` to at least 8192 and set `worker_rlimit_nofile 65535;` in `/etc/nginx/nginx.conf`.
 
 To check that other names reach nothing, from the server:
 

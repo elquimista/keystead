@@ -492,14 +492,24 @@ working with it. But they can't follow the owner's new keys, so the server won't
 owner change their kit until every device on the team has opened Keystead 0.40.0 since the
 update; it names the devices that haven't, to update or remove.
 
+**Updating to 0.54.0.** Update the server and the apps in any order; each works with the
+other's older versions. The server adds columns and indexes to its database as it starts,
+so take a backup first: going back to 0.53.0 means restoring it. `keystead.nginx.conf`
+changed (HTTP/2, compressed answers, higher limits, and 16 MB for requests that save many
+logins at once): copy it to nginx again, with your domain, and reload nginx. With the old
+one, apps still work, but a change to very many logins at once saves them one by one.
+`compose.yaml` raises the server's open-file limit, which `docker compose up -d` picks up.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
 volume: encrypted logins and folders, plus people's names and public keys. A backup
 reveals no passwords, but it's everything: without it, your team starts over.
 
-`backup.sh` copies it. The server stops for the second or so the copy takes, so the copy
-is consistent, then starts again:
+`backup.sh` copies it. A running server from 0.54.0 on makes the copy itself
+(`keystead-server backup`), consistent and without stopping, so nobody's app notices.
+An older server, or one that can't, stops for the second or so the copy takes, then starts
+again:
 
 ```sh
 cd keystead/deploy

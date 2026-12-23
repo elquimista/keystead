@@ -10,7 +10,7 @@ Everything the server knows is one SQLite database in the `keystead_keystead-dat
 
 ## Taking a backup
 
-`deploy/backup.sh` copies the database. The server stops for the second or so the copy takes, so the copy is consistent, then starts again:
+`deploy/backup.sh` copies the database. A running server from 0.54.0 on makes the copy itself (`keystead-server backup`), consistent and without stopping, so nobody's app notices. An older server, or one that can't, stops for the second or so the copy takes, then starts again:
 
 ```sh
 cd keystead/deploy
