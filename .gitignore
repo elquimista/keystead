@@ -34,3 +34,6 @@ xcuserdata/
 
 # Website: what site/build.py makes
 site/dist/
+
+# Claude Code: local settings and the desktop app's preview config
+.claude/
