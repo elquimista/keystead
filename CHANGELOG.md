@@ -2,6 +2,23 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.53.0
+
+Both apps can duplicate a login. The server works as in 0.52.1, so updating it is optional; the server image is published again as 0.53.0.
+
+**Mac and Windows apps**
+
+- Duplicate starts a copy of a login as New Login starts one: at the top of the list, with everything the login keeps, from its password, one-time code, notes and custom fields to its colour and icon, and its name selected to type over. It's added only when you save it, and Cancel drops it.
+- The copy goes in the same folder, or is yours alone if you can't add logins there. It isn't shared with the people the original was shared directly with; a folder's people have it as they have the folder. A login you can only view can be duplicated too, as its password can already be copied.
+
+**Mac app**
+
+- Duplicate is in the Login menu (⌘D), a login's right-click menu and the toolbar's More menu. The copy is named "… copy", as Finder names copies.
+
+**Windows app**
+
+- Duplicate is in a login's right-click menu and the More menu beside Edit, which now opens for logins you can only view. The copy is named "… - Copy", as File Explorer names copies.
+
 ## 0.52.1
 
 The Windows app's 0.52.0 wasn't published: its release job couldn't sign its update feeds. This release has it, with everything [0.52.0](https://github.com/elquimista/keystead/releases/tag/v0.52.0) brings, chiefly Check for Updates installing updates itself. Nothing else changed; the server works as in 0.52.0, so updating it is optional, and the server image is published again as 0.52.1.
