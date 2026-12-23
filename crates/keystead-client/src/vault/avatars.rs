@@ -24,11 +24,17 @@ impl Vault {
 
     /// Someone's picture, a PNG, if they have one whose signature checked out.
     pub fn avatar(&self, user: UserId) -> Option<Vec<u8>> {
-        self.profile
-            .avatars
-            .iter()
-            .find(|avatar| avatar.user_id == user && !avatar.png.is_empty())
-            .map(|avatar| avatar.png.0.clone())
+        self.avatar_slice(user).map(<[u8]>::to_vec)
+    }
+
+    pub(super) fn avatar_slice(&self, user: UserId) -> Option<&[u8]> {
+        let avatars = &self.profile.avatars;
+        let found = avatars
+            .binary_search_by_key(&user, |avatar| avatar.user_id)
+            .ok()
+            .map(|idx| &avatars[idx])
+            .or_else(|| avatars.iter().find(|avatar| avatar.user_id == user))?;
+        (!found.png.is_empty()).then_some(found.png.as_slice())
     }
 
     /// Sets your picture, a PNG as [`crate::icons::avatar_png`] drew it, for everyone in
@@ -110,10 +116,9 @@ impl Vault {
         else {
             return;
         };
-        let signed_with_new = self
-            .profile
-            .trusted_entry(me)
-            .is_some_and(|entry| entry.keys == *new && avatar.verify(entry).is_ok());
+        let signed_with_new = self.profile.trusted_entry(me).is_some_and(|entry| {
+            entry.keys == *new && avatar.verify_checked(entry, &self.profile.checked).is_ok()
+        });
         if !signed_with_new {
             self.profile.kit_avatar = Some(avatar.png.clone());
         }
@@ -147,7 +152,9 @@ impl Vault {
                 .filter(|avatar| {
                     self.profile
                         .trusted_entry(avatar.user_id)
-                        .is_some_and(|entry| avatar.verify(entry).is_ok())
+                        .is_some_and(|entry| {
+                            avatar.verify_checked(entry, &self.profile.checked).is_ok()
+                        })
                 })
                 .map(|avatar| {
                     match self.profile.avatars.iter().find(|kept| {

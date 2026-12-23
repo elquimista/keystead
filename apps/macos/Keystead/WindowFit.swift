@@ -32,6 +32,9 @@ private struct WindowFollowsHeight: ViewModifier {
     /// closed and opened again: what changed meanwhile applies at once, as when it first
     /// appeared, rather than gliding from the height it had when it closed.
     @State private var hiddenSinceFit = false
+    /// When the last animated resize started, so rapid typing doesn't stack overlapping
+    /// CoreAnimation window resizes.
+    @State private var lastAnimatedAt: ContinuousClock.Instant?
 
     func body(content: Content) -> some View {
         content
@@ -84,13 +87,25 @@ private struct WindowFollowsHeight: ViewModifier {
         var frame = window.frame
         frame.origin.y = frame.maxY - target
         frame.size.height = target
-        let appearing = appearedAt.map { ContinuousClock.now - $0 < .milliseconds(300) } ?? false
+        let now = ContinuousClock.now
+        let appearing = appearedAt.map { now - $0 < .milliseconds(300) } ?? false
         let animate = window.isVisible && !appearing
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard animate else {
+            window.setFrame(frame, display: true)
+            settled = height
+            return
+        }
+        let rapid = lastAnimatedAt.map { now - $0 < .milliseconds(90) } ?? false
+        lastAnimatedAt = now
+        if rapid {
+            window.setFrame(frame, display: true)
+            settled = height
+            return
+        }
         let resize = generation
         NSAnimationContext.runAnimationGroup { context in
-            // A zero-length animation also stops one still running towards an older height.
-            context.duration = animate ? 0.22 : 0
+            context.duration = 0.22
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             window.animator().setFrame(frame, display: true)
         } completionHandler: {

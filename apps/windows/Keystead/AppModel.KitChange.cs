@@ -265,8 +265,10 @@ internal sealed partial class AppModel
         }
     }
 
-    /// What a sync said about changes of Recovery Kits.
-    private async Task AfterSyncAsync(Vault open, SyncResult result)
+    /// Applies one-shot Recovery Kit events reported by `SyncResult`; steady-state kit fields
+    /// (`KitChange`, `OwnerChange`, `ownerName`) are hydrated directly by `ReloadAsync`'s
+    /// `LocalSnapshot()`.
+    private void ApplySyncKitEvents(SyncResult result)
     {
         if (result.KitChanged)
         {
@@ -280,16 +282,6 @@ internal sealed partial class AppModel
         if (result.RevokedInvites.Length > 0)
         {
             RevokedInvites = result.RevokedInvites;
-        }
-        try
-        {
-            ownerName = (await Task.Run(open.KnownUsers)).FirstOrDefault(user => user.IsOwner)?.Name;
-            KitChange = await Task.Run(open.KitChange);
-            OwnerChange = await Task.Run(open.OwnerChangeNotice);
-        }
-        catch (Exception)
-        {
-            // Said again after the next sync.
         }
     }
 

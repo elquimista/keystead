@@ -120,6 +120,7 @@ impl Client {
         // A server that can't be reached says so in 10 seconds; one that answers gets 30
         // for each request, enough for a page of several MB on a slow line.
         let mut agent = ureq::AgentBuilder::new()
+            .max_idle_connections_per_host(8)
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .middleware(timed);
@@ -131,6 +132,11 @@ impl Client {
             base: server.trim_end_matches('/').to_owned(),
             token: None,
         }
+    }
+
+    /// Clears the bearer token after signing out while keeping the underlying HTTP agent.
+    pub fn clear_token(&mut self) {
+        self.token = None;
     }
 
     /// Signs in by having the device key sign a fresh challenge.
@@ -349,7 +355,11 @@ fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Res
         |error: serde_json::Error| Failure::Transport(format!("unexpected response: {error}"));
     match result {
         Ok(response) => {
-            let mut body = Vec::new();
+            let capacity = response
+                .header("Content-Length")
+                .and_then(|value| value.parse::<usize>().ok())
+                .map_or(0, |len| len.min(16 * 1024 * 1024));
+            let mut body = Vec::with_capacity(capacity);
             response
                 .into_reader()
                 .take(MAX_RESPONSE + 1)

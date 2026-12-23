@@ -19,15 +19,17 @@ internal enum QuickCopy
 
 /// One login in quick search or the panel: its tile, its name and the line under it with the
 /// letters typed in bold, under Recent or All logins.
-internal sealed class QuickRow(ItemSummary item, LoginRow login, SearchHighlight found, string? header) : INotifyPropertyChanged
+internal sealed class QuickRow(ItemSummary item, LoginRow login, string query, string? header, int index) : INotifyPropertyChanged
 {
     private bool picked;
     private string? copied;
+    private SearchHighlight? found;
 
     public ItemSummary Item { get; } = item;
     /// For its tile: its website icon, or its letter on its colour.
     public LoginRow Login { get; } = login;
-    public SearchHighlight Found { get; } = found;
+    public int Index { get; } = index;
+    public SearchHighlight Found => found ??= new SearchHighlight(Item, query);
     /// "Recent" over the first of those, "All logins" over the first of the rest.
     public string? Header { get; } = header;
     public Visibility HeaderVisibility => Header is null ? Visibility.Collapsed : Visibility.Visible;
@@ -168,12 +170,24 @@ internal sealed class QuickList : INotifyPropertyChanged
         var recent = model.Phase == Phase.Unlocked && query.Trim().Length == 0 ? model.RecentItems : [];
         var recentIds = recent.Select(item => item.Id).ToHashSet();
         var listed = recent.Concat(found.Where(item => !recentIds.Contains(item.Id))).ToList();
-        rows = [.. listed.Select((item, index) => new QuickRow(item, model.RowFor(item), new SearchHighlight(item, query),
-            recent.Count == 0 ? null : index == 0 ? "Recent" : index == recent.Count ? "All logins" : null))];
+        var currentQuery = query;
+        rows = [.. listed.Select((item, rowIndex) => new QuickRow(item, model.RowFor(item), currentQuery,
+            recent.Count == 0 ? null : rowIndex == 0 ? "Recent" : rowIndex == recent.Count ? "All logins" : null, rowIndex))];
         ShowCopied();
         Notify(nameof(Rows));
         Notify(nameof(EmptyText));
-        var index = pickFirst || keep is null ? 0 : Math.Max(0, rows.ToList().FindIndex(row => row.Item.Id == keep));
+        var index = 0;
+        if (!pickFirst && keep is not null)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Item.Id == keep)
+                {
+                    index = i;
+                    break;
+                }
+            }
+        }
         picked = rows.Count;
         Picked = index;
     }

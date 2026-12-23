@@ -4,7 +4,6 @@ use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Bytes that travel as unpadded base64url text.
@@ -47,11 +46,21 @@ impl Serialize for Bytes {
 
 impl<'de> Deserialize<'de> for Bytes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        URL_SAFE_NO_PAD
-            .decode(text)
-            .map(Bytes)
-            .map_err(D::Error::custom)
+        struct BytesVisitor;
+
+        impl serde::de::Visitor<'_> for BytesVisitor {
+            type Value = Bytes;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("unpadded base64url text")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Bytes, E> {
+                URL_SAFE_NO_PAD.decode(text).map(Bytes).map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(BytesVisitor)
     }
 }
 
@@ -67,17 +76,77 @@ impl fmt::Debug for Key32 {
 
 impl Serialize for Key32 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&URL_SAFE_NO_PAD.encode(self.0))
+        let mut buf = [0u8; 43];
+        let len = URL_SAFE_NO_PAD
+            .encode_slice(self.0, &mut buf)
+            .expect("32 bytes in unpadded base64url is 43 bytes");
+        let text = std::str::from_utf8(&buf[..len]).expect("base64url is ASCII");
+        serializer.serialize_str(text)
     }
 }
 
 impl<'de> Deserialize<'de> for Key32 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bytes = Bytes::deserialize(deserializer)?.0;
-        let key: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| D::Error::custom("expected a 32-byte key"))?;
-        Ok(Self(key))
+        struct Key32Visitor;
+
+        impl serde::de::Visitor<'_> for Key32Visitor {
+            type Value = Key32;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a 32-byte key in unpadded base64url")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Key32, E> {
+                let mut buf = [0u8; 36];
+                match URL_SAFE_NO_PAD.decode_slice(text, &mut buf) {
+                    Ok(32) => {
+                        let mut key = [0u8; 32];
+                        key.copy_from_slice(&buf[..32]);
+                        Ok(Key32(key))
+                    }
+                    Ok(_) | Err(base64::DecodeSliceError::OutputSliceTooSmall) => {
+                        Err(E::custom("expected a 32-byte key"))
+                    }
+                    Err(base64::DecodeSliceError::DecodeError(err)) => Err(E::custom(err)),
+                }
+            }
+        }
+
+        deserializer.deserialize_str(Key32Visitor)
+    }
+}
+
+/// Builds a [`transcript`] into a single pre-sized buffer without intermediate part
+/// allocations.
+pub struct TranscriptWriter(Vec<u8>);
+
+impl TranscriptWriter {
+    pub fn with_capacity(domain: &str, capacity: usize) -> Self {
+        let mut out = Vec::with_capacity(capacity.max(4 + domain.len()));
+        out.extend_from_slice(&(domain.len() as u32).to_be_bytes());
+        out.extend_from_slice(domain.as_bytes());
+        Self(out)
+    }
+
+    pub fn part(&mut self, bytes: &[u8]) {
+        self.0
+            .extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        self.0.extend_from_slice(bytes);
+    }
+
+    pub fn part_iter(&mut self, len: usize, bytes: impl IntoIterator<Item = u8>) {
+        self.0.extend_from_slice(&(len as u32).to_be_bytes());
+        let start = self.0.len();
+        self.0.extend(bytes);
+        debug_assert_eq!(self.0.len() - start, len);
+    }
+
+    pub fn u32(&mut self, value: u32) {
+        self.part(&value.to_be_bytes());
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        self.0
     }
 }
 
@@ -85,12 +154,12 @@ impl<'de> Deserialize<'de> for Key32 {
 /// then each part, every one prefixed with its length as a 4-byte big-endian number.
 /// The prefixes mean different splits of the same bytes can never collide.
 pub fn transcript(domain: &str, parts: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for part in std::iter::once(domain.as_bytes()).chain(parts.iter().copied()) {
-        out.extend_from_slice(&(part.len() as u32).to_be_bytes());
-        out.extend_from_slice(part);
+    let capacity = 4 + domain.len() + parts.iter().map(|part| 4 + part.len()).sum::<usize>();
+    let mut out = TranscriptWriter::with_capacity(domain, capacity);
+    for &part in parts {
+        out.part(part);
     }
-    out
+    out.finish()
 }
 
 #[cfg(test)]

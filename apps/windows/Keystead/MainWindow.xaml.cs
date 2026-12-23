@@ -30,12 +30,13 @@ public partial class MainWindow : Window
         Title = AppIdentity.Name;
         StartTitleBar();
         ShowListWidths();
-        UnlockedPage.LayoutUpdated += (_, _) => FitLists();
+        UnlockedPage.SizeChanged += (_, _) => FitLists();
         KeepRunningText.Text = $"When its window closes, {AppIdentity.Name} stays by the clock, so its icon and quick "
             + "search still work. Quit it from the icon's right-click menu.";
         RecoverWords.After = RecoverButton;
         StartPasswordPieces();
         model.PropertyChanged += ModelChanged;
+        model.ChangesApplied += ModelChangesApplied;
         // Only the update notice and section: "checked 5 minutes ago" changes every 30 seconds.
         model.Updates.PropertyChanged += (_, _) => Dispatcher.Invoke(ShowUpdates);
         Update();
@@ -72,7 +73,35 @@ public partial class MainWindow : Window
         Closed += (_, _) => autoLock.Stop();
     }
 
-    private void ModelChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.Invoke(Update);
+    private void ModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (model.IsBatchingChanges)
+        {
+            return;
+        }
+        if (e.PropertyName is nameof(AppModel.ItemsRevision) or nameof(AppModel.ListRows)
+            or nameof(AppModel.CanGoBack) or nameof(AppModel.CanGoForward)
+            or nameof(AppModel.RelatedNote) or nameof(AppModel.SelectedPlace)
+            or nameof(AppModel.Warning) or nameof(AppModel.IgnoredHealthNote))
+        {
+            return;
+        }
+        InvokeUpdate();
+    }
+
+    private void ModelChangesApplied() => InvokeUpdate();
+
+    private void InvokeUpdate()
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            Update();
+        }
+        else
+        {
+            Dispatcher.Invoke(Update);
+        }
+    }
 
     /// Shows the page for the model's phase, and what it has to say.
     private void Update()
@@ -990,6 +1019,7 @@ public partial class MainWindow : Window
         NavColumn.MaxWidth = open ? Settings.MaxPaneWidth : 48;
         NavColumn.Width = new GridLength(open ? model.Settings.PaneWidth : 48);
         PaneEdge.Visibility = Visible(open);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, FitLists);
     }
 
     /// The lists beside the selected login, People and a group: as wide as the last one's
@@ -1027,10 +1057,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PaneEdgeDragging(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e) => FitLists();
+
     private void PaneEdgeMoved(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
         model.Settings.PaneWidth = NavColumn.ActualWidth;
         NavColumn.Width = new GridLength(model.Settings.PaneWidth);
+        FitLists();
     }
 
     private void ListEdgeMoved(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)

@@ -125,7 +125,7 @@ internal partial class QuickSearchWindow : Window
     {
         var phase = model.Phase;
         var unlocked = phase == Phase.Unlocked;
-        ResultsScroller.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
+        Results.Visibility = unlocked ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Visibility = unlocked && list.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LockedPanel.Visibility = phase == Phase.Locked ? Visibility.Visible : Visibility.Collapsed;
         LockUnlock.Refresh();
@@ -183,11 +183,35 @@ internal partial class QuickSearchWindow : Window
 
     private void ScrollToPicked()
     {
-        if (list.Picked < list.Rows.Count
-            && Results.ItemContainerGenerator.ContainerFromIndex(list.Picked) is FrameworkElement row)
+        if (list.Picked >= list.Rows.Count)
+        {
+            return;
+        }
+        if (Results.ItemContainerGenerator.ContainerFromIndex(list.Picked) is FrameworkElement row)
         {
             row.BringIntoView();
         }
+        else if (FindVirtualizingPanel(Results) is { } panel)
+        {
+            panel.BringIndexIntoViewPublic(list.Picked);
+        }
+    }
+
+    private static VirtualizingPanel? FindVirtualizingPanel(DependencyObject parent)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is VirtualizingPanel panel)
+            {
+                return panel;
+            }
+            if (FindVirtualizingPanel(child) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
     }
 
     private async void KeyPressed(object sender, KeyEventArgs e)

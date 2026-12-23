@@ -1574,7 +1574,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -4811,4 +4811,282 @@ async fn a_removal_keeps_only_the_owners_signature_and_list_for_that_person() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn hot_queries_use_indexes_with_zero_full_table_scans() {
+    let server = Server::new().await;
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.path.display()))
+        .await
+        .unwrap();
+
+    let queries: &[(&str, &str)] = &[
+        (
+            "visible_item_entries",
+            "SELECT e.item_id, e.revision
+             FROM access a
+             JOIN items i ON i.folder_id = a.folder_id
+             JOIN item_entries e ON e.item_id = i.id
+             WHERE a.user_id = 1
+             UNION
+             SELECT e.item_id, e.revision
+             FROM item_reach r
+             JOIN item_entries e ON e.item_id = r.item_id
+             WHERE r.user_id = 1",
+        ),
+        (
+            "feed_moved",
+            "SELECT EXISTS (
+                 SELECT 1 FROM access a JOIN items i ON i.folder_id = a.folder_id
+                 WHERE a.user_id = 1 AND a.joined_seq <= 10 AND i.seq > 10
+             ) OR EXISTS (
+                 SELECT 1 FROM item_reach r JOIN items i ON i.id = r.item_id
+                 WHERE r.user_id = 1 AND i.seq > 10
+                   AND (i.folder_id IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM access a WHERE a.user_id = 1 AND a.folder_id = i.folder_id
+                   ))
+             )",
+        ),
+        (
+            "password_ages",
+            "SELECT i.id AS id, i.password_saved_at AS password_saved_at
+             FROM access a
+             JOIN items i ON i.folder_id = a.folder_id
+             WHERE a.user_id = 1 AND NOT i.deleted
+             UNION
+             SELECT i.id, i.password_saved_at
+             FROM item_reach r
+             JOIN items i ON i.id = r.item_id
+             WHERE r.user_id = 1 AND NOT i.deleted
+             UNION
+             SELECT i.id, i.password_saved_at
+             FROM items i
+             WHERE i.owner_id = 1 AND i.folder_id IS NULL AND NOT i.deleted
+             ORDER BY id",
+        ),
+        (
+            "exposures_for_user",
+            "SELECT e.item_id, e.user_id, e.since, v.folder_id
+             FROM (
+                 SELECT i.id AS item_id, i.folder_id AS folder_id
+                 FROM access a
+                 JOIN items i ON i.folder_id = a.folder_id
+                 WHERE a.user_id = 1 AND NOT i.deleted
+                 UNION
+                 SELECT i.id AS item_id, i.folder_id AS folder_id
+                 FROM item_reach r
+                 JOIN items i ON i.id = r.item_id
+                 WHERE r.user_id = 1 AND NOT i.deleted
+             ) v
+             JOIN exposures e ON e.item_id = v.item_id",
+        ),
+        (
+            "kit_devices",
+            "SELECT id, name, added_at, added_with FROM devices
+             WHERE user_id = 1 AND added_with = 'kit'
+               AND (COALESCE(added_at, 0), rowid) >
+                   (SELECT COALESCE(added_at, 0), rowid FROM devices WHERE id = 'd1')
+             ORDER BY COALESCE(added_at, 0), rowid",
+        ),
+        (
+            "signed_digests_items",
+            "SELECT sig_digest FROM items WHERE author_id = 1
+             UNION ALL
+             SELECT sig_digest FROM item_history WHERE author_id = 1",
+        ),
+        (
+            "signed_digests_entries",
+            "SELECT sig_digest FROM folder_entries WHERE signer_id = 1
+             UNION ALL
+             SELECT sig_digest FROM item_entries WHERE signer_id = 1
+             UNION ALL
+             SELECT sig_digest FROM group_entries WHERE signer_id = 1
+             UNION ALL
+             SELECT sig_digest FROM former_group_entries WHERE signer_id = 1",
+        ),
+        (
+            "purge_deleted",
+            "SELECT id FROM items WHERE deleted AND NOT history_purged AND saved_at < 1000",
+        ),
+        (
+            "restore_needed_items",
+            "SELECT p.item_id, i.folder_id
+             FROM item_access p
+             JOIN items i ON i.id = p.item_id
+             WHERE p.pending AND p.user_id != 1 AND NOT i.deleted
+               AND (EXISTS (SELECT 1 FROM access a WHERE a.user_id = 1 AND a.folder_id = i.folder_id)
+                    OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = 1 AND r.item_id = p.item_id))
+             GROUP BY p.item_id",
+        ),
+    ];
+
+    let forbidden = [
+        "SCAN items",
+        "SCAN i",
+        "SCAN item_history",
+        "SCAN item_entries",
+        "SCAN e",
+        "SCAN devices",
+        "SCAN exposures",
+        "SCAN folder_entries",
+        "SCAN group_entries",
+        "SCAN former_group_entries",
+    ];
+
+    for (name, sql) in queries {
+        let explain = format!("EXPLAIN QUERY PLAN {sql}");
+        let rows: Vec<(i32, i32, i32, String)> = sqlx::query_as(sqlx::AssertSqlSafe(explain))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let details: Vec<String> = rows.into_iter().map(|r| r.3).collect();
+        for line in &details {
+            for bad in forbidden {
+                assert!(
+                    !line.starts_with(bad) && !line.contains(&format!(" {bad}")),
+                    "query `{name}` used full table scan `{bad}`: {details:?}"
+                );
+            }
+        }
+    }
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn settings_and_password_ages_return_304_and_online_backup_is_consistent() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+
+    // Settings starts at version 0 with a weak ETag and answers 304 when unchanged.
+    let (status, tag0, len0) = server.get_tagged("/v1/settings", &alice.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let tag0 = tag0.expect("settings ETag");
+    assert!(len0 > 0);
+    let (status, _, len_cached) = server
+        .get_tagged("/v1/settings", &alice.token, Some(&tag0))
+        .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(len_cached, 0);
+
+    // Saving settings advances the ETag and returns 200 OK, then 304 on the new tag.
+    let sealed = Settings::default()
+        .seal(&alice.keys, alice.user_id, 1)
+        .unwrap();
+    let (status, body) = alice
+        .call(
+            &server,
+            Method::PUT,
+            "/v1/settings",
+            json(&PutSettingsRequest {
+                base_version: 0,
+                version: 1,
+                sealed,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, tag1, len1) = server
+        .get_tagged("/v1/settings", &alice.token, Some(&tag0))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tag1 = tag1.expect("updated settings ETag");
+    assert_ne!(tag0, tag1);
+    assert!(len1 > 0);
+    let (status, _, len_cached) = server
+        .get_tagged("/v1/settings", &alice.token, Some(&tag1))
+        .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(len_cached, 0);
+
+    // Password ages also supports weak ETag 304 caching.
+    let _ = private_item(&server, &alice, "GitHub").await;
+    let (status, ages_tag, ages_len) = server
+        .get_tagged("/v1/password-ages", &alice.token, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let ages_tag = ages_tag.expect("password-ages ETag");
+    assert!(ages_len > 0);
+    let (status, _, cached_ages_len) = server
+        .get_tagged("/v1/password-ages", &alice.token, Some(&ages_tag))
+        .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(cached_ages_len, 0);
+
+    // Online `VACUUM INTO` snapshot works while the server database is open.
+    let backup_path = std::env::temp_dir().join(format!(
+        "keystead-online-backup-test-{}.sqlite",
+        std::process::id()
+    ));
+    AppState::backup_database(&server.path, &backup_path)
+        .await
+        .unwrap();
+    let restored = AppState::open(&backup_path).await.unwrap();
+    assert_eq!(restored.pending_setup_code().await.unwrap(), None);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", backup_path.display()));
+    }
+}
+
+#[tokio::test]
+async fn private_saves_and_seen_copies_do_not_wake_other_users_waiting() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let bob = invite(&server, &alice, "Bob").await;
+    approve(&server, &alice, &bob).await;
+
+    let (_, bob_sync) = bob.call(&server, Method::GET, "/v1/sync", None).await;
+    let bob_cursor = decode::<SyncPage>(bob_sync).cursor;
+    let (_, bob_wait0) = bob
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync/wait?cursor={bob_cursor}"),
+            None,
+        )
+        .await;
+    let bob_view = decode::<WaitAnswer>(bob_wait0).view;
+
+    let (_, alice_sync) = alice.call(&server, Method::GET, "/v1/sync", None).await;
+    let alice_cursor = decode::<SyncPage>(alice_sync).cursor;
+    let (_, alice_wait0) = alice
+        .call(
+            &server,
+            Method::GET,
+            &format!("/v1/sync/wait?cursor={alice_cursor}"),
+            None,
+        )
+        .await;
+    let alice_view = decode::<WaitAnswer>(alice_wait0).view;
+
+    let bob_task = wait_in_background(
+        &server,
+        &bob,
+        format!("cursor={bob_cursor}&view={bob_view}&seconds=1"),
+    );
+    let alice_task = wait_in_background(
+        &server,
+        &alice,
+        format!("cursor={alice_cursor}&view={alice_view}&seconds=10"),
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    // Uploading a seen copy wakes neither Alice nor Bob; saving Alice's private item wakes
+    // Alice immediately while Bob continues sleeping until his 1s timeout.
+    let copy = Handover::default()
+        .seal_copy(&alice.keys, alice.user_id, alice.device_id)
+        .unwrap();
+    let (status, body) = alice
+        .call(&server, Method::PUT, "/v1/devices/seen", json(&copy))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let _ = private_item(&server, &alice, "Private Note").await;
+
+    let (status, alice_ans) = alice_task.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(decode::<WaitAnswer>(alice_ans).changed);
+
+    let (status, bob_ans) = bob_task.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(!decode::<WaitAnswer>(bob_ans).changed);
 }

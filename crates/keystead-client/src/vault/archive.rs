@@ -3,7 +3,7 @@
 //! out of search and password checks. A folder can be archived as a whole, with its logins
 //! (see docs/format.md).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -12,7 +12,7 @@ use keystead_core::ids::ItemId;
 use keystead_core::items::{Archived, MAX_ARCHIVE_REASON, Overview};
 
 use super::{
-    DELETE_STEP_LOGINS, EditOutcome, FOLDER_SEPARATOR, NewVersion, People, Vault, without_password,
+    BATCH_LOGINS, EditOutcome, FOLDER_SEPARATOR, NewVersion, People, Vault, without_password,
 };
 
 /// Where a login is, as far as working out which folders are archived goes.
@@ -39,29 +39,30 @@ pub fn in_folder(folder: &str, inside: &str) -> bool {
 /// with it before. Apps show these, with the folders inside them, in Archive rather than among
 /// the folders in use.
 pub fn archived_folders(logins: &[LoginPlace<'_>]) -> BTreeSet<String> {
-    let candidates: BTreeSet<&str> = logins
-        .iter()
-        .filter(|login| login.archived)
-        .filter_map(|login| {
-            let with = login.archived_with?;
-            login
-                .folder
-                .is_some_and(|folder| in_folder(folder, with))
-                .then_some(with)
-        })
-        .collect();
+    let mut candidates: BTreeSet<&str> = BTreeSet::new();
+    let mut seen_unarchived: HashSet<&str> = HashSet::new();
+    let mut unarchived_prefixes: HashSet<&str> = HashSet::new();
+
+    for login in logins {
+        if login.archived {
+            if let (Some(with), Some(folder)) = (login.archived_with, login.folder)
+                && in_folder(folder, with)
+            {
+                candidates.insert(with);
+            }
+        } else if let Some(folder) = login.folder
+            && seen_unarchived.insert(folder)
+        {
+            unarchived_prefixes.insert(folder);
+            for (pos, _) in folder.match_indices(FOLDER_SEPARATOR) {
+                unarchived_prefixes.insert(&folder[..pos]);
+            }
+        }
+    }
+
     candidates
         .into_iter()
-        .filter(|&candidate| {
-            logins
-                .iter()
-                .filter(|login| {
-                    login
-                        .folder
-                        .is_some_and(|folder| in_folder(folder, candidate))
-                })
-                .all(|login| login.archived)
-        })
+        .filter(|candidate| !unarchived_prefixes.contains(candidate))
         .map(str::to_owned)
         .collect()
 }
@@ -238,18 +239,19 @@ impl Vault {
 
     /// Changes several logins' overviews with `change`, which says whether it changed one,
     /// and saves those it did after one sync, a batch at a time.
-    fn change_many(
+    pub(super) fn change_many(
         &mut self,
         item_ids: &[ItemId],
         mut change: impl FnMut(&mut Overview) -> bool,
     ) -> Result<ArchivedMany> {
         self.check_server_takes_items()?;
         self.sync_first()?;
+        let roles = self.profile.role_lookup();
         let mut summary = ArchivedMany::default();
         let mut edits = Vec::new();
         for &item_id in item_ids {
             let current = self.live_item(item_id)?.clone();
-            if self.profile.item_role(&current) < Role::Edit {
+            if roles.item_role(&current) < Role::Edit {
                 summary.view_only += 1;
                 continue;
             }
@@ -262,13 +264,21 @@ impl Vault {
             let details = current.open_details(&key)?;
             edits.push((current, overview, details));
         }
-        for step in edits.chunks(DELETE_STEP_LOGINS) {
-            let mut versions = Vec::new();
+        let step_size = (edits.len() / 20).clamp(50, BATCH_LOGINS);
+        for step in edits.chunks(step_size) {
+            let mut versions = Vec::with_capacity(step.len());
             for (current, overview, details) in step {
                 let overview = self.prepare_overview(overview)?;
-                let details = without_password(&overview, self.prepare_details(details.clone())?);
-                let (item, ..) =
-                    self.seal_version(current, &overview, &details, People::Same, true)?;
+                let old_had_pw = !details.password.is_empty();
+                let cleaned = without_password(&overview, self.prepare_details(details.clone())?);
+                let pw_changed = old_had_pw && cleaned.password.is_empty();
+                let (item, ..) = self.seal_version_with_pw(
+                    current,
+                    &overview,
+                    &cleaned,
+                    People::Same,
+                    pw_changed,
+                )?;
                 versions.push(NewVersion::plain(current.clone(), item));
             }
             let (saved, changed_first) = self.put_versions(versions)?;

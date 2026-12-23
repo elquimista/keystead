@@ -879,3 +879,76 @@ fn copying_a_password_doesnt_wait_for_an_action_stuck_on_the_server() {
     let bank = silent.bank.clone();
     assert!(silent.copy_while(move |vault| vault.change_password(bank, "new".into())));
 }
+
+#[test]
+fn local_snapshot_never_touches_the_network_and_batched_ffi_calls_work() {
+    let server = Server::start();
+    let silent = SilentServer::start(&server);
+    let started = std::time::Instant::now();
+    let snapshot = silent.vault.local_snapshot().unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(
+        silent.taken.try_recv().is_err(),
+        "local_snapshot contacted the server"
+    );
+    assert_eq!(snapshot.items.len(), 1);
+    assert_eq!(snapshot.items[0].name, "Bank");
+    assert_eq!(snapshot.identity.name, "Olivia");
+    // Unblock and drop the silent listener thread cleanly.
+    let _ = std::net::TcpStream::connect(snapshot.identity.server.trim_start_matches("http://"));
+    silent.taken.recv().unwrap();
+    silent.release.send(()).unwrap();
+    silent.holding.join().unwrap();
+
+    // Verify SyncResult.changed, batched move/tile APIs, and lock-free export_logins.
+    let server = Server::start();
+    let owner = Vault::setup(
+        server.profile("batch-owner"),
+        server.url.clone(),
+        server.setup_code.clone(),
+        "Olivia".into(),
+        account_secret(),
+        new_device_id(),
+        "Test Mac".into(),
+        signer(),
+    )
+    .unwrap();
+    owner.create_folder("Alpha".into()).unwrap();
+    owner.create_folder("Beta".into()).unwrap();
+    let mut ids = Vec::new();
+    for idx in 0..3 {
+        ids.push(
+            owner
+                .add_login(
+                    Some("Alpha".into()),
+                    LoginFields {
+                        name: format!("Login {idx}"),
+                        username: "ops".into(),
+                        url: "https://example.com".into(),
+                        password: format!("pw-{idx}"),
+                        notes: String::new(),
+                        one_time_code: String::new(),
+                        fields: Vec::new(),
+                        description: String::new(),
+                        password_label: String::new(),
+                        tile_color: "blue".into(),
+                        tile_icon: "symbol:key".into(),
+                        tile_image: None,
+                        sign_in: String::new(),
+                        sign_in_login: String::new(),
+                        related: Vec::new(),
+                    },
+                )
+                .unwrap(),
+        );
+    }
+    assert!(!owner.sync().unwrap().changed);
+    let moved = owner.move_logins(ids.clone(), Some("Beta".into())).unwrap();
+    assert_eq!(moved.moved, 3);
+    let reset = owner.reset_tiles(ids).unwrap();
+    assert_eq!(reset.changed, 3);
+    let exported = owner
+        .export_logins("correct horse battery staple".into())
+        .unwrap();
+    assert_eq!(exported.logins, 3);
+}

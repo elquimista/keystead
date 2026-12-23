@@ -6,8 +6,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use keystead_core::api::{PasswordAges, Role};
-use keystead_core::ids::{FolderId, ItemId};
-use keystead_core::keys::FolderKey;
+use keystead_core::ids::ItemId;
 use keystead_core::settings::HealthProblem;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -232,27 +231,14 @@ impl Vault {
     /// once, and sets aside the ones to score (see `HealthCheck`).
     pub fn begin_health(&mut self, now: i64) -> Result<HealthCheck> {
         let rows = self.list()?;
-        let mut folder_keys: HashMap<FolderId, Vec<FolderKey>> = HashMap::new();
         let mut checks = Vec::new();
         let mut to_score = Vec::new();
         for (index, row) in rows.iter().enumerate() {
             let Ok(item) = self.live_item(row.id) else {
                 continue;
             };
-            let folder = item
-                .folder_id
-                .filter(|folder_id| self.profile.folders.contains_key(folder_id));
-            if let Some(folder_id) = folder {
-                // One that doesn't open leaves its logins out, as each would be on its own.
-                folder_keys.entry(folder_id).or_insert_with(|| {
-                    self.profile
-                        .folder_keys(&self.keys, &self.groups, folder_id)
-                        .unwrap_or_default()
-                });
-            }
-            let keys = folder.map_or(&[][..], |folder_id| &folder_keys[&folder_id]);
             // One saved by a newer app can't be opened here; it's left out.
-            let Ok(key) = self.item_key_with(item, keys) else {
+            let Ok(key) = self.item_key(item) else {
                 continue;
             };
             let Ok(details) = item.open_details(&key) else {
@@ -326,11 +312,22 @@ impl Vault {
         for check in &checks {
             by_password.entry(check.digest).or_default().push(check.row);
         }
-        let labels: HashMap<usize, String> = by_password
-            .values()
-            .filter(|members| members.len() > 1)
-            .flat_map(|members| reused_labels(&rows, members))
-            .collect();
+        // Sort each reused-password group once (`O(K log K)` total instead of `O(K^2 log K)`).
+        let mut sorted_reused: HashMap<[u8; 32], Vec<(usize, String, ItemId)>> = HashMap::new();
+        for (&digest, members) in &by_password {
+            if members.len() > 1 {
+                let mut labels = reused_labels(&rows, members);
+                let mut group: Vec<(usize, String, ItemId)> = members
+                    .iter()
+                    .map(|&member| {
+                        let label = labels.remove(&member).unwrap_or_default();
+                        (member, label, rows[member].id)
+                    })
+                    .collect();
+                group.sort_by(|a, b| a.1.cmp(&b.1));
+                sorted_reused.insert(digest, group);
+            }
+        }
 
         let mut ignores = self.settings().health_ignored;
         let mut health = PasswordHealth {
@@ -344,13 +341,15 @@ impl Vault {
             let weak = check.weak.unwrap_or(false);
             self.health_scores.insert(row.id, (check.version, weak));
             health.checked += 1;
-            let mut reused: Vec<(String, ItemId)> = by_password[&check.digest]
-                .iter()
-                .filter(|&&other| other != index)
-                .map(|other| (labels[other].clone(), rows[*other].id))
-                .collect();
-            reused.sort_by(|a, b| a.0.cmp(&b.0));
-            let (reused_with, reused_ids): (Vec<String>, Vec<ItemId>) = reused.into_iter().unzip();
+            let (reused_with, reused_ids): (Vec<String>, Vec<ItemId>) =
+                match sorted_reused.get(&check.digest) {
+                    Some(group) => group
+                        .iter()
+                        .filter(|(other, ..)| *other != index)
+                        .map(|(_, label, id)| (label.clone(), *id))
+                        .unzip(),
+                    None => (Vec::new(), Vec::new()),
+                };
             let old_since = ages
                 .as_ref()
                 .and_then(|ages| ages.get(&row.id).copied())

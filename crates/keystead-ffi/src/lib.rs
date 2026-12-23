@@ -115,6 +115,98 @@ pub struct SharedLogins {
     pub changed_first: u32,
 }
 
+/// A picture to put on a login's tile in [`Vault::set_tile_images`].
+#[derive(uniffi::Record)]
+pub struct TileImageUpdate {
+    pub item_id: String,
+    pub png: Vec<u8>,
+}
+
+/// What changing several logins' tiles at once did.
+#[derive(uniffi::Record)]
+pub struct ChangedLogins {
+    pub changed: u32,
+    pub unchanged: u32,
+    pub view_only: u32,
+    pub changed_first: u32,
+}
+
+impl From<keystead_client::ArchivedMany> for ChangedLogins {
+    fn from(summary: keystead_client::ArchivedMany) -> Self {
+        Self {
+            changed: count(summary.changed),
+            unchanged: count(summary.unchanged),
+            view_only: count(summary.view_only),
+            changed_first: count(summary.changed_first),
+        }
+    }
+}
+
+/// What moving several logins at once did.
+#[derive(uniffi::Record)]
+pub struct MovedLogins {
+    pub moved: u32,
+    pub already: u32,
+    pub not_allowed: u32,
+    pub changed_first: u32,
+}
+
+impl From<keystead_client::MovedMany> for MovedLogins {
+    fn from(summary: keystead_client::MovedMany) -> Self {
+        Self {
+            moved: count(summary.moved),
+            already: count(summary.already),
+            not_allowed: count(summary.not_allowed),
+            changed_first: count(summary.changed_first),
+        }
+    }
+}
+
+/// What the server supports according to the last cached health check or local profile
+/// state, read without contacting the server.
+#[derive(uniffi::Record, Clone, Copy)]
+pub struct LocalAbilities {
+    pub names_passwords: bool,
+    pub tiles: bool,
+    pub website_icons: bool,
+    pub sign_in: bool,
+    pub related: bool,
+    pub archive: bool,
+    pub avatars: bool,
+}
+
+impl From<keystead_client::LocalAbilities> for LocalAbilities {
+    fn from(abilities: keystead_client::LocalAbilities) -> Self {
+        Self {
+            names_passwords: abilities.names_passwords,
+            tiles: abilities.tiles,
+            website_icons: abilities.website_icons,
+            sign_in: abilities.sign_in,
+            related: abilities.related,
+            archive: abilities.archive,
+            avatars: abilities.avatars,
+        }
+    }
+}
+
+/// Everything the desktop apps need from the local copy on unlock or after a sync, read
+/// under a single vault lock without contacting the server.
+#[derive(uniffi::Record)]
+pub struct LocalSnapshot {
+    pub identity: Identity,
+    pub items: Vec<ItemSummary>,
+    pub archived_folders: Vec<String>,
+    pub too_new: u32,
+    pub folders: Vec<FolderSummary>,
+    pub to_change: Vec<ToChange>,
+    pub groups: Vec<GroupSummary>,
+    pub known_users: Vec<User>,
+    pub kit_devices: Vec<AccountDevice>,
+    pub kit_change: Option<KitChange>,
+    pub owner_change_notice: Option<OwnerChangeNotice>,
+    pub abilities: LocalAbilities,
+}
+
 /// A site whose icon some logins can take, fetched once for them all.
 #[derive(uniffi::Record)]
 pub struct WebsiteIconJob {
@@ -1012,6 +1104,10 @@ pub struct SyncResult {
     /// After the owner's change of their kit: invites nobody had used, which stopped
     /// working, to send again.
     pub revoked_invites: Vec<String>,
+    /// Whether the local vault's items, folders, groups, directory, exposures, avatars or
+    /// settings changed during this sync (false for idle or self-echo cursor advances).
+    #[uniffi(default = true)]
+    pub changed: bool,
 }
 
 impl From<SyncSummary> for SyncResult {
@@ -1026,6 +1122,7 @@ impl From<SyncSummary> for SyncResult {
             kit_changed: summary.kit_changed,
             kit_change_ended: summary.kit_change_ended,
             revoked_invites: summary.revoked_invites,
+            changed: summary.changed,
         }
     }
 }
@@ -1194,17 +1291,68 @@ impl Vault {
     }
 
     pub fn identity(&self) -> Result<Identity, CoreError> {
-        let whoami = self.vault()?.whoami();
-        Ok(Identity {
-            name: whoami.name,
-            user_id: whoami.user_id.0,
-            fingerprint: whoami.fingerprint,
-            server: whoami.server,
-            is_owner: whoami.is_owner,
-            owner_fingerprint: whoami.owner_fingerprint,
-            escrow: whoami.escrow,
-            recovering: whoami.recovering,
-            private_connection: whoami.private_connection,
+        Ok(identity_from(self.vault()?.whoami()))
+    }
+
+    /// Reads the entire unlocked local state under a single vault lock without contacting
+    /// the server, for instant offline-safe unlock and post-sync reloads.
+    pub fn local_snapshot(&self) -> Result<LocalSnapshot, CoreError> {
+        let vault = self.vault()?;
+        let identity = identity_from(vault.whoami());
+        let items: Vec<ItemSummary> = vault.list()?.into_iter().map(item_summary_from).collect();
+        let archived_folders = if items.iter().any(|item| item.archived_with.is_some()) {
+            let places: Vec<keystead_client::LoginPlace<'_>> = items
+                .iter()
+                .filter_map(|item| {
+                    item.folder
+                        .as_deref()
+                        .map(|folder| keystead_client::LoginPlace {
+                            folder: Some(folder),
+                            archived: item.archived_at.is_some(),
+                            archived_with: item.archived_with.as_deref(),
+                        })
+                })
+                .collect();
+            keystead_client::archived_folders(&places)
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let too_new = u32::try_from(vault.too_new()).unwrap_or(u32::MAX);
+        let folders = vault
+            .folder_roles()?
+            .into_iter()
+            .map(|(id, name, role)| FolderSummary {
+                id: id.to_string(),
+                name,
+                role: role.into(),
+            })
+            .collect();
+        let to_change = vault.to_change()?.into_iter().map(to_change_from).collect();
+        let groups = vault.groups().into_iter().map(group_summary_from).collect();
+        let known_users = vault.known_users().into_iter().map(User::from).collect();
+        let kit_devices = vault
+            .kit_devices()
+            .into_iter()
+            .map(AccountDevice::from)
+            .collect();
+        let kit_change = vault.kit_change().map(kit_change_from);
+        let owner_change_notice = vault.owner_change_notice().map(owner_change_from);
+        let abilities = vault.local_abilities().into();
+        Ok(LocalSnapshot {
+            identity,
+            items,
+            archived_folders,
+            too_new,
+            folders,
+            to_change,
+            groups,
+            known_users,
+            kit_devices,
+            kit_change,
+            owner_change_notice,
+            abilities,
         })
     }
 
@@ -1315,25 +1463,12 @@ impl Vault {
 
     /// A change of this account's kit while it waits, as the last sync said.
     pub fn kit_change(&self) -> Result<Option<KitChange>, CoreError> {
-        Ok(self.vault()?.kit_change().map(|change| KitChange {
-            here: change.here,
-            device_name: change.device_name,
-            started_at: change.started_at,
-            until: change.until,
-            fingerprint: change.fingerprint,
-            owner: change.owner,
-        }))
+        Ok(self.vault()?.kit_change().map(kit_change_from))
     }
 
     /// That the team's owner changed their Recovery Kit, until dismissed.
     pub fn owner_change_notice(&self) -> Result<Option<OwnerChangeNotice>, CoreError> {
-        Ok(self
-            .vault()?
-            .owner_change_notice()
-            .map(|notice| OwnerChangeNotice {
-                at: notice.at,
-                fingerprint: notice.fingerprint.clone(),
-            }))
+        Ok(self.vault()?.owner_change_notice().map(owner_change_from))
     }
 
     pub fn dismiss_owner_change_notice(&self) -> Result<(), CoreError> {
@@ -1428,51 +1563,7 @@ impl Vault {
             .vault()?
             .list()?
             .into_iter()
-            .map(|row| ItemSummary {
-                id: row.id.to_string(),
-                folder: row.folder,
-                name: row.name,
-                username: row.username,
-                url: row.url,
-                owner: row.owner,
-                shared_with: row.shared_with,
-                shared_with_groups: row.shared_with_groups,
-                shared_with_me: row.shared_with_me,
-                role: row.role.into(),
-                has_one_time_code: row.has_one_time_code,
-                fields: row.fields,
-                description: row.description,
-                password_label: row.password_label,
-                tile_color: row.tile_color,
-                tile_icon: row.tile_icon,
-                tile_image_id: row.tile_image_id,
-                sign_in: row.sign_in,
-                sign_in_name: row.sign_in_name,
-                sign_in_login: row
-                    .sign_in_login
-                    .map(|id| id.to_string())
-                    .unwrap_or_default(),
-                archived_at: row.archived_at,
-                archive_reason: row.archive_reason,
-                archived_with: row.archived_with,
-                related: row
-                    .related
-                    .into_iter()
-                    .map(|related| RelatedLogin {
-                        login: related.login.to_string(),
-                        label: related.label,
-                    })
-                    .collect(),
-                shown_fields: row
-                    .shown_fields
-                    .into_iter()
-                    .map(|(name, value)| LoginField {
-                        name,
-                        value,
-                        hidden: false,
-                    })
-                    .collect(),
-            })
+            .map(item_summary_from)
             .collect())
     }
 
@@ -1634,6 +1725,28 @@ impl Vault {
     pub fn reset_tile(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
         let item_id = item_id_from(&item_id)?;
         Ok(self.synced_vault()?.reset_tile(item_id)?.into())
+    }
+
+    /// Puts website or custom pictures on several logins' tiles in batch requests.
+    pub fn set_tile_images(
+        &self,
+        updates: Vec<TileImageUpdate>,
+    ) -> Result<ChangedLogins, CoreError> {
+        let pairs = updates
+            .into_iter()
+            .map(|update| Ok((item_id_from(&update.item_id)?, update.png)))
+            .collect::<Result<Vec<_>, CoreError>>()?;
+        Ok(self.synced_vault()?.set_tile_images(&pairs)?.into())
+    }
+
+    /// Puts several logins' tiles back to their letter on the automatic colour in batch
+    /// requests.
+    pub fn reset_tiles(&self, item_ids: Vec<String>) -> Result<ChangedLogins, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.synced_vault()?.reset_tiles(&ids)?.into())
     }
 
     /// Whether the server stores logins whose tile has a colour or icon (0.26.0 and
@@ -1946,6 +2059,23 @@ impl Vault {
             .into())
     }
 
+    /// Moves several logins at once to another folder, or out of folders as yours (`None`),
+    /// in batch requests.
+    pub fn move_logins(
+        &self,
+        item_ids: Vec<String>,
+        to_folder: Option<String>,
+    ) -> Result<MovedLogins, CoreError> {
+        let ids = item_ids
+            .iter()
+            .map(|id| item_id_from(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self
+            .synced_vault()?
+            .move_many(&ids, to_folder.as_deref())?
+            .into())
+    }
+
     /// Deletes a login for everyone who can open it.
     pub fn delete_login(&self, item_id: String) -> Result<SaveOutcome, CoreError> {
         Ok(self.synced_vault()?.delete(item_id_from(&item_id)?)?.into())
@@ -2029,9 +2159,11 @@ impl Vault {
     }
 
     /// Every login you can open, from the local copy, in a KeePass file (.kdbx) encrypted
-    /// with `passphrase`.
+    /// with `passphrase`. The vault lock is released before Argon2id encryption runs, so
+    /// copying passwords meanwhile doesn't wait.
     pub fn export_logins(&self, passphrase: String) -> Result<ExportedFile, CoreError> {
-        let export = self.vault()?.export_kdbx(&passphrase)?;
+        let prepared = self.vault()?.prepare_export_kdbx(&passphrase)?;
+        let export = prepared.encrypt(&passphrase)?;
         Ok(ExportedFile {
             logins: count(export.logins),
             left_out: count(export.left_out),
@@ -2188,14 +2320,7 @@ impl Vault {
             .vault()?
             .to_change()?
             .into_iter()
-            .map(|row| ToChange {
-                item_id: row.item_id.to_string(),
-                name: row.name,
-                folder: row.folder,
-                user_id: row.user_id.0,
-                user_name: row.user_name,
-                since: row.since,
-            })
+            .map(to_change_from)
             .collect())
     }
 
@@ -2264,6 +2389,12 @@ impl Vault {
     pub fn dismiss_all_to_change(&self, user_id: i64) -> Result<u32, CoreError> {
         let count = self.vault()?.dismiss_all(UserId(user_id))?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// Takes a login off To Change for everyone listed on it, in one request and one save.
+    pub fn dismiss_item_to_change(&self, item_id: String) -> Result<u32, CoreError> {
+        let dismissed = self.vault()?.dismiss_item(item_id_from(&item_id)?)?;
+        Ok(count(dismissed))
     }
 
     /// Adds a login to a folder, or with no folder as yours alone until you share it.
@@ -2389,23 +2520,7 @@ impl Vault {
             .vault()?
             .groups()
             .into_iter()
-            .map(|group| GroupSummary {
-                id: group.id.to_string(),
-                name: group.name,
-                members: group
-                    .members
-                    .into_iter()
-                    .map(|member| GroupMember {
-                        user_id: member.user_id.0,
-                        name: member.name,
-                        is_manager: member.manager,
-                        is_me: member.me,
-                    })
-                    .collect(),
-                is_member: group.member,
-                can_manage: group.can_manage,
-                can_add: group.can_add,
-            })
+            .map(group_summary_from)
             .collect())
     }
 
@@ -3261,6 +3376,117 @@ fn item_id_from(text: &str) -> Result<ItemId, CoreError> {
 fn invalid(message: &str) -> CoreError {
     CoreError::InvalidInput {
         message: message.to_owned(),
+    }
+}
+
+fn identity_from(whoami: keystead_client::Whoami) -> Identity {
+    Identity {
+        name: whoami.name,
+        user_id: whoami.user_id.0,
+        fingerprint: whoami.fingerprint,
+        server: whoami.server,
+        is_owner: whoami.is_owner,
+        owner_fingerprint: whoami.owner_fingerprint,
+        escrow: whoami.escrow,
+        recovering: whoami.recovering,
+        private_connection: whoami.private_connection,
+    }
+}
+
+fn item_summary_from(row: keystead_client::ItemRow) -> ItemSummary {
+    ItemSummary {
+        id: row.id.to_string(),
+        folder: row.folder,
+        name: row.name,
+        username: row.username,
+        url: row.url,
+        owner: row.owner,
+        shared_with: row.shared_with,
+        shared_with_groups: row.shared_with_groups,
+        shared_with_me: row.shared_with_me,
+        role: row.role.into(),
+        has_one_time_code: row.has_one_time_code,
+        fields: row.fields,
+        description: row.description,
+        password_label: row.password_label,
+        tile_color: row.tile_color,
+        tile_icon: row.tile_icon,
+        tile_image_id: row.tile_image_id,
+        sign_in: row.sign_in,
+        sign_in_name: row.sign_in_name,
+        sign_in_login: row
+            .sign_in_login
+            .map(|id| id.to_string())
+            .unwrap_or_default(),
+        archived_at: row.archived_at,
+        archive_reason: row.archive_reason,
+        archived_with: row.archived_with,
+        related: row
+            .related
+            .into_iter()
+            .map(|related| RelatedLogin {
+                login: related.login.to_string(),
+                label: related.label,
+            })
+            .collect(),
+        shown_fields: row
+            .shown_fields
+            .into_iter()
+            .map(|(name, value)| LoginField {
+                name,
+                value,
+                hidden: false,
+            })
+            .collect(),
+    }
+}
+
+fn to_change_from(row: keystead_client::ToChangeRow) -> ToChange {
+    ToChange {
+        item_id: row.item_id.to_string(),
+        name: row.name,
+        folder: row.folder,
+        user_id: row.user_id.0,
+        user_name: row.user_name,
+        since: row.since,
+    }
+}
+
+fn group_summary_from(group: keystead_client::GroupRow) -> GroupSummary {
+    GroupSummary {
+        id: group.id.to_string(),
+        name: group.name,
+        members: group
+            .members
+            .into_iter()
+            .map(|member| GroupMember {
+                user_id: member.user_id.0,
+                name: member.name,
+                is_manager: member.manager,
+                is_me: member.me,
+            })
+            .collect(),
+        is_member: group.member,
+        can_manage: group.can_manage,
+        can_add: group.can_add,
+    }
+}
+
+fn kit_change_from(change: keystead_client::KitChangeState) -> KitChange {
+    KitChange {
+        here: change.here,
+        device_name: change.device_name,
+        started_at: change.started_at,
+        until: change.until,
+        fingerprint: change.fingerprint,
+        owner: change.owner,
+    }
+}
+
+fn owner_change_from(notice: &keystead_client::profile::OwnerChangeNotice) -> OwnerChangeNotice {
+    OwnerChangeNotice {
+        at: notice.at,
+        fingerprint: notice.fingerprint.clone(),
     }
 }
 

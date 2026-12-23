@@ -55,7 +55,19 @@ internal sealed class PersonCircle : Grid
     private void Show()
     {
         initials.Text = Tiles.Initials(PersonName ?? "");
-        picture.Fill = Picture is { } image ? new ImageBrush(image) { Stretch = Stretch.UniformToFill } : null;
+        if (Picture is { } image)
+        {
+            var brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            if (image.IsFrozen)
+            {
+                brush.Freeze();
+            }
+            picture.Fill = brush;
+        }
+        else
+        {
+            picture.Fill = null;
+        }
         picture.Visibility = Picture is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -68,10 +80,11 @@ internal sealed class PersonCircle : Grid
         }
         try
         {
+            using var stream = new MemoryStream(png, writable: false);
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = new MemoryStream(png);
+            image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
             return image;

@@ -171,6 +171,7 @@ impl Vault {
                 .get_mut(&folder_id)
                 .expect("checked above")
                 .entries = candidate.entries;
+            self.profile.invalidate_cache();
         }
         Ok(members)
     }
@@ -304,6 +305,7 @@ impl Vault {
     pub(super) fn keep_folder_entry(&mut self, folder_id: FolderId, entry: FolderEntry) {
         if let Some(record) = self.profile.folders.get_mut(&folder_id) {
             record.entries.push(entry);
+            self.profile.invalidate_cache();
         }
     }
 
@@ -398,6 +400,7 @@ impl Vault {
         if let Some(record) = self.profile.groups.get_mut(&group_id) {
             record.entries.push(entry);
         }
+        self.profile.invalidate_cache();
     }
 
     /// Whether `user` is among a group's signed members: whether this device may give
@@ -417,9 +420,13 @@ impl Vault {
     /// account can sign for, so they stop depending on the server's word. Problems wait
     /// for the next sync.
     pub(super) fn sign_members_from_before(&mut self) {
+        if self.signed_members_at == Some(self.profile.changes) {
+            return;
+        }
         if !self.membership().unwrap_or(false) {
             return;
         }
+        let mut all_ok = true;
         let groups: Vec<GroupId> = self
             .profile
             .team_groups
@@ -429,7 +436,9 @@ impl Vault {
             .map(|latest| latest.group_id)
             .collect();
         for group_id in groups {
-            let _ = self.sign_group_members(group_id);
+            if self.sign_group_members(group_id).is_err() {
+                all_ok = false;
+            }
         }
         // Folders nobody signed for, and with a server that keeps roles, the ones whose
         // roles nobody signed.
@@ -445,7 +454,12 @@ impl Vault {
             .map(|(&folder_id, _)| folder_id)
             .collect();
         for folder_id in folders {
-            let _ = self.sign_folder_members(folder_id);
+            if self.sign_folder_members(folder_id).is_err() {
+                all_ok = false;
+            }
+        }
+        if all_ok {
+            self.signed_members_at = Some(self.profile.changes);
         }
     }
 }

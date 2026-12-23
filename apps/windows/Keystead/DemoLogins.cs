@@ -239,6 +239,29 @@ internal sealed class DemoLogins : ILoginSource
         ["13"] = ([new(2, "Mo Chen", Role.Manage, false), new(1, "Sam Rivera", Role.View, true)], []),
     };
 
+    public LocalSnapshot LocalSnapshot()
+    {
+        var takesAvatars = ServerTakesAvatars();
+        var currentItems = Items();
+        var archived = currentItems.Any(item => item.ArchivedWith is not null)
+            ? KeysteadFfiMethods.ArchivedFolders(
+                [.. currentItems.Select(item => new FolderLogin(item.Folder, item.ArchivedAt is not null, item.ArchivedWith))])
+            : [];
+        return new LocalSnapshot(
+            Identity: Me,
+            Items: currentItems,
+            ArchivedFolders: archived,
+            TooNew: 0,
+            Folders: FolderSummaries(),
+            ToChange: ToChange(),
+            Groups: Groups(),
+            KnownUsers: KnownUsers(),
+            KitDevices: [],
+            KitChange: null,
+            OwnerChangeNotice: null,
+            Abilities: new LocalAbilities(true, true, true, true, true, true, takesAvatars));
+    }
+
     public ItemSummary[] Items()
     {
         lock (gate)
@@ -280,6 +303,8 @@ internal sealed class DemoLogins : ILoginSource
             return [.. users];
         }
     }
+
+    public User[] KnownUsers() => Users();
 
     public int WaitingForApproval()
     {
@@ -1087,6 +1112,38 @@ internal sealed class DemoLogins : ILoginSource
         }
     }
 
+    public ChangedLogins SetTileImages(TileImageUpdate[] updates)
+    {
+        uint changed = 0, unchanged = 0, viewOnly = 0;
+        foreach (var update in updates)
+        {
+            Thread.Sleep(JobDelay);
+            lock (gate)
+            {
+                var index = logins.FindIndex(login => login.Id == update.ItemId);
+                if (index < 0)
+                {
+                    continue;
+                }
+                if (logins[index].Role == Role.View)
+                {
+                    viewOnly++;
+                    continue;
+                }
+                var imageId = KeysteadFfiMethods.TileImageId(update.Png);
+                if (logins[index].TileImageId == imageId && logins[index].TileIcon.Length == 0)
+                {
+                    unchanged++;
+                    continue;
+                }
+                tileImages[update.ItemId] = update.Png;
+                logins[index] = logins[index] with { TileImageId = imageId, TileIcon = "" };
+                changed++;
+            }
+        }
+        return new ChangedLogins(changed, unchanged, viewOnly, 0);
+    }
+
     public SaveOutcome ResetTile(string itemId)
     {
         lock (gate)
@@ -1096,6 +1153,38 @@ internal sealed class DemoLogins : ILoginSource
             logins[index] = logins[index] with { TileImageId = "", TileIcon = "", TileColor = "" };
             return new SaveOutcome.Saved(5);
         }
+    }
+
+    public ChangedLogins ResetTiles(string[] itemIds)
+    {
+        uint changed = 0, unchanged = 0, viewOnly = 0;
+        foreach (var itemId in itemIds)
+        {
+            Thread.Sleep(JobDelay);
+            lock (gate)
+            {
+                var index = logins.FindIndex(login => login.Id == itemId);
+                if (index < 0)
+                {
+                    continue;
+                }
+                if (logins[index].Role == Role.View)
+                {
+                    viewOnly++;
+                    continue;
+                }
+                if (logins[index].TileImageId.Length == 0 && logins[index].TileIcon.Length == 0
+                    && logins[index].TileColor.Length == 0)
+                {
+                    unchanged++;
+                    continue;
+                }
+                tileImages.Remove(itemId);
+                logins[index] = logins[index] with { TileImageId = "", TileIcon = "", TileColor = "" };
+                changed++;
+            }
+        }
+        return new ChangedLogins(changed, unchanged, viewOnly, 0);
     }
 
     /// One at a time, slowly enough to see the dialog's bar move.
@@ -1123,6 +1212,38 @@ internal sealed class DemoLogins : ILoginSource
             logins[index] = logins[index] with { Folder = folder };
             return new SaveOutcome.Saved(3);
         }
+    }
+
+    public MovedLogins MoveLogins(string[] itemIds, string? folder)
+    {
+        uint moved = 0, already = 0, notAllowed = 0;
+        foreach (var itemId in itemIds)
+        {
+            Thread.Sleep(JobDelay);
+            lock (gate)
+            {
+                var index = logins.FindIndex(login => login.Id == itemId);
+                if (index < 0)
+                {
+                    continue;
+                }
+                var current = logins[index];
+                if (current.Role == Role.View || current.Owner is not null || (current.Folder is null && current.SharedWithMe))
+                {
+                    notAllowed++;
+                }
+                else if (current.Folder == folder)
+                {
+                    already++;
+                }
+                else
+                {
+                    logins[index] = current with { Folder = folder };
+                    moved++;
+                }
+            }
+        }
+        return new MovedLogins(moved, already, notAllowed, 0);
     }
 
     public uint ArchiveLogins(string[] itemIds, string reason)
@@ -1215,14 +1336,18 @@ internal sealed class DemoLogins : ILoginSource
             var checkable = logins
                 .Where(login => login.ArchivedAt is null && login.SignIn.Length == 0 && login.Role != Role.View)
                 .ToList();
+            var checkableById = checkable.ToDictionary(login => login.Id);
             var found = new List<HealthLogin>();
             foreach (var (id, weak, reused, yearsOld) in findings)
             {
-                if (checkable.FirstOrDefault(login => login.Id == id) is not { } login || Changed(id))
+                if (!checkableById.TryGetValue(id, out var login) || Changed(id))
                 {
                     continue;
                 }
-                var same = checkable.Where(other => reused.Contains(other.Id) && !Changed(other.Id)).ToList();
+                var same = reused
+                    .Where(otherId => !Changed(otherId) && checkableById.ContainsKey(otherId))
+                    .Select(otherId => checkableById[otherId])
+                    .ToList();
                 long? oldSince = yearsOld is { } years && !OldServer ? DateTimeOffset.UtcNow.AddDays(-365.25 * years).ToUnixTimeSeconds() : null;
                 var problems = new List<HealthProblem>();
                 if (weak)
@@ -1274,8 +1399,9 @@ internal sealed class DemoLogins : ILoginSource
     {
         lock (gate)
         {
+            var byId = logins.ToDictionary(login => login.Id);
             return [.. exposed
-                .Select(entry => (entry.UserId, Login: logins.FirstOrDefault(login => login.Id == entry.ItemId)))
+                .Select(entry => (entry.UserId, Login: byId.GetValueOrDefault(entry.ItemId)))
                 .Where(pair => pair.Login is { ArchivedAt: null, SignIn: "" } && pair.Login.Role != Role.View)
                 .Select(pair => new ToChange(pair.Login!.Id, pair.Login.Name, pair.Login.Folder, pair.UserId, "Pat Morgan", PatLeft))];
         }
@@ -1286,6 +1412,14 @@ internal sealed class DemoLogins : ILoginSource
         lock (gate)
         {
             exposed.RemoveAll(entry => entry.ItemId == itemId && entry.UserId == userId);
+        }
+    }
+
+    public uint DismissItemToChange(string itemId)
+    {
+        lock (gate)
+        {
+            return (uint)exposed.RemoveAll(entry => entry.ItemId == itemId);
         }
     }
 

@@ -3,18 +3,24 @@
 //! Configuration comes from environment variables:
 //! - `KEYSTEAD_LISTEN`: address to listen on (default `127.0.0.1:8080`)
 //! - `KEYSTEAD_DATA`: folder for the database (default `./keystead-data`)
+//! - `KEYSTEAD_READERS`: reader connection pool size (default `24`, range `2..=128`)
+//! - `KEYSTEAD_SQLITE_SYNC`: `full` (default) or `normal`
 //! - `KEYSTEAD_OWNER_CHANGE_WAIT`: seconds the owner's change of their Recovery Kit waits
 //!   (default 72 hours); for checks on a throwaway server, never a real one
 //!
-//! `keystead-server healthcheck` asks a running server for `/v1/health` and exits
-//! non-zero if it doesn't answer. Container images without `curl` use it as their health
-//! check.
+//! Subcommands:
+//! - `keystead-server healthcheck`: asks a running server for `/v1/health` and exits
+//!   non-zero if it doesn't answer. Container images without `curl` use it as their health
+//!   check.
+//! - `keystead-server backup <destination>`: writes an online transactionally consistent
+//!   SQLite snapshot via `VACUUM INTO` without stopping the server or dropping sessions.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use axum::serve::ListenerExt;
 use keystead_server::AppState;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
@@ -22,18 +28,34 @@ const DEFAULT_DATA: &str = "keystead-data";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let listen: SocketAddr = std::env::var("KEYSTEAD_LISTEN")
-        .unwrap_or_else(|_| DEFAULT_LISTEN.to_owned())
-        .parse()?;
-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+    let mut args = std::env::args().skip(1);
+    let subcommand = args.next();
+    if subcommand.as_deref() == Some("healthcheck") {
+        let listen: SocketAddr = std::env::var("KEYSTEAD_LISTEN")
+            .unwrap_or_else(|_| DEFAULT_LISTEN.to_owned())
+            .parse()?;
         return healthcheck(listen);
     }
 
     let data =
         PathBuf::from(std::env::var("KEYSTEAD_DATA").unwrap_or_else(|_| DEFAULT_DATA.to_owned()));
+    let db_path = data.join("keystead.sqlite");
+
+    if subcommand.as_deref() == Some("backup") {
+        let destination = PathBuf::from(
+            args.next()
+                .ok_or("usage: keystead-server backup <destination>")?,
+        );
+        AppState::backup_database(&db_path, &destination).await?;
+        return Ok(());
+    }
+
+    let listen: SocketAddr = std::env::var("KEYSTEAD_LISTEN")
+        .unwrap_or_else(|_| DEFAULT_LISTEN.to_owned())
+        .parse()?;
     std::fs::create_dir_all(&data)?;
 
-    let mut state = AppState::open(&data.join("keystead.sqlite")).await?;
+    let mut state = AppState::open(&db_path).await?;
     if let Some(seconds) = std::env::var("KEYSTEAD_OWNER_CHANGE_WAIT")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -50,9 +72,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Housekeeping (forgetting what deleted logins kept past 30 days), now and every hour.
+    // Housekeeping (forgetting what deleted logins kept past 30 days and passive WAL
+    // checkpointing), delayed 60 seconds after startup so reconnect bursts don't contend
+    // with `tidy` on the writer, then every hour.
     let tidying = state.clone();
     tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
         let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             hourly.tick().await;
@@ -62,7 +87,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let listener = tokio::net::TcpListener::bind(listen).await?;
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await?
+        .tap_io(|tcp_stream| {
+            let _ = tcp_stream.set_nodelay(true);
+        });
     println!(
         "keystead-server {} listening on {listen}, data in {}",
         keystead_core::VERSION,

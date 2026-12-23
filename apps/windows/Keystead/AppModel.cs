@@ -63,6 +63,35 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    /// Fired once when a batched multi-property update finishes, so the window updates once.
+    public event Action? ChangesApplied;
+
+    private int batchDepth;
+    private bool batchDirty;
+
+    public bool IsBatchingChanges => batchDepth > 0;
+
+    private BatchScope BatchChanges() => new(this);
+
+    private readonly struct BatchScope : IDisposable
+    {
+        private readonly AppModel model;
+
+        public BatchScope(AppModel model)
+        {
+            this.model = model;
+            model.batchDepth++;
+        }
+
+        public void Dispose()
+        {
+            if (--model.batchDepth == 0 && model.batchDirty)
+            {
+                model.batchDirty = false;
+                model.ChangesApplied?.Invoke();
+            }
+        }
+    }
 
     private Phase phase;
     public Phase Phase
@@ -511,12 +540,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         StartLogins(new VaultSource(opened));
         // So the first sync takes where the server stands, and the first wait goes on from
         // there rather than answering at once and calling for the same sync again.
-        Me = await Task.Run(() =>
-        {
-            opened.WillWaitForChanges();
-            return opened.Identity();
-        });
-        await ReloadAsync();
+        await Task.Run(opened.WillWaitForChanges);
+        await ReloadAsync(afterUnlock: true);
         ReturnToPlace();
         Phase = Phase.Unlocked;
         await SyncAsync();
@@ -581,18 +606,29 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             KeepOrDropNewSecret(result);
             if (vault == open)
             {
-                Me = await Task.Run(open.Identity);
-                await AfterSyncAsync(open, result);
-                await ReloadAsync();
-                if (IsDeletedPage)
+                var anythingChanged = result.Changed || result.KitChanged || result.KitChangeEnded
+                    || result.Approved.Length > 0 || result.RevokedInvites.Length > 0;
+                if (anythingChanged)
                 {
-                    await ReloadDeletedAsync();
+                    ApplySyncKitEvents(result);
+                    await ReloadAsync();
+                    if (IsDeletedPage)
+                    {
+                        await ReloadDeletedAsync();
+                    }
+                    else if (IsPeoplePage || IsGroupsPage)
+                    {
+                        await ReloadPeopleAsync();
+                    }
                 }
-                else if (IsPeoplePage || IsGroupsPage)
+                else if (health is null)
                 {
-                    await ReloadPeopleAsync();
+                    _ = CheckHealthAsync(quietly: !IsHealthPage);
                 }
-                await LoadKitDevicesAsync();
+                if (!abilitiesVerified && source is { } from)
+                {
+                    _ = VerifyAbilitiesAsync(from);
+                }
                 lastSynced = DateTime.Now;
                 lastSyncFailed = false;
                 SyncStatus = $"Synced at {lastSynced:t}";
@@ -689,7 +725,14 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Notify(name);
     }
 
-    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    private void Notify(string name)
+    {
+        if (batchDepth > 0)
+        {
+            batchDirty = true;
+        }
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 }
 
 /// One of the account page's choices for how long Keystead may go unused before it locks,

@@ -21,6 +21,8 @@ struct LoginTile: View {
     /// The website icon it keeps, by its contents, loaded from the login when shown.
     var imageID = ""
     var itemID = ""
+    @State private var loaded: CachedTileImage?
+    @State private var loadedID = ""
 
     init(
         name: String, url: String, size: CGFloat = 28, muted: Bool = false, color: String = "",
@@ -46,13 +48,25 @@ struct LoginTile: View {
     }
 
     var body: some View {
-        if let website = image ?? (imageID.isEmpty ? nil : TileImages.shared.images[imageID]) {
+        if let image {
+            websiteTile(muted ? TileImages.shared.monochrome(image, id: imageID) : image, fills: image.fillsItsSquare)
+        } else if let cached = (!imageID.isEmpty && loadedID == imageID ? loaded : nil)
+            ?? (imageID.isEmpty ? nil : TileImages.shared.cached(imageID))
+        {
             // Grey, the same picture: drawn again in shades of grey, not filtered on screen.
-            websiteTile(muted ? TileImages.shared.monochrome(website, id: imageID) : website)
+            websiteTile(muted ? TileImages.shared.monochrome(cached) : cached.image, fills: cached.fillsItsSquare)
         } else {
             drawn
                 .task(id: imageID) {
-                    if !imageID.isEmpty { await TileImages.shared.load(imageID, of: itemID) }
+                    guard !imageID.isEmpty else {
+                        loaded = nil
+                        loadedID = ""
+                        return
+                    }
+                    if let fetched = await TileImages.shared.load(imageID, of: itemID) {
+                        loadedID = imageID
+                        loaded = fetched
+                    }
                 }
         }
     }
@@ -60,9 +74,8 @@ struct LoginTile: View {
     /// A website's icon: one drawn to fill its square, as Apple's touch icons are, fills the
     /// tile; a shape on a clear background sits on white, inset a little, as Safari shows
     /// its favourites.
-    private func websiteTile(_ website: NSImage) -> some View {
+    private func websiteTile(_ website: NSImage, fills: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-        let fills = website.fillsItsSquare
         return shape
             .fill(Color.white)
             .overlay {
@@ -164,62 +177,107 @@ extension NSImage {
     }
 }
 
+/// A decoded website icon, whether it fills its square (worked out once off the view path),
+/// and its greyscale copy once needed.
+final class CachedTileImage: NSObject, @unchecked Sendable {
+    let image: NSImage
+    let fillsItsSquare: Bool
+    var monochromeImage: NSImage?
+
+    init(image: NSImage, fillsItsSquare: Bool) {
+        self.image = image
+        self.fillsItsSquare = fillsItsSquare
+    }
+}
+
 /// Logins' website icons, drawn once each by their contents (logins for the same site share
-/// one) and kept in memory only, until Keystead locks.
+/// one) and kept in memory only, bounded by `NSCache`, until Keystead locks. Not `@Observable`:
+/// each `LoginTile` holds its own loaded image so one icon arriving doesn't redraw the list.
 @MainActor
-@Observable
 final class TileImages {
     static let shared = TileImages()
     /// Set while unlocked, to open a login's icon.
-    @ObservationIgnored weak var model: AppModel?
-    private(set) var images: [String: NSImage] = [:]
-    @ObservationIgnored private var loading: Set<String> = []
+    weak var model: AppModel?
+    private let cache: NSCache<NSString, CachedTileImage> = {
+        let cache = NSCache<NSString, CachedTileImage>()
+        cache.countLimit = 1024
+        return cache
+    }()
+    private let greys: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+    private var inFlight: [String: Task<CachedTileImage?, Never>] = [:]
 
-    func load(_ imageID: String, of itemID: String) async {
-        guard images[imageID] == nil, !loading.contains(imageID), let model else { return }
-        loading.insert(imageID)
-        defer { loading.remove(imageID) }
-        if let data = await model.tileImage(of: itemID), let image = NSImage(data: data) {
-            images[imageID] = image
+    func cached(_ imageID: String) -> CachedTileImage? {
+        cache.object(forKey: imageID as NSString)
+    }
+
+    func load(_ imageID: String, of itemID: String) async -> CachedTileImage? {
+        if let existing = cached(imageID) { return existing }
+        if let running = inFlight[imageID] { return await running.value }
+        guard let model else { return nil }
+        let task = Task<CachedTileImage?, Never> { @MainActor [weak self, weak model] in
+            guard let model, let data = await model.tileImage(of: itemID) else { return nil }
+            let decoded = await Task.detached { () -> CachedTileImage? in
+                guard let image = NSImage(data: data) else { return nil }
+                return CachedTileImage(image: image, fillsItsSquare: image.fillsItsSquare)
+            }.value
+            if let self, let decoded, !Task.isCancelled {
+                self.cache.setObject(decoded, forKey: imageID as NSString)
+            }
+            return decoded
         }
+        inFlight[imageID] = task
+        let result = await task.value
+        inFlight[imageID] = nil
+        return result
     }
 
     /// Keeps an icon just saved in a login, so its tile shows it without opening the login.
     func keep(_ data: Data, as imageID: String) {
-        guard images[imageID] == nil, let image = NSImage(data: data) else { return }
-        images[imageID] = image
+        guard cached(imageID) == nil, let image = NSImage(data: data) else { return }
+        cache.setObject(
+            CachedTileImage(image: image, fillsItsSquare: image.fillsItsSquare),
+            forKey: imageID as NSString)
+    }
+
+    func monochrome(_ entry: CachedTileImage) -> NSImage {
+        if let grey = entry.monochromeImage { return grey }
+        let grey = entry.image.monochrome
+        entry.monochromeImage = grey
+        return grey
     }
 
     /// An icon in shades of grey, for an archived login's tile: made once per icon and kept
     /// with it, or made each time for a picture with no id.
     func monochrome(_ image: NSImage, id imageID: String) -> NSImage {
         if imageID.isEmpty { return image.monochrome }
-        if let grey = greys[imageID] { return grey }
+        if let entry = cached(imageID) { return monochrome(entry) }
+        if let grey = greys.object(forKey: imageID as NSString) { return grey }
         let grey = image.monochrome
-        greys[imageID] = grey
+        greys.setObject(grey, forKey: imageID as NSString)
         return grey
     }
 
     /// An emoji in shades of grey, at a size, for an archived login's tile: drawn once, then
     /// kept.
-    @MainActor
     func monochrome(emoji: String, size: CGFloat) -> NSImage {
-        let key = "emoji:\(emoji):\(size)"
-        if let grey = greys[key] { return grey }
+        let key = "emoji:\(emoji):\(size)" as NSString
+        if let grey = greys.object(forKey: key) { return grey }
         let renderer = ImageRenderer(content: Text(emoji).font(.system(size: size)))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let grey = renderer.nsImage?.monochrome ?? NSImage()
-        greys[key] = grey
+        greys.setObject(grey, forKey: key)
         return grey
     }
 
-    /// Icons and emoji in grey, by icon id or emoji and size.
-    @ObservationIgnored private var greys: [String: NSImage] = [:]
-
     func forget() {
-        images = [:]
-        greys = [:]
-        loading = []
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        cache.removeAllObjects()
+        greys.removeAllObjects()
     }
 }
 
@@ -404,9 +462,14 @@ struct Avatar: View {
     /// Their picture by its contents, loaded from the vault when shown; empty for none.
     var avatarID = ""
     var userID: Int64?
+    @State private var loaded: NSImage?
+    @State private var loadedID = ""
 
     var body: some View {
-        if let picture = image ?? (avatarID.isEmpty ? nil : Pictures.shared.images[avatarID]) {
+        if let picture = image
+            ?? (!avatarID.isEmpty && loadedID == avatarID ? loaded : nil)
+            ?? (avatarID.isEmpty ? nil : Pictures.shared.cached(avatarID))
+        {
             Image(nsImage: picture)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
@@ -425,7 +488,15 @@ struct Avatar: View {
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
                 .task(id: avatarID) {
-                    if !avatarID.isEmpty, let userID { await Pictures.shared.load(avatarID, of: userID) }
+                    guard !avatarID.isEmpty, let userID else {
+                        loaded = nil
+                        loadedID = ""
+                        return
+                    }
+                    if let fetched = await Pictures.shared.load(avatarID, of: userID) {
+                        loadedID = avatarID
+                        loaded = fetched
+                    }
                 }
         }
     }
@@ -700,7 +771,7 @@ struct TilePicker: View {
         panel.allowedContentTypes = [.image]
         panel.message = "Choose a picture for the tile."
         panel.prompt = "Choose"
-        let use = { (picture: NSImage) in Task { await self.use(picture) } }
+        let use = { (picture: NSImage) in _ = Task { await self.use(picture) } }
         panel.begin { response in
             guard response == .OK, let url = panel.url, let picture = NSImage(contentsOf: url) else { return }
             use(picture)

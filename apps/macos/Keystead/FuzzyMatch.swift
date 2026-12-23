@@ -12,6 +12,173 @@ enum FuzzyMatch {
     /// Taken off for each letter skipped between two matched ones, up to this many.
     private static let longestGap = 5
 
+    /// Reusable buffers for scoring a word across many logins without heap allocations.
+    struct Scratch {
+        var starts: [Int] = []
+        var best: [Int] = []
+        var row: [Int] = []
+        var heads: [Int] = []
+        var tails: [Int] = []
+    }
+
+    /// How well `word`'s bytes fall in `text`, in order, without allocating a traceback
+    /// matrix or position list: used while ranking thousands of candidates.
+    static func score(
+        _ word: UnsafeBufferPointer<UInt8>, in text: UnsafeBufferPointer<UInt8>,
+        scratch: inout Scratch
+    ) -> Int? {
+        let (m, n) = (word.count, text.count)
+        guard m > 0 else { return 0 }
+        guard m <= n else { return nil }
+        var next = 0
+        for i in 0..<n where text[i] == word[next] {
+            next += 1
+            if next == m { break }
+        }
+        guard next == m else { return nil }
+
+        let none = Int.min / 4
+        if scratch.starts.count < n {
+            let capacity = max(n, max(64, scratch.starts.count * 2))
+            scratch.starts = [Int](repeating: 0, count: capacity)
+            scratch.best = [Int](repeating: none, count: capacity)
+            scratch.row = [Int](repeating: none, count: capacity)
+        }
+        let w0 = word[0]
+        for i in 0..<n {
+            let startBonus = (i == 0 || isSeparator(text[i - 1])) ? wordStart : 0
+            scratch.starts[i] = startBonus
+            scratch.best[i] = text[i] == w0 ? (letter + startBonus - min(i, longestGap)) : none
+        }
+        for k in 1..<m {
+            let wk = word[k]
+            var far = none
+            var hasFar = false
+            for i in 0..<n {
+                scratch.row[i] = none
+                let reach = i - longestGap - 1
+                if reach >= 0, scratch.best[reach] > far {
+                    far = scratch.best[reach]
+                    hasFar = far != none
+                }
+                guard text[i] == wk else { continue }
+                var bestPrev = hasFar ? far - longestGap : none
+                var matched = hasFar
+                let fromIndex = max(0, reach + 1)
+                if fromIndex < i {
+                    for j in fromIndex..<i {
+                        let prev = scratch.best[j]
+                        guard prev != none else { continue }
+                        let gap = i - j - 1
+                        let candidate = prev - gap + (gap == 0 ? together : 0)
+                        if candidate > bestPrev {
+                            bestPrev = candidate
+                            matched = true
+                        }
+                    }
+                }
+                if matched {
+                    scratch.row[i] = bestPrev + letter + scratch.starts[i]
+                }
+            }
+            swap(&scratch.best, &scratch.row)
+        }
+        var maxScore = none
+        for i in 0..<n where scratch.best[i] > maxScore {
+            maxScore = scratch.best[i]
+        }
+        return maxScore == none ? nil : maxScore
+    }
+
+    /// Fast zero-allocation scoring of `word` in a login's packed UTF-8 places.
+    static func scoreInOnePlace(
+        _ word: UnsafeBufferPointer<UInt8>,
+        bytes: UnsafeBufferPointer<UInt8>,
+        places: ArraySlice<(offset: Int, length: Int)>,
+        scratch: inout Scratch
+    ) -> Int? {
+        guard let first = places.first else { return nil }
+        let nameSlice = UnsafeBufferPointer(
+            rebasing: bytes[first.offset..<(first.offset + first.length)])
+        if let found = score(word, in: nameSlice, scratch: &scratch) {
+            return found + inName
+        }
+        var best: Int?
+        for range in places.dropFirst() {
+            let slice = UnsafeBufferPointer(
+                rebasing: bytes[range.offset..<(range.offset + range.length)])
+            if let found = score(word, in: slice, scratch: &scratch),
+               found > (best ?? Int.min)
+            {
+                best = found
+            }
+        }
+        return best
+    }
+
+    /// Fast zero-allocation scoring of `word` running on across two of a login's places.
+    static func scoreRunningOn(
+        _ word: UnsafeBufferPointer<UInt8>,
+        bytes: UnsafeBufferPointer<UInt8>,
+        places: ArraySlice<(offset: Int, length: Int)>,
+        scratch: inout Scratch
+    ) -> Int? {
+        let count = word.count
+        let placeCount = places.count
+        guard count >= 2 * shortestPart, placeCount > 1 else { return nil }
+        if scratch.heads.count < placeCount {
+            let capacity = max(placeCount, max(16, scratch.heads.count * 2))
+            scratch.heads = [Int](repeating: 0, count: capacity)
+            scratch.tails = [Int](repeating: 0, count: capacity)
+        }
+        let base = places.startIndex
+        for idx in 0..<placeCount {
+            let range = places[base + idx]
+            let end = range.offset + range.length
+            var headNext = 0
+            for pos in range.offset..<end where headNext < count && bytes[pos] == word[headNext] {
+                headNext += 1
+            }
+            scratch.heads[idx] = headNext
+
+            var tailNext = 0
+            var pos = end - 1
+            while pos >= range.offset && tailNext < count {
+                if bytes[pos] == word[count - 1 - tailNext] {
+                    tailNext += 1
+                }
+                pos -= 1
+            }
+            scratch.tails[idx] = tailNext
+        }
+        var best: Int?
+        for first in 0..<placeCount where scratch.heads[first] >= shortestPart {
+            let firstRange = places[base + first]
+            let firstSlice = UnsafeBufferPointer(
+                rebasing: bytes[firstRange.offset..<(firstRange.offset + firstRange.length)])
+            for second in 0..<placeCount where second != first && scratch.tails[second] >= shortestPart {
+                let lowest = max(shortestPart, count - scratch.tails[second])
+                let highest = min(scratch.heads[first], count - shortestPart)
+                guard lowest <= highest else { continue }
+                let secondRange = places[base + second]
+                let secondSlice = UnsafeBufferPointer(
+                    rebasing: bytes[secondRange.offset..<(secondRange.offset + secondRange.length)])
+                let bonus = (first == 0 || second == 0) ? inName : 0
+                for cut in lowest...highest {
+                    let headWord = UnsafeBufferPointer(rebasing: word[0..<cut])
+                    guard let head = score(headWord, in: firstSlice, scratch: &scratch) else { continue }
+                    let tailWord = UnsafeBufferPointer(rebasing: word[cut..<count])
+                    guard let tail = score(tailWord, in: secondSlice, scratch: &scratch) else { continue }
+                    let total = head + tail + bonus
+                    if total > (best ?? Int.min) {
+                        best = total
+                    }
+                }
+            }
+        }
+        return best
+    }
+
     /// How well `word`'s letters fall in `text`, in order, and where: the best of the ways
     /// they can, by the score above. Nil if they don't all. Both lowercased the same way.
     static func match<Element: Equatable>(
@@ -236,6 +403,12 @@ struct SearchHighlight {
     init(_ item: ItemSummary, query: String) {
         let words = query.lowercased().precomposedStringWithCanonicalMapping
             .split(whereSeparator: \.isWhitespace)
+        if words.isEmpty {
+            name = AttributedString(item.name)
+            field = nil
+            detail = AttributedString(item.subtitle(place: item.place))
+            return
+        }
         let texts = item.searchPlaces
         var bold = [Set<Int>](repeating: [], count: texts.count)
         if !words.isEmpty {

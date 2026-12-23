@@ -143,6 +143,18 @@ fn icon_at(agent: &ureq::Agent, home: &Url) -> Option<Vec<u8>> {
     // A page that can't be read still leaves the files every site keeps to try.
     let (page_url, page) = match get(agent, home.clone(), MAX_PAGE, &mut visited) {
         Ok((page_url, page, _)) => (page_url, page),
+        // If the initial origin couldn't be reached at the transport layer before any
+        // redirect (DNS failure, refused socket, connect timeout), retrying fallback paths on
+        // the exact same dead origin only multiplies timeout stalls.
+        Err(error)
+            if visited.is_empty()
+                && matches!(
+                    error.downcast_ref::<ureq::Error>(),
+                    Some(ureq::Error::Transport(_))
+                ) =>
+        {
+            return None;
+        }
         Err(_) => (home.clone(), Vec::new()),
     };
     let mut candidates = icon_links(&String::from_utf8_lossy(&page), &page_url);
@@ -214,7 +226,7 @@ fn allowed(url: &Url) -> bool {
 /// An agent that follows no redirects on its own (see [`get`]) and keeps no cookies.
 fn agent() -> ureq::Agent {
     let mut agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
+        .timeout_connect(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .redirects(0)
         .user_agent("Keystead");
@@ -271,6 +283,12 @@ struct Candidate {
 /// The icons a page's `<link>` tags name: `icon`, `shortcut icon`, `apple-touch-icon`; not
 /// SVG ones, which aren't drawn here, nor Safari's one-colour `mask-icon`.
 fn icon_links(page: &str, base: &Url) -> Vec<Candidate> {
+    let head_end = page
+        .as_bytes()
+        .windows(7)
+        .position(|window| window.eq_ignore_ascii_case(b"</head>"))
+        .map_or(page.len(), |pos| pos + 7);
+    let page = &page[..head_end];
     let lower = page.to_ascii_lowercase();
     let mut found = Vec::new();
     let mut from = 0;

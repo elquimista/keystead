@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::api::Role;
-use crate::encoding::{Bytes, transcript};
+use crate::encoding::{Bytes, TranscriptWriter};
 use crate::folders::{EntryRoles, drop_one, put, role_code};
 use crate::ids::{GroupId, ItemId, UserId};
 use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures};
@@ -91,13 +91,21 @@ impl ItemEntry {
 
     /// The role this entry gives someone it names directly.
     pub fn member_role(&self, user: UserId) -> Option<Role> {
-        let at = self.members.iter().position(|&member| member == user)?;
+        let at = self
+            .members
+            .binary_search(&user)
+            .ok()
+            .or_else(|| self.members.iter().position(|&member| member == user))?;
         self.roles.members.get(at).copied()
     }
 
     /// The role this entry gives a group it names.
     pub fn group_role(&self, group: GroupId) -> Option<Role> {
-        let at = self.groups.iter().position(|&named| named == group)?;
+        let at = self
+            .groups
+            .binary_search(&group)
+            .ok()
+            .or_else(|| self.groups.iter().position(|&named| named == group))?;
         self.roles.groups.get(at).copied()
     }
 
@@ -149,20 +157,37 @@ impl ItemEntry {
     }
 
     fn signed_message(&self) -> Vec<u8> {
-        let mut parts: Vec<Vec<u8>> = vec![
-            self.item_id.as_bytes().to_vec(),
-            self.revision.to_be_bytes().to_vec(),
-            (self.members.len() as u32).to_be_bytes().to_vec(),
-        ];
-        parts.extend(self.members.iter().map(|user| user.to_be_bytes().to_vec()));
-        parts.push((self.groups.len() as u32).to_be_bytes().to_vec());
-        parts.extend(self.groups.iter().map(|group| group.as_bytes().to_vec()));
-        parts.push(self.previous.0.clone());
-        parts.push(self.signer.to_be_bytes().to_vec());
-        parts.push(self.roles.members.iter().map(role_code).collect());
-        parts.push(self.roles.groups.iter().map(role_code).collect());
-        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-        transcript("keystead/item-entry/v1", &parts)
+        let domain = "keystead/item-entry/v1";
+        let capacity = 4
+            + domain.len()
+            + 72
+            + self.members.len() * 12
+            + self.groups.len() * 20
+            + self.previous.0.len()
+            + self.roles.members.len()
+            + self.roles.groups.len();
+        let mut out = TranscriptWriter::with_capacity(domain, capacity);
+        out.part(self.item_id.as_bytes());
+        out.u32(self.revision);
+        out.u32(self.members.len() as u32);
+        for user in &self.members {
+            out.part(&user.to_be_bytes());
+        }
+        out.u32(self.groups.len() as u32);
+        for group in &self.groups {
+            out.part(group.as_bytes());
+        }
+        out.part(self.previous.as_slice());
+        out.part(&self.signer.to_be_bytes());
+        out.part_iter(
+            self.roles.members.len(),
+            self.roles.members.iter().map(role_code),
+        );
+        out.part_iter(
+            self.roles.groups.len(),
+            self.roles.groups.iter().map(role_code),
+        );
+        out.finish()
     }
 }
 

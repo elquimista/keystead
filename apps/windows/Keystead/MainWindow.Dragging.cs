@@ -25,6 +25,7 @@ public partial class MainWindow
     /// without one selects it alone, as File Explorer does.
     private bool pressedInSelection;
     private ListViewItem? dropTarget;
+    private IReadOnlyList<Keystead.Core.ItemSummary>? activeDragLogins;
     private readonly DispatcherTimer openUnderDrag = new() { Interval = TimeSpan.FromMilliseconds(800) };
     private string? openingUnderDrag;
 
@@ -66,12 +67,14 @@ public partial class MainWindow
         {
             return;
         }
+        activeDragLogins = model.MovableLogins(ids);
         try
         {
             DragDrop.DoDragDrop(LoginList, new DataObject(LoginsFormat, string.Join("\n", ids)), DragDropEffects.Move);
         }
         finally
         {
+            activeDragLogins = null;
             ShowDropOn(null);
             dragRow = null;
         }
@@ -97,11 +100,23 @@ public partial class MainWindow
     {
         e.Handled = true;
         e.Effects = DragDropEffects.None;
-        if (sender is not ListViewItem { DataContext: NavEntry entry } item || DroppedLogins(e.Data) is not { } ids)
+        if (sender is not ListViewItem { DataContext: NavEntry entry } item)
         {
             return;
         }
-        var takes = model.TakesLogins(entry, ids);
+        bool takes;
+        if (activeDragLogins is { } dragging)
+        {
+            takes = model.TakesMovableLogins(entry, dragging);
+        }
+        else if (DroppedLogins(e.Data) is { } ids)
+        {
+            takes = model.TakesLogins(entry, ids);
+        }
+        else
+        {
+            return;
+        }
         e.Effects = takes ? DragDropEffects.Move : DragDropEffects.None;
         ShowDropOn(takes ? item : null);
         // A closed folder opens after a moment under the drag.
@@ -183,7 +198,9 @@ public partial class MainWindow
         if (item is not null)
         {
             var accent = TryFindResource("SystemAccentColor") is Color color ? color : Color.FromRgb(0, 120, 212);
-            item.Background = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B));
+            var brush = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B));
+            brush.Freeze();
+            item.Background = brush;
         }
     }
 
@@ -255,7 +272,13 @@ public partial class MainWindow
         if (e.Handled)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-                (SectionList.ItemContainerGenerator.ContainerFromItem(SectionList.SelectedItem) as ListViewItem)?.Focus());
+            {
+                if (SectionList.SelectedItem is { } selected)
+                {
+                    SectionList.ScrollIntoView(selected);
+                    (SectionList.ItemContainerGenerator.ContainerFromItem(selected) as ListViewItem)?.Focus();
+                }
+            });
         }
     }
 

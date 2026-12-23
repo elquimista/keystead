@@ -48,7 +48,7 @@ struct DragsToFolders: ViewModifier {
     static func dragged(_ item: ItemSummary, in model: AppModel) -> [ItemSummary] {
         let selection = model.selectedItemIDs
         return selection.contains(item.id)
-            ? model.items.filter { selection.contains($0.id) && model.canMove($0) }
+            ? model.items(withIDs: selection).filter(model.canMove)
             : [item]
     }
 }

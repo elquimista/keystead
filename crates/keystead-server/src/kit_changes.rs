@@ -9,13 +9,16 @@
 //! device.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{Method, StatusCode};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use keystead_core::api::{
-    EscrowedKey, FinishOwnerChangeRequest, KeyChangeRequest, KeyChangeWaiting, OwnerChain,
-    OwnerChangeFinished, OwnerChangeState, OwnerChangeWaiting, OwnerKeyChangeRequest,
+    EscrowedKey, FinishOwnerChangeRequest, KeyChangeRequest, KeyChangeWaiting, OwnerChangeFinished,
+    OwnerChangeState, OwnerChangeWaiting, OwnerKeyChangeRequest,
 };
 use keystead_core::directory::{
     OwnerHandover, OwnerKeys, OwnerStep, SignedBefore, signature_digest,
@@ -25,11 +28,13 @@ use keystead_core::ids::{DeviceId, UserId};
 use keystead_core::keys::WrappedKey;
 use rand::RngCore;
 use rand::rngs::OsRng;
+use serde::Serialize;
+use serde_json::value::RawValue;
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
 use crate::accounts::{Auth, hash, require_owner, signed_digests};
 use crate::error::ApiError;
-use crate::{AppState, NOW, user_entry};
+use crate::{AppState, NOW, raw_json, unix_now, user_entry};
 
 /// The team owner's account.
 const OWNER: UserId = UserId(1);
@@ -40,6 +45,11 @@ const KEY_CHANGE_LIFETIME_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// The oldest Keystead that follows the owner's hand-overs. The owner's change waits for
 /// every device on the team to be at least this, or it would stop trusting the team.
 const FOLLOWS_OWNER_CHANGES: (u64, u64, u64) = (0, 40, 0);
+
+#[derive(Serialize)]
+struct OwnerChainOut {
+    steps: Vec<Box<RawValue>>,
+}
 
 /// `POST /v1/key-change`: asks for new keys for the caller's account, which the owner
 /// approves after checking their fingerprint (`POST /v1/users/{id}/recovery/approval`).
@@ -131,6 +141,7 @@ pub(crate) async fn start_key_change(
         auth.device_id,
         unix_now() + KEY_CHANGE_LIFETIME_SECONDS,
     );
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -201,21 +212,23 @@ pub(crate) fn kit_replaced() -> ApiError {
 }
 
 /// A device that started a change of its account's kit is gone (removed, or signed out):
-/// the change lapses with it. Returns whether that was the owner's.
+/// the change lapses with it. Returns `(member_cancelled, owner_cancelled)`.
 pub(crate) async fn forget_changes_from(
     conn: &mut SqliteConnection,
     device: DeviceId,
-) -> Result<bool, ApiError> {
-    sqlx::query("DELETE FROM recoveries WHERE kit_change AND NOT approved AND device_id = ?")
-        .bind(device.to_string())
-        .execute(&mut *conn)
-        .await?;
+) -> Result<(bool, bool), ApiError> {
+    let member =
+        sqlx::query("DELETE FROM recoveries WHERE kit_change AND NOT approved AND device_id = ?")
+            .bind(device.to_string())
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
     let owner = sqlx::query("DELETE FROM owner_changes WHERE device_id = ?")
         .bind(device.to_string())
         .execute(&mut *conn)
         .await?
         .rows_affected();
-    Ok(owner > 0)
+    Ok((member > 0, owner > 0))
 }
 
 /// The owner's change as the server keeps it while it waits.
@@ -303,6 +316,7 @@ pub(crate) async fn start_owner_change(
     .await?;
     tx.commit().await?;
     state.kit_change_started(OWNER, auth.device_id, i64::MAX);
+    auth.wake_only(OWNER);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -323,6 +337,7 @@ pub(crate) async fn cancel_owner_change(
     if removed == 0 {
         return Err(ApiError::NotFound);
     }
+    auth.wake_only(OWNER);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -589,30 +604,35 @@ pub(crate) async fn finish_owner_change(
     crate::vault::recovered(&mut tx, OWNER).await?;
     tx.commit().await?;
     state.kit_change_over(OWNER);
+    state.caches.invalidate_directory();
+    state.caches.invalidate_groups();
     // The owner's other devices are gone; this one signs in again with the new keys'
     // account, as after a recovery.
     state
         .sessions
-        .lock()
+        .write()
         .expect("session lock poisoned")
-        .retain(|_, session| session.user_id != OWNER || session.device_id == auth.device_id);
+        .remove_user_except_device(OWNER, auth.device_id);
     Ok(Json(OwnerChangeFinished { revoked_invites }))
 }
 
 /// `GET /v1/owner/keys`, without signing in: every change of the owner's keys, oldest
 /// first.
-pub(crate) async fn owner_chain(
-    State(state): State<AppState>,
-) -> Result<Json<OwnerChain>, ApiError> {
+pub(crate) async fn owner_chain(State(state): State<AppState>) -> Result<Response, ApiError> {
     let steps: Vec<String> = sqlx::query_scalar("SELECT step FROM owner_steps ORDER BY revision")
         .fetch_all(&state.readers)
         .await?;
-    Ok(Json(OwnerChain {
-        steps: steps
-            .iter()
-            .map(|step| serde_json::from_str(step))
-            .collect::<Result<_, _>>()?,
-    }))
+    let steps = steps
+        .into_iter()
+        .map(raw_json)
+        .collect::<Result<Vec<_>, _>>()?;
+    let body = serde_json::to_vec(&OwnerChainOut { steps })?;
+    Ok((
+        StatusCode::OK,
+        [(CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+        body,
+    )
+        .into_response())
 }
 
 /// The device that started a change of an account's kit, while it waits, and until when
@@ -625,27 +645,27 @@ pub(crate) struct Changing {
 
 impl AppState {
     pub(crate) fn kit_change_started(&self, user: UserId, device: DeviceId, until: i64) {
-        self.changing_kits
-            .lock()
-            .expect("kit change lock poisoned")
-            .insert(user, Changing { device, until });
+        let mut changing = self.changing_kits.lock().expect("kit change lock poisoned");
+        changing.insert(user, Changing { device, until });
+        self.changing_kits_count
+            .store(changing.len(), Ordering::Release);
     }
 
     /// A change of `user`'s kit was approved, finished or cancelled, or replaced by a
     /// recovery the owner started.
     pub(crate) fn kit_change_over(&self, user: UserId) {
-        self.changing_kits
-            .lock()
-            .expect("kit change lock poisoned")
-            .remove(&user);
+        let mut changing = self.changing_kits.lock().expect("kit change lock poisoned");
+        changing.remove(&user);
+        self.changing_kits_count
+            .store(changing.len(), Ordering::Release);
     }
 
     /// A device is gone: any change it started lapsed with it.
     pub(crate) fn kit_change_device_gone(&self, device: DeviceId) {
-        self.changing_kits
-            .lock()
-            .expect("kit change lock poisoned")
-            .retain(|_, changing| changing.device != device);
+        let mut changing = self.changing_kits.lock().expect("kit change lock poisoned");
+        changing.retain(|_, changing| changing.device != device);
+        self.changing_kits_count
+            .store(changing.len(), Ordering::Release);
     }
 }
 
@@ -661,7 +681,9 @@ pub(crate) fn check_writes(
     method: &Method,
     path: &str,
 ) -> Result<(), ApiError> {
-    if matches!(*method, Method::GET | Method::HEAD) {
+    if matches!(*method, Method::GET | Method::HEAD)
+        || state.changing_kits_count.load(Ordering::Acquire) == 0
+    {
         return Ok(());
     }
     let changing = state
@@ -719,12 +741,6 @@ pub(crate) async fn load_changing(
         );
     }
     Ok(changing)
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
 }
 
 /// Whether `device` changed its account's keys at their current revision: it may give the

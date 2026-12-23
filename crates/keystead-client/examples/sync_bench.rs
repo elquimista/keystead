@@ -10,35 +10,54 @@
 //!
 //! Then an app's launch, the vault opened afresh from its profile and synced, with each
 //! request the server got. A second number makes the server answer each request that many
-//! milliseconds late, as a distant one does: `-- 700 60`.
+//! milliseconds late, as a distant one does: `-- 700 60`. Pass `--realistic` to include
+//! nested folders, avatars, format-8 tile icons, batched tile/move writes, and concurrent
+//! `/v1/sync/wait` long-poll fan-out measurement.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use keystead_client::{
-    DeviceSigner, ImportedLogin, NewAccount, ShareWith, Vault, generate_password, join, setup,
+    DeviceSigner, ImportedLogin, NewAccount, ShareWith, Vault, Waited, generate_password, join,
+    setup,
 };
 use keystead_core::api::Role;
 use keystead_core::ids::DeviceId;
-use keystead_core::items::{Details, Overview};
+use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_server::AppState;
 
+fn valid_png(width: u32, height: u32, salt: u8) -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([
+            ((x * 13 + y * 7 + u32::from(salt)) % 251) as u8,
+            ((x * 5 + y * 17 + u32::from(salt)) % 251) as u8,
+            180,
+            255,
+        ])
+    });
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut cursor, image::ImageFormat::Png)
+        .expect("encode png");
+    cursor.into_inner()
+}
+
 fn main() -> anyhow::Result<()> {
-    let count: usize = std::env::args()
-        .nth(1)
-        .map(|count| count.parse())
-        .transpose()?
-        .unwrap_or(1000);
-    let latency: u64 = std::env::args()
-        .nth(2)
-        .map(|latency| latency.parse())
-        .transpose()?
-        .unwrap_or(0);
+    let mut numbers = Vec::new();
+    let mut realistic = false;
+    for arg in std::env::args().skip(1) {
+        if arg == "--realistic" {
+            realistic = true;
+        } else {
+            numbers.push(arg.parse::<u64>()?);
+        }
+    }
+    let count: usize = numbers.first().copied().unwrap_or(1000) as usize;
+    let latency: u64 = numbers.get(1).copied().unwrap_or(0);
     let root = std::env::temp_dir().join(format!("keystead-sync-bench-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;
-    let result = run(&root, count, Duration::from_millis(latency));
+    let result = run(&root, count, Duration::from_millis(latency), realistic);
     std::fs::remove_dir_all(&root)?;
     result
 }
@@ -46,7 +65,7 @@ fn main() -> anyhow::Result<()> {
 /// The requests the server got, by method and path, in order.
 static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn run(root: &Path, count: usize, latency: Duration) -> anyhow::Result<()> {
+fn run(root: &Path, count: usize, latency: Duration, realistic: bool) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let (state, setup_code, listener) = runtime.block_on(async {
         let state = AppState::open(&root.join("server.sqlite")).await?;
@@ -97,16 +116,37 @@ fn run(root: &Path, count: usize, latency: Duration) -> anyhow::Result<()> {
     let bob_identity = bob.whoami();
     alice.approve(bob_identity.user_id, &bob_identity.fingerprint)?;
 
+    let tile_png = if realistic {
+        let avatar = valid_png(128, 128, 1);
+        alice.set_avatar(&avatar)?;
+        bob.sync()?;
+        bob.set_avatar(&avatar)?;
+        alice.sync()?;
+        Some(valid_png(64, 64, 2))
+    } else {
+        None
+    };
+
+    let realistic_folders = [
+        None,
+        Some("Production"),
+        Some("Production / Databases"),
+        Some("Staging"),
+    ];
     let logins: Vec<ImportedLogin> = (0..count)
-        .map(|index| ImportedLogin {
-            folder: None,
-            overview: Overview {
+        .map(|index| {
+            let folder = if realistic {
+                realistic_folders[index % realistic_folders.len()].map(str::to_owned)
+            } else {
+                None
+            };
+            let mut overview = Overview {
                 name: format!("Login {index}"),
                 username: format!("user{index}@example.com"),
                 url: format!("https://site{index}.example.com"),
                 ..Overview::default()
-            },
-            details: Details {
+            };
+            let mut details = Details {
                 password: if index % 2 == 0 {
                     generate_password()
                 } else {
@@ -115,13 +155,58 @@ fn run(root: &Path, count: usize, latency: Duration) -> anyhow::Result<()> {
                 notes: String::new(),
                 otp: String::new(),
                 fields: Vec::new(),
-            },
+            };
+            if let Some(png) = &tile_png {
+                if index % 2 == 0 {
+                    overview.tile_image = png.clone().into();
+                }
+                if index % 5 == 0 {
+                    overview.description = format!("Production service {index}");
+                    details.fields.push(CustomField {
+                        name: "API token".into(),
+                        value: format!("tok-{index}"),
+                    });
+                }
+            }
+            ImportedLogin {
+                folder,
+                overview,
+                details,
+            }
         })
         .collect();
     let started = Instant::now();
     alice.import(&logins, None)?;
-    println!("imported {count} logins in {:?}", started.elapsed());
+    println!(
+        "imported {count} logins{} in {:?}",
+        if realistic { " (realistic)" } else { "" },
+        started.elapsed()
+    );
     let ids: Vec<_> = alice.list()?.iter().map(|row| row.id).collect();
+
+    if tile_png.is_some() {
+        let new_png = valid_png(64, 64, 99);
+        let batch_ids: Vec<_> = ids.iter().copied().take(100.min(ids.len())).collect();
+        let updates: Vec<_> = batch_ids.iter().map(|&id| (id, new_png.clone())).collect();
+        let started = Instant::now();
+        let tiles = alice.set_tile_images(&updates)?;
+        println!(
+            "batched set_tile_images ({} items: {} changed, {} unchanged) in {:?}",
+            batch_ids.len(),
+            tiles.changed,
+            tiles.unchanged,
+            started.elapsed()
+        );
+        let started = Instant::now();
+        let moved = alice.move_many(&batch_ids, Some("Staging"))?;
+        println!(
+            "batched move_many ({} items: {} moved, {} already) in {:?}",
+            batch_ids.len(),
+            moved.moved,
+            moved.already,
+            started.elapsed()
+        );
+    }
 
     idle_syncs(&mut alice, "Alice, nothing shared")?;
 
@@ -167,6 +252,30 @@ fn run(root: &Path, count: usize, latency: Duration) -> anyhow::Result<()> {
         summary.rejected
     );
     idle_syncs(&mut bob, "Bob")?;
+
+    if realistic {
+        bob.will_wait_for_changes();
+        bob.sync()?;
+        let waiters: Vec<_> = (0..4)
+            .map(|_| {
+                let wait = bob.begin_wait();
+                std::thread::spawn(move || wait.wait(10))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(80));
+        let started = Instant::now();
+        alice.edit(ids[0], "rotated-for-waiters")?;
+        let mut woke = 0usize;
+        for handle in waiters {
+            if matches!(handle.join().expect("waiter thread")?, Waited::Changed) {
+                woke += 1;
+            }
+        }
+        println!(
+            "long-poll fan-out: {woke}/4 concurrent /v1/sync/wait waiters woke in {:?}",
+            started.elapsed()
+        );
+    }
 
     let started = Instant::now();
     alice.edit(ids[0], "rotated")?;

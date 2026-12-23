@@ -27,6 +27,227 @@ internal static class FuzzyMatch
     /// word runs on from one place into another.
     internal sealed record Found(int Score, (int Place, int[] Positions)[] Parts);
 
+    /// Reusable per-thread DP buffers so ranking thousands of logins allocates nothing on
+    /// the heap.
+    private sealed class Scratch
+    {
+        public int[] Starts = new int[256];
+        public int[] Best = new int[256];
+        public int[] Row = new int[256];
+        public int[] Heads = new int[16];
+        public int[] Tails = new int[16];
+
+        public void EnsureText(int length)
+        {
+            if (Starts.Length < length)
+            {
+                var size = Math.Max(length, Starts.Length * 2);
+                Starts = new int[size];
+                Best = new int[size];
+                Row = new int[size];
+            }
+        }
+
+        public void EnsurePlaces(int count)
+        {
+            if (Heads.Length < count)
+            {
+                var size = Math.Max(count, Heads.Length * 2);
+                Heads = new int[size];
+                Tails = new int[size];
+            }
+        }
+    }
+
+    [ThreadStatic]
+    private static Scratch? threadScratch;
+
+    private static Scratch GetScratch() => threadScratch ??= new Scratch();
+
+    /// 64-bit bloom mask of a lowercased string's characters, used to skip logins that lack
+    /// any letter of a query word before scanning text or running dynamic programming.
+    public static ulong CharMask(ReadOnlySpan<char> text)
+    {
+        ulong mask = 0;
+        foreach (var character in text)
+        {
+            mask |= 1UL << (character & 63);
+        }
+        return mask;
+    }
+
+    /// Score-only match without allocating a traceback matrix or position array.
+    public static int? Score(ReadOnlySpan<char> word, ReadOnlySpan<char> text)
+    {
+        int m = word.Length, n = text.Length;
+        if (m == 0)
+        {
+            return 0;
+        }
+        if (m > n)
+        {
+            return null;
+        }
+        var next = 0;
+        for (var i = 0; i < n; i++)
+        {
+            if (text[i] == word[next] && ++next == m)
+            {
+                break;
+            }
+        }
+        if (next < m)
+        {
+            return null;
+        }
+
+        var scratch = GetScratch();
+        scratch.EnsureText(n);
+        var starts = scratch.Starts;
+        var best = scratch.Best;
+        var row = scratch.Row;
+        for (var i = 0; i < n; i++)
+        {
+            starts[i] = i == 0 || IsSeparator(text[i - 1]) ? WordStart : 0;
+            best[i] = text[i] == word[0] ? Letter + starts[i] - Math.Min(i, LongestGap) : None;
+        }
+        for (var k = 1; k < m; k++)
+        {
+            var far = None;
+            var target = word[k];
+            for (var i = 0; i < n; i++)
+            {
+                var reach = i - LongestGap - 1;
+                if (reach >= 0 && best[reach] > far)
+                {
+                    far = best[reach];
+                }
+                if (text[i] != target)
+                {
+                    row[i] = None;
+                    continue;
+                }
+                var score = far == None ? None : far - LongestGap;
+                var hasPrev = far != None;
+                for (var j = Math.Max(0, reach + 1); j < i; j++)
+                {
+                    if (best[j] == None)
+                    {
+                        continue;
+                    }
+                    hasPrev = true;
+                    var gap = i - j - 1;
+                    var candidate = best[j] - gap + (gap == 0 ? Together : 0);
+                    if (candidate > score)
+                    {
+                        score = candidate;
+                    }
+                }
+                row[i] = hasPrev ? score + Letter + starts[i] : None;
+            }
+            (best, row) = (row, best);
+        }
+        var bestScore = None;
+        for (var i = 0; i < n; i++)
+        {
+            if (best[i] > bestScore)
+            {
+                bestScore = best[i];
+            }
+        }
+        return bestScore == None ? null : bestScore;
+    }
+
+    public static int? ScoreInOnePlace(string word, string[] places)
+    {
+        if (places.Length == 0)
+        {
+            return null;
+        }
+        var span = word.AsSpan();
+        if (Score(span, places[0]) is { } inName)
+        {
+            return inName + InName;
+        }
+        int? best = null;
+        for (var place = 1; place < places.Length; place++)
+        {
+            if (Score(span, places[place]) is { } found && found > (best ?? int.MinValue))
+            {
+                best = found;
+            }
+        }
+        return best;
+    }
+
+    public static int? ScoreRunningOn(string word, string[] places)
+    {
+        var count = word.Length;
+        if (count < 2 * ShortestPart || places.Length < 2)
+        {
+            return null;
+        }
+        var scratch = GetScratch();
+        scratch.EnsurePlaces(places.Length);
+        var heads = scratch.Heads;
+        var tails = scratch.Tails;
+        for (var p = 0; p < places.Length; p++)
+        {
+            var place = places[p];
+            var head = 0;
+            for (var i = 0; i < place.Length && head < count; i++)
+            {
+                if (place[i] == word[head])
+                {
+                    head++;
+                }
+            }
+            heads[p] = head;
+
+            var tail = 0;
+            for (var i = place.Length - 1; i >= 0 && tail < count; i--)
+            {
+                if (place[i] == word[count - 1 - tail])
+                {
+                    tail++;
+                }
+            }
+            tails[p] = tail;
+        }
+        var span = word.AsSpan();
+        int? best = null;
+        for (var first = 0; first < places.Length; first++)
+        {
+            if (heads[first] < ShortestPart)
+            {
+                continue;
+            }
+            for (var second = 0; second < places.Length; second++)
+            {
+                if (second == first || tails[second] < ShortestPart)
+                {
+                    continue;
+                }
+                var lowest = Math.Max(ShortestPart, count - tails[second]);
+                var highest = Math.Min(heads[first], count - ShortestPart);
+                for (var cut = lowest; cut <= highest; cut++)
+                {
+                    if (Score(span[..cut], places[first]) is not { } headScore
+                        || Score(span[cut..], places[second]) is not { } tailScore)
+                    {
+                        continue;
+                    }
+                    var total = headScore + tailScore + (first == 0 || second == 0 ? InName : 0);
+                    if (total > (best ?? int.MinValue))
+                    {
+                        best = total;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
     /// How well `word`'s letters fall in `text`, in order, and where: the best of the ways
     /// they can. Null if they don't all. Both lowercased the same way.
     public static (int Score, int[] Positions)? Match(string word, string text)
@@ -257,17 +478,37 @@ internal static class FuzzyMatch
 
 /// A login as quick search looks at it: its text, where to look for letters spread out, and
 /// where its name comes in the list by name.
-internal sealed class SearchEntry(ItemSummary item, int rank)
+internal sealed class SearchEntry
 {
-    public ItemSummary Item { get; } = item;
-    public int Rank { get; } = rank;
+    public ItemSummary Item { get; }
+    public int Rank { get; }
+    public bool IsArchived { get; }
     /// Everything that's searched for words as typed: its name first, then its username,
     /// website, folder, owner, description and fields' names.
-    public string Text { get; } = SearchText(item);
+    public string Text { get; }
     /// Where letters spread out are looked for, lowercased: its name, website, username and
     /// each field's name. Never a field's value: those stay encrypted until the login is
     /// opened, and some are secret.
-    public string[] Places { get; } = [.. PlacesOf(item).Select(FuzzyMatch.Lowered)];
+    public string[] Places { get; }
+    public ulong CharMask { get; }
+
+    public SearchEntry(ItemSummary item, int rank)
+    {
+        Item = item;
+        Rank = rank;
+        IsArchived = item.ArchivedAt is not null;
+        Text = SearchText(item);
+        var rawPlaces = PlacesOf(item);
+        Places = new string[rawPlaces.Length];
+        var mask = FuzzyMatch.CharMask(Text);
+        for (var i = 0; i < rawPlaces.Length; i++)
+        {
+            var lowered = FuzzyMatch.Lowered(rawPlaces[i]);
+            Places[i] = lowered;
+            mask |= FuzzyMatch.CharMask(lowered);
+        }
+        CharMask = mask;
+    }
 
     public static string SearchText(ItemSummary item) => FuzzyMatch.Normalized(
         $"{item.Name} {item.Username} {item.Url} {item.Folder ?? ""} {item.Owner ?? ""} {item.Description} "
@@ -310,22 +551,76 @@ internal sealed class SearchIndex
             .Select((item, rank) => new SearchEntry(item, rank))];
     }
 
-    public IReadOnlyList<ItemSummary> Search(string query, int limit = 50) =>
-        [.. Hits(query).OrderBy(hit => hit.Tier).ThenBy(hit => hit.Score).ThenBy(hit => hit.Rank).Take(limit).Select(hit => hit.Item)];
+    public IReadOnlyList<ItemSummary> Search(string query, int limit = 50, bool includeArchived = true)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+        var words = FuzzyMatch.Words(query);
+        if (words.Length == 0)
+        {
+            var top = new List<ItemSummary>(Math.Min(limit, entries.Length));
+            foreach (var entry in entries)
+            {
+                if (!includeArchived && entry.IsArchived)
+                {
+                    continue;
+                }
+                top.Add(entry.Item);
+                if (top.Count == limit)
+                {
+                    break;
+                }
+            }
+            return top;
+        }
+        return [.. Hits(words, includeArchived)
+            .OrderBy(hit => hit.Tier)
+            .ThenBy(hit => hit.Score)
+            .ThenBy(hit => hit.Rank)
+            .Take(limit)
+            .Select(hit => hit.Item)];
+    }
 
     /// Every login that matches what's typed, unordered, with where it comes: its tier (0 with
     /// every word as typed and its name starting with the first, 1 with every word as typed,
     /// 2 with letters spread out, 3 running on from one place into another), how well its
     /// letters fall within that, the lower the better, and its place by name.
-    public List<(int Tier, int Score, int Rank, ItemSummary Item)> Hits(string query)
+    public List<(int Tier, int Score, int Rank, ItemSummary Item)> Hits(string query, bool includeArchived = true) =>
+        Hits(FuzzyMatch.Words(query), includeArchived);
+
+    private List<(int Tier, int Score, int Rank, ItemSummary Item)> Hits(string[] words, bool includeArchived)
     {
-        var words = FuzzyMatch.Words(query);
-        var first = words.FirstOrDefault();
+        var first = words.Length > 0 ? words[0] : null;
+        ulong queryMask = 0;
+        foreach (var word in words)
+        {
+            queryMask |= FuzzyMatch.CharMask(word);
+        }
         var hits = new List<(int Tier, int Score, int Rank, ItemSummary Item)>();
+        Span<bool> stackTyped = stackalloc bool[32];
+        var heapTyped = words.Length > 32 ? new bool[words.Length] : null;
+        var typedIn = words.Length <= 32 ? stackTyped[..words.Length] : heapTyped.AsSpan();
+
         foreach (var entry in entries)
         {
-            var typedIn = words.Select(word => entry.Text.Contains(word, StringComparison.Ordinal)).ToArray();
-            if (typedIn.All(typed => typed))
+            if (!includeArchived && entry.IsArchived)
+            {
+                continue;
+            }
+            if ((queryMask & ~entry.CharMask) != 0)
+            {
+                continue;
+            }
+            var allTyped = true;
+            for (var i = 0; i < words.Length; i++)
+            {
+                var has = entry.Text.Contains(words[i], StringComparison.Ordinal);
+                typedIn[i] = has;
+                allTyped &= has;
+            }
+            if (allTyped)
             {
                 // The name comes first in the search text.
                 var starts = first is not null && entry.Text.StartsWith(first, StringComparison.Ordinal);
@@ -337,17 +632,17 @@ internal sealed class SearchIndex
             var found = true;
             for (var i = 0; i < words.Length; i++)
             {
-                if (FuzzyMatch.InOnePlace(words[i], entry.Places) is { } inOne)
+                if (FuzzyMatch.ScoreInOnePlace(words[i], entry.Places) is { } inOne)
                 {
-                    score += inOne.Score;
+                    score += inOne;
                 }
                 else if (typedIn[i])
                 {
                     // As typed, in its folder, owner or description.
                 }
-                else if (FuzzyMatch.RunningOn(words[i], entry.Places) is { } across)
+                else if (FuzzyMatch.ScoreRunningOn(words[i], entry.Places) is { } across)
                 {
-                    score += across.Score;
+                    score += across;
                     runsOn = true;
                 }
                 else
@@ -382,21 +677,41 @@ internal sealed class SearchHighlight
 
     public SearchHighlight(ItemSummary item, string query)
     {
+        var words = query.Length == 0 ? [] : FuzzyMatch.Words(query);
+        if (words.Length == 0)
+        {
+            Name = item.Name.Length == 0 ? [] : [new TextRun(item.Name, false)];
+            Field = null;
+            var plain = new List<TextRun>(5);
+            void AddPlain(string part)
+            {
+                if (part.Length == 0)
+                {
+                    return;
+                }
+                if (plain.Count > 0)
+                {
+                    plain.Add(new TextRun(" · ", false));
+                }
+                plain.Add(new TextRun(part, false));
+            }
+            AddPlain(item.SignInName);
+            AddPlain(item.Username);
+            AddPlain(Place(item));
+            Detail = plain;
+            return;
+        }
         var texts = SearchEntry.PlacesOf(item);
         var bold = texts.Select(_ => new HashSet<int>()).ToArray();
-        var words = FuzzyMatch.Words(query);
-        if (words.Length > 0)
+        var places = texts.Select(FuzzyMatch.Lowered).ToArray();
+        var typedIn = SearchEntry.SearchText(item);
+        foreach (var word in words)
         {
-            var places = texts.Select(FuzzyMatch.Lowered).ToArray();
-            var typedIn = SearchEntry.SearchText(item);
-            foreach (var word in words)
+            // As quick search finds it, so what's in bold is why it came up.
+            var found = FuzzyMatch.Find(word, places, orElsewhere: typedIn.Contains(word, StringComparison.Ordinal));
+            foreach (var (place, positions) in found?.Parts ?? [])
             {
-                // As quick search finds it, so what's in bold is why it came up.
-                var found = FuzzyMatch.Find(word, places, orElsewhere: typedIn.Contains(word, StringComparison.Ordinal));
-                foreach (var (place, positions) in found?.Parts ?? [])
-                {
-                    bold[place].UnionWith(positions);
-                }
+                bold[place].UnionWith(positions);
             }
         }
         Name = Bolded(texts[0], bold[0]);

@@ -16,9 +16,14 @@ internal sealed partial class AppModel
 {
     private ILoginSource? source;
     private ItemSummary[] items = [];
+    private Dictionary<string, ItemSummary> itemById = [];
+    private Dictionary<string, List<(ItemSummary Item, string Label)>> linkingById = [];
+    private HashSet<string> nonEmptyFolders = [];
     private FolderSummary[] folderList = [];
+    private Dictionary<string, Role> folderRoles = [];
     private readonly SecureClipboard clipboard = new();
     /// Website icons by their id, while unlocked.
+    private const int MaxCachedTileImages = 1024;
     private readonly Dictionary<string, Task<ImageSource?>> images = [];
     private readonly DispatcherTimer codeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer noticeTimer = new();
@@ -59,10 +64,13 @@ internal sealed partial class AppModel
                 return;
             }
             // Going to another place alone.
-            ForgetSeveralFolders();
-            Set(ref section, value);
-            Notify(nameof(IsAccountPage));
-            Refilter();
+            using (BatchChanges())
+            {
+                ForgetSeveralFolders();
+                Set(ref section, value);
+                Notify(nameof(IsAccountPage));
+                Refilter();
+            }
             NoteVisitSoon();
             if (IsDeletedPage)
             {
@@ -268,49 +276,169 @@ internal sealed partial class AppModel
 
     // MARK: Loading
 
-    /// Reads the logins and folders again, keeping your place and selection.
-    private async Task ReloadAsync()
+    /// Reads the logins and folders again from the local copy in one snapshot, keeping your
+    /// place and selection, without contacting the server.
+    private async Task ReloadAsync(bool afterUnlock = false)
     {
         if (source is not { } from)
         {
             return;
         }
-        var owner = IsOwner;
-        var (newItems, newFolders, newToChange, waiting, takesAvatars) = await Task.Run(() =>
-            (from.Items(), from.FolderSummaries(), from.ToChange(), owner ? from.WaitingForApproval() : 0,
-                from.ServerTakesAvatars()));
+        var prepared = await Task.Run(() =>
+        {
+            var snap = from.LocalSnapshot();
+            var byId = new Dictionary<string, ItemSummary>(snap.Items.Length);
+            var nonEmpty = new HashSet<string>();
+            var activeImages = new HashSet<string>();
+            var reverseLinks = new Dictionary<string, List<(ItemSummary Item, string Label)>>();
+            foreach (var item in snap.Items)
+            {
+                byId[item.Id] = item;
+                if (item.TileImageId.Length > 0)
+                {
+                    activeImages.Add(item.TileImageId);
+                }
+                if (item.Folder is { } folder)
+                {
+                    for (string? current = folder; current is not null; current = ParentFolder(current))
+                    {
+                        if (!nonEmpty.Add(current))
+                        {
+                            break;
+                        }
+                    }
+                }
+                if (item.Related.Length > 0)
+                {
+                    HashSet<string>? seenTargets = null;
+                    foreach (var link in item.Related)
+                    {
+                        if (link.Login == item.Id)
+                        {
+                            continue;
+                        }
+                        seenTargets ??= [];
+                        if (!seenTargets.Add(link.Login))
+                        {
+                            continue;
+                        }
+                        if (!reverseLinks.TryGetValue(link.Login, out var list))
+                        {
+                            list = [];
+                            reverseLinks[link.Login] = list;
+                        }
+                        list.Add((item, link.Label));
+                    }
+                }
+            }
+            foreach (var list in reverseLinks.Values)
+            {
+                list.Sort(static (a, b) =>
+                {
+                    var archivedOrder = (a.Item.ArchivedAt is null ? 0 : 1).CompareTo(b.Item.ArchivedAt is null ? 0 : 1);
+                    return archivedOrder != 0
+                        ? archivedOrder
+                        : StringComparer.CurrentCultureIgnoreCase.Compare(a.Item.Name, b.Item.Name);
+                });
+            }
+            var roles = new Dictionary<string, Role>(snap.Folders.Length);
+            foreach (var folder in snap.Folders)
+            {
+                roles[folder.Name] = folder.Role;
+            }
+            var builtIndex = new SearchIndex(snap.Items, withArchived: true);
+            return (snap, byId, nonEmpty, activeImages, reverseLinks, roles, builtIndex);
+        });
         if (source != from)
         {
             return;
         }
-        ServerTakesAvatars = takesAvatars;
-        items = newItems;
-        FindArchivedFolders();
-        searchIndex = null;
-        chooseIndex = null;
-        ItemsRevision++;
-        folderList = newFolders;
-        SetToChange(newToChange);
-        peopleCount.Value = waiting;
-        var ids = newItems.Select(item => item.Id).ToHashSet();
-        rowCache = rowCache.Where(pair => ids.Contains(pair.Key)).ToDictionary();
-        EditedLoginGone();
-        BuildSections();
-        Refilter();
-        // The selected login may be the same, its warning not.
-        ShowWarning();
-        // What's wrong with which passwords, for each login's page as well as Password
-        // health: a login just saved or synced may have a better one.
-        _ = CheckHealthAsync(quietly: !IsHealthPage);
-        // And whose pictures changed.
-        _ = LoadPicturesAsync();
+        var (snapshot, newById, newNonEmpty, activeImageIds, newLinking, newRoles, newIndex) = prepared;
+        using (BatchChanges())
+        {
+#if DEBUG
+            if (!isDemo)
+#endif
+            {
+                Me = snapshot.Identity;
+                KitDevices = snapshot.KitDevices;
+                KitChange = snapshot.KitChange;
+                OwnerChange = snapshot.OwnerChangeNotice;
+            }
+            ownerName = snapshot.KnownUsers.FirstOrDefault(user => user.IsOwner)?.Name;
+            ServerTakesAvatars = snapshot.Abilities.Avatars;
+            abilities ??= ServerAbilities.From(snapshot.Abilities);
+            items = snapshot.Items;
+            itemById = newById;
+            nonEmptyFolders = newNonEmpty;
+            linkingById = newLinking;
+            archivedFolders = [.. snapshot.ArchivedFolders];
+            allSearchIndex = newIndex;
+            ItemsRevision++;
+            folderList = snapshot.Folders;
+            folderRoles = newRoles;
+            groups = snapshot.Groups;
+            SetToChange(snapshot.ToChange);
+            peopleCount.Value = IsOwner ? snapshot.KnownUsers.Count(user => !user.Approved && !user.Removed) : 0;
+            if (rowCache.Count > 0)
+            {
+                foreach (var oldId in rowCache.Keys.Where(id => !newById.ContainsKey(id)).ToList())
+                {
+                    rowCache.Remove(oldId);
+                }
+            }
+            if (images.Count > 0)
+            {
+                foreach (var oldImageId in images.Keys.Where(id => !activeImageIds.Contains(id)).ToList())
+                {
+                    images.Remove(oldImageId);
+                }
+            }
+            EditedLoginGone();
+            BuildSections();
+            Refilter();
+            // The selected login may be the same, its warning not.
+            ShowWarning();
+        }
+        // On unlock, wait until the window shows and the first sync runs so an unreachable
+        // server never delays unlocking or contends for the vault lock with sync.
+        if (!afterUnlock)
+        {
+            _ = CheckHealthAsync(quietly: !IsHealthPage);
+        }
+        // And whose pictures changed, read locally without contacting the server.
+        _ = LoadPicturesAsync(snapshot.KnownUsers);
     }
 
     private void BuildSections()
     {
         var entries = new List<NavEntry> { new(NavKind.AllLogins, "All logins", "\uE8FD") };
-        var live = items.Where(item => item.ArchivedAt is null).ToList();
-        if (live.Any(item => item.Folder is null && item.SharedWithMe))
+        var hasSharedWithMe = false;
+        var hasOwnUnfiled = false;
+        var hasArchived = false;
+        foreach (var item in items)
+        {
+            if (item.ArchivedAt is not null)
+            {
+                hasArchived = true;
+            }
+            else if (item.Folder is null)
+            {
+                if (item.SharedWithMe)
+                {
+                    hasSharedWithMe = true;
+                }
+                else
+                {
+                    hasOwnUnfiled = true;
+                }
+            }
+            if (hasSharedWithMe && hasOwnUnfiled && hasArchived)
+            {
+                break;
+            }
+        }
+        if (hasSharedWithMe)
         {
             entries.Add(new(NavKind.SharedWithMe, "Shared with me", "\uE716"));
         }
@@ -325,11 +453,11 @@ internal sealed partial class AppModel
             Reveal(shownFolder);
         }
         entries.AddRange(FolderEntries());
-        if (folderList.Length > 0 && live.Any(item => item.Folder is null && !item.SharedWithMe))
+        if (folderList.Length > 0 && hasOwnUnfiled)
         {
             entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
         }
-        if (items.Any(item => item.ArchivedAt is not null))
+        if (hasArchived)
         {
             // With the archived folders under it, as Mail nests mailboxes.
             var archivedEntries = ArchivedEntries();
@@ -383,10 +511,12 @@ internal sealed partial class AppModel
     /// one if it's still there, else selecting the first.
     private void Refilter()
     {
+        using var _ = BatchChanges();
         var kind = section?.Kind ?? NavKind.AllLogins;
-        IEnumerable<ItemSummary> shown = kind == NavKind.Folder && severalFolders.Count > 1
+        var selectedFolders = kind == NavKind.Folder && severalFolders.Count > 1 ? severalFolders.ToHashSet() : null;
+        IEnumerable<ItemSummary> shown = selectedFolders is not null
             ? items.Where(item => item.Folder is { } folder
-                && severalFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null))
+                && selectedFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null))
             : items.Where(item => Lists(item, section));
         var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // Found as quick search finds them, and in its order while something's typed: every
@@ -394,8 +524,12 @@ internal sealed partial class AppModel
         Dictionary<string, (int Tier, int Score, int Rank)>? found = null;
         if (words.Length > 0)
         {
-            chooseIndex ??= new SearchIndex(items, withArchived: true);
-            found = chooseIndex.Hits(search).ToDictionary(hit => hit.Item.Id, hit => (hit.Tier, hit.Score, hit.Rank));
+            var hits = EnsureSearchIndex().Hits(search, includeArchived: true);
+            found = new Dictionary<string, (int Tier, int Score, int Rank)>(hits.Count);
+            foreach (var hit in hits)
+            {
+                found[hit.Item.Id] = (hit.Tier, hit.Score, hit.Rank);
+            }
         }
         // The login being edited stays, whatever's searched, after those found; a new one, at
         // the top.
@@ -443,7 +577,7 @@ internal sealed partial class AppModel
         // an empty list.
         var addsHere = kind is NavKind.AllLogins or NavKind.NoFolder
             || (kind == NavKind.Folder && section is { Archived: false, IsLevel: false, Folder: { } here } && severalFolders.Count < 2
-                && folderList.Any(folder => folder.Name == here && folder.Role != Role.View));
+                && folderRoles.TryGetValue(here, out var hereRole) && hereRole != Role.View);
         (EmptyGlyph, EmptyHint, EmptyAction) = words.Length > 0
             ? ("\uE721", "Check the spelling, or try fewer letters.", EmptyActions.ClearSearch)
             : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
@@ -487,28 +621,41 @@ internal sealed partial class AppModel
 
     private static bool Same(ItemSummary a, ItemSummary b) =>
         ReferenceEquals(a, b)
-        || (Bare(a) == Bare(b)
-            && a.SharedWith.SequenceEqual(b.SharedWith)
-            && a.SharedWithGroups.SequenceEqual(b.SharedWithGroups)
-            && a.Fields.SequenceEqual(b.Fields)
-            && a.ShownFields.SequenceEqual(b.ShownFields)
-            && a.Related.SequenceEqual(b.Related));
-
-    /// Without its lists, which records compare by reference.
-    private static ItemSummary Bare(ItemSummary item) => item with
-    {
-        SharedWith = Array.Empty<string>(),
-        SharedWithGroups = Array.Empty<string>(),
-        Fields = Array.Empty<string>(),
-        ShownFields = Array.Empty<LoginField>(),
-        Related = Array.Empty<RelatedLogin>(),
-    };
+        || (a.Id == b.Id
+            && a.Folder == b.Folder
+            && a.Name == b.Name
+            && a.Username == b.Username
+            && a.Url == b.Url
+            && a.Owner == b.Owner
+            && a.SharedWithMe == b.SharedWithMe
+            && a.Role == b.Role
+            && a.HasOneTimeCode == b.HasOneTimeCode
+            && a.Description == b.Description
+            && a.PasswordLabel == b.PasswordLabel
+            && a.TileColor == b.TileColor
+            && a.TileIcon == b.TileIcon
+            && a.TileImageId == b.TileImageId
+            && a.SignIn == b.SignIn
+            && a.SignInName == b.SignInName
+            && a.SignInLogin == b.SignInLogin
+            && a.ArchivedAt == b.ArchivedAt
+            && a.ArchiveReason == b.ArchiveReason
+            && a.ArchivedWith == b.ArchivedWith
+            && a.SharedWith.AsSpan().SequenceEqual(b.SharedWith)
+            && a.SharedWithGroups.AsSpan().SequenceEqual(b.SharedWithGroups)
+            && a.Fields.AsSpan().SequenceEqual(b.Fields)
+            && a.ShownFields.AsSpan().SequenceEqual(b.ShownFields)
+            && a.Related.AsSpan().SequenceEqual(b.Related));
 
     private Task<ImageSource?> LoadImageAsync(LoginRow row)
     {
         var id = row.Item.TileImageId;
         if (!images.TryGetValue(id, out var loading))
         {
+            if (images.Count >= MaxCachedTileImages)
+            {
+                images.Clear();
+            }
             loading = LoadImageAsync(row.Id);
             images[id] = loading;
         }
@@ -530,10 +677,11 @@ internal sealed partial class AppModel
                 {
                     return null;
                 }
+                using var stream = new MemoryStream(png, writable: false);
                 var image = new BitmapImage();
                 image.BeginInit();
                 image.CacheOption = BitmapCacheOption.OnLoad;
-                image.StreamSource = new MemoryStream(png);
+                image.StreamSource = stream;
                 image.EndInit();
                 image.Freeze();
                 return (ImageSource?)image;
@@ -618,24 +766,30 @@ internal sealed partial class AppModel
 
         // What it goes with, then what of yours links to it: what depends on it, such as
         // the logins whose phone number is on this account, to think of before closing it.
+        HashSet<string>? outgoing = null;
         foreach (var link in item.Related)
         {
+            outgoing ??= [];
+            outgoing.Add(link.Login);
             var target = Find(link.Login);
             RelatedRows.Add(new RelatedRow(link.Login, link.Label, target, target is null ? null : Row(target)));
         }
-        var linking = items
-            .Where(other => other.Id != item.Id && other.Related.Any(link => link.Login == item.Id)
-                && !item.Related.Any(link => link.Login == other.Id))
-            .OrderBy(other => other.ArchivedAt is null ? 0 : 1)
-            .ThenBy(other => other.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
-        foreach (var other in linking)
+        var linkingCount = 0;
+        if (linkingById.TryGetValue(item.Id, out var candidates))
         {
-            RelatedRows.Add(new RelatedRow(other.Id, other.Related.First(link => link.Login == item.Id).Label, other, Row(other)));
+            foreach (var (other, label) in candidates)
+            {
+                if (outgoing?.Contains(other.Id) == true)
+                {
+                    continue;
+                }
+                linkingCount++;
+                RelatedRows.Add(new RelatedRow(other.Id, label, other, Row(other)));
+            }
         }
         RelatedNote = item.Related.Length == 0
             ? "Logins of yours that link to this one: think of them before closing it. Others may link to it too."
-            : linking.Count == 0 ? "Logins this one goes with. Click one to show it."
+            : linkingCount == 0 ? "Logins this one goes with. Click one to show it."
             : "Logins this one goes with, then logins of yours that link to it.";
 
         // Where it lives and who has it, as the Mac says. One shared with you may sit in a
@@ -921,9 +1075,11 @@ internal sealed partial class AppModel
     /// clipboard: on locking.
     private void ForgetLogins()
     {
+        using var _ = BatchChanges();
         // A login's unsaved changes go too, as on the Mac.
         EndEditing();
         abilities = null;
+        abilitiesVerified = false;
         keepsDeleted = null;
         selectAfterReload = null;
         ForgetVisits();
@@ -931,11 +1087,14 @@ internal sealed partial class AppModel
         ForgetCopied();
         source = null;
         items = [];
+        itemById = [];
+        linkingById = [];
+        nonEmptyFolders = [];
         archivedFolders = [];
-        searchIndex = null;
-        chooseIndex = null;
+        allSearchIndex = null;
         ItemsRevision++;
         folderList = [];
+        folderRoles = [];
         images.Clear();
         rowCache = [];
         Selected = null;
@@ -1097,7 +1256,7 @@ internal sealed partial class AppModel
     internal void CloseForCheck() => CloseVault();
 
     /// Whether the list has a login, for `--synctest`.
-    internal bool Lists(string itemId) => items.Any(item => item.Id == itemId);
+    internal bool Lists(string itemId) => itemById.ContainsKey(itemId);
 
     /// Showing made-up logins, without a server or Windows Hello.
     private bool isDemo;

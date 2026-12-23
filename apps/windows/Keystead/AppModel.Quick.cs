@@ -10,14 +10,14 @@ internal sealed partial class AppModel
     /// How many logins Recent keeps.
     public const int RecentCount = 5;
 
-    /// Quick search's logins, those in use, ready to search; worked out when first needed.
-    private SearchIndex? searchIndex;
-    /// The same with archived ones too, for the main list's search, which also looks in the
-    /// Archive, and the lists that choose a login to link.
-    private SearchIndex? chooseIndex;
+    /// Unified search index over all logins (built off the UI thread on reload); quick search
+    /// excludes archived logins while the main list and login pickers include them.
+    private SearchIndex? allSearchIndex;
     /// The logins copied from lately, newest first. Only in memory: kept while Keystead
     /// locks, gone when it quits.
     private readonly List<string> recentIds = [];
+
+    private SearchIndex EnsureSearchIndex() => allSearchIndex ??= new SearchIndex(items, withArchived: true);
 
     /// Goes up each time the logins change, so quick search and the panel search again.
     public int ItemsRevision
@@ -34,16 +34,26 @@ internal sealed partial class AppModel
 
     /// Logins for what's typed, best first (see SearchIndex); every login by name when
     /// nothing is. At most `limit`.
-    public IReadOnlyList<ItemSummary> QuickSearch(string query, int limit = 50)
-    {
-        searchIndex ??= new SearchIndex(items);
-        return searchIndex.Search(query, limit);
-    }
+    public IReadOnlyList<ItemSummary> QuickSearch(string query, int limit = 50) =>
+        EnsureSearchIndex().Search(query, limit, includeArchived: false);
 
     /// The logins copied from lately that are still here and in use, newest first: Recent,
     /// in quick search and the panel before anything is typed.
-    public IReadOnlyList<ItemSummary> RecentItems =>
-        [.. recentIds.Select(id => items.FirstOrDefault(item => item.Id == id && item.ArchivedAt is null)).OfType<ItemSummary>()];
+    public IReadOnlyList<ItemSummary> RecentItems
+    {
+        get
+        {
+            var found = new List<ItemSummary>(recentIds.Count);
+            foreach (var id in recentIds)
+            {
+                if (itemById.TryGetValue(id, out var item) && item.ArchivedAt is null)
+                {
+                    found.Add(item);
+                }
+            }
+            return found;
+        }
+    }
 
     /// The login something was just copied from, and what: "password", "username", a
     /// field's name. Until the clipboard clears it, for a secret.

@@ -13,9 +13,8 @@ internal sealed partial class AppModel
     /// The folders archived as a whole, by name, as the core works them out from the logins.
     private HashSet<string> archivedFolders = [];
 
-    private void FindArchivedFolders() =>
-        archivedFolders = [.. KeysteadFfiMethods.ArchivedFolders(
-            [.. items.Select(item => new FolderLogin(item.Folder, item.ArchivedAt is not null, item.ArchivedWith))])];
+    /// Whether `folder` or any folder inside it has at least one login.
+    public bool HasLoginsInside(string folder) => nonEmptyFolders.Contains(folder);
 
     /// The archived folder `folder` is, or the nearest one it's inside, if any.
     public string? ArchivedFolderContaining(string folder) =>
@@ -50,7 +49,7 @@ internal sealed partial class AppModel
 
     /// Something to archive, for one who manages it: an empty folder is for deleting.
     public bool CanArchiveFolder(string folder) =>
-        ManagesFolder(folder) && ArchivedFolderContaining(folder) is null && LoginsInside(folder).Count > 0;
+        ManagesFolder(folder) && ArchivedFolderContaining(folder) is null && HasLoginsInside(folder);
 
     /// What archiving a folder does: the logins it takes, where the folder goes, and what
     /// stays; and whether there's anything for a reason, and anything to do at all.

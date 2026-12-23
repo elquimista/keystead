@@ -139,10 +139,14 @@ final class MovePanelState {
 
     init(model: AppModel, logins: [ItemSummary]) {
         self.logins = logins
-        let ids = logins.map(\.id)
+        let movable = logins.filter(model.canMove)
+        let currentFolders = Set(movable.map(\.folder))
         let places: [String?] = [nil] + model.folderChoices.map { Optional($0) }
-        destinations = places
-            .filter { !model.movable(ids, to: $0).isEmpty }
+        destinations = movable.isEmpty ? [] : places
+            .filter { place in
+                (place.map { model.folderRoles[$0] != .view } ?? true)
+                    && (currentFolders.count > 1 || !currentFolders.contains(place))
+            }
             .map(MoveDestination.init)
         matches = Self.matches(of: "", in: destinations)
     }

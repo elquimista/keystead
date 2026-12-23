@@ -12,7 +12,7 @@ use crate::Error;
 use crate::directory::DirectoryEntry;
 use crate::encoding::{Bytes, transcript};
 use crate::ids::UserId;
-use crate::keys::AccountKeys;
+use crate::keys::{AccountKeys, CheckedSignatures};
 
 const AVATAR_DOMAIN: &str = "keystead/avatar/v1";
 
@@ -82,6 +82,28 @@ impl Avatar {
                 self.png.as_slice(),
             ),
             self.signature.as_slice(),
+        )
+    }
+
+    /// [`verify`](Self::verify), remembering a good signature in `checked`.
+    pub fn verify_checked(
+        &self,
+        entry: &DirectoryEntry,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        self.check()?;
+        if entry.user_id != self.user_id || entry.revision != self.revision {
+            return Err(Error::BadSignature);
+        }
+        entry.keys.verify_checked(
+            &message(
+                self.user_id,
+                self.revision,
+                self.version,
+                self.png.as_slice(),
+            ),
+            self.signature.as_slice(),
+            checked,
         )
     }
 }

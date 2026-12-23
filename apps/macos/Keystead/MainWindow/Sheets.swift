@@ -1761,6 +1761,7 @@ private struct ImportSheet: View {
     @State private var intoFolder = false
     @State private var unfiledFolder = "Imported"
     @State private var result: ImportResult?
+    @State private var replanTask: Task<Void, Never>?
 
     private var unfiled: String? { intoFolder && !unfiledFolder.trimmed.isEmpty ? unfiledFolder.trimmed : nil }
 
@@ -1878,8 +1879,19 @@ private struct ImportSheet: View {
                 .onAppear { passphraseFocused = true }
             }
         }
-        .onChange(of: intoFolder) { Task { await replan() } }
-        .onChange(of: unfiledFolder) { Task { await replan() } }
+        .onChange(of: intoFolder) {
+            replanTask?.cancel()
+            replanTask = Task { await replan() }
+        }
+        .onChange(of: unfiledFolder) {
+            replanTask?.cancel()
+            replanTask = Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                await replan()
+            }
+        }
+        .onDisappear { replanTask?.cancel() }
         #if DEBUG
         .task {
             // In the demo, passbolt-export.kdbx shows its logins at once; another file asks
@@ -2696,6 +2708,9 @@ private struct DeleteLoginSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .task {
+            if model.keepsDeleted == nil { await model.reloadDeleted() }
+        }
     }
 
     private func delete() async {
@@ -2976,6 +2991,9 @@ private struct DeleteLoginsSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .task {
+            if model.keepsDeleted == nil { await model.reloadDeleted() }
+        }
     }
 
     private var deleting: Bool { busy || model.jobProgress != nil }
@@ -3019,10 +3037,18 @@ private struct RowBox<Rows: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                rows
-                    .padding(.horizontal, 8)
-                    .frame(height: Self.rowHeight)
+            if count > 20 {
+                LazyVStack(spacing: 0) {
+                    rows
+                        .padding(.horizontal, 8)
+                        .frame(height: Self.rowHeight)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    rows
+                        .padding(.horizontal, 8)
+                        .frame(height: Self.rowHeight)
+                }
             }
         }
         .frame(height: Self.rowHeight * (count > 6 ? 6.5 : CGFloat(count)) + 8)
@@ -3253,6 +3279,9 @@ private struct ShareLoginsSheet: View {
 
     var body: some View {
         let shareable = shareable
+        let shareableOrder = Dictionary(
+            uniqueKeysWithValues: shareable.enumerated().map { ($0.element.id, $0.offset) })
+        let doneCount = model.jobProgress?.done ?? 0
         SheetScaffold(
             title: "Share \(logins.count) Logins",
             actionTitle: shareable.count == 1 ? "Share 1 Login" : "Share \(shareable.count) Logins",
@@ -3299,8 +3328,7 @@ private struct ShareLoginsSheet: View {
                     }
                     Section("Logins") {
                         ForEach(logins, id: \.id) { login in
-                            row(login, done: shareable.firstIndex { $0.id == login.id }
-                                .map { $0 < (model.jobProgress?.done ?? 0) } ?? false)
+                            row(login, done: shareableOrder[login.id].map { $0 < doneCount } ?? false)
                         }
                     }
                 }

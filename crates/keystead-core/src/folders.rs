@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::api::Role;
-use crate::encoding::{Bytes, Key32, transcript};
+use crate::encoding::{Bytes, Key32, TranscriptWriter};
 use crate::ids::{FolderId, GroupId, UserId};
 use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures, FolderKey};
 
@@ -215,28 +215,44 @@ impl FolderEntry {
     }
 
     fn signed_message(&self) -> Vec<u8> {
-        let mut parts: Vec<Vec<u8>> = vec![
-            self.folder_id.as_bytes().to_vec(),
-            self.revision.to_be_bytes().to_vec(),
-            self.generation.to_be_bytes().to_vec(),
-            self.key.0.to_vec(),
-            (self.members.len() as u32).to_be_bytes().to_vec(),
-        ];
-        parts.extend(self.members.iter().map(|user| user.to_be_bytes().to_vec()));
-        parts.push((self.groups.len() as u32).to_be_bytes().to_vec());
-        parts.extend(self.groups.iter().map(|group| group.as_bytes().to_vec()));
-        parts.push(self.previous.0.clone());
-        parts.push(self.signer.to_be_bytes().to_vec());
+        let domain = if self.roles.is_some() {
+            "keystead/folder-entry/v2"
+        } else {
+            "keystead/folder-entry/v1"
+        };
+        let roles_len = self
+            .roles
+            .as_ref()
+            .map_or(0, |r| 8 + r.members.len() + r.groups.len());
+        let capacity = 4
+            + domain.len()
+            + 100
+            + self.members.len() * 12
+            + self.groups.len() * 20
+            + self.previous.0.len()
+            + roles_len;
+        let mut out = TranscriptWriter::with_capacity(domain, capacity);
+        out.part(self.folder_id.as_bytes());
+        out.u32(self.revision);
+        out.u32(self.generation);
+        out.part(&self.key.0);
+        out.u32(self.members.len() as u32);
+        for user in &self.members {
+            out.part(&user.to_be_bytes());
+        }
+        out.u32(self.groups.len() as u32);
+        for group in &self.groups {
+            out.part(group.as_bytes());
+        }
+        out.part(self.previous.as_slice());
+        out.part(&self.signer.to_be_bytes());
         // With roles: each as one byte, the members' and then the groups', under a
         // domain of its own, so an entry can't pass for one without them.
-        let mut domain = "keystead/folder-entry/v1";
         if let Some(roles) = &self.roles {
-            parts.push(roles.members.iter().map(role_code).collect());
-            parts.push(roles.groups.iter().map(role_code).collect());
-            domain = "keystead/folder-entry/v2";
+            out.part_iter(roles.members.len(), roles.members.iter().map(role_code));
+            out.part_iter(roles.groups.len(), roles.groups.iter().map(role_code));
         }
-        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-        transcript(domain, &parts)
+        out.finish()
     }
 }
 
@@ -332,7 +348,7 @@ pub fn verify_folder_step(
     // Whoever signs is in the folder, or in a group it's shared with: as the entry before
     // says, or for the first, as it says itself.
     let allowed = |named: &FolderEntry| {
-        named.members.contains(&entry.signer)
+        named.members.binary_search(&entry.signer).is_ok()
             || named
                 .groups
                 .iter()
@@ -379,8 +395,8 @@ pub fn verify_folder_step(
         _ => {}
     }
     let within = |part: &FolderEntry, whole: &FolderEntry| {
-        part.members.iter().all(|user| whole.members.contains(user))
-            && part.groups.iter().all(|group| whole.groups.contains(group))
+        is_sorted_subset(&part.members, &whole.members)
+            && is_sorted_subset(&part.groups, &whole.groups)
     };
     // With the same key, people and groups are only added: whoever holds it keeps it. A
     // new key is for those who stay, and nobody new.
@@ -392,6 +408,24 @@ pub fn verify_folder_step(
         return bad("the folder's members changed out of order");
     }
     Ok(())
+}
+
+/// Whether strictly sorted `part` is a subset of strictly sorted `whole` in `O(|part| + |whole|)`.
+pub(crate) fn is_sorted_subset<T: Ord>(part: &[T], whole: &[T]) -> bool {
+    if part.len() > whole.len() {
+        return false;
+    }
+    let mut i = 0;
+    for item in part {
+        while i < whole.len() && &whole[i] < item {
+            i += 1;
+        }
+        if i == whole.len() || &whole[i] != item {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 #[cfg(test)]

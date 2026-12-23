@@ -377,16 +377,10 @@ impl Vault {
             return;
         }
         let me = self.profile.user_id;
-        let (groups, folders): (Vec<_>, Vec<_>) = self
-            .profile
-            .kit_restores
-            .clone()
-            .into_iter()
-            .partition(|restore| matches!(restore, KitRestore::Group { .. }));
-        let mut left = Vec::new();
-        // Groups first: folders shared with them open through them.
-        for restore in groups.into_iter().chain(folders) {
-            let answer = match &restore {
+        let mut group_jobs = Vec::new();
+        let mut folder_jobs = Vec::new();
+        for restore in self.profile.kit_restores.clone() {
+            match &restore {
                 KitRestore::Group {
                     group_id,
                     generation,
@@ -397,7 +391,7 @@ impl Vault {
                         generation: *generation,
                         wrapped_secret: wrapped_secret.clone(),
                     };
-                    self.call(|client| client.put::<_, ()>(&path, &request))
+                    group_jobs.push((restore, path, request));
                 }
                 KitRestore::Folder {
                     folder_id,
@@ -409,27 +403,28 @@ impl Vault {
                         generation: *generation,
                         wrapped_key: wrapped_key.clone(),
                     };
-                    self.call(|client| client.put::<_, ()>(&path, &request))
+                    folder_jobs.push((restore, path, request));
                 }
-            };
-            let problem = match answer {
-                Ok(
-                    Ok(())
-                    | Err(Failure::Status {
-                        code: 403 | 404 | 409,
-                        ..
-                    }),
-                ) => continue,
-                Ok(Err(error)) => format!("{error}"),
-                Err(error) => format!("{error:#}"),
-            };
-            summary.rekey_problems.push(format!(
-                "couldn't give your new keys a folder or group yet ({problem})"
-            ));
-            left.push(restore);
+            }
         }
-        self.profile.kit_restores = left;
-        let _ = self.save();
+        let mut left = Vec::new();
+        // Groups first: folders shared with them open through them.
+        for (restore, outcome) in self
+            .put_restores_parallel(group_jobs, &[403, 404, 409])
+            .into_iter()
+            .chain(self.put_restores_parallel(folder_jobs, &[403, 404, 409]))
+        {
+            if let Err(error) = outcome {
+                summary.rekey_problems.push(format!(
+                    "couldn't give your new keys a folder or group yet ({error:#})"
+                ));
+                left.push(restore);
+            }
+        }
+        if self.profile.kit_restores != left {
+            self.profile.kit_restores = left;
+            let _ = self.save();
+        }
     }
 
     /// A member's change approved: the directory a sync just fetched lists this account's
@@ -451,7 +446,9 @@ impl Vault {
         let approved = entries.iter().any(|entry| {
             entry.user_id == me
                 && entry.keys == new_public
-                && entry.verify(self.profile.owner_keys()).is_ok()
+                && entry
+                    .verify_checked(self.profile.owner_keys(), &self.profile.checked)
+                    .is_ok()
         });
         if approved && let Some(new) = self.kit.new_keys.take() {
             self.switch_keys(new, summary);
@@ -602,6 +599,7 @@ impl Vault {
             }
             let pinned = profile.key_revisions.entry(OWNER).or_insert(0);
             *pinned = (*pinned).max(revision);
+            profile.invalidate_cache();
         }
         self.save()?;
         Ok(finished.revoked_invites)
@@ -650,6 +648,7 @@ impl Vault {
         }
         self.groups = keyring;
         self.keys = new;
+        self.clear_unlocked_key_caches();
         if let Ok(wrapped) = earlier
             && self.profile.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
         {
@@ -726,6 +725,7 @@ impl Vault {
                 fingerprint,
             });
         }
+        profile.invalidate_cache();
         Ok(true)
     }
 

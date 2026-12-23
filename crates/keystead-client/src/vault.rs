@@ -1,8 +1,7 @@
 //! An unlocked vault: the profile plus the account keys, able to sign in and act.
 
 use std::cell::RefCell;
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,7 +27,7 @@ use keystead_core::directory::{
     DirectoryEntry, EarlierOwnerKeys, OwnerAnchor, OwnerKeys, SignedBefore, follow_owner,
     sign_removal,
 };
-use keystead_core::encoding::Bytes;
+use keystead_core::encoding::{Bytes, Key32};
 use keystead_core::folders::FolderEntry;
 use keystead_core::groups::{GroupEntry, GroupKeyring};
 use keystead_core::handover::Handover;
@@ -40,16 +39,18 @@ use keystead_core::items::{
 };
 use keystead_core::keys::{
     AccountKeys, AccountPublicKeys, AccountSecret, FolderKey, GroupKeys, GroupSecret, ItemKey,
-    TransferKey, device_key_message, normalize_fingerprint, recovery_message, transfer_code,
+    PersonalKey, TransferKey, device_key_message, normalize_fingerprint, recovery_message,
+    transfer_code,
 };
 use keystead_core::otp::{self, OneTimeCode};
 use keystead_core::shares::ItemEntry;
 use rand::Rng;
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 use crate::DeviceSigner;
-use crate::export::{KdbxWriter, MIN_EXPORT_PASSPHRASE};
+use crate::export::{KdbxWriter, MIN_EXPORT_PASSPHRASE, PreparedKdbx};
 use crate::http::{Client, Failure, Fresh, check_server_address, private_connection};
 use crate::import::ImportedLogin;
 use crate::profile::{FolderRecord, GroupRecord, OWNER, Profile, group_revision};
@@ -158,6 +159,11 @@ const DELETE_STEP_LOGINS: usize = 50;
 const PURGE_STEP_LOGINS: usize = 100;
 /// How long what the server says it can do is taken as still true.
 const HEALTH_KEPT: Duration = Duration::from_secs(5 * 60);
+/// How long a transport failure on `/v1/health` is remembered so repeated UI capability
+/// queries don't block sequentially on TCP connect timeouts while offline.
+const HEALTH_OFFLINE_COOLDOWN: Duration = Duration::from_secs(15);
+/// Maximum number of inspected login histories kept cached in memory while unlocked.
+const MAX_HISTORY_CACHED: usize = 16;
 /// Sign in again this long before the server's session would expire.
 const SESSION_MARGIN: Duration = Duration::from_secs(60);
 /// How long a wait for changes asks the server to hold on (`ChangeWait`): under the 60
@@ -211,10 +217,9 @@ impl SessionTimes {
 /// fetches with a copy of it while the vault is free (`Vault::begin_sync`).
 #[derive(Clone)]
 struct Connection {
-    server: String,
     device_id: DeviceId,
     signer: Arc<dyn DeviceSigner>,
-    client: Option<Client>,
+    client: Client,
     session: Option<SessionTimes>,
     /// Whether the server renews sessions; servers from before that answer 404.
     server_renews: bool,
@@ -226,10 +231,9 @@ struct Connection {
 impl Connection {
     fn new(server: &str, device_id: DeviceId, signer: Arc<dyn DeviceSigner>) -> Self {
         Self {
-            server: server.to_owned(),
             device_id,
             signer,
-            client: None,
+            client: Client::new(server),
             session: None,
             server_renews: true,
             generation: 0,
@@ -247,7 +251,7 @@ impl Connection {
         let result = request(&self.ready()?);
         if let Err(Failure::Status { code: 401, .. }) = result {
             self.sign_in()?;
-            return Ok(request(self.client.as_ref().expect("signed in above")));
+            return Ok(request(&self.client));
         }
         Ok(result)
     }
@@ -256,24 +260,22 @@ impl Connection {
     /// `call` does before each request; for requests sent at once from several threads (see
     /// `SyncFetch`), which then sign in again themselves if the server forgot the session.
     fn ready(&mut self) -> Result<Client> {
-        let step = match (&self.client, self.session) {
-            (Some(_), Some(session)) => session.step(Instant::now()),
-            _ => SessionStep::SignIn,
+        let step = match self.session {
+            Some(session) => session.step(Instant::now()),
+            None => SessionStep::SignIn,
         };
         match step {
             SessionStep::Use => {}
             SessionStep::Renew => self.renew(),
             SessionStep::SignIn => self.sign_in()?,
         }
-        Ok(self.client.clone().expect("signed in above"))
+        Ok(self.client.clone())
     }
 
     fn sign_in(&mut self) -> Result<()> {
-        let mut client = Client::new(&self.server);
         let asked = Instant::now();
-        let session = client.sign_in(self.device_id, self.signer.as_ref())?;
+        let session = self.client.sign_in(self.device_id, self.signer.as_ref())?;
         self.session = Some(SessionTimes::new(asked, session.expires_in_seconds));
-        self.client = Some(client);
         self.generation += 1;
         Ok(())
     }
@@ -284,11 +286,11 @@ impl Connection {
     /// session the server won't renew any more (403, some hours after signing in) is used
     /// until it ends, then the device signs in with its key.
     fn renew(&mut self) {
-        let Some(client) = self.client.as_mut().filter(|_| self.server_renews) else {
+        if !self.server_renews || self.session.is_none() {
             return;
-        };
+        }
         let asked = Instant::now();
-        match client.renew() {
+        match self.client.renew() {
             Ok(session) => {
                 self.session = Some(SessionTimes::new(asked, session.expires_in_seconds));
             }
@@ -303,9 +305,9 @@ impl Connection {
         self.generation += 1;
     }
 
-    /// Forgets the session, after signing out.
+    /// Forgets the session, after signing out, keeping the underlying HTTP agent.
     fn forget(&mut self) {
-        self.client = None;
+        self.client.clear_token();
         self.session = None;
         self.generation += 1;
     }
@@ -476,6 +478,7 @@ impl DeviceSetupLine {
 /// it arrives. Then [`finish`](Self::finish) registers it.
 pub struct JoiningDevice {
     line: DeviceSetupLine,
+    client: Client,
     key: TransferKey,
     code: String,
     /// What the other device had seen, once it came with the secret.
@@ -485,13 +488,14 @@ pub struct JoiningDevice {
 impl JoiningDevice {
     pub fn start(line: DeviceSetupLine, device_name: &str) -> Result<Self> {
         check_server_address(&line.server)?;
+        let client = Client::new(&line.server);
         let key = TransferKey::generate();
         let request = JoinDeviceTransferRequest {
             token: line.token.clone(),
             device_name: device_name.to_owned(),
             transfer_key: key.public(),
         };
-        match Client::new(&line.server).post::<_, ()>("/v1/device-transfers/join", &request) {
+        match client.post::<_, ()>("/v1/device-transfers/join", &request) {
             Ok(()) => {}
             Err(Failure::Status { code: 404, .. }) => bail!(
                 "this setup line has expired or was already used (or the server is older than \
@@ -502,6 +506,7 @@ impl JoiningDevice {
         let code = transfer_code(&line.token, &key.public());
         Ok(Self {
             line,
+            client,
             key,
             code,
             handover: Mutex::new(None),
@@ -524,7 +529,7 @@ impl JoiningDevice {
             token: self.line.token.clone(),
         };
         let claimed: ClaimedAccountSecret =
-            match Client::new(&self.line.server).post("/v1/device-transfers/claim", &request) {
+            match self.client.post("/v1/device-transfers/claim", &request) {
                 Ok(claimed) => claimed,
                 Err(Failure::Status { code: 404, .. }) => bail!(
                     "adding this device expired, or was stopped on your other device; start again"
@@ -972,6 +977,18 @@ pub struct DeletedMany {
     pub view_only: usize,
 }
 
+/// What moving several logins at once did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MovedMany {
+    pub moved: usize,
+    /// Logins already in that folder (or already yours outside folders).
+    pub already: usize,
+    /// Logins you can only view, or outside folders owned by someone else.
+    pub not_allowed: usize,
+    /// Logins someone saved a newer version of first, left as they saved them.
+    pub changed_first: usize,
+}
+
 #[derive(Debug)]
 pub enum EditOutcome {
     Saved {
@@ -987,6 +1004,10 @@ pub enum EditOutcome {
 #[derive(Debug, Default)]
 pub struct SyncSummary {
     pub received: usize,
+    /// Whether anything visible to the user (logins, folders, groups, directory, pictures,
+    /// exposures, roles, settings, kit devices or kit changes) changed during this sync, as
+    /// opposed to an idle sync or an echo of a save already held here.
+    pub changed: bool,
     /// Items dropped because their author isn't approved, the signature failed, the owner
     /// signed the author's removal from the team, or the folder's signed roles never let
     /// the author do more than view.
@@ -1437,6 +1458,7 @@ struct SyncTags {
     directory: Option<String>,
     groups: Option<String>,
     exposures: Option<String>,
+    settings: Option<String>,
     roles: Option<String>,
     avatars: Option<String>,
 }
@@ -1450,7 +1472,7 @@ struct Fetched {
     exposures: Option<Fresh<Vec<Exposure>>>,
     /// This account's settings; `None` inside from a server before 0.24.0, which doesn't
     /// keep them.
-    settings: Option<Option<PersonalSettings>>,
+    settings: Option<Fresh<Option<PersonalSettings>>>,
     /// Everyone's picture; `None` inside from a server before 0.28.0, which keeps none.
     avatars: Option<Fresh<Option<Vec<Avatar>>>>,
     pages: Vec<SyncPage>,
@@ -1498,7 +1520,9 @@ impl SyncFetch {
             let exposures = scope.spawn(|| {
                 client.get_unless::<Exposures>("/v1/exposures", tags.exposures.as_deref())
             });
-            let settings = scope.spawn(|| client.get::<PersonalSettings>("/v1/settings", &[]));
+            let settings = scope.spawn(|| {
+                client.get_unless::<PersonalSettings>("/v1/settings", tags.settings.as_deref())
+            });
             let avatars = scope
                 .spawn(|| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()));
             let page = client.get::<SyncPage>("/v1/sync", &first_page);
@@ -1546,9 +1570,9 @@ impl SyncFetch {
         let exposures = self.connection.call(|client| {
             client.get_unless::<Exposures>("/v1/exposures", tags.exposures.as_deref())
         })?;
-        let settings = self
-            .connection
-            .call(|client| client.get::<PersonalSettings>("/v1/settings", &[]))?;
+        let settings = self.connection.call(|client| {
+            client.get_unless::<PersonalSettings>("/v1/settings", tags.settings.as_deref())
+        })?;
         let avatars = self
             .connection
             .call(|client| client.get_unless::<Avatars>("/v1/avatars", tags.avatars.as_deref()))?;
@@ -1568,7 +1592,7 @@ impl SyncFetch {
         directory: Result<Fresh<Directory>, Failure>,
         groups: Result<Fresh<Groups>, Failure>,
         exposures: Result<Fresh<Exposures>, Failure>,
-        settings: Result<PersonalSettings, Failure>,
+        settings: Result<Fresh<PersonalSettings>, Failure>,
         avatars: Result<Fresh<Avatars>, Failure>,
     ) -> Result<()> {
         self.fetched.directory = Some(changed(directory?, |directory| directory.entries));
@@ -1589,8 +1613,11 @@ impl SyncFetch {
             Err(error) => return Err(error.into()),
         });
         self.fetched.settings = Some(match settings {
-            Ok(settings) => Some(settings),
-            Err(Failure::Status { code: 404, .. }) => None,
+            Ok(settings) => changed(settings, Some),
+            Err(Failure::Status { code: 404, .. }) => Fresh::Changed {
+                value: None,
+                tag: None,
+            },
             Err(error) => return Err(error.into()),
         });
         self.fetched.avatars = Some(match avatars {
@@ -1722,11 +1749,98 @@ impl ChangeWait {
     }
 }
 
+/// Unwrapped folder keys and decrypted folder name kept strictly in memory while unlocked.
+/// Each [`FolderKey`] zeroizes itself on drop; `name` is explicitly zeroized on drop.
+struct CachedFolder {
+    generation: u32,
+    info_nonce: Bytes,
+    wrapped_ct: Bytes,
+    keys: Vec<FolderKey>,
+    name: String,
+}
+
+impl Drop for CachedFolder {
+    fn drop(&mut self) {
+        self.name.zeroize();
+    }
+}
+
+/// Decrypted searchable fields of one item version, kept strictly in memory while unlocked
+/// (without keeping the raw `tile_image` PNG bytes) and explicitly zeroized on drop.
+pub(super) struct CachedOverview {
+    pub version: u64,
+    pub signature: Vec<u8>,
+    pub folder_id: Option<FolderId>,
+    pub name: String,
+    pub username: String,
+    pub url: String,
+    pub description: String,
+    pub one_time_code: bool,
+    pub fields: Vec<String>,
+    pub shown_fields: Vec<(String, String)>,
+    pub password_label: String,
+    pub tile_color: String,
+    pub tile_icon: String,
+    pub tile_image_id: String,
+    pub sign_in: String,
+    pub sign_in_name: String,
+    pub sign_in_login: Option<ItemId>,
+    pub archived_at: Option<i64>,
+    pub archive_reason: String,
+    pub archived_folder: Option<FolderId>,
+    pub related: Vec<RelatedLink>,
+}
+
+impl Drop for CachedOverview {
+    fn drop(&mut self) {
+        self.name.zeroize();
+        self.username.zeroize();
+        self.url.zeroize();
+        self.description.zeroize();
+        for field in &mut self.fields {
+            field.zeroize();
+        }
+        for (k, v) in &mut self.shown_fields {
+            k.zeroize();
+            v.zeroize();
+        }
+        self.password_label.zeroize();
+        self.tile_color.zeroize();
+        self.tile_icon.zeroize();
+        self.tile_image_id.zeroize();
+        self.sign_in.zeroize();
+        self.sign_in_name.zeroize();
+        self.archive_reason.zeroize();
+        for link in &mut self.related {
+            link.label.zeroize();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalAbilities {
+    pub names_passwords: bool,
+    pub tiles: bool,
+    pub website_icons: bool,
+    pub sign_in: bool,
+    pub related: bool,
+    pub archive: bool,
+    pub avatars: bool,
+}
+
+enum HealthCache {
+    Empty,
+    Known(Instant, Health),
+    Unreachable(Instant, String),
+}
+
 pub struct Vault {
     path: PathBuf,
     profile: Tracked,
     keys: AccountKeys,
     connection: Connection,
+    /// Reference count of nested multi-step operations coalescing disk writes (`with_coalesced_save`).
+    defer_saves: u32,
     /// The tags of the lists the last sync got, and how many changes the profile had
     /// then: they're sent only while it has had none since, so a list kept because the
     /// server says it's the same is the one the tag was given for.
@@ -1741,6 +1855,22 @@ pub struct Vault {
     /// How many changes the profile had when it last held every retired keys' list its
     /// directory calls for (see `fetch_signed_before`).
     signed_before_complete: Option<u64>,
+    /// Retired `(UserId, revision)` pairs for which the server answered 404 (pre-0.32.0
+    /// retirements), remembered in memory so idle syncs don't re-query them.
+    missing_retired_lists: HashSet<(UserId, u32)>,
+    /// Profile change watermarks for `sign_members_from_before` and
+    /// `sign_item_entries_from_before`.
+    signed_members_at: Option<u64>,
+    signed_items_at: Option<u64>,
+    /// Profile `(changes, recovered_personal_keys.len())` watermark when no own items remain
+    /// under earlier personal keys.
+    legacy_personal_checked: Option<(u64, usize)>,
+    /// Unwrapped `recovered_personal_keys`, kept strictly in memory while unlocked.
+    recovered_keys_cache: Mutex<Option<(usize, Key32, Vec<PersonalKey>)>>,
+    /// Unwrapped folder keys & names, kept strictly in memory while unlocked.
+    folder_cache: Mutex<HashMap<FolderId, Arc<CachedFolder>>>,
+    /// Decrypted item overview summaries, kept strictly in memory while unlocked.
+    overview_cache: Mutex<HashMap<ItemId, Arc<CachedOverview>>>,
     /// The server stores this build's item format; checked before the first save.
     server_takes_items: bool,
     /// Whether the server saves several logins in one request (0.19.0 and later), once
@@ -1773,8 +1903,7 @@ pub struct Vault {
     /// it was given for: a digest of that version's signature. Never the password.
     health_scores: HashMap<ItemId, ([u8; 32], bool)>,
     /// The server's health, and when it was asked (see `server_health`).
-    health: RefCell<Option<(Instant, Health)>>,
-    /// Whether the server keeps signed members, once asked this session.
+    health: RefCell<HealthCache>,
     /// What the server says it keeps signed (see `membership_level`), once asked.
     server_membership: Option<u8>,
     /// Whether an author could save into a folder, by its signed roles, while a sync
@@ -1784,8 +1913,10 @@ pub struct Vault {
     groups: GroupKeyring,
     /// A change of this account's Recovery Kit, as this run knows it.
     kit: kit_change::KitRun,
-    /// Login histories fetched this session, by login, newest first; kept encrypted.
+    /// Login histories fetched this session, by login, newest first; kept encrypted,
+    /// bounded to `MAX_HISTORY_CACHED`.
     history: HashMap<ItemId, Vec<EncryptedItem>>,
+    history_order: VecDeque<ItemId>,
     /// A device being added from this one: the transfer's id and token.
     adding_device: Option<(String, String)>,
     /// The last version of each recently deleted login fetched this session; encrypted.
@@ -1802,11 +1933,26 @@ struct Tracked {
     /// How many times it was changed, written or not: a sync that fetched while the vault
     /// was free checks nothing changed it meanwhile.
     changes: u64,
+    /// How many times user-visible data (anything other than `cursor`, `seen_copy`, and
+    /// `watch_token`) changed, so `SyncSummary::changed` stays false on idle/echo syncs.
+    data_changes: u64,
 }
 
 impl Tracked {
     /// Sets one of the profile's fields, marking it changed only if the value differs.
     fn replace<T: PartialEq>(&mut self, field: fn(&mut Profile) -> &mut T, value: T) {
+        let slot = field(&mut self.profile);
+        if *slot != value {
+            *slot = value;
+            self.changed = true;
+            self.changes += 1;
+            self.data_changes += 1;
+        }
+    }
+
+    /// Sets an internal sync-housekeeping field (`cursor`, `seen_copy`, `watch_token`)
+    /// without marking user-visible vault contents as changed.
+    fn replace_housekeeping<T: PartialEq>(&mut self, field: fn(&mut Profile) -> &mut T, value: T) {
         let slot = field(&mut self.profile);
         if *slot != value {
             *slot = value;
@@ -1835,6 +1981,7 @@ impl std::ops::DerefMut for Tracked {
     fn deref_mut(&mut self) -> &mut Profile {
         self.changed = true;
         self.changes += 1;
+        self.data_changes += 1;
         &mut self.profile
     }
 }
@@ -1852,15 +1999,24 @@ impl Vault {
             path: path.to_owned(),
             groups: profile.group_keyring(&keys),
             connection: Connection::new(&profile.server, profile.device_id, signer),
+            defer_saves: 0,
             tags: SyncTags::default(),
             tags_at: None,
             takes_view: false,
             views: Arc::default(),
             signed_before_complete: None,
+            missing_retired_lists: HashSet::new(),
+            signed_members_at: None,
+            signed_items_at: None,
+            legacy_personal_checked: None,
+            recovered_keys_cache: Mutex::new(None),
+            folder_cache: Mutex::new(HashMap::new()),
+            overview_cache: Mutex::new(HashMap::new()),
             profile: Tracked {
                 profile,
                 changed: false,
                 changes: 0,
+                data_changes: 0,
             },
             keys,
             server_takes_items: false,
@@ -1875,10 +2031,11 @@ impl Vault {
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
-            health: RefCell::new(None),
+            health: RefCell::new(HealthCache::Empty),
             server_membership: None,
             could_save: HashMap::new(),
             history: HashMap::new(),
+            history_order: VecDeque::new(),
             adding_device: None,
             deleted: HashMap::new(),
         })
@@ -1897,15 +2054,24 @@ impl Vault {
         let mut vault = Self {
             path: path.to_owned(),
             connection: Connection::new(&profile.server, profile.device_id, signer),
+            defer_saves: 0,
             tags: SyncTags::default(),
             tags_at: None,
             takes_view: false,
             views: Arc::default(),
             signed_before_complete: None,
+            missing_retired_lists: HashSet::new(),
+            signed_members_at: None,
+            signed_items_at: None,
+            legacy_personal_checked: None,
+            recovered_keys_cache: Mutex::new(None),
+            folder_cache: Mutex::new(HashMap::new()),
+            overview_cache: Mutex::new(HashMap::new()),
             profile: Tracked {
                 profile,
                 changed: true,
                 changes: 0,
+                data_changes: 0,
             },
             keys,
             server_takes_items: false,
@@ -1920,10 +2086,11 @@ impl Vault {
             requests: 0,
             synced: None,
             health_scores: HashMap::new(),
-            health: RefCell::new(None),
+            health: RefCell::new(HealthCache::Empty),
             server_membership: None,
             could_save: HashMap::new(),
             history: HashMap::new(),
+            history_order: VecDeque::new(),
             adding_device: None,
             deleted: HashMap::new(),
             groups: GroupKeyring::default(),
@@ -1974,6 +2141,9 @@ impl Vault {
     /// Starts a sync: what its fetch needs, with a copy of the connection, so the vault
     /// can be left free while it runs (see `SyncFetch`).
     pub fn begin_sync(&self) -> SyncFetch {
+        if matches!(&*self.health.borrow(), HealthCache::Unreachable(..)) {
+            *self.health.borrow_mut() = HealthCache::Empty;
+        }
         let view = self.views().answered.clone();
         SyncFetch {
             takes_view: self.takes_view && view.is_none(),
@@ -2016,7 +2186,7 @@ impl Vault {
             Some(SessionStep::Use | SessionStep::Renew)
         );
         ChangeWait {
-            client: self.connection.client.clone().filter(|_| usable),
+            client: usable.then(|| self.connection.client.clone()),
             cursor: self.profile.cursor,
             views: self.views.clone(),
         }
@@ -2033,7 +2203,13 @@ impl Vault {
     /// more. If the vault changed while it fetched (a login saved, say), what came back
     /// may be from before that, so it fetches again here instead.
     pub fn finish_sync(&mut self, fetch: SyncFetch) -> Result<SyncSummary> {
+        self.with_coalesced_save(|vault| vault.finish_sync_inner(fetch))
+    }
+
+    fn finish_sync_inner(&mut self, fetch: SyncFetch) -> Result<SyncSummary> {
         let mut summary = SyncSummary::default();
+        let data_before = self.profile.data_changes;
+        let kit_before = self.kit_change();
         let began = fetch.began;
         // While a change of this account's kit started here waits: copies for the new keys
         // of what this sync may take away.
@@ -2102,7 +2278,6 @@ impl Vault {
         if watch_due(self.watch_tried, self.profile.watch_token.is_some(), now) {
             self.watch_tried = Some(now);
             self.give_watch_token();
-            self.save()?;
         }
         self.synced = Some((self.profile.changes, self.requests, Instant::now()));
         summary.kit_devices = self.kit_devices();
@@ -2110,6 +2285,13 @@ impl Vault {
         if self.kit_change_untold() {
             summary.kit_changed = true;
         }
+        summary.changed = self.profile.data_changes != data_before
+            || self.kit_change() != kit_before
+            || summary.kit_changed
+            || summary.kit_change_ended
+            || summary.rekeyed > 0
+            || summary.restored > 0
+            || !summary.approved.is_empty();
         Ok(summary)
     }
 
@@ -2142,10 +2324,7 @@ impl Vault {
         {
             return;
         }
-        let Ok(handover) = self.handover() else {
-            return;
-        };
-        let Ok(json) = serde_json::to_vec(&handover) else {
+        let Ok((handover, json)) = self.handover_json() else {
             return;
         };
         let digest = Bytes(Sha256::digest(&json).to_vec());
@@ -2160,7 +2339,8 @@ impl Vault {
             Ok(Ok(())) => {
                 self.server_keeps_seen = Some(true);
                 self.seen_copy_at = Some(Instant::now());
-                self.profile.seen_copy = Some(digest);
+                self.profile
+                    .replace_housekeeping(|profile| &mut profile.seen_copy, Some(digest));
                 let _ = self.save();
             }
             Ok(Err(Failure::Status {
@@ -2177,6 +2357,9 @@ impl Vault {
     /// it is now, as after it moved, gets the next, changing nothing. If it doesn't work
     /// out, the next sync tries again.
     fn sign_item_entries_from_before(&mut self) {
+        if self.signed_items_at == Some(self.profile.changes) {
+            return;
+        }
         if !self.item_roles().unwrap_or(false) {
             return;
         }
@@ -2187,8 +2370,17 @@ impl Vault {
             .filter(|item| self.item_entry_due(item))
             .cloned()
             .collect();
-        for item in due {
-            let _ = self.sign_item_entry(&item);
+        let mut all_ok = true;
+        let _ = self.with_coalesced_save(|vault| {
+            for item in due {
+                if vault.sign_item_entry(&item).is_err() {
+                    all_ok = false;
+                }
+            }
+            Ok(())
+        });
+        if all_ok {
+            self.signed_items_at = Some(self.profile.changes);
         }
     }
 
@@ -2300,7 +2492,8 @@ impl Vault {
             .filter(|entry| {
                 entry.removed
                     && entry.user_id != OWNER
-                    && !entry.removal_verifies(self.profile.owner_keys())
+                    && !entry
+                        .removal_verifies_checked(self.profile.owner_keys(), &self.profile.checked)
             })
             .map(|entry| entry.user_id)
             .collect();
@@ -2327,6 +2520,7 @@ impl Vault {
                     self.server_keeps_removals = Some(true);
                     self.profile.removals.insert(user);
                     let _ = self.profile.add_signed_before(request.signed_before);
+                    self.profile.invalidate_cache();
                     let _ = self.save();
                 }
                 Ok(Err(Failure::Status {
@@ -2478,8 +2672,20 @@ impl Vault {
             tags.exposures = tag;
         }
         match settings {
-            Some(Some(settings)) => self.take_settings(settings)?,
-            Some(None) => self.server_keeps_settings = Some(false),
+            Some(Fresh::Changed {
+                value: Some(settings),
+                tag,
+            }) => {
+                self.take_settings(settings)?;
+                tags.settings = tag;
+            }
+            Some(Fresh::Changed { value: None, .. }) => {
+                self.server_keeps_settings = Some(false);
+                tags.settings = None;
+            }
+            Some(Fresh::Same) => {
+                self.server_keeps_settings = Some(true);
+            }
             None => {}
         }
         if let Some(Fresh::Changed {
@@ -2512,7 +2718,7 @@ impl Vault {
                 self.apply_entry(entry, summary);
             }
             self.profile
-                .replace(|profile| &mut profile.cursor, page.cursor);
+                .replace_housekeeping(|profile| &mut profile.cursor, page.cursor);
             if !page.more {
                 // Left out when the tag sent says this device has them already.
                 tags.roles = page.roles_tag;
@@ -2551,6 +2757,7 @@ impl Vault {
         if let Some(error) = failure {
             return Err(error);
         }
+        self.prune_outside_folders();
         let last = last.context("the server never sent the feed's last page")?;
         self.save()?;
         Ok((last, tags))
@@ -2579,14 +2786,14 @@ impl Vault {
                 is_owner: entry.user_id == OWNER,
                 removed: self.profile.is_removed(entry.user_id),
                 fingerprint: entry.keys.fingerprint(),
-                escrow: entry.consented_to_escrow(),
+                escrow: entry.consented_to_escrow_checked(&self.profile.checked),
                 recovering: entry.recovering,
                 kit_change: entry.recovering && entry.kit_change,
                 keys_replaced: entry.revision > 0,
                 invite_mismatch: self.invite_mismatch(entry),
                 avatar_id: self
-                    .avatar(entry.user_id)
-                    .map(|png| tile_image_id(&png))
+                    .avatar_slice(entry.user_id)
+                    .map(tile_image_id)
                     .unwrap_or_default(),
             })
             .collect()
@@ -2789,7 +2996,7 @@ impl Vault {
         };
         if let Ok(Ok(())) = self.call(|client| client.put::<_, ()>("/v1/devices/watch", &request)) {
             self.profile
-                .replace(|profile| &mut profile.watch_token, Some(token));
+                .replace_housekeeping(|profile| &mut profile.watch_token, Some(token));
         }
     }
 
@@ -2902,11 +3109,17 @@ impl Vault {
             Ok(Err(error)) => Some(error.to_string()),
             Err(error) => Some(format!("{error:#}")),
         };
-        match std::fs::remove_file(&self.path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(error).with_context(|| format!("deleting {}", self.path.display()));
+        for candidate in [
+            self.path.clone(),
+            crate::profile::label_path(&self.path),
+            crate::profile::avatars_path(&self.path),
+        ] {
+            match std::fs::remove_file(&candidate) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error).with_context(|| format!("deleting {}", candidate.display()));
+                }
+                _ => {}
             }
-            _ => {}
         }
         self.connection.forget();
         Ok(not_told)
@@ -2944,6 +3157,7 @@ impl Vault {
         };
         let () = self.call(|client| client.post("/v1/folders", &request))??;
         self.profile.folders.insert(folder_id, record);
+        self.profile.invalidate_cache();
         self.pin_folder(folder_id);
         self.save()?;
         Ok(folder_id)
@@ -2968,7 +3182,7 @@ impl Vault {
         {
             return self.create_folder(name);
         }
-        self.profile.find_folder(&self.keys, &self.groups, name)
+        self.find_folder_cached(name)
     }
 
     /// Creates a folder inside another: named "Parent / Name", which apps show nested.
@@ -3028,7 +3242,7 @@ impl Vault {
             bail!("a folder needs a name");
         }
         self.sync_first()?;
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to rename {folder:?}");
         }
@@ -3039,7 +3253,7 @@ impl Vault {
             .profile
             .folders
             .keys()
-            .map(|&id| Ok((id, self.profile.folder_name(&self.keys, &self.groups, id)?)))
+            .map(|&id| Ok((id, self.cached_folder_name(id)?)))
             .collect::<Result<Vec<_>>>()?;
         let prefix = format!("{folder}{FOLDER_SEPARATOR}");
         let mut renamed = RenamedFolder {
@@ -3085,7 +3299,7 @@ impl Vault {
         let mut chosen = Vec::new();
         for folder in folders {
             let name = folder.as_ref();
-            let id = self.profile.find_folder(&self.keys, &self.groups, name)?;
+            let id = self.find_folder_cached(name)?;
             if !chosen.iter().any(|(_, other)| *other == id) {
                 chosen.push((name.to_owned(), id));
             }
@@ -3099,7 +3313,7 @@ impl Vault {
             if chosen.iter().any(|(_, other)| *other == id) {
                 continue;
             }
-            let name = self.profile.folder_name(&self.keys, &self.groups, id)?;
+            let name = self.cached_folder_name(id)?;
             if prefixes.iter().any(|prefix| name.starts_with(prefix)) {
                 inside.push(self.contents_of(name, id));
             }
@@ -3210,7 +3424,7 @@ impl Vault {
         logins: usize,
         gone: &mut dyn FnMut(usize),
     ) -> Result<()> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         if self.profile.folder_role(folder_id) != Role::Manage {
             bail!("you need manage access to delete {folder:?}");
         }
@@ -3298,11 +3512,9 @@ impl Vault {
     /// Shares a folder with an approved user by wrapping its current key for them.
     pub fn share_folder(&mut self, folder: &str, user: UserId, role: Role) -> Result<String> {
         self.sync_first()?;
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let recipient = self.shareable_keys(user)?;
-        let key = self
-            .profile
-            .folder_key(&self.keys, &self.groups, folder_id)?;
+        let key = self.cached_folder_key(folder_id)?;
         let entry = self.next_folder_entry(folder_id, |entry| entry.put_member(user, role))?;
         let request = AddMemberRequest {
             user_id: user,
@@ -3327,7 +3539,7 @@ impl Vault {
 
     /// Everyone in a folder and every group it's shared with, with their roles.
     pub fn folder_sharing(&mut self, folder: &str) -> Result<(Vec<MemberRow>, Vec<GroupShareRow>)> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let path = format!("/v1/folders/{folder_id}/members");
         let members: Members = self.call(|client| client.get(&path, &[]))??;
         let groups = self.group_share_rows(&members.groups);
@@ -3336,7 +3548,7 @@ impl Vault {
 
     /// Changes someone's role in a folder (managers only).
     pub fn set_folder_role(&mut self, folder: &str, user: UserId, role: Role) -> Result<()> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let path = format!("/v1/folders/{folder_id}/members/{user}");
         let entry = self.next_role_entry(folder_id, |entry| entry.put_member(user, role))?;
         let request = RoleRequest {
@@ -3356,7 +3568,7 @@ impl Vault {
     /// ends at once; then the folder gets a new key, so they can't read what's saved
     /// from now on.
     pub fn remove_from_folder(&mut self, folder: &str, user: UserId) -> Result<()> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let path = format!("/v1/folders/{folder_id}/members/{user}");
         let () = self.call(|client| client.delete(&path))??;
         if user == self.profile.user_id {
@@ -3384,9 +3596,7 @@ impl Vault {
             .get(&folder_id)
             .context("you don't have access to that folder")?;
         let generation = record.generation + 1;
-        let old = self
-            .profile
-            .folder_key(&self.keys, &self.groups, folder_id)?;
+        let old = self.cached_folder_key(folder_id)?;
         let mut info = FolderInfo::open(&record.info, folder_id, &old)?;
         if let Some(name) = name {
             name.clone_into(&mut info.name);
@@ -3512,6 +3722,7 @@ impl Vault {
         record.wrapped_key = wrapped_key;
         record.via_group = via_group;
         record.entries.extend(request.entry);
+        self.profile.invalidate_cache();
         self.save()
     }
 
@@ -3533,6 +3744,7 @@ impl Vault {
                 let () = self.call(|client| client.post(&path, &request))??;
                 self.profile.removals.insert(user);
                 self.profile.add_signed_before(list)?;
+                self.profile.invalidate_cache();
             }
             None => {
                 let path = format!("/v1/users/{user}");
@@ -3925,8 +4137,11 @@ impl Vault {
             generation,
             previous,
         });
+        let _ = self
+            .profile
+            .add_group_keys(&mut self.groups, &self.keys, group_id, &record);
         self.profile.groups.insert(group_id, record);
-        self.groups = self.profile.group_keyring(&self.keys);
+        self.profile.invalidate_cache();
         self.save()
     }
 
@@ -3939,11 +4154,9 @@ impl Vault {
     ) -> Result<String> {
         self.check_server_has_groups()?;
         self.sync_first()?;
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let group_id = self.profile.find_group(group)?;
-        let key = self
-            .profile
-            .folder_key(&self.keys, &self.groups, folder_id)?;
+        let key = self.cached_folder_key(folder_id)?;
         let signed = self.next_folder_entry(folder_id, |entry| entry.put_group(group_id, role))?;
         let (_, entry) = self.profile.team_group(group_id)?;
         let request = AddFolderGroupRequest {
@@ -3966,7 +4179,7 @@ impl Vault {
 
     /// Changes a group's role in a folder (managers only).
     pub fn set_folder_group_role(&mut self, folder: &str, group: &str, role: Role) -> Result<()> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let group_id = self.profile.find_group(group)?;
         let path = format!("/v1/folders/{folder_id}/groups/{group_id}");
         let entry = self.next_role_entry(folder_id, |entry| entry.put_group(group_id, role))?;
@@ -3986,7 +4199,7 @@ impl Vault {
     /// Stops sharing a folder with a group (managers only). Its members lose the folder,
     /// unless they have it another way; then the folder gets a new key.
     pub fn remove_group_from_folder(&mut self, folder: &str, group: &str) -> Result<SyncSummary> {
-        let folder_id = self.profile.find_folder(&self.keys, &self.groups, folder)?;
+        let folder_id = self.find_folder_cached(folder)?;
         let group_id = self.profile.find_group(group)?;
         let path = format!("/v1/folders/{folder_id}/groups/{group_id}");
         let () = self.call(|client| client.delete(&path))??;
@@ -4036,7 +4249,7 @@ impl Vault {
             let details = current.open_details(&key)?;
             let change = People::AddGroup(entry, role);
             if let EditOutcome::Saved { .. } =
-                self.save_version(&current, &overview, &details, change)?
+                self.save_version_with(&current, &overview, &details, change, false)?
             {
                 self.save()?;
                 return Ok(Shared::Done);
@@ -4068,7 +4281,7 @@ impl Vault {
             let details = current.open_details(&key)?;
             let change = People::DropGroup(group_id);
             if let EditOutcome::Saved { .. } =
-                self.save_version(&current, &overview, &details, change)?
+                self.save_version_with(&current, &overview, &details, change, false)?
             {
                 self.save()?;
                 return Ok(name);
@@ -4134,32 +4347,58 @@ impl Vault {
         if let Some(record) = self.profile.folders.remove(&folder_id) {
             self.profile.seen.folders.insert(folder_id, record.reach());
         }
+        self.folder_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&folder_id);
         let groups = &self.groups;
         let profile = &mut *self.profile;
         let seen = &mut profile.seen.items;
+        let seen_entries = &mut profile.seen.item_entries;
+        let item_entries = &mut profile.item_entries;
+        let mut dropped_ids = Vec::new();
         profile.items.retain(|_, item| {
             let keep = item.folder_id != Some(folder_id) || item.reaches_directly(me, groups);
             if !keep {
                 seen.insert(item.id, item.version);
+                if let Some(entries) = item_entries.remove(&item.id)
+                    && let Some(latest) = entries.last()
+                {
+                    let slot = seen_entries.entry(item.id).or_insert(0);
+                    *slot = (*slot).max(latest.revision);
+                }
+                dropped_ids.push(item.id);
             }
             keep
         });
+        profile.invalidate_cache();
+        if !dropped_ids.is_empty() {
+            let mut overviews = self
+                .overview_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for id in dropped_ids {
+                overviews.remove(&id);
+            }
+        }
     }
 
     /// Each folder's ID, name and this account's role in it, from the local copy. The ID
     /// stays the same when the folder is renamed, and unlike the name it isn't secret: the
     /// apps remember folders by it, such as which ones are collapsed.
     pub fn folder_roles(&self) -> Result<Vec<(FolderId, String, Role)>> {
+        let roles = self.profile.role_lookup();
         self.profile
             .folders
             .keys()
             .map(|&folder_id| {
-                Ok((
-                    folder_id,
-                    self.profile
-                        .folder_name(&self.keys, &self.groups, folder_id)?,
-                    self.profile.folder_role(folder_id),
-                ))
+                let role = if self.profile.roles.is_none() {
+                    Role::Manage
+                } else {
+                    self.profile.folder_role(folder_id)
+                };
+                let _ = &roles;
+                Ok((folder_id, self.cached_folder_name(folder_id)?, role))
             })
             .collect()
     }
@@ -4170,10 +4409,7 @@ impl Vault {
             .profile
             .folders
             .keys()
-            .map(|&folder_id| {
-                self.profile
-                    .folder_name(&self.keys, &self.groups, folder_id)
-            })
+            .map(|&folder_id| self.cached_folder_name(folder_id))
             .collect::<Result<Vec<_>>>()?;
         names.sort();
         Ok(names)
@@ -4182,12 +4418,17 @@ impl Vault {
     /// Every live item's searchable fields, from the local copy. Passwords stay encrypted.
     pub fn list(&self) -> Result<Vec<ItemRow>> {
         let me = self.profile.user_id;
-        let mut folders = HashMap::new();
-        let mut rows = Vec::new();
+        let folder_names = self.ensure_all_folders()?;
+        self.ensure_overviews_with_folders(&folder_names)?;
+        let overviews = self
+            .overview_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut rows = Vec::with_capacity(overviews.len());
         // Looked up once per listing, not once per login: roles, people's names, and the
         // team's groups, each of which is checked against its signatures.
         let roles = self.profile.role_lookup();
-        let mut names: HashMap<UserId, &str> = HashMap::new();
+        let mut names: HashMap<UserId, &str> = HashMap::with_capacity(self.profile.directory.len());
         for entry in &self.profile.directory {
             names.entry(entry.user_id).or_insert(&entry.name);
         }
@@ -4204,33 +4445,17 @@ impl Vault {
             .collect();
         let mut group_names: HashMap<GroupId, String> = HashMap::new();
         for item in self.openable_items() {
-            let folder = match item.folder_id {
-                Some(folder_id) if self.profile.folders.contains_key(&folder_id) => {
-                    // Each folder key is unwrapped once per listing, not once per item.
-                    if let Entry::Vacant(slot) = folders.entry(folder_id) {
-                        let keys = self
-                            .profile
-                            .folder_keys(&self.keys, &self.groups, folder_id)?;
-                        let name = self
-                            .profile
-                            .folder_name(&self.keys, &self.groups, folder_id)?;
-                        slot.insert((keys, name));
-                    }
-                    folders.get(&folder_id)
-                }
-                _ => None,
-            };
-            let no_keys = Vec::new();
-            let folder_keys = folder.map_or(&no_keys, |(keys, _)| keys);
-            // One that can't be opened here (a copy left behind by a move, say) is left
-            // out rather than failing the whole list.
-            let Ok(key) = unlock_with(item, folder_keys, &self.keys, me, &self.groups)
-                .or_else(|error| self.recovered_owner_key(item).ok_or(error))
-            else {
+            let Some(cached) = overviews.get(&item.id).filter(|c| {
+                c.version == item.version
+                    && c.folder_id == item.folder_id
+                    && c.signature == item.signature.as_slice()
+            }) else {
                 continue;
             };
-            let overview = item.open_overview(&key)?;
-            let field_names = overview.field_names();
+            let folder = item
+                .folder_id
+                .and_then(|folder_id| folder_names.get(&folder_id))
+                .map(|entry| entry.name.clone());
             let mut shared_with_groups = Vec::new();
             for copy in &item.keys.groups {
                 if on_team.contains(&copy.group_id) {
@@ -4240,12 +4465,17 @@ impl Vault {
                     shared_with_groups.push(group.clone());
                 }
             }
+            let archived_with = match cached.archived_folder {
+                Some(with) if Some(with) == item.folder_id => folder.clone(),
+                Some(with) => folder_names.get(&with).map(|entry| entry.name.clone()),
+                None => None,
+            };
             rows.push(ItemRow {
                 id: item.id,
-                folder: folder.map(|(_, name)| name.clone()),
-                name: overview.name,
-                username: overview.username,
-                url: overview.url,
+                folder,
+                name: cached.name.clone(),
+                username: cached.username.clone(),
+                url: cached.url.clone(),
                 owner: item.owner.filter(|&owner| owner != me).map(name),
                 shared_with: item
                     .keys
@@ -4255,60 +4485,29 @@ impl Vault {
                     .map(|person| name(person.user_id))
                     .collect(),
                 shared_with_groups,
-                shared_with_me: folder.is_none() && item.owner != Some(me),
+                shared_with_me: item
+                    .folder_id
+                    .is_none_or(|id| !folder_names.contains_key(&id))
+                    && item.owner != Some(me),
                 role: roles.item_role(item),
-                has_one_time_code: overview.one_time_code,
-                fields: field_names,
-                shown_fields: overview
-                    .shown_fields
-                    .iter()
-                    .map(|field| (field.name.clone(), field.value.clone()))
-                    .collect(),
-                description: overview.description.clone(),
-                password_label: overview.password_label.clone(),
-                tile_color: overview.tile_color.clone(),
-                tile_icon: overview.tile_icon.clone(),
-                tile_image_id: tile_image_id(overview.tile_image.as_slice()),
-                sign_in: overview
-                    .sign_in
-                    .as_ref()
-                    .map(|sign_in| sign_in.with.clone())
-                    .unwrap_or_default(),
-                sign_in_name: overview
-                    .sign_in
-                    .as_ref()
-                    .map(SignIn::name)
-                    .unwrap_or_default(),
-                sign_in_login: overview.sign_in.as_ref().and_then(|sign_in| sign_in.login),
-                archived_at: overview.archived.as_ref().map(|archived| archived.at),
-                archive_reason: overview
-                    .archived
-                    .as_ref()
-                    .map(|archived| archived.reason.clone())
-                    .unwrap_or_default(),
-                archived_with: match overview
-                    .archived
-                    .as_ref()
-                    .and_then(|archived| archived.folder)
-                {
-                    Some(with) if Some(with) == item.folder_id => {
-                        folder.map(|(_, name)| name.clone())
-                    }
-                    Some(with) if self.profile.folders.contains_key(&with) => {
-                        Some(self.profile.folder_name(&self.keys, &self.groups, with)?)
-                    }
-                    _ => None,
-                },
-                related: overview
-                    .related
-                    .iter()
-                    .map(|related| RelatedLink {
-                        login: related.login,
-                        label: related.label.clone(),
-                    })
-                    .collect(),
+                has_one_time_code: cached.one_time_code,
+                fields: cached.fields.clone(),
+                shown_fields: cached.shown_fields.clone(),
+                description: cached.description.clone(),
+                password_label: cached.password_label.clone(),
+                tile_color: cached.tile_color.clone(),
+                tile_icon: cached.tile_icon.clone(),
+                tile_image_id: cached.tile_image_id.clone(),
+                sign_in: cached.sign_in.clone(),
+                sign_in_name: cached.sign_in_name.clone(),
+                sign_in_login: cached.sign_in_login,
+                archived_at: cached.archived_at,
+                archive_reason: cached.archive_reason.clone(),
+                archived_with,
+                related: cached.related.clone(),
             });
         }
+        drop(overviews);
         rows.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
         Ok(rows)
     }
@@ -4351,7 +4550,7 @@ impl Vault {
     /// signs in without a password has none to change, so it isn't listed; the login it
     /// signs in through is, if they could open that one too. Nor is an archived one.
     pub fn to_change(&self) -> Result<Vec<ToChangeRow>> {
-        let mut folders = HashMap::new();
+        let roles = self.profile.role_lookup();
         let mut rows = Vec::new();
         for exposure in &self.profile.exposures {
             let Some(item) = self
@@ -4362,30 +4561,33 @@ impl Vault {
             else {
                 continue;
             };
-            if self.profile.item_role(item) < Role::Edit {
+            if roles.item_role(item) < Role::Edit {
                 continue;
             }
             let folder = match item.folder_id {
                 Some(folder_id) if self.profile.folders.contains_key(&folder_id) => {
-                    if let Entry::Vacant(slot) = folders.entry(folder_id) {
-                        slot.insert(self.profile.folder_name(
-                            &self.keys,
-                            &self.groups,
-                            folder_id,
-                        )?);
-                    }
-                    folders.get(&folder_id).cloned()
+                    Some(self.cached_folder_name(folder_id)?)
                 }
                 _ => None,
             };
-            let overview = item.open_overview(&self.item_key(item)?)?;
-            // Nothing to change for one that signs in without a password, or that's archived.
-            if overview.sign_in.is_some() || overview.archived.is_some() {
-                continue;
-            }
+            let name = match self.cached_overview(item) {
+                Some(cached) => {
+                    if !cached.sign_in.is_empty() || cached.archived_at.is_some() {
+                        continue;
+                    }
+                    cached.name.clone()
+                }
+                None => {
+                    let overview = item.open_overview(&self.item_key(item)?)?;
+                    if overview.sign_in.is_some() || overview.archived.is_some() {
+                        continue;
+                    }
+                    overview.name
+                }
+            };
             rows.push(ToChangeRow {
                 item_id: item.id,
-                name: overview.name,
+                name,
                 folder,
                 user_id: exposure.user_id,
                 user_name: self.profile.user_name(exposure.user_id),
@@ -4448,6 +4650,16 @@ impl Vault {
                 }
             })
             .collect();
+        if !self.history.contains_key(&item_id) {
+            while self.history.len() >= MAX_HISTORY_CACHED {
+                let Some(oldest) = self.history_order.pop_front() else {
+                    self.history.clear();
+                    break;
+                };
+                self.history.remove(&oldest);
+            }
+            self.history_order.push_back(item_id);
+        }
         self.history.insert(
             item_id,
             versions.into_iter().map(|(_, item, _)| item).collect(),
@@ -4487,10 +4699,7 @@ impl Vault {
             let folder = last
                 .folder_id
                 .filter(|folder_id| self.profile.folders.contains_key(folder_id))
-                .map(|folder_id| {
-                    self.profile
-                        .folder_name(&self.keys, &self.groups, folder_id)
-                })
+                .map(|folder_id| self.cached_folder_name(folder_id))
                 .transpose()?;
             rows.push(DeletedRow {
                 item_id: last.id,
@@ -4547,9 +4756,10 @@ impl Vault {
         self.sync_first()?;
         let mut summary = UndeletedMany::default();
         let total = item_ids.len();
+        let step_size = (total / 20).clamp(50, BATCH_LOGINS);
         let mut done = 0;
         let mut go_on = progress(done, total);
-        for step in item_ids.chunks(DELETE_STEP_LOGINS) {
+        for step in item_ids.chunks(step_size) {
             if !go_on {
                 break;
             }
@@ -4569,7 +4779,7 @@ impl Vault {
                 let (overview, details) = self.open_version(&last)?;
                 let details = self.prepare_details(details)?;
                 let (item, ..) =
-                    self.seal_version(&current, &overview, &details, People::Same, false)?;
+                    self.seal_version_with_pw(&current, &overview, &details, People::Same, false)?;
                 versions.push(NewVersion::plain(current, item));
             }
             done += step.len();
@@ -4700,19 +4910,29 @@ impl Vault {
     /// connection already open: some actions depend on it, and a server updated meanwhile
     /// shows within that time.
     fn server_health(&self) -> Result<Health> {
-        if let Some((asked, health)) = &*self.health.borrow()
-            && asked.elapsed() < HEALTH_KEPT
-        {
-            return Ok(health.clone());
+        match &*self.health.borrow() {
+            HealthCache::Known(asked, health) if asked.elapsed() < HEALTH_KEPT => {
+                return Ok(health.clone());
+            }
+            HealthCache::Unreachable(asked, message)
+                if asked.elapsed() < HEALTH_OFFLINE_COOLDOWN =>
+            {
+                return Err(Failure::Transport(message.clone()).into());
+            }
+            _ => {}
         }
-        let client = self
-            .connection
-            .client
-            .clone()
-            .unwrap_or_else(|| Client::new(&self.profile.server));
-        let health: Health = client.get("/v1/health", &[])?;
-        *self.health.borrow_mut() = Some((Instant::now(), health.clone()));
-        Ok(health)
+        match self.connection.client.get::<Health>("/v1/health", &[]) {
+            Ok(health) => {
+                *self.health.borrow_mut() = HealthCache::Known(Instant::now(), health.clone());
+                Ok(health)
+            }
+            Err(Failure::Transport(message)) => {
+                *self.health.borrow_mut() =
+                    HealthCache::Unreachable(Instant::now(), message.clone());
+                Err(Failure::Transport(message).into())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The server's version, as (major, minor).
@@ -4808,11 +5028,23 @@ impl Vault {
     /// `keystead_core::handover`). Each login's version is left out if there are so many
     /// that it wouldn't fit in a request.
     fn handover(&self) -> Result<Handover> {
+        Ok(self.handover_json()?.0)
+    }
+
+    /// Builds `Handover` and its serialized JSON once, prioritizing live item rollback
+    /// versions over historical dropped `seen.items` and `item_entries` if approaching
+    /// `HANDOVER_MOST`.
+    fn handover_json(&self) -> Result<(Handover, Vec<u8>)> {
         let profile = &self.profile;
+        let live_items: std::collections::BTreeMap<ItemId, u64> = profile
+            .items
+            .values()
+            .map(|item| (item.id, item.version))
+            .collect();
         let mut items = profile.seen.items.clone();
-        for item in profile.items.values() {
-            let seen = items.entry(item.id).or_insert(0);
-            *seen = (*seen).max(item.version);
+        for (&id, &version) in &live_items {
+            let seen = items.entry(id).or_insert(0);
+            *seen = (*seen).max(version);
         }
         let mut folders = profile.seen.folders.clone();
         let mut folder_pins = profile.folder_pins.clone();
@@ -4821,7 +5053,8 @@ impl Vault {
             let seen = folders.entry(folder_id).or_insert((0, 0));
             *seen = (seen.0.max(generation), seen.1.max(revision));
             if let std::collections::btree_map::Entry::Vacant(pin) = folder_pins.entry(folder_id)
-                && let Ok(first) = record.key_at(&self.keys, &self.groups, folder_id, 0)
+                && let Ok(keys) = self.cached_folder_keys(folder_id)
+                && let Some(first) = keys.last()
             {
                 pin.insert(first.pin(folder_id));
             }
@@ -4872,12 +5105,20 @@ impl Vault {
             escrow_off_at: profile.escrow_off_at,
             recovered_personal_keys: profile.recovered_personal_keys.clone(),
         };
-        // Sealed, in base64 and with the secret, it must stay under the 2 MB a request
-        // can be: about 30,000 logins.
-        if serde_json::to_vec(&handover)?.len() > HANDOVER_MOST {
-            handover.items.clear();
+        let mut json = serde_json::to_vec(&handover)?;
+        if json.len() > HANDOVER_MOST && handover.items.len() > live_items.len() {
+            handover.items = live_items;
+            json = serde_json::to_vec(&handover)?;
         }
-        Ok(handover)
+        if json.len() > HANDOVER_MOST && !handover.item_entries.is_empty() {
+            handover.item_entries.clear();
+            json = serde_json::to_vec(&handover)?;
+        }
+        if json.len() > HANDOVER_MOST {
+            handover.items.clear();
+            json = serde_json::to_vec(&handover)?;
+        }
+        Ok((handover, json))
     }
 
     /// Stops waiting for a new device; the setup line stops working.
@@ -4925,23 +5166,46 @@ impl Vault {
             .filter(|row| row.user_id == user)
             .map(|row| row.item_id)
             .collect();
-        for &item_id in &items {
-            self.dismiss(item_id, user)?;
-        }
-        Ok(items.len())
+        self.with_coalesced_save(|vault| {
+            for &item_id in &items {
+                vault.dismiss(item_id, user)?;
+            }
+            Ok(items.len())
+        })
+    }
+
+    /// Takes a login off the list of passwords to change for everyone listed on it,
+    /// saving the profile once. Returns how many people's entries were dismissed.
+    pub fn dismiss_item(&mut self, item_id: ItemId) -> Result<usize> {
+        let users: Vec<UserId> = self
+            .to_change()?
+            .into_iter()
+            .filter(|row| row.item_id == item_id)
+            .map(|row| row.user_id)
+            .collect();
+        self.with_coalesced_save(|vault| {
+            for &user in &users {
+                vault.dismiss(item_id, user)?;
+            }
+            Ok(users.len())
+        })
     }
 
     pub fn find_item(&self, name: &str, folder: Option<&str>) -> Result<ItemId> {
         let folder_id = folder
-            .map(|folder| self.profile.find_folder(&self.keys, &self.groups, folder))
+            .map(|folder| self.find_folder_cached(folder))
             .transpose()?;
+        let _ = self.ensure_overviews();
         let mut matches = Vec::new();
         for item in self.openable_items() {
             if folder_id.is_some_and(|folder_id| Some(folder_id) != item.folder_id) {
                 continue;
             }
-            let key = self.item_key(item)?;
-            if item.open_overview(&key)?.name == name {
+            let item_name = match self.cached_overview(item) {
+                Some(cached) => cached.name.clone(),
+                None => item.open_overview(&self.item_key(item)?)?.name,
+            };
+            if item_name == name {
                 matches.push(item.id);
             }
         }
@@ -5011,9 +5275,7 @@ impl Vault {
         let mut keys = ItemKeys::default();
         let at = match folder_id {
             Some(folder_id) => {
-                let folder_key = self
-                    .profile
-                    .folder_key(&self.keys, &self.groups, folder_id)?;
+                let folder_key = self.cached_folder_key(folder_id)?;
                 keys.folder = Some(key.seal_for_folder(id, folder_id, &folder_key));
                 ItemVersion {
                     id,
@@ -5052,7 +5314,7 @@ impl Vault {
         let mut batch = Vec::new();
         let mut batch_bytes = 0;
         for request in requests {
-            let bytes = serde_json::to_vec(&request)?.len();
+            let bytes = approx_request_bytes(&request);
             if !batch.is_empty()
                 && (batch.len() == BATCH_LOGINS || batch_bytes + bytes > BATCH_BYTES)
             {
@@ -5142,6 +5404,12 @@ impl Vault {
     /// and logins outside folders at the top. It opens in KeePassXC or KeePass and
     /// imports back. Built in memory; the caller saves it.
     pub fn export_kdbx(&self, passphrase: &str) -> Result<KdbxExport> {
+        self.prepare_export_kdbx(passphrase)?.encrypt(passphrase)
+    }
+
+    /// Decrypts every openable login into an in-memory [`PreparedKdbx`] so the expensive
+    /// Argon2id KDF + KDBX encryption can run without holding a lock on [`Vault`].
+    pub fn prepare_export_kdbx(&self, passphrase: &str) -> Result<PreparedKdbx> {
         if passphrase.chars().count() < MIN_EXPORT_PASSPHRASE {
             bail!(
                 "use a passphrase of at least {MIN_EXPORT_PASSPHRASE} characters: anyone with \
@@ -5151,9 +5419,7 @@ impl Vault {
         let mut writer = KdbxWriter::new();
         let mut folders = HashMap::new();
         for &folder_id in self.profile.folders.keys() {
-            let name = self
-                .profile
-                .folder_name(&self.keys, &self.groups, folder_id)?;
+            let name = self.cached_folder_name(folder_id)?;
             writer.folder(&name);
             folders.insert(folder_id, name);
         }
@@ -5171,12 +5437,7 @@ impl Vault {
                 Err(_) => left_out += 1,
             }
         }
-        let logins = writer.logins();
-        Ok(KdbxExport {
-            file: writer.finish(passphrase)?,
-            logins,
-            left_out,
-        })
+        Ok(PreparedKdbx { writer, left_out })
     }
 
     /// What importing these logins would do, after a sync: which folders they go into
@@ -5219,91 +5480,92 @@ impl Vault {
             }
         }
         self.sync_first()?;
-        let (plan, destinations) = self.plan(logins, unfiled)?;
-        let fields_into_notes = plan.fields_into_notes;
-        let mut summary = ImportSummary {
-            duplicates: plan.duplicates,
-            left_out: plan.view_only.iter().map(|(_, count)| count).sum(),
-            ..ImportSummary::default()
-        };
-        let mut folder_ids: HashMap<String, FolderId> = HashMap::new();
-        // The levels above new folders, which have no logins of their own (see `plan`).
-        for level in plan
-            .folders
-            .iter()
-            .filter(|folder| folder.new && folder.logins == 0)
-        {
-            let folder_id = self.create_folder(&level.name)?;
-            summary.folders_created += 1;
-            folder_ids.insert(level.name.clone(), folder_id);
-        }
-        // Saved a batch at a time, under the 2 MB a request can be behind nginx, and small
-        // enough for the progress to move.
-        let total = destinations
-            .iter()
-            .filter(|destination| !matches!(destination, Destination::LeftOut))
-            .count();
-        let step = (total / 20).clamp(20, BATCH_LOGINS);
-        let mut go_on = progress(0, total);
-        let mut batch = Vec::new();
-        let mut batch_bytes = 0;
-        for (login, destination) in logins.iter().zip(destinations) {
-            if matches!(destination, Destination::LeftOut) {
-                continue;
-            }
-            if !go_on {
-                summary.stopped = true;
-                break;
-            }
-            let folder_id = match destination {
-                Destination::LeftOut => continue,
-                Destination::Own => None,
-                Destination::Folder(folder_id) => Some(folder_id),
-                Destination::NewFolder(name) => Some(match folder_ids.get(&name) {
-                    Some(&folder_id) => folder_id,
-                    None => {
-                        let folder_id = self.create_folder(&name)?;
-                        summary.folders_created += 1;
-                        folder_ids.insert(name, folder_id);
-                        folder_id
-                    }
-                }),
+        self.with_coalesced_save(|vault| {
+            let (plan, destinations) = vault.plan(logins, unfiled)?;
+            let fields_into_notes = plan.fields_into_notes;
+            let mut summary = ImportSummary {
+                duplicates: plan.duplicates,
+                left_out: plan.view_only.iter().map(|(_, count)| count).sum(),
+                ..ImportSummary::default()
             };
-            let mut overview = login.overview.clone();
-            if overview.name.trim().is_empty() {
-                overview.name = "Untitled".to_owned();
+            let mut folder_ids: HashMap<String, FolderId> = HashMap::new();
+            // The levels above new folders, which have no logins of their own (see `plan`).
+            for level in plan
+                .folders
+                .iter()
+                .filter(|folder| folder.new && folder.logins == 0)
+            {
+                let folder_id = vault.create_folder(&level.name)?;
+                summary.folders_created += 1;
+                folder_ids.insert(level.name.clone(), folder_id);
             }
-            let older = !login.details.fields.is_empty() || !overview.description.is_empty();
-            let request = if fields_into_notes && older {
-                let details = crate::import::fields_into_notes(&overview, &login.details);
-                overview.description.clear();
-                self.new_version(folder_id, &overview, &details)?
-            } else {
-                self.new_version(folder_id, &overview, &login.details)?
-            };
-            let bytes = serde_json::to_vec(&request)?.len();
-            if !batch.is_empty() && batch_bytes + bytes > BATCH_BYTES {
+            // Saved a batch at a time, under the 2 MB a request can be behind nginx, and small
+            // enough for the progress to move.
+            let total = destinations
+                .iter()
+                .filter(|destination| !matches!(destination, Destination::LeftOut))
+                .count();
+            let step = (total / 20).clamp(20.min(total.max(1)), BATCH_LOGINS);
+            let mut go_on = progress(0, total);
+            let mut batch = Vec::new();
+            let mut batch_bytes = 0;
+            for (login, destination) in logins.iter().zip(destinations) {
+                if matches!(destination, Destination::LeftOut) {
+                    continue;
+                }
+                if !go_on {
+                    summary.stopped = true;
+                    break;
+                }
+                let folder_id = match destination {
+                    Destination::LeftOut => continue,
+                    Destination::Own => None,
+                    Destination::Folder(folder_id) => Some(folder_id),
+                    Destination::NewFolder(name) => Some(match folder_ids.get(&name) {
+                        Some(&folder_id) => folder_id,
+                        None => {
+                            let folder_id = vault.create_folder(&name)?;
+                            summary.folders_created += 1;
+                            folder_ids.insert(name, folder_id);
+                            folder_id
+                        }
+                    }),
+                };
+                let mut overview = login.overview.clone();
+                if overview.name.trim().is_empty() {
+                    overview.name = "Untitled".to_owned();
+                }
+                let older = !login.details.fields.is_empty() || !overview.description.is_empty();
+                let request = if fields_into_notes && older {
+                    let details = crate::import::fields_into_notes(&overview, &login.details);
+                    overview.description.clear();
+                    vault.new_version(folder_id, &overview, &details)?
+                } else {
+                    vault.new_version(folder_id, &overview, &login.details)?
+                };
+                let bytes = approx_request_bytes(&request);
+                if !batch.is_empty() && batch_bytes + bytes > BATCH_BYTES {
+                    summary.added += batch.len();
+                    vault.put_batch(std::mem::take(&mut batch))?;
+                    batch_bytes = 0;
+                    go_on = progress(summary.added, total);
+                }
+                batch.push(request);
+                batch_bytes += bytes;
+                if batch.len() == step {
+                    summary.added += batch.len();
+                    vault.put_batch(std::mem::take(&mut batch))?;
+                    batch_bytes = 0;
+                    go_on = progress(summary.added, total);
+                }
+            }
+            if !batch.is_empty() {
                 summary.added += batch.len();
-                self.put_batch(std::mem::take(&mut batch))?;
-                batch_bytes = 0;
-                go_on = progress(summary.added, total);
+                vault.put_batch(batch)?;
+                progress(summary.added, total);
             }
-            batch.push(request);
-            batch_bytes += bytes;
-            if batch.len() == step {
-                summary.added += batch.len();
-                self.put_batch(std::mem::take(&mut batch))?;
-                batch_bytes = 0;
-                go_on = progress(summary.added, total);
-            }
-        }
-        if !batch.is_empty() {
-            summary.added += batch.len();
-            self.put_batch(batch)?;
-            progress(summary.added, total);
-        }
-        self.save()?;
-        Ok(summary)
+            Ok(summary)
+        })
     }
 
     /// Where each login goes, and the plan that adds up to.
@@ -5313,12 +5575,11 @@ impl Vault {
         unfiled: Option<&str>,
     ) -> Result<(ImportPlan, Vec<Destination>)> {
         let me = self.profile.user_id;
+        let _ = self.ensure_overviews();
         // Existing folders by name: one you can edit if there's such a one, else any.
         let mut folders: HashMap<String, (FolderId, Role)> = HashMap::new();
         for &folder_id in self.profile.folders.keys() {
-            let name = self
-                .profile
-                .folder_name(&self.keys, &self.groups, folder_id)?;
+            let name = self.cached_folder_name(folder_id)?;
             let role = self.profile.folder_role(folder_id);
             let better = folders.get(&name).is_none_or(|&(_, known)| role > known);
             if better {
@@ -5332,8 +5593,14 @@ impl Vault {
             if item.folder_id.is_none() && !mine {
                 continue;
             }
-            let overview = item.open_overview(&self.item_key(item)?)?;
-            existing.insert((item.folder_id, overview.name, overview.username));
+            let (name, username) = match self.cached_overview(item) {
+                Some(cached) => (cached.name.clone(), cached.username.clone()),
+                None => {
+                    let overview = item.open_overview(&self.item_key(item)?)?;
+                    (overview.name, overview.username)
+                }
+            };
+            existing.insert((item.folder_id, name, username));
         }
 
         let mut plan = ImportPlan::default();
@@ -5509,9 +5776,10 @@ impl Vault {
             }
         }
         let total = deletable.len();
+        let step_size = (total / 20).clamp(50, BATCH_LOGINS);
         let mut done = 0;
         progress(done, total);
-        for step in deletable.chunks(DELETE_STEP_LOGINS) {
+        for step in deletable.chunks(step_size) {
             let mut chunk = Vec::new();
             for current in step {
                 let (_, keys) = self.next_keys(current)?;
@@ -5602,8 +5870,15 @@ impl Vault {
         let key = self.item_key(&current)?;
         let overview = current.open_overview(&key)?;
         let mut details = current.open_details(&key)?;
+        let password_changed = details.password != password;
         details.password = password.to_owned();
-        let outcome = self.save_version(&current, &overview, &details, People::Same)?;
+        let outcome = self.save_version_with_pw(
+            &current,
+            &overview,
+            &details,
+            People::Same,
+            password_changed,
+        )?;
         self.save()?;
         Ok(outcome)
     }
@@ -5636,23 +5911,107 @@ impl Vault {
         if self.profile.item_role(&current) < Role::Edit {
             bail!("you can only view this login, so you can't move it");
         }
-        let old_key = self.item_key(&current)?;
-        let overview = current.open_overview(&old_key)?;
-        let details = current.open_details(&old_key)?;
         if let Some(folder_id) = destination {
             self.folder_ready(folder_id)?;
         }
+        let folder_key = destination
+            .map(|folder_id| self.cached_folder_key(folder_id))
+            .transpose()?;
+        let item = self.seal_moved_version(&current, destination, folder_key.as_ref())?;
+        let outcome = self.put_version(&current, item, Vec::new(), Vec::new(), false)?;
+        // Whom it's shared with, signed for again where it is now if this account manages
+        // it there, so what its direct editors save counts at once.
+        if matches!(outcome, EditOutcome::Saved { .. }) {
+            self.sign_item_entry_if_due(item_id);
+        }
+        self.save()?;
+        Ok(outcome)
+    }
 
+    /// Moves several logins at once to `to` (or out of folders as your own when `None`),
+    /// after one sync, in batch requests with a single profile write at the end.
+    pub fn move_many(&mut self, item_ids: &[ItemId], to: Option<&str>) -> Result<MovedMany> {
+        self.check_server_takes_items()?;
+        if self.server_version()? < (0, 12) {
+            bail!(NEEDS_0_12);
+        }
+        self.sync_first()?;
+        let destination = to.map(|folder| self.folder_or_level(folder)).transpose()?;
+        if let Some(folder_id) = destination {
+            if self.profile.folder_role(folder_id) < Role::Edit {
+                bail!("you can only view that folder, so you can't move logins into it");
+            }
+            self.folder_ready(folder_id)?;
+        }
+        let folder_key = destination
+            .map(|folder_id| self.cached_folder_key(folder_id))
+            .transpose()?;
+        let me = self.profile.user_id;
+        let mut summary = MovedMany::default();
+        let mut movable = Vec::new();
+        {
+            let roles = self.profile.role_lookup();
+            for &item_id in item_ids {
+                let current = self.live_item(item_id)?;
+                if destination == current.folder_id
+                    && (destination.is_some() || current.owner == Some(me))
+                {
+                    summary.already += 1;
+                    continue;
+                }
+                if current.owner.is_some_and(|owner| owner != me)
+                    || roles.item_role(current) < Role::Edit
+                {
+                    summary.not_allowed += 1;
+                    continue;
+                }
+                movable.push(current.clone());
+            }
+        }
+        let step_size = (movable.len() / 20).clamp(50, BATCH_LOGINS);
+        let mut moved_ids = Vec::with_capacity(movable.len());
+        self.with_coalesced_save(|vault| {
+            for step in movable.chunks(step_size) {
+                let mut versions = Vec::with_capacity(step.len());
+                for current in step {
+                    let item =
+                        vault.seal_moved_version(current, destination, folder_key.as_ref())?;
+                    versions.push(NewVersion::plain(current.clone(), item));
+                }
+                let (saved, changed_first) = vault.put_versions(versions)?;
+                summary.moved += saved.len();
+                summary.changed_first += changed_first.len();
+                moved_ids.extend(saved);
+            }
+            for item_id in moved_ids {
+                vault.sign_item_entry_if_due(item_id);
+            }
+            Ok(summary)
+        })
+    }
+
+    fn seal_moved_version(
+        &self,
+        current: &EncryptedItem,
+        destination: Option<FolderId>,
+        folder_key: Option<&FolderKey>,
+    ) -> Result<EncryptedItem> {
+        let me = self.profile.user_id;
+        let item_id = current.id;
+        let old_key = self.item_key(current)?;
+        let overview = current.open_overview(&old_key)?;
+        let details = current.open_details(&old_key)?;
         let key = ItemKey::generate();
         let mut keys = ItemKeys::default();
-        match destination {
-            Some(folder_id) => {
-                let folder_key = self
-                    .profile
-                    .folder_key(&self.keys, &self.groups, folder_id)?;
+        match (destination, folder_key) {
+            (Some(folder_id), Some(folder_key)) => {
+                keys.folder = Some(key.seal_for_folder(item_id, folder_id, folder_key));
+            }
+            (Some(folder_id), None) => {
+                let folder_key = self.cached_folder_key(folder_id)?;
                 keys.folder = Some(key.seal_for_folder(item_id, folder_id, &folder_key));
             }
-            None => keys.owner = Some(key.seal_for_owner(item_id, me, &self.keys)),
+            (None, _) => keys.owner = Some(key.seal_for_owner(item_id, me, &self.keys)),
         }
         // People and groups it's shared with keep it; the new owner needs no copy of their
         // own.
@@ -5689,15 +6048,9 @@ impl Vault {
             version: current.version + 1,
             author: me,
         };
-        let item = EncryptedItem::seal(at, &key, keys, &self.keys, &overview, &details)?;
-        let outcome = self.put_version(&current, item, Vec::new(), Vec::new(), false)?;
-        // Whom it's shared with, signed for again where it is now if this account manages
-        // it there, so what its direct editors save counts at once.
-        if matches!(outcome, EditOutcome::Saved { .. }) {
-            self.sign_item_entry_if_due(item_id);
-        }
-        self.save()?;
-        Ok(outcome)
+        Ok(EncryptedItem::seal(
+            at, &key, keys, &self.keys, &overview, &details,
+        )?)
     }
 
     /// Shares one login with an approved user by giving them a copy of its key, in a new
@@ -5734,7 +6087,7 @@ impl Vault {
             let details = current.open_details(&key)?;
             let change = People::Add(user, recipient, role);
             if let EditOutcome::Saved { .. } =
-                self.save_version(&current, &overview, &details, change)?
+                self.save_version_with(&current, &overview, &details, change, false)?
             {
                 self.save()?;
                 return Ok(Shared::Done);
@@ -5764,7 +6117,7 @@ impl Vault {
             let overview = current.open_overview(&key)?;
             let details = current.open_details(&key)?;
             if let EditOutcome::Saved { .. } =
-                self.save_version(&current, &overview, &details, People::Drop(user))?
+                self.save_version_with(&current, &overview, &details, People::Drop(user), false)?
             {
                 self.save()?;
                 return Ok(name);
@@ -5826,6 +6179,20 @@ impl Vault {
         let entry = self.next_item_entry(current, &change)?;
         let (item, roles, group_roles, password_changed) =
             self.seal_version(current, overview, details, change, password_may_be_new)?;
+        self.put_version_with(current, item, (roles, group_roles, entry), password_changed)
+    }
+
+    fn save_version_with_pw(
+        &mut self,
+        current: &EncryptedItem,
+        overview: &Overview,
+        details: &Details,
+        change: People<'_>,
+        password_changed: bool,
+    ) -> Result<EditOutcome> {
+        let entry = self.next_item_entry(current, &change)?;
+        let (item, roles, group_roles, password_changed) =
+            self.seal_version_with_pw(current, overview, details, change, password_changed)?;
         self.put_version_with(current, item, (roles, group_roles, entry), password_changed)
     }
 
@@ -5931,15 +6298,27 @@ impl Vault {
         change: People<'_>,
         password_may_be_new: bool,
     ) -> Result<(EncryptedItem, Vec<Member>, Vec<GroupShare>, bool)> {
+        let password_changed = password_may_be_new
+            && !current.deleted
+            && current.open_details(&self.item_key(current)?)?.password != details.password;
+        self.seal_version_with_pw(current, overview, details, change, password_changed)
+    }
+
+    pub(super) fn seal_version_with_pw(
+        &self,
+        current: &EncryptedItem,
+        overview: &Overview,
+        details: &Details,
+        change: People<'_>,
+        password_changed: bool,
+    ) -> Result<(EncryptedItem, Vec<Member>, Vec<GroupShare>, bool)> {
         let me = self.profile.user_id;
         let fresh = current.owner.is_none() || current.owner == Some(me);
         let (key, mut keys) = if fresh {
             let key = ItemKey::generate();
             let mut keys = ItemKeys::default();
             if let Some(folder_id) = current.folder_id {
-                let folder_key = self
-                    .profile
-                    .folder_key(&self.keys, &self.groups, folder_id)?;
+                let folder_key = self.cached_folder_key(folder_id)?;
                 keys.folder = Some(key.seal_for_folder(current.id, folder_id, &folder_key));
             }
             if let Some(owner) = current.owner {
@@ -6013,11 +6392,7 @@ impl Vault {
             }
             People::DropGroup(group_id) => keys.groups.retain(|copy| copy.group_id != group_id),
         }
-        // Anyone who lost access earlier doesn't know a new password. (A deleted item has
-        // no details to compare; bringing it back isn't a new password.)
-        let password_changed = password_may_be_new
-            && !current.deleted
-            && current.open_details(&self.item_key(current)?)?.password != details.password;
+        let password_changed = password_changed && !current.deleted;
         let item = EncryptedItem::seal(
             self.next_version(current),
             &key,
@@ -6036,9 +6411,7 @@ impl Vault {
             let folder_id = current
                 .folder_id
                 .context("a format 1 item is always in a folder")?;
-            let folder_key = self
-                .profile
-                .folder_key(&self.keys, &self.groups, folder_id)?;
+            let folder_key = self.cached_folder_key(folder_id)?;
             let key = ItemKey::generate();
             let keys = ItemKeys {
                 folder: Some(key.seal_for_folder(current.id, folder_id, &folder_key)),
@@ -6239,9 +6612,9 @@ impl Vault {
     /// (to us or a group of ours).
     fn item_key(&self, item: &EncryptedItem) -> Result<ItemKey> {
         let folder_keys = match item.folder_id {
-            Some(folder_id) if self.profile.folders.contains_key(&folder_id) => self
-                .profile
-                .folder_keys(&self.keys, &self.groups, folder_id)?,
+            Some(folder_id) if self.profile.folders.contains_key(&folder_id) => {
+                self.cached_folder_keys(folder_id)?
+            }
             _ => Vec::new(),
         };
         self.item_key_with(item, &folder_keys)
@@ -6402,7 +6775,7 @@ impl Vault {
     /// as it last said.
     pub fn server_takes_website_icons(&self) -> bool {
         self.server_health()
-            .is_ok_and(|health| health.item_format >= 8)
+            .map_or(self.profile.item_roles, |health| health.item_format >= 8)
     }
 
     /// Whether the server stores how a login signs in when it has no password (0.27.0 and
@@ -6509,14 +6882,42 @@ impl Vault {
     /// as far as it last said.
     pub fn server_takes_tiles(&self) -> bool {
         self.server_health()
-            .is_ok_and(|health| health.item_format >= 7)
+            .map_or(self.profile.item_roles, |health| health.item_format >= 7)
     }
 
     /// Whether the server stores logins whose password has a name (0.25.0 and later), as
     /// far as it last said.
     pub fn server_names_passwords(&self) -> bool {
         self.server_health()
-            .is_ok_and(|health| health.item_format >= 6)
+            .map_or(self.profile.item_roles, |health| health.item_format >= 6)
+    }
+
+    /// What the server supports according to the last cached health check or local profile
+    /// capabilities, without contacting the server.
+    pub fn local_abilities(&self) -> LocalAbilities {
+        match &*self.health.borrow() {
+            HealthCache::Known(_, health) => LocalAbilities {
+                names_passwords: health.item_format >= 6,
+                tiles: health.item_format >= 7,
+                website_icons: health.item_format >= 8,
+                sign_in: health.item_format >= 8,
+                related: health.item_format >= 8,
+                archive: health.item_format >= 8,
+                avatars: health.avatars,
+            },
+            HealthCache::Empty | HealthCache::Unreachable(_, _) => {
+                let modern = self.profile.item_roles;
+                LocalAbilities {
+                    names_passwords: modern,
+                    tiles: modern,
+                    website_icons: modern,
+                    sign_in: modern,
+                    related: modern,
+                    archive: modern,
+                    avatars: modern || !self.profile.avatars.is_empty(),
+                }
+            }
+        }
     }
 
     /// `details` as it's kept: its one-time code checked, and its custom fields named.
@@ -6609,8 +7010,14 @@ impl Vault {
                     summary.rejected += items.len();
                     return;
                 }
+                if let Some(outside) = self.profile.outside_folders.get(&folder_id)
+                    && record.entries.get(..outside.len()) == Some(outside.as_slice())
+                {
+                    self.profile.outside_folders.remove(&folder_id);
+                }
                 self.profile.folders.insert(folder_id, record);
                 self.profile.seen.folders.remove(&folder_id);
+                self.profile.invalidate_cache();
                 self.could_save.clear();
                 for item in items {
                     self.apply_item(item, summary);
@@ -6645,6 +7052,7 @@ impl Vault {
                     && self.accepts_folder(folder_id, &record)
                 {
                     self.profile.folders.insert(folder_id, record);
+                    self.profile.invalidate_cache();
                 }
             }
             SyncEntry::Group {
@@ -6669,14 +7077,13 @@ impl Vault {
                     summary.older += 1;
                     return;
                 }
-                let mut keyring = GroupKeyring::default();
                 if self
                     .profile
-                    .add_group_keys(&mut keyring, &self.keys, group_id, &record)
+                    .add_group_keys(&mut self.groups, &self.keys, group_id, &record)
                     .is_ok()
                 {
                     self.profile.groups.insert(group_id, record);
-                    self.groups = self.profile.group_keyring(&self.keys);
+                    self.profile.invalidate_cache();
                 } else {
                     summary.rejected += 1;
                 }
@@ -6684,7 +7091,8 @@ impl Vault {
             SyncEntry::LeftGroup { group_id, .. } => {
                 // What the group alone gave arrives as leaves of its own.
                 self.profile.groups.remove(&group_id);
-                self.groups = self.profile.group_keyring(&self.keys);
+                self.groups.remove(group_id);
+                self.profile.invalidate_cache();
             }
             SyncEntry::Left { folder_id, .. } => self.forget_folder(folder_id),
             SyncEntry::LeftItem { item_id, moved, .. } => {
@@ -6697,6 +7105,16 @@ impl Vault {
                     });
                 if !in_folder && let Some(item) = self.profile.items.remove(&item_id) {
                     self.profile.seen.items.insert(item_id, item.version);
+                    if let Some(entries) = self.profile.item_entries.remove(&item_id)
+                        && let Some(latest) = entries.last()
+                    {
+                        let slot = self.profile.seen.item_entries.entry(item_id).or_insert(0);
+                        *slot = (*slot).max(latest.revision);
+                    }
+                    self.overview_cache
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&item_id);
                 }
             }
         }
@@ -6815,6 +7233,7 @@ impl Vault {
             if entries.len() > known && self.profile.verify_folder(&entries, known).is_ok() {
                 self.profile.outside_folders.insert(folder_id, entries);
                 self.profile.seen.outside_folders.remove(&folder_id);
+                self.profile.invalidate_cache();
                 // What the folder says of each author may have changed.
                 self.could_save.clear();
             }
@@ -6942,17 +7361,371 @@ impl Vault {
         request: impl Fn(&Client) -> Result<T, Failure>,
     ) -> Result<Result<T, Failure>> {
         self.requests += 1;
-        self.connection.call(request)
+        let outcome = self.connection.call(request);
+        if matches!(&outcome, Ok(Ok(_) | Err(Failure::Status { .. })))
+            && matches!(&*self.health.borrow(), HealthCache::Unreachable(..))
+        {
+            *self.health.borrow_mut() = HealthCache::Empty;
+        }
+        outcome
     }
 
-    /// Writes the profile, if it changed since it was last written.
+    /// Writes the profile, if it changed since it was last written and no outer multi-step
+    /// operation is coalescing saves.
     fn save(&mut self) -> Result<()> {
-        if self.profile.changed {
+        if self.defer_saves == 0 && self.profile.changed {
             self.profile.profile.save(&self.path)?;
             self.profile.changed = false;
         }
         Ok(())
     }
+
+    /// Coalesces any nested `self.save()` calls inside `f` into a single disk write when
+    /// the outermost operation finishes, still flushing partial progress if `f` fails.
+    pub(super) fn with_coalesced_save<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        self.defer_saves += 1;
+        let result = f(self);
+        self.defer_saves -= 1;
+        if self.defer_saves == 0 {
+            let save_result = self.save();
+            if result.is_ok() {
+                save_result?;
+            }
+        }
+        result
+    }
+
+    /// Prunes `outside_folders` chains whose folders are no longer referenced by any held
+    /// item outside our own folders, recording their latest revision and signature digest in
+    /// `seen.outside_folders` so anti-rollback checks stay intact.
+    fn prune_outside_folders(&mut self) {
+        if self.profile.outside_folders.is_empty() {
+            return;
+        }
+        let referenced: HashSet<FolderId> = self
+            .profile
+            .items
+            .values()
+            .filter_map(|item| item.folder_id)
+            .filter(|folder_id| !self.profile.folders.contains_key(folder_id))
+            .collect();
+        let stale: Vec<FolderId> = self
+            .profile
+            .outside_folders
+            .keys()
+            .copied()
+            .filter(|folder_id| !referenced.contains(folder_id))
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        let profile = &mut *self.profile;
+        for folder_id in stale {
+            if let Some(entries) = profile.outside_folders.remove(&folder_id)
+                && !profile.folders.contains_key(&folder_id)
+                && let Some(latest) = entries.last()
+                && profile
+                    .seen
+                    .outside_folders
+                    .get(&folder_id)
+                    .is_none_or(|&(seen, _)| seen <= latest.revision)
+            {
+                profile
+                    .seen
+                    .outside_folders
+                    .insert(folder_id, (latest.revision, latest.signature_digest()));
+            }
+        }
+        profile.invalidate_cache();
+    }
+
+    pub(super) fn clear_unlocked_key_caches(&self) {
+        *self
+            .recovered_keys_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.folder_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    fn cached_folder(&self, folder_id: FolderId) -> Result<Arc<CachedFolder>> {
+        let record = self
+            .profile
+            .folders
+            .get(&folder_id)
+            .context("you don't have access to that folder")?;
+        {
+            let cache = self
+                .folder_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(cached) = cache.get(&folder_id)
+                && cached.generation == record.generation
+                && cached.info_nonce == record.info.nonce
+                && cached.wrapped_ct == record.wrapped_key.ciphertext
+            {
+                return Ok(Arc::clone(cached));
+            }
+        }
+        let keys = self
+            .profile
+            .folder_keys(&self.keys, &self.groups, folder_id)?;
+        let current = keys.first().context("folder has no current key")?;
+        let name = FolderInfo::open(&record.info, folder_id, current)?.name;
+        let built = Arc::new(CachedFolder {
+            generation: record.generation,
+            info_nonce: record.info.nonce.clone(),
+            wrapped_ct: record.wrapped_key.ciphertext.clone(),
+            keys,
+            name,
+        });
+        self.folder_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(folder_id, Arc::clone(&built));
+        Ok(built)
+    }
+
+    pub(super) fn cached_folder_name(&self, folder_id: FolderId) -> Result<String> {
+        Ok(self.cached_folder(folder_id)?.name.clone())
+    }
+
+    pub(super) fn cached_folder_key(&self, folder_id: FolderId) -> Result<FolderKey> {
+        self.cached_folder(folder_id)?
+            .keys
+            .first()
+            .cloned()
+            .context("folder has no current key")
+    }
+
+    pub(super) fn cached_folder_keys(&self, folder_id: FolderId) -> Result<Vec<FolderKey>> {
+        Ok(self.cached_folder(folder_id)?.keys.clone())
+    }
+
+    pub(super) fn find_folder_cached(&self, name: &str) -> Result<FolderId> {
+        let mut matches = Vec::new();
+        for &folder_id in self.profile.folders.keys() {
+            if self.cached_folder_name(folder_id)? == name {
+                matches.push(folder_id);
+            }
+        }
+        match matches.as_slice() {
+            [folder_id] => Ok(*folder_id),
+            [] => bail!("no folder named {name:?}"),
+            _ => bail!("several folders are named {name:?}"),
+        }
+    }
+
+    fn ensure_all_folders(&self) -> Result<HashMap<FolderId, Arc<CachedFolder>>> {
+        let mut all = HashMap::with_capacity(self.profile.folders.len());
+        for &folder_id in self.profile.folders.keys() {
+            all.insert(folder_id, self.cached_folder(folder_id)?);
+        }
+        let mut cache = self
+            .folder_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.retain(|id, _| all.contains_key(id));
+        Ok(all)
+    }
+
+    pub(super) fn cached_overview(&self, item: &EncryptedItem) -> Option<Arc<CachedOverview>> {
+        let cache = self
+            .overview_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache
+            .get(&item.id)
+            .filter(|c| {
+                c.version == item.version
+                    && c.folder_id == item.folder_id
+                    && c.signature == item.signature.as_slice()
+            })
+            .cloned()
+    }
+
+    pub(super) fn ensure_overviews(&self) -> Result<()> {
+        let folders = self.ensure_all_folders()?;
+        self.ensure_overviews_with_folders(&folders)
+    }
+
+    fn ensure_overviews_with_folders(
+        &self,
+        folders: &HashMap<FolderId, Arc<CachedFolder>>,
+    ) -> Result<()> {
+        let missing: Vec<&EncryptedItem> = {
+            let mut cache = self
+                .overview_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cache.retain(|id, _| {
+                self.profile
+                    .items
+                    .get(id)
+                    .is_some_and(|item| !item.deleted && item.format <= ITEM_FORMAT)
+            });
+            self.openable_items()
+                .filter(|item| {
+                    cache.get(&item.id).is_none_or(|c| {
+                        c.version != item.version
+                            || c.folder_id != item.folder_id
+                            || c.signature != item.signature.as_slice()
+                    })
+                })
+                .collect()
+        };
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let me = self.profile.user_id;
+        let profile = &*self.profile;
+        let keys = &self.keys;
+        let groups = &self.groups;
+        let earlier_personal = self.cached_recovered_personal_keys();
+        let decrypt_one = |item: &EncryptedItem| -> Result<Option<(ItemId, Arc<CachedOverview>)>> {
+            let folder_keys = item
+                .folder_id
+                .and_then(|id| folders.get(&id))
+                .map_or(&[][..], |entry| entry.keys.as_slice());
+            let key = if item
+                .folder_id
+                .is_some_and(|folder| profile.folder_has_roles(folder))
+            {
+                folder_keys
+                    .iter()
+                    .find_map(|k| item.unlock_in_folder(k).ok())
+            } else {
+                unlock_with(item, folder_keys, keys, me, groups)
+                    .ok()
+                    .or_else(|| {
+                        earlier_personal
+                            .iter()
+                            .find_map(|personal| item.unlock_as_owner(personal, me).ok())
+                    })
+            };
+            let Some(key) = key else {
+                return Ok(None);
+            };
+            let overview = item.open_overview(&key)?;
+            let fields = overview.field_names();
+            let shown_fields = overview
+                .shown_fields
+                .into_iter()
+                .map(|field| (field.name, field.value))
+                .collect();
+            let tile_id = tile_image_id(overview.tile_image.as_slice());
+            let (sign_in, sign_in_name, sign_in_login) = match overview.sign_in {
+                Some(s) => {
+                    let display = s.name();
+                    (s.with, display, s.login)
+                }
+                None => (String::new(), String::new(), None),
+            };
+            let (archived_at, archive_reason, archived_folder) = match overview.archived {
+                Some(a) => (Some(a.at), a.reason, a.folder),
+                None => (None, String::new(), None),
+            };
+            let related = overview
+                .related
+                .into_iter()
+                .map(|r| RelatedLink {
+                    login: r.login,
+                    label: r.label,
+                })
+                .collect();
+            Ok(Some((
+                item.id,
+                Arc::new(CachedOverview {
+                    version: item.version,
+                    signature: item.signature.0.clone(),
+                    folder_id: item.folder_id,
+                    name: overview.name,
+                    username: overview.username,
+                    url: overview.url,
+                    description: overview.description,
+                    one_time_code: overview.one_time_code,
+                    fields,
+                    shown_fields,
+                    password_label: overview.password_label,
+                    tile_color: overview.tile_color,
+                    tile_icon: overview.tile_icon,
+                    tile_image_id: tile_id,
+                    sign_in,
+                    sign_in_name,
+                    sign_in_login,
+                    archived_at,
+                    archive_reason,
+                    archived_folder,
+                    related,
+                }),
+            )))
+        };
+
+        const PARALLEL_THRESHOLD: usize = 64;
+        let decrypted: Vec<(ItemId, Arc<CachedOverview>)> = if missing.len() < PARALLEL_THRESHOLD {
+            let mut out = Vec::with_capacity(missing.len());
+            for item in missing {
+                if let Some(pair) = decrypt_one(item)? {
+                    out.push(pair);
+                }
+            }
+            out
+        } else {
+            let workers = std::thread::available_parallelism()
+                .map_or(1, std::num::NonZero::get)
+                .min(missing.len().div_ceil(PARALLEL_THRESHOLD))
+                .max(1);
+            let chunk_size = missing.len().div_ceil(workers);
+            type DecryptedChunk = Vec<(ItemId, Arc<CachedOverview>)>;
+            let results: Vec<Result<DecryptedChunk>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = missing
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for &item in chunk {
+                                if let Some(pair) = decrypt_one(item)? {
+                                    out.push(pair);
+                                }
+                            }
+                            Ok(out)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("decrypt worker panicked")))
+                    })
+                    .collect()
+            });
+            let mut out = Vec::with_capacity(missing.len());
+            for res in results {
+                out.extend(res?);
+            }
+            out
+        };
+        let mut cache = self
+            .overview_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (id, entry) in decrypted {
+            cache.insert(id, entry);
+        }
+        Ok(())
+    }
+}
+
+fn approx_request_bytes(request: &PutItemRequest) -> usize {
+    512 + request.item.overview.ciphertext.0.len() * 4 / 3
+        + request.item.details.ciphertext.0.len() * 4 / 3
+        + (request.item.keys.people.len() + request.item.keys.groups.len()) * 256
 }
 
 /// What the server answers a save with, if it's the version just sealed here; that's the
@@ -7001,7 +7774,7 @@ impl NewVersion {
     }
 }
 
-enum People<'a> {
+pub(super) enum People<'a> {
     Same,
     Add(UserId, &'a AccountPublicKeys, Role),
     Drop(UserId),

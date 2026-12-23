@@ -22,6 +22,7 @@ public partial class MainWindow
     private ImportPreview? importPreview;
     /// Passphrases that didn't open the file: after three, it may be damaged.
     private int wrongTries;
+    private int importPlanVersion;
 
     private void ExportClicked(object sender, RoutedEventArgs e) => ShowExport();
 
@@ -261,17 +262,30 @@ public partial class MainWindow
             return;
         }
         PortFolderName.IsEnabled = PortIntoFolder.IsChecked == true;
+        var version = ++importPlanVersion;
+        if (sender is TextBox)
+        {
+            await Task.Delay(150);
+            if (version != importPlanVersion || portStep != PortStep.Preview || importFile != file)
+            {
+                return;
+            }
+        }
         try
         {
-            importPreview = await model.PlanImportAsync(file, Unfiled());
-            if (portStep == PortStep.Preview && importFile == file)
+            var planned = await model.PlanImportAsync(file, Unfiled());
+            if (version == importPlanVersion && portStep == PortStep.Preview && importFile == file)
             {
+                importPreview = planned;
                 ShowPreview();
             }
         }
         catch (Exception error)
         {
-            ShowPortProblem(AppModel.Describe(error));
+            if (version == importPlanVersion)
+            {
+                ShowPortProblem(AppModel.Describe(error));
+            }
         }
     }
 

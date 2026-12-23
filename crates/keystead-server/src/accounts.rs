@@ -1,25 +1,25 @@
 //! Setup, sign-in, invites, owner approval, the directory, recovery and devices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{FromRequestParts, Path, Query, State};
-use axum::http::header::AUTHORIZATION;
+use axum::extract::{Extension, FromRequestParts, Path, Query, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     AcceptInviteRequest, AddedWith, ApprovalRequest, ApproveRecoveryRequest, Challenge,
-    ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceNameRequest,
-    DeviceSeenCopy, Directory, Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices,
-    ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
-    RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest,
-    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, SeenCopies, Session, SetupRequest,
-    SignInRequest, SignedRemoval, VERSION_HEADER, WATCH_HEADER, WatchTokenRequest,
-    clean_device_name,
+    ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceNameRequest, Directory,
+    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices, ManagerlessFolder,
+    PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
+    RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
+    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session, SetupRequest, SignInRequest,
+    SignedRemoval, VERSION_HEADER, WATCH_HEADER, WatchTokenRequest, clean_device_name,
 };
 use keystead_core::directory::{
     DirectoryEntry, OwnerKeys, SignedBefore, verify_escrow_consent, verify_removal,
@@ -37,19 +37,22 @@ use keystead_core::keys::{
 use keystead_core::shares::ItemEntry;
 use rand::RngCore;
 use rand::rngs::OsRng;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
 use sqlx::SqliteConnection;
 use subtle::ConstantTimeEq;
 
-use crate::groups::{is_owner, leave_group, parse_group};
+use crate::changes::WakeScope;
+use crate::groups::{is_owner, leave_group_without_reconcile, parse_group};
 use crate::vault::{
-    add_role_entry, folder_entries, folder_members, leave, leave_item, parse_folder, recovered,
-    signed_roles,
+    add_role_entry, folder_entries, folder_members, leave_item_without_reconcile,
+    leave_without_reconcile, parse_folder, reconcile, recovered, signed_roles,
 };
 use crate::{
-    ApiError, AppState, USER_COLUMNS, UserRow, all_retired, entry_from_row, stored_key, user_entry,
+    ApiError, AppState, USER_COLUMNS, UserRow, all_retired, entry_from_row, raw_json, stored_key,
+    user_entry,
 };
 
 const SESSION_LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -87,50 +90,264 @@ pub(crate) struct SessionInfo {
     renewable_until: Instant,
 }
 
-/// Makes room in `map` for one more of `mine`: drops everything that has run out, then
-/// the oldest of `mine` until fewer than `most` are left. What's kept for each device or
-/// account is bounded, so the whole map is, and going through it stays quick.
-fn make_room<K, V>(
-    map: &mut HashMap<K, V>,
-    most: usize,
-    expires: impl Fn(&V) -> Instant,
-    mine: impl Fn(&V) -> bool,
-) where
-    K: Clone + Eq + Hash,
-{
-    let now = Instant::now();
-    map.retain(|_, value| expires(value) > now);
-    let mut own: Vec<(K, Instant)> = map
-        .iter()
-        .filter(|(_, value)| mine(value))
-        .map(|(key, value)| (key.clone(), expires(value)))
-        .collect();
-    if own.len() < most {
-        return;
+/// Indexed in-memory session table supporting `O(1)` read-locked token lookup and `O(1)`
+/// amortized eviction by expiry, device, or user without full-map scans.
+#[derive(Default)]
+pub(crate) struct SessionStore {
+    by_token: HashMap<[u8; 32], SessionInfo>,
+    by_device: HashMap<DeviceId, VecDeque<[u8; 32]>>,
+    by_user: HashMap<UserId, HashSet<[u8; 32]>>,
+    expiry_order: VecDeque<([u8; 32], Instant)>,
+}
+
+impl SessionStore {
+    fn get(&self, token_hash: &[u8; 32], now: Instant) -> Option<&SessionInfo> {
+        self.by_token
+            .get(token_hash)
+            .filter(|session| session.expires > now)
     }
-    own.sort_by_key(|(_, expires)| *expires);
-    for (key, _) in &own[..=own.len() - most] {
-        map.remove(key);
+
+    #[cfg(test)]
+    fn get_mut(&mut self, token_hash: &[u8; 32]) -> Option<&mut SessionInfo> {
+        self.by_token.get_mut(token_hash)
+    }
+
+    fn drain_expired(&mut self, now: Instant) {
+        while let Some(&(tok, queued_exp)) = self.expiry_order.front() {
+            if queued_exp > now {
+                break;
+            }
+            self.expiry_order.pop_front();
+            if self
+                .by_token
+                .get(&tok)
+                .is_some_and(|session| session.expires <= now)
+            {
+                self.remove_token(&tok);
+            }
+        }
+    }
+
+    fn insert(&mut self, token_hash: [u8; 32], info: SessionInfo) {
+        let now = Instant::now();
+        self.drain_expired(now);
+
+        let device_id = info.device_id;
+        let user_id = info.user_id;
+        let expires = info.expires;
+
+        // Prune stale or over-limit tokens for this device.
+        let mut to_evict = Vec::new();
+        {
+            let queue = self.by_device.entry(device_id).or_default();
+            queue.retain(|tok| self.by_token.get(tok).is_some_and(|s| s.expires > now));
+            while queue.len() >= SESSIONS_PER_DEVICE {
+                if let Some(oldest) = queue.pop_front() {
+                    to_evict.push(oldest);
+                }
+            }
+            queue.push_back(token_hash);
+        }
+        for tok in to_evict {
+            if let Some(old) = self.by_token.remove(&tok) {
+                self.unlink_user(old.user_id, &tok);
+            }
+        }
+
+        self.by_token.insert(token_hash, info);
+        self.by_user.entry(user_id).or_default().insert(token_hash);
+        self.expiry_order.push_back((token_hash, expires));
+    }
+
+    pub(crate) fn remove_token(&mut self, token_hash: &[u8; 32]) {
+        if let Some(old) = self.by_token.remove(token_hash) {
+            self.unlink_user(old.user_id, token_hash);
+            self.unlink_device(old.device_id, token_hash);
+        }
+    }
+
+    pub(crate) fn remove_device(&mut self, device_id: DeviceId) {
+        if let Some(tokens) = self.by_device.remove(&device_id) {
+            for tok in tokens {
+                if let Some(old) = self.by_token.remove(&tok) {
+                    self.unlink_user(old.user_id, &tok);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn remove_devices(&mut self, devices: &[DeviceId]) {
+        for &device in devices {
+            self.remove_device(device);
+        }
+    }
+
+    pub(crate) fn remove_user(&mut self, user_id: UserId) {
+        if let Some(tokens) = self.by_user.remove(&user_id) {
+            for tok in tokens {
+                if let Some(old) = self.by_token.remove(&tok) {
+                    self.unlink_device(old.device_id, &tok);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn remove_user_except_device(&mut self, user_id: UserId, keep_device: DeviceId) {
+        let Some(tokens) = self.by_user.get(&user_id).cloned() else {
+            return;
+        };
+        for tok in tokens {
+            if self
+                .by_token
+                .get(&tok)
+                .is_some_and(|s| s.device_id != keep_device)
+            {
+                self.remove_token(&tok);
+            }
+        }
+    }
+
+    fn unlink_user(&mut self, user_id: UserId, token_hash: &[u8; 32]) {
+        if let Some(set) = self.by_user.get_mut(&user_id) {
+            set.remove(token_hash);
+            if set.is_empty() {
+                self.by_user.remove(&user_id);
+            }
+        }
+    }
+
+    fn unlink_device(&mut self, device_id: DeviceId, token_hash: &[u8; 32]) {
+        if let Some(queue) = self.by_device.get_mut(&device_id) {
+            queue.retain(|tok| tok != token_hash);
+            if queue.is_empty() {
+                self.by_device.remove(&device_id);
+            }
+        }
     }
 }
 
-pub(crate) struct PendingChallenge {
+/// Fixed-size `[u8; 32]` challenge store with `O(1)` amortized expiry and per-owner cap.
+pub(crate) struct ChallengeStore<Owner> {
+    by_challenge: HashMap<[u8; 32], (Owner, Instant)>,
+    by_owner: HashMap<Owner, VecDeque<[u8; 32]>>,
+    expiry_order: VecDeque<([u8; 32], Instant)>,
+}
+
+impl<Owner> Default for ChallengeStore<Owner> {
+    fn default() -> Self {
+        Self {
+            by_challenge: HashMap::new(),
+            by_owner: HashMap::new(),
+            expiry_order: VecDeque::new(),
+        }
+    }
+}
+
+impl<Owner: Copy + Eq + Hash> ChallengeStore<Owner> {
+    fn drain_expired(&mut self, now: Instant) {
+        while let Some(&(chal, queued_exp)) = self.expiry_order.front() {
+            if queued_exp > now {
+                break;
+            }
+            self.expiry_order.pop_front();
+            if self
+                .by_challenge
+                .get(&chal)
+                .is_some_and(|&(_, exp)| exp <= now)
+            {
+                self.remove_key(&chal);
+            }
+        }
+    }
+
+    fn insert(&mut self, challenge: [u8; 32], owner: Owner, expires: Instant) {
+        let now = Instant::now();
+        self.drain_expired(now);
+
+        let mut to_evict = Vec::new();
+        {
+            let queue = self.by_owner.entry(owner).or_default();
+            queue.retain(|c| self.by_challenge.get(c).is_some_and(|&(_, exp)| exp > now));
+            while queue.len() >= CHALLENGES_EACH {
+                if let Some(oldest) = queue.pop_front() {
+                    to_evict.push(oldest);
+                }
+            }
+            queue.push_back(challenge);
+        }
+        for c in to_evict {
+            self.by_challenge.remove(&c);
+        }
+
+        self.by_challenge.insert(challenge, (owner, expires));
+        self.expiry_order.push_back((challenge, expires));
+    }
+
+    fn take(&mut self, slice: &[u8]) -> Option<(Owner, Instant)> {
+        let key: [u8; 32] = slice.try_into().ok()?;
+        let (owner, expires) = self.by_challenge.remove(&key)?;
+        self.unlink_owner(owner, &key);
+        Some((owner, expires))
+    }
+
+    fn remove_owner(&mut self, owner: Owner) {
+        if let Some(challenges) = self.by_owner.remove(&owner) {
+            for chal in challenges {
+                self.by_challenge.remove(&chal);
+            }
+        }
+    }
+
+    fn remove_key(&mut self, key: &[u8; 32]) {
+        if let Some((owner, _)) = self.by_challenge.remove(key) {
+            self.unlink_owner(owner, key);
+        }
+    }
+
+    fn unlink_owner(&mut self, owner: Owner, key: &[u8; 32]) {
+        if let Some(queue) = self.by_owner.get_mut(&owner) {
+            queue.retain(|c| c != key);
+            if queue.is_empty() {
+                self.by_owner.remove(&owner);
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SeenCopiesOut {
+    copies: Vec<DeviceSeenCopyOut>,
+}
+
+#[derive(Serialize)]
+struct DeviceSeenCopyOut {
     device_id: DeviceId,
-    expires: Instant,
-}
-
-/// A recovery challenge, for the account it was asked for.
-pub(crate) struct PendingRecovery {
-    user_id: UserId,
-    expires: Instant,
+    copy: Box<RawValue>,
 }
 
 /// The signed-in user and device behind a request, from its bearer token.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Auth {
     pub user_id: UserId,
     pub device_id: DeviceId,
     pub renewable_until: Instant,
+    wake_scope: Option<WakeScope>,
+}
+
+impl Auth {
+    /// Narrows the `/v1/sync/wait` wakeup of this write request to a single `UserId`.
+    pub(crate) fn wake_only(&self, user: UserId) {
+        if let Some(scope) = &self.wake_scope {
+            scope.set([user]);
+        }
+    }
+
+    /// Narrows the `/v1/sync/wait` wakeup of this write request to the given `UserId`s.
+    pub(crate) fn wake_users(&self, users: impl IntoIterator<Item = UserId>) {
+        if let Some(scope) = &self.wake_scope {
+            scope.set(users);
+        }
+    }
 }
 
 impl FromRequestParts<AppState> for Auth {
@@ -146,15 +363,18 @@ impl FromRequestParts<AppState> for Auth {
         let bytes = URL_SAFE_NO_PAD
             .decode(token)
             .map_err(|_| ApiError::Unauthorized)?;
+        let wake_scope = parts.extensions.get::<WakeScope>().cloned();
+        let now = Instant::now();
         let auth = {
-            let sessions = state.sessions.lock().expect("session lock poisoned");
-            match sessions.get(&hash(&bytes)) {
-                Some(session) if session.expires > Instant::now() => Self {
+            let sessions = state.sessions.read().expect("session lock poisoned");
+            match sessions.get(&hash(&bytes), now) {
+                Some(session) => Self {
                     user_id: session.user_id,
                     device_id: session.device_id,
                     renewable_until: session.renewable_until,
+                    wake_scope,
                 },
-                _ => return Err(ApiError::Unauthorized),
+                None => return Err(ApiError::Unauthorized),
             }
         };
         crate::kit_changes::check_writes(
@@ -209,6 +429,7 @@ pub(crate) async fn setup(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(Json(Enrolled { user_id: owner }))
 }
 
@@ -247,24 +468,19 @@ pub(crate) async fn challenge(
     if device_key(&state, request.device_id).await?.is_none() {
         return Err(ApiError::Unauthorized);
     }
-    let mut challenge = vec![0u8; 32];
+    let mut challenge = [0u8; 32];
     OsRng.fill_bytes(&mut challenge);
-    let mut challenges = state.challenges.lock().expect("challenge lock poisoned");
-    make_room(
-        &mut challenges,
-        CHALLENGES_EACH,
-        |pending| pending.expires,
-        |pending| pending.device_id == request.device_id,
-    );
-    challenges.insert(
-        challenge.clone(),
-        PendingChallenge {
-            device_id: request.device_id,
-            expires: Instant::now() + CHALLENGE_LIFETIME,
-        },
-    );
+    state
+        .challenges
+        .lock()
+        .expect("challenge lock poisoned")
+        .insert(
+            challenge,
+            request.device_id,
+            Instant::now() + CHALLENGE_LIFETIME,
+        );
     Ok(Json(Challenge {
-        challenge: Bytes(challenge),
+        challenge: Bytes(challenge.to_vec()),
     }))
 }
 
@@ -279,13 +495,13 @@ pub(crate) async fn sign_in(
         .challenges
         .lock()
         .expect("challenge lock poisoned")
-        .remove(request.challenge.as_slice());
+        .take(request.challenge.as_slice());
     match pending {
-        Some(pending)
-            if pending.device_id == request.device_id && pending.expires > Instant::now() => {}
+        Some((device_id, expires))
+            if device_id == request.device_id && expires > Instant::now() => {}
         _ => return Err(ApiError::Unauthorized),
     }
-    let (user_id, key) = device_key(&state, request.device_id)
+    let (user_id, key, stored_version) = device_key_and_version(&state, request.device_id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
     key.verify(
@@ -294,11 +510,13 @@ pub(crate) async fn sign_in(
     )
     .map_err(|_| ApiError::Unauthorized)?;
     // Which Keystead the device runs (0.40.0 and later send it), for the owner's change of
-    // their keys to wait for every device to follow it. Written only when it changed.
+    // their keys to wait for every device to follow it. Acquires `state.writer` only when
+    // the stored version actually differs, avoiding writer serialization on mass sign-in.
     if let Some(version) = headers
         .get(VERSION_HEADER)
         .and_then(|value| value.to_str().ok())
         .filter(|version| version.len() <= 32)
+        && stored_version.as_deref() != Some(version)
     {
         sqlx::query("UPDATE devices SET app_version = ?1 WHERE id = ?2 AND app_version IS NOT ?1")
             .bind(version)
@@ -340,16 +558,11 @@ async fn start_session(
 ) -> Result<Session, ApiError> {
     let mut token = [0u8; 32];
     OsRng.fill_bytes(&mut token);
+    let token_hash = hash(&token);
     {
-        let mut sessions = state.sessions.lock().expect("session lock poisoned");
-        make_room(
-            &mut sessions,
-            SESSIONS_PER_DEVICE,
-            |session| session.expires,
-            |session| session.device_id == device_id,
-        );
+        let mut sessions = state.sessions.write().expect("session lock poisoned");
         sessions.insert(
-            hash(&token),
+            token_hash,
             SessionInfo {
                 user_id,
                 device_id,
@@ -363,9 +576,9 @@ async fn start_session(
     if device_key(state, device_id).await?.is_none() {
         state
             .sessions
-            .lock()
+            .write()
             .expect("session lock poisoned")
-            .remove(&hash(&token));
+            .remove_token(&token_hash);
         return Err(ApiError::Unauthorized);
     }
     Ok(Session {
@@ -533,6 +746,7 @@ pub(crate) async fn accept_invite(
     )
     .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(Json(Enrolled {
         user_id: UserId(user_id),
     }))
@@ -567,6 +781,7 @@ pub(crate) async fn approve(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -595,24 +810,19 @@ pub(crate) async fn recovery_challenge(
     let owner = user_entry(&mut conn, UserId(1))
         .await?
         .ok_or_else(|| ApiError::Internal("the server has no owner".into()))?;
-    let mut challenge = vec![0u8; 32];
+    let mut challenge = [0u8; 32];
     OsRng.fill_bytes(&mut challenge);
-    let mut recoveries = state.recoveries.lock().expect("recovery lock poisoned");
-    make_room(
-        &mut recoveries,
-        CHALLENGES_EACH,
-        |pending| pending.expires,
-        |pending| pending.user_id == UserId(user_id),
-    );
-    recoveries.insert(
-        challenge.clone(),
-        PendingRecovery {
-            user_id: UserId(user_id),
-            expires: Instant::now() + CHALLENGE_LIFETIME,
-        },
-    );
+    state
+        .recoveries
+        .lock()
+        .expect("recovery lock poisoned")
+        .insert(
+            challenge,
+            UserId(user_id),
+            Instant::now() + CHALLENGE_LIFETIME,
+        );
     Ok(Json(RecoveryChallenge {
-        challenge: Bytes(challenge),
+        challenge: Bytes(challenge.to_vec()),
         owner,
     }))
 }
@@ -622,15 +832,16 @@ pub(crate) async fn recovery_challenge(
 /// recovery kit, makes that signature.
 pub(crate) async fn recover(
     State(state): State<AppState>,
+    wake: Option<Extension<WakeScope>>,
     Json(request): Json<RecoverRequest>,
 ) -> Result<Json<Enrolled>, ApiError> {
     let pending = state
         .recoveries
         .lock()
         .expect("recovery lock poisoned")
-        .remove(request.challenge.as_slice());
+        .take(request.challenge.as_slice());
     let user = match pending {
-        Some(pending) if pending.expires > Instant::now() => pending.user_id,
+        Some((user_id, expires)) if expires > Instant::now() => user_id,
         _ => return Err(ApiError::Unauthorized),
     };
     let message = recovery_message(
@@ -700,11 +911,16 @@ pub(crate) async fn recover(
     )
     .await?;
     tx.commit().await?;
-    state
-        .sessions
-        .lock()
-        .expect("session lock poisoned")
-        .retain(|_, session| !removed.contains(&session.device_id));
+    if !removed.is_empty() {
+        state
+            .sessions
+            .write()
+            .expect("session lock poisoned")
+            .remove_devices(&removed);
+    }
+    if let Some(Extension(scope)) = wake {
+        scope.set([user]);
+    }
     Ok(Json(Enrolled { user_id: user }))
 }
 
@@ -803,6 +1019,7 @@ pub(crate) async fn put_seen_copy(
     auth: Auth,
     Json(copy): Json<SeenCopy>,
 ) -> Result<StatusCode, ApiError> {
+    let serialized = serde_json::to_string(&copy)?;
     let mut tx = state.writer.begin().await?;
     sqlx::query(
         "INSERT INTO seen_copies (user_id, device_id, body, saved_at)
@@ -812,7 +1029,7 @@ pub(crate) async fn put_seen_copy(
     )
     .bind(auth.user_id.0)
     .bind(auth.device_id.to_string())
-    .bind(serde_json::to_string(&copy)?)
+    .bind(serialized)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -832,7 +1049,7 @@ pub(crate) async fn put_seen_copy(
 pub(crate) async fn seen_copies(
     State(state): State<AppState>,
     auth: Auth,
-) -> Result<Json<SeenCopies>, ApiError> {
+) -> Result<Response, ApiError> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT device_id, body FROM seen_copies WHERE user_id = ? ORDER BY saved_at DESC",
     )
@@ -842,19 +1059,23 @@ pub(crate) async fn seen_copies(
     let copies = rows
         .into_iter()
         .map(|(device_id, body)| {
-            Ok(DeviceSeenCopy {
+            Ok(DeviceSeenCopyOut {
                 device_id: device_id
                     .parse()
                     .map_err(|_| ApiError::Internal("stored device id isn't a UUID".into()))?,
-                copy: serde_json::from_str(&body)?,
+                copy: raw_json(body)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
-    Ok(Json(SeenCopies { copies }))
+    let body = serde_json::to_vec(&SeenCopiesOut { copies })?;
+    Ok((
+        StatusCode::OK,
+        [(CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+        body,
+    )
+        .into_response())
 }
 
-/// `DELETE /v1/devices/{device_id}`: removes one of the user's other devices and ends its
-/// sessions, for a lost or retired device.
 /// `POST /v1/sign-out`: the device making the request removes itself. Its sessions end and
 /// its key can't sign in again; the account and its other devices carry on.
 ///
@@ -872,14 +1093,21 @@ pub(crate) async fn sign_out(
         .bind(auth.user_id.0)
         .execute(&mut *tx)
         .await?;
-    crate::kit_changes::forget_changes_from(&mut tx, auth.device_id).await?;
+    let (member_cancelled, owner_cancelled) =
+        crate::kit_changes::forget_changes_from(&mut tx, auth.device_id).await?;
     tx.commit().await?;
     state.kit_change_device_gone(auth.device_id);
+    if member_cancelled {
+        state.caches.invalidate_directory();
+        state.changes.wrote_all();
+    } else if owner_cancelled {
+        state.changes.wrote_users(&[auth.user_id]);
+    }
     state
         .sessions
-        .lock()
+        .write()
         .expect("session lock poisoned")
-        .retain(|_, session| session.device_id != auth.device_id);
+        .remove_device(auth.device_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -909,6 +1137,7 @@ pub(crate) async fn replace_device_key(
         .map_err(|_| {
             ApiError::Forbidden("the account's signature doesn't cover this key".into())
         })?;
+    let serialized = serde_json::to_string(&request.device_key)?;
     let mut tx = state.writer.begin().await?;
     // Given new keys in a recovery since: the signature is from keys it no longer has.
     match user_entry(&mut tx, auth.user_id).await? {
@@ -916,7 +1145,7 @@ pub(crate) async fn replace_device_key(
         _ => return Err(ApiError::Unauthorized),
     }
     let replaced = sqlx::query("UPDATE devices SET public_key = ? WHERE id = ? AND user_id = ?")
-        .bind(serde_json::to_string(&request.device_key)?)
+        .bind(serialized)
         .bind(auth.device_id.to_string())
         .bind(auth.user_id.0)
         .execute(&mut *tx)
@@ -929,6 +1158,8 @@ pub(crate) async fn replace_device_key(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `DELETE /v1/devices/{device_id}`: removes one of the user's other devices and ends its
+/// sessions, for a lost or retired device.
 pub(crate) async fn remove_device(
     State(state): State<AppState>,
     auth: Auth,
@@ -950,14 +1181,19 @@ pub(crate) async fn remove_device(
         return Err(ApiError::NotFound);
     }
     // A change of the account's kit started on that device lapses with it.
-    crate::kit_changes::forget_changes_from(&mut tx, device_id).await?;
+    let (member_cancelled, _) = crate::kit_changes::forget_changes_from(&mut tx, device_id).await?;
     tx.commit().await?;
     state.kit_change_device_gone(device_id);
+    if member_cancelled {
+        state.caches.invalidate_directory();
+    } else {
+        auth.wake_only(auth.user_id);
+    }
     state
         .sessions
-        .lock()
+        .write()
         .expect("session lock poisoned")
-        .retain(|_, session| session.device_id != device_id);
+        .remove_device(device_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -986,6 +1222,7 @@ pub(crate) async fn rename_device(
     if renamed == 0 {
         return Err(ApiError::NotFound);
     }
+    auth.wake_only(auth.user_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -993,12 +1230,33 @@ pub(crate) async fn rename_device(
 pub(crate) async fn directory(
     State(state): State<AppState>,
     _auth: Auth,
-) -> Result<Json<Directory>, ApiError> {
-    let mut conn = state.readers.acquire().await?;
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    Ok(state
+        .caches
+        .directory(&state)
+        .await?
+        .json
+        .into_response(&headers))
+}
+
+/// Builds the serialized JSON bytes of `GET /v1/directory` and the earliest pending
+/// unapproved recovery expiry timestamp from one consistent reader snapshot.
+pub(crate) async fn build_directory_bytes(
+    state: &AppState,
+) -> Result<(Vec<u8>, Option<i64>), ApiError> {
+    let mut tx = state.readers.begin().await?;
     let rows: Vec<UserRow> = sqlx::query_as(AssertSqlSafe(format!("{USER_COLUMNS} ORDER BY id")))
-        .fetch_all(&mut *conn)
+        .fetch_all(&mut *tx)
         .await?;
-    let mut retired = all_retired(&mut conn).await?;
+    let mut retired = all_retired(&mut tx).await?;
+    let earliest_expiry: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT MIN(expires_at) FROM recoveries WHERE NOT approved AND expires_at > {NOW}"
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
     let entries = rows
         .into_iter()
         .map(|row| {
@@ -1006,13 +1264,13 @@ pub(crate) async fn directory(
             entry_from_row(row, user_retired)
         })
         .collect::<Result<_, _>>()?;
-    Ok(Json(Directory { entries }))
+    Ok((serde_json::to_vec(&Directory { entries })?, earliest_expiry))
 }
 
 /// `DELETE /v1/users/{user_id}` (owner only): removes someone from the team. Their devices
 /// stop working at once, they leave every group and folder and lose every login shared
-/// with them, and each group and folder they were in is marked for a new key. Their directory entry stays,
-/// marked removed, so what they signed before still verifies.
+/// with them, and each group and folder they were in is marked for a new key. Their
+/// directory entry stays, marked removed, so what they signed before still verifies.
 pub(crate) async fn remove_user(
     state: State<AppState>,
     auth: Auth,
@@ -1130,31 +1388,31 @@ pub(crate) async fn remove_user_with(
     .bind(user.0)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM devices WHERE user_id = ?")
+    for table in [
+        "devices",
+        "recoveries",
+        "personal_settings",
+        "avatars",
+        "seen_copies",
+        "device_transfers",
+        "transfer_claims",
+    ] {
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE user_id = ?"
+        )))
         .bind(user.0)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM recoveries WHERE user_id = ?")
-        .bind(user.0)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM personal_settings WHERE user_id = ?")
-        .bind(user.0)
-        .execute(&mut *tx)
-        .await?;
-    // Their picture goes with them.
-    sqlx::query("DELETE FROM avatars WHERE user_id = ?")
-        .bind(user.0)
-        .execute(&mut *tx)
-        .await?;
+    }
 
     let groups: Vec<String> =
         sqlx::query_scalar("SELECT group_id FROM group_members WHERE user_id = ?")
             .bind(user.0)
             .fetch_all(&mut *tx)
             .await?;
+    let had_groups = !groups.is_empty();
     for group_id in groups {
-        leave_group(&mut tx, user, parse_group(&group_id)?).await?;
+        leave_group_without_reconcile(&mut tx, user, parse_group(&group_id)?).await?;
     }
 
     let folders: Vec<String> =
@@ -1164,7 +1422,7 @@ pub(crate) async fn remove_user_with(
             .await?;
     for folder_id in folders {
         let folder = parse_folder(&folder_id)?;
-        leave(&mut tx, user, folder).await?;
+        leave_without_reconcile(&mut tx, user, folder).await?;
         // A folder left without a manager who can open it gets one. Where roles are
         // signed, the owner signed for who: the server's own choice wouldn't count.
         if signed_roles(&mut tx, folder).await?
@@ -1206,7 +1464,7 @@ pub(crate) async fn remove_user_with(
             .fetch_all(&mut *tx)
             .await?;
     for item_id in items {
-        leave_item(&mut tx, user, &item_id).await?;
+        leave_item_without_reconcile(&mut tx, user, &item_id).await?;
         // A login outside folders that has lost its owner is managed by everyone it was
         // shared with, unless a group it's shared with manages it.
         sqlx::query(
@@ -1220,7 +1478,15 @@ pub(crate) async fn remove_user_with(
         .execute(&mut *tx)
         .await?;
     }
+    // Reconcile once across all dropped groups, folders, and direct items (`O(I)` instead
+    // of `O(I²)`).
+    reconcile(&mut tx, user).await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
+    state.caches.invalidate_avatars();
+    if had_groups {
+        state.caches.invalidate_groups();
+    }
     forget_sessions(&state, user);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1253,6 +1519,7 @@ pub(crate) async fn sign_removal(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1332,14 +1599,14 @@ fn forget_sessions(state: &AppState, user: UserId) {
     state.kit_change_over(user);
     state
         .sessions
-        .lock()
+        .write()
         .expect("session lock poisoned")
-        .retain(|_, session| session.user_id != user);
+        .remove_user(user);
     state
         .recoveries
         .lock()
         .expect("recovery lock poisoned")
-        .retain(|_, pending| pending.user_id != user);
+        .remove_owner(user);
 }
 
 // MARK: - Recovering with the owner's help
@@ -1405,12 +1672,13 @@ pub(crate) async fn start_recovery(
     tx.commit().await?;
     // It takes the place of a change of their kit that was waiting.
     state.kit_change_over(user);
+    state.caches.invalidate_directory();
     if params.sign_out_devices {
         state
             .sessions
-            .lock()
+            .write()
             .expect("session lock poisoned")
-            .retain(|_, session| session.user_id != user);
+            .remove_user(user);
     }
     Ok(Json(RecoveryStarted {
         token: URL_SAFE_NO_PAD.encode(token),
@@ -1453,51 +1721,88 @@ pub(crate) async fn recovery_in_progress(
 }
 
 /// Digests of everything `user` signed that the server holds: every login version, current
-/// or in history, deleted or not, and every group change.
+/// or in history, deleted or not, and every group, folder and share entry. Uses the indexed
+/// `author_id` / `signer_id` and `sig_digest` columns without scanning or parsing `body`.
 pub(crate) async fn signed_digests(
     conn: &mut SqliteConnection,
     user: UserId,
 ) -> Result<Vec<Bytes>, ApiError> {
-    let items: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM items WHERE json_extract(body, '$.author') = ?1
+    type DigestRow = (Option<Vec<u8>>, Option<String>);
+    let folders: Vec<DigestRow> = sqlx::query_as(
+        "SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM folder_entries WHERE signer_id = ?",
+    )
+    .bind(user.0)
+    .fetch_all(&mut *conn)
+    .await?;
+    let shares: Vec<DigestRow> = sqlx::query_as(
+        "SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM item_entries WHERE signer_id = ?",
+    )
+    .bind(user.0)
+    .fetch_all(&mut *conn)
+    .await?;
+    let items: Vec<DigestRow> = sqlx::query_as(
+        "SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM items WHERE author_id = ?1
          UNION ALL
-         SELECT body FROM item_history WHERE json_extract(body, '$.author') = ?1",
+         SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM item_history WHERE author_id = ?1",
     )
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
-    let groups: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM group_entries WHERE json_extract(body, '$.signer') = ?1
+    let groups: Vec<DigestRow> = sqlx::query_as(
+        "SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM group_entries WHERE signer_id = ?1
          UNION ALL
-         SELECT body FROM former_group_entries WHERE json_extract(body, '$.signer') = ?1",
+         SELECT sig_digest, CASE WHEN sig_digest IS NULL THEN body END
+         FROM former_group_entries WHERE signer_id = ?1",
     )
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
-    let folders: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM folder_entries WHERE json_extract(body, '$.signer') = ?",
-    )
-    .bind(user.0)
-    .fetch_all(&mut *conn)
-    .await?;
-    let shares: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM item_entries WHERE json_extract(body, '$.signer') = ?",
-    )
-    .bind(user.0)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut digests = Vec::with_capacity(items.len() + groups.len() + folders.len() + shares.len());
-    for body in folders {
-        digests.push(serde_json::from_str::<FolderEntry>(&body)?.signature_digest());
+
+    let mut digests = Vec::with_capacity(folders.len() + shares.len() + items.len() + groups.len());
+    for (digest, body) in folders {
+        match digest {
+            Some(digest) => digests.push(Bytes(digest)),
+            None => {
+                if let Some(body) = body {
+                    digests.push(serde_json::from_str::<FolderEntry>(&body)?.signature_digest());
+                }
+            }
+        }
     }
-    for body in shares {
-        digests.push(serde_json::from_str::<ItemEntry>(&body)?.signature_digest());
+    for (digest, body) in shares {
+        match digest {
+            Some(digest) => digests.push(Bytes(digest)),
+            None => {
+                if let Some(body) = body {
+                    digests.push(serde_json::from_str::<ItemEntry>(&body)?.signature_digest());
+                }
+            }
+        }
     }
-    for body in items {
-        digests.push(serde_json::from_str::<EncryptedItem>(&body)?.signature_digest());
+    for (digest, body) in items {
+        match digest {
+            Some(digest) => digests.push(Bytes(digest)),
+            None => {
+                if let Some(body) = body {
+                    digests.push(serde_json::from_str::<EncryptedItem>(&body)?.signature_digest());
+                }
+            }
+        }
     }
-    for body in groups {
-        digests.push(serde_json::from_str::<GroupEntry>(&body)?.signature_digest());
+    for (digest, body) in groups {
+        match digest {
+            Some(digest) => digests.push(Bytes(digest)),
+            None => {
+                if let Some(body) = body {
+                    digests.push(serde_json::from_str::<GroupEntry>(&body)?.signature_digest());
+                }
+            }
+        }
     }
     Ok(digests)
 }
@@ -1509,7 +1814,7 @@ pub(crate) async fn signed_before(
     State(state): State<AppState>,
     _auth: Auth,
     Path((user_id, revision)): Path<(i64, u32)>,
-) -> Result<Json<SignedBefore>, ApiError> {
+) -> Result<Response, ApiError> {
     let list: Option<Option<String>> = sqlx::query_scalar(
         "SELECT signed_before FROM retired_keys WHERE user_id = ? AND revision = ?",
     )
@@ -1531,7 +1836,13 @@ pub(crate) async fn signed_before(
         .flatten()
         .ok_or(ApiError::NotFound)?,
     };
-    Ok(Json(serde_json::from_str(&list)?))
+    let _ = raw_json(list.clone())?;
+    Ok((
+        StatusCode::OK,
+        [(CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+        list,
+    )
+        .into_response())
 }
 
 /// `DELETE /v1/users/{user_id}/recovery`: the owner, or the person on a device they still
@@ -1555,6 +1866,7 @@ pub(crate) async fn cancel_recovery(
     }
     tx.commit().await?;
     state.kit_change_over(UserId(user_id));
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1563,6 +1875,7 @@ pub(crate) async fn cancel_recovery(
 /// device may send them again, but no other.
 pub(crate) async fn claim_recovery(
     State(state): State<AppState>,
+    wake: Option<Extension<WakeScope>>,
     Json(request): Json<ClaimRecoveryRequest>,
 ) -> Result<Json<RecoveryClaimed>, ApiError> {
     let token = URL_SAFE_NO_PAD
@@ -1635,6 +1948,10 @@ pub(crate) async fn claim_recovery(
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
+    if let Some(Extension(scope)) = wake {
+        scope.set([UserId(1), UserId(user_id)]);
+    }
     Ok(Json(RecoveryClaimed {
         user_id: UserId(user_id),
         name,
@@ -1827,11 +2144,13 @@ pub(crate) async fn approve_recovery(
     recovered(&mut tx, user).await?;
     tx.commit().await?;
     state.kit_change_over(user);
+    state.caches.invalidate_directory();
+    state.caches.invalidate_groups();
     state
         .sessions
-        .lock()
+        .write()
         .expect("session lock poisoned")
-        .retain(|_, session| session.user_id != user);
+        .remove_user(user);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1895,6 +2214,7 @@ pub(crate) async fn put_escrow(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1945,6 +2265,7 @@ pub(crate) async fn delete_escrow(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.caches.invalidate_directory();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2096,12 +2417,21 @@ async fn device_key(
     state: &AppState,
     device_id: DeviceId,
 ) -> Result<Option<(UserId, DevicePublicKey)>, ApiError> {
-    let row: Option<(i64, String)> =
-        sqlx::query_as("SELECT user_id, public_key FROM devices WHERE id = ?")
+    Ok(device_key_and_version(state, device_id)
+        .await?
+        .map(|(user, key, _)| (user, key)))
+}
+
+async fn device_key_and_version(
+    state: &AppState,
+    device_id: DeviceId,
+) -> Result<Option<(UserId, DevicePublicKey, Option<String>)>, ApiError> {
+    let row: Option<(i64, String, Option<String>)> =
+        sqlx::query_as("SELECT user_id, public_key, app_version FROM devices WHERE id = ?")
             .bind(device_id.to_string())
             .fetch_optional(&state.readers)
             .await?;
-    row.map(|(user, key)| Ok((UserId(user), serde_json::from_str(&key)?)))
+    row.map(|(user, key, version)| Ok((UserId(user), serde_json::from_str(&key)?, version)))
         .transpose()
 }
 
@@ -2151,10 +2481,7 @@ mod tests {
         (status, serde_json::from_slice(&body).ok())
     }
 
-    fn session<'a>(
-        sessions: &'a mut HashMap<[u8; 32], SessionInfo>,
-        token: &str,
-    ) -> &'a mut SessionInfo {
+    fn session<'a>(sessions: &'a mut SessionStore, token: &str) -> &'a mut SessionInfo {
         let bytes = URL_SAFE_NO_PAD.decode(token).unwrap();
         sessions.get_mut(&hash(&bytes)).unwrap()
     }
@@ -2195,7 +2522,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let again = again.unwrap();
         {
-            let mut sessions = state.sessions.lock().unwrap();
+            let mut sessions = state.sessions.write().unwrap();
             assert_eq!(session(&mut sessions, &again.token).renewable_until, limit);
             // As if a day had passed since signing in.
             session(&mut sessions, &again.token).renewable_until = Instant::now();

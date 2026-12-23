@@ -88,6 +88,7 @@ internal sealed partial class AppModel
 
     private void SetHealth(PasswordHealth? found)
     {
+        using var _ = BatchChanges();
         health = found;
         healthByItem = [];
         foreach (var login in found?.Logins ?? [])
@@ -262,10 +263,7 @@ internal sealed partial class AppModel
         {
             var left = await Task.Run(() =>
             {
-                foreach (var entry in entries)
-                {
-                    from.DismissToChange(entry.ItemId, entry.UserId);
-                }
+                from.DismissItemToChange(item.Id);
                 return from.ToChange();
             });
             if (source != from)

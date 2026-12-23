@@ -6,26 +6,44 @@
 //! Managers who aren't in the group anymore lose that power here at once, and from the
 //! entries at the group's next change.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use keystead_core::api::{
-    AddGroupMemberRequest, CreateGroupRequest, GroupInfo, GroupMemberKey, GroupRekeyRequest,
-    Groups, KeyLink, RestoreGroupSecretRequest, SyncEntry, UpdateGroupRequest,
+    AddGroupMemberRequest, CreateGroupRequest, GroupMemberKey, GroupRekeyRequest,
+    RestoreGroupSecretRequest, UpdateGroupRequest,
 };
 use keystead_core::groups::GroupEntry;
 use keystead_core::ids::{GroupId, UserId};
+use serde::Serialize;
+use serde_json::value::RawValue;
 use sqlx::AssertSqlSafe;
 use sqlx::SqliteConnection;
 
 use crate::accounts::{Auth, check_name};
 use crate::vault::{
-    is_approved, parse_folder, reconcile, require_another_manager, require_shareable, resend_keys,
+    KeyLinkOut, SyncEntryOut, is_approved, parse_folder, reconcile, require_another_manager,
+    require_shareable, resend_keys,
 };
-use crate::{ApiError, AppState, next_seq, user_entry};
+use crate::{ApiError, AppState, next_seq, raw_json, user_entry};
+
+#[derive(Serialize)]
+struct GroupsOut {
+    groups: Vec<GroupInfoOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    former: Vec<Vec<Box<RawValue>>>,
+}
+
+#[derive(Serialize)]
+struct GroupInfoOut {
+    entries: Vec<Box<RawValue>>,
+    members: Vec<UserId>,
+    needs_rekey: bool,
+}
 
 /// `POST /v1/groups` (owner): makes a group with its first members, the owner among them.
 pub(crate) async fn create_group(
@@ -75,10 +93,13 @@ pub(crate) async fn create_group(
         .execute(&mut *tx)
         .await?;
     insert_entry(&mut tx, &entry).await?;
+    // A brand-new group has no folder or login shares yet, so `access` and `item_reach`
+    // cannot change for any member — record `group_members` and `group_log` directly.
     for member in &request.members {
-        add(&mut tx, group_id, member).await?;
+        insert_member_and_log(&mut tx, group_id, member).await?;
     }
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::CREATED)
 }
 
@@ -88,40 +109,73 @@ pub(crate) async fn create_group(
 pub(crate) async fn groups(
     State(state): State<AppState>,
     auth: Auth,
-) -> Result<Json<Groups>, ApiError> {
-    let mut conn = state.readers.acquire().await?;
-    if !is_approved(&mut conn, auth.user_id).await? {
-        return Ok(Json(Groups {
-            groups: Vec::new(),
-            former: Vec::new(),
-        }));
-    }
-    Ok(Json(team_groups(&mut conn).await?))
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let approved = {
+        let mut conn = state.readers.acquire().await?;
+        is_approved(&mut conn, auth.user_id).await?
+    };
+    let cached = if approved {
+        state.caches.groups_approved(&state).await?
+    } else {
+        state.caches.groups_empty()
+    };
+    Ok(cached.into_response(&headers))
 }
 
-/// Every group, its entries and its members, as anyone approved gets them.
-pub(crate) async fn team_groups(conn: &mut SqliteConnection) -> Result<Groups, ApiError> {
-    let rows: Vec<(String, bool)> =
+/// Builds the serialized JSON bytes of `GET /v1/groups` for approved members in 4 batched
+/// queries from one consistent snapshot, splicing stored `GroupEntry` JSON directly.
+pub(crate) async fn build_team_groups_bytes(state: &AppState) -> Result<Vec<u8>, ApiError> {
+    let mut tx = state.readers.begin().await?;
+    let group_rows: Vec<(String, bool)> =
         sqlx::query_as("SELECT id, needs_rekey FROM team_groups ORDER BY rowid")
-            .fetch_all(&mut *conn)
+            .fetch_all(&mut *tx)
             .await?;
-    let mut groups = Vec::with_capacity(rows.len());
-    for (group_id, needs_rekey) in rows {
-        let group_id = parse_group(&group_id)?;
-        groups.push(GroupInfo {
-            entries: entries(conn, group_id).await?,
-            members: group_member_ids(conn, group_id).await?,
+    let entry_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT group_id, body FROM group_entries ORDER BY group_id, revision")
+            .fetch_all(&mut *tx)
+            .await?;
+    let member_rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id")
+            .fetch_all(&mut *tx)
+            .await?;
+    let former_rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT group_id, body FROM former_group_entries ORDER BY group_id, revision",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut entries_by_group: HashMap<String, Vec<Box<RawValue>>> =
+        HashMap::with_capacity(group_rows.len());
+    for (group_id, body) in entry_rows {
+        entries_by_group
+            .entry(group_id)
+            .or_default()
+            .push(raw_json(body)?);
+    }
+    let mut members_by_group: HashMap<String, Vec<UserId>> =
+        HashMap::with_capacity(group_rows.len());
+    for (group_id, user_id) in member_rows {
+        members_by_group
+            .entry(group_id)
+            .or_default()
+            .push(UserId(user_id));
+    }
+
+    let mut groups = Vec::with_capacity(group_rows.len());
+    for (group_id, needs_rekey) in group_rows {
+        let _ = parse_group(&group_id)?;
+        groups.push(GroupInfoOut {
+            entries: entries_by_group.remove(&group_id).unwrap_or_default(),
+            members: members_by_group.remove(&group_id).unwrap_or_default(),
             needs_rekey,
         });
     }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT group_id, body FROM former_group_entries ORDER BY group_id, revision",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut former: Vec<Vec<GroupEntry>> = Vec::new();
+
+    let mut former: Vec<Vec<Box<RawValue>>> = Vec::new();
     let mut last = None;
-    for (group_id, body) in rows {
+    for (group_id, body) in former_rows {
         if last.as_ref() != Some(&group_id) {
             former.push(Vec::new());
             last = Some(group_id);
@@ -129,9 +183,10 @@ pub(crate) async fn team_groups(conn: &mut SqliteConnection) -> Result<Groups, A
         former
             .last_mut()
             .expect("pushed above")
-            .push(serde_json::from_str(&body)?);
+            .push(raw_json(body)?);
     }
-    Ok(Groups { groups, former })
+
+    Ok(serde_json::to_vec(&GroupsOut { groups, former })?)
 }
 
 /// `POST /v1/groups/{group_id}/members`: a manager in the group adds someone, with the
@@ -202,6 +257,7 @@ pub(crate) async fn add_group_member(
     };
     add(&mut tx, group_id, &member).await?;
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -243,6 +299,7 @@ pub(crate) async fn remove_group_member(
     }
     leave_group(&mut tx, user, group_id).await?;
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -288,6 +345,7 @@ pub(crate) async fn update_group(
         log(&mut tx, member, group_id, true).await?;
     }
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -331,8 +389,9 @@ pub(crate) async fn delete_group(
     // Its signed entries stay on record: folder entries its members signed are checked
     // against them for as long as those folders last.
     sqlx::query(
-        "INSERT INTO former_group_entries (group_id, revision, body)
-         SELECT group_id, revision, body FROM group_entries WHERE group_id = ?",
+        "INSERT INTO former_group_entries (group_id, revision, body, signer_id, sig_digest)
+         SELECT group_id, revision, body, signer_id, sig_digest
+         FROM group_entries WHERE group_id = ?",
     )
     .bind(group_id.to_string())
     .execute(&mut *tx)
@@ -365,6 +424,7 @@ pub(crate) async fn delete_group(
         resend_keys(&mut tx, member, &folders).await?;
     }
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -445,6 +505,7 @@ pub(crate) async fn rekey_group(
         reconcile(&mut tx, UserId(user)).await?;
     }
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -505,6 +566,7 @@ pub(crate) async fn restore_group_secret(
     log(&mut tx, user, group_id, true).await?;
     reconcile(&mut tx, user).await?;
     tx.commit().await?;
+    state.caches.invalidate_groups();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -616,18 +678,22 @@ fn member_set(members: &[GroupMemberKey]) -> Result<HashSet<UserId>, ApiError> {
 }
 
 async fn insert_entry(conn: &mut SqliteConnection, entry: &GroupEntry) -> Result<(), ApiError> {
-    sqlx::query("INSERT INTO group_entries (group_id, revision, body) VALUES (?, ?, ?)")
-        .bind(entry.group_id.to_string())
-        .bind(entry.revision)
-        .bind(serde_json::to_string(entry)?)
-        .execute(conn)
-        .await?;
+    let digest = entry.signature_digest();
+    sqlx::query(
+        "INSERT INTO group_entries (group_id, revision, body, signer_id, sig_digest)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(entry.group_id.to_string())
+    .bind(entry.revision)
+    .bind(serde_json::to_string(entry)?)
+    .bind(entry.signer.0)
+    .bind(digest.as_slice())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
-/// Puts someone in a group: their copy of its secret, a join in their feed before anything
-/// it opens, then what the group gives them.
-async fn add(
+async fn insert_member_and_log(
     conn: &mut SqliteConnection,
     group_id: GroupId,
     member: &GroupMemberKey,
@@ -638,13 +704,24 @@ async fn add(
         .bind(serde_json::to_string(&member.wrapped_secret)?)
         .execute(&mut *conn)
         .await?;
-    log(conn, member.user_id, group_id, true).await?;
+    log(conn, member.user_id, group_id, true).await
+}
+
+/// Puts someone in a group: their copy of its secret, a join in their feed before anything
+/// it opens, then what the group gives them.
+async fn add(
+    conn: &mut SqliteConnection,
+    group_id: GroupId,
+    member: &GroupMemberKey,
+) -> Result<(), ApiError> {
+    insert_member_and_log(conn, group_id, member).await?;
     reconcile(conn, member.user_id).await
 }
 
-/// Takes `user` out of a group: its keys leave their devices, so does whatever only the
-/// group gave them, and the group is marked for a new key if anyone's still in it.
-pub(crate) async fn leave_group(
+/// Removes `user` from `group_id` without running [`reconcile`] or [`resend_keys`], so
+/// bulk team-removal (`accounts::remove_user_with`) can drop every membership first and
+/// reconcile once.
+pub(crate) async fn leave_group_without_reconcile(
     conn: &mut SqliteConnection,
     user: UserId,
     group_id: GroupId,
@@ -682,6 +759,17 @@ pub(crate) async fn leave_group(
     .bind(group_id.to_string())
     .execute(&mut *conn)
     .await?;
+    Ok(())
+}
+
+/// Takes `user` out of a group: its keys leave their devices, so does whatever only the
+/// group gave them, and the group is marked for a new key if anyone's still in it.
+pub(crate) async fn leave_group(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    group_id: GroupId,
+) -> Result<(), ApiError> {
+    leave_group_without_reconcile(conn, user, group_id).await?;
     reconcile(conn, user).await?;
     let folders: Vec<String> =
         sqlx::query_scalar("SELECT folder_id FROM folder_groups WHERE group_id = ?")
@@ -745,19 +833,16 @@ pub(crate) async fn is_owner(conn: &mut SqliteConnection, user: UserId) -> Resul
     )
 }
 
-async fn entries(
+async fn entries_raw(
     conn: &mut SqliteConnection,
     group_id: GroupId,
-) -> Result<Vec<GroupEntry>, ApiError> {
+) -> Result<Vec<Box<RawValue>>, ApiError> {
     let bodies: Vec<String> =
         sqlx::query_scalar("SELECT body FROM group_entries WHERE group_id = ? ORDER BY revision")
             .bind(group_id.to_string())
             .fetch_all(conn)
             .await?;
-    bodies
-        .iter()
-        .map(|body| Ok(serde_json::from_str(body)?))
-        .collect()
+    bodies.into_iter().map(raw_json).collect()
 }
 
 async fn latest_entry(
@@ -804,7 +889,7 @@ pub(crate) async fn group_state(
     user: UserId,
     group_id: GroupId,
     seq: i64,
-) -> Result<Option<SyncEntry>, ApiError> {
+) -> Result<Option<SyncEntryOut>, ApiError> {
     // A member who recovered has no copy for their new keys yet: not in it until then.
     let wrapped: Option<String> = sqlx::query_scalar(
         "SELECT wrapped_secret FROM group_members WHERE user_id = ? AND group_id = ? AND NOT pending",
@@ -826,18 +911,18 @@ pub(crate) async fn group_state(
     let chain = links
         .into_iter()
         .map(|(generation, previous)| {
-            Ok(KeyLink {
+            Ok(KeyLinkOut {
                 generation,
-                previous: serde_json::from_str(&previous)?,
+                previous: raw_json(previous)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
-    Ok(Some(SyncEntry::Group {
+    Ok(Some(SyncEntryOut::Group {
         seq,
         group_id,
-        entries: entries(conn, group_id).await?,
+        entries: entries_raw(conn, group_id).await?,
         generation,
-        wrapped_secret: serde_json::from_str(&wrapped)?,
+        wrapped_secret: raw_json(wrapped)?,
         chain,
     }))
 }
@@ -855,11 +940,14 @@ pub(crate) async fn rekey_needed(
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owner = is_owner(conn, user).await?;
     let mut groups = Vec::new();
     for group_id in waiting {
         let group_id = parse_group(&group_id)?;
-        let latest = latest_entry(conn, group_id).await?;
-        if can_manage(conn, user, &latest).await? {
+        if owner || latest_entry(conn, group_id).await?.is_manager(user) {
             groups.push(group_id);
         }
     }

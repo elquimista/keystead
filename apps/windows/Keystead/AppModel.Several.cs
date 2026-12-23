@@ -52,6 +52,7 @@ internal sealed partial class AppModel
 
     private void ShowSeveral(IReadOnlyList<LoginRow> picked)
     {
+        using var _ = BatchChanges();
         if (picked.Count < 2)
         {
             Several = [];
@@ -76,8 +77,14 @@ internal sealed partial class AppModel
     public bool CanMoveSeveral => several.Any(row => CanMove(row.Item));
     /// They're all archived, so Archive is Unarchive, as on the Mac.
     public bool UnarchivesSeveral => several.Count > 0 && several.All(row => row.Item.ArchivedAt is not null);
-    public bool CanArchiveSeveral => several.Any(row => CanChange(row.Item)
-        && (row.Item.ArchivedAt is not null) == UnarchivesSeveral);
+    public bool CanArchiveSeveral
+    {
+        get
+        {
+            var unarchives = UnarchivesSeveral;
+            return several.Any(row => CanChange(row.Item) && (row.Item.ArchivedAt is not null) == unarchives);
+        }
+    }
     public bool CanDeleteSeveral => several.Any(row => CanChange(row.Item));
     public bool CanChangeSeveralIcons => several.Any(row => CanChange(row.Item));
 
@@ -250,13 +257,23 @@ internal sealed partial class AppModel
         {
             return [];
         }
+        // Only exclude a folder when every movable login is already in that exact folder.
+        string? soleFolder = movable[0].Folder;
+        for (var i = 1; i < movable.Count; i++)
+        {
+            if (movable[i].Folder != soleFolder)
+            {
+                soleFolder = "\0";
+                break;
+            }
+        }
         var targets = folderList
-            .Where(folder => folder.Role != Role.View && movable.Any(item => item.Folder != folder.Name))
+            .Where(folder => folder.Role != Role.View && folder.Name != soleFolder)
             .Select(folder => folder.Name)
             .Order(StringComparer.CurrentCultureIgnoreCase)
             .Select(name => new MoveTarget(name))
             .ToList();
-        if (movable.Any(item => item.Folder is not null))
+        if (soleFolder is not null)
         {
             targets.Add(new MoveTarget(null));
         }
@@ -315,19 +332,19 @@ internal sealed partial class AppModel
             return;
         }
         var next = NextAfterAll([.. several.Select(row => row.Id)]);
-        var (ran, notes) = await RunJobAsync(from, $"Moving {Logins((ulong)moving.Count)}", "Moved", moving.Count, relay =>
+        var (ran, summary) = await RunJobAsync(from, $"Moving {Logins((ulong)moving.Count)}", "Moved", moving.Count, relay =>
         {
-            var problems = new List<string>();
+            uint moved = 0, changedFirst = 0;
             ulong done = 0;
-            foreach (var item in moving)
+            foreach (var chunk in moving.Select(item => item.Id).Chunk(100))
             {
-                if (from.MoveLogin(item.Id, folder) is SaveOutcome.Conflict conflict)
-                {
-                    problems.Add(ConflictNote(conflict, $"“{item.Name}” wasn't moved"));
-                }
-                relay.Advanced(++done, (ulong)moving.Count);
+                var batch = from.MoveLogins(chunk, folder);
+                moved += batch.Moved;
+                changedFirst += batch.ChangedFirst;
+                done += (ulong)chunk.Length;
+                relay.Advanced(done, (ulong)moving.Count);
             }
-            return problems;
+            return (Moved: moved, ChangedFirst: changedFirst);
         });
         if (source != from)
         {
@@ -339,13 +356,17 @@ internal sealed partial class AppModel
         {
             return;
         }
-        if (notes.Count > 0)
+        var destination = folder is null ? "No folder" : $"“{folder}”";
+        if (summary.ChangedFirst > 0)
         {
-            Message = string.Join(" ", notes);
+            var left = summary.ChangedFirst == 1 ? "1 wasn't" : $"{summary.ChangedFirst} weren't";
+            var prefix = summary.Moved > 0 ? $"Moved {Logins(summary.Moved)} to {destination}. " : "";
+            Message = $"{prefix}{left} moved: someone saved newer versions first; check "
+                + $"{(summary.ChangedFirst == 1 ? "it" : "them")}, then move again.";
         }
         else
         {
-            Noted($"Moved {Logins((ulong)moving.Count)} to {(folder is null ? "No folder" : $"“{folder}”")}.", secret: false);
+            Noted($"Moved {Logins(summary.Moved > 0 ? summary.Moved : (ulong)moving.Count)} to {destination}.", secret: false);
         }
     }
 
@@ -528,34 +549,30 @@ internal sealed partial class AppModel
             if (icon is null)
             {
                 without.Add(site.Site);
+                AdvanceIcons(site.ItemIds.Length);
             }
-            foreach (var id in site.ItemIds)
+            else
             {
-                if (stop.IsCancellationRequested)
+                foreach (var chunk in site.ItemIds.Chunk(100))
                 {
-                    break;
-                }
-                if (icon is not null)
-                {
+                    if (stop.IsCancellationRequested)
+                    {
+                        break;
+                    }
                     try
                     {
-                        var outcome = await Task.Run(() => from.SetTileImage(id, icon));
-                        if (outcome is SaveOutcome.Conflict)
-                        {
-                            changedFirst++;
-                        }
-                        else
-                        {
-                            got++;
-                        }
+                        var updates = chunk.Select(id => new TileImageUpdate(id, icon)).ToArray();
+                        var outcome = await Task.Run(() => from.SetTileImages(updates));
+                        got += (int)(outcome.Changed + outcome.Unchanged);
+                        changedFirst += (int)outcome.ChangedFirst;
                     }
                     catch (Exception error)
                     {
                         problem = Describe(error);
                         break;
                     }
+                    AdvanceIcons(chunk.Length);
                 }
-                AdvanceIcons();
             }
             Start();
         }
@@ -593,7 +610,8 @@ internal sealed partial class AppModel
             Message = $"That picture can't be used: {Describe(error)}.";
             return;
         }
-        await SaveEachTileAsync(from, ids, "Putting the picture on them", id => from.SetTileImage(id, png));
+        await SaveTilesInBatchesAsync(from, ids, "Putting the picture on them",
+            chunk => from.SetTileImages([.. chunk.Select(id => new TileImageUpdate(id, png))]));
     }
 
     /// Puts their tiles back to their letter on the automatic colour.
@@ -606,7 +624,7 @@ internal sealed partial class AppModel
         string[] ids = [.. several.Where(row => CanResetIcon(row.Item)).Select(row => row.Id)];
         if (ids.Length > 0)
         {
-            await SaveEachTileAsync(from, ids, "Resetting icons", from.ResetTile);
+            await SaveTilesInBatchesAsync(from, ids, "Resetting icons", from.ResetTiles);
         }
     }
 
@@ -620,13 +638,14 @@ internal sealed partial class AppModel
         }
     }
 
-    private async Task SaveEachTileAsync(ILoginSource from, string[] ids, string doing, Func<string, SaveOutcome> save)
+    private async Task SaveTilesInBatchesAsync(
+        ILoginSource from, string[] ids, string doing, Func<string[], ChangedLogins> saveBatch)
     {
         var stop = iconStop = new CancellationTokenSource();
         IconChanging = new IconChange(doing, 0, ids.Length);
         var changedFirst = 0;
         string? problem = null;
-        foreach (var id in ids)
+        foreach (var chunk in ids.Chunk(100))
         {
             if (stop.IsCancellationRequested)
             {
@@ -634,10 +653,8 @@ internal sealed partial class AppModel
             }
             try
             {
-                if (await Task.Run(() => save(id)) is SaveOutcome.Conflict)
-                {
-                    changedFirst++;
-                }
+                var summary = await Task.Run(() => saveBatch(chunk));
+                changedFirst += (int)summary.ChangedFirst;
             }
             catch (Exception error)
             {
@@ -648,16 +665,16 @@ internal sealed partial class AppModel
             {
                 return;
             }
-            AdvanceIcons();
+            AdvanceIcons(chunk.Length);
         }
         await IconsDoneAsync(from, changedFirst, problem, []);
     }
 
-    private void AdvanceIcons()
+    private void AdvanceIcons(int step = 1)
     {
         if (iconChange is { } now)
         {
-            IconChanging = now with { Done = now.Done + 1 };
+            IconChanging = now with { Done = Math.Min(now.Total, now.Done + step) };
         }
     }
 

@@ -8,6 +8,7 @@ namespace Keystead;
 /// it off the UI thread.
 internal interface ILoginSource
 {
+    LocalSnapshot LocalSnapshot();
     ItemSummary[] Items();
     FolderSummary[] FolderSummaries();
     string Password(string itemId);
@@ -48,13 +49,18 @@ internal interface ILoginSource
     byte[] FetchWebsiteIcon(string url);
     /// Puts a picture on a login's tile, as a login keeps it.
     SaveOutcome SetTileImage(string itemId, byte[] png);
+    /// Puts pictures on several logins' tiles in batches.
+    ChangedLogins SetTileImages(TileImageUpdate[] updates);
     /// Puts a login's tile back to its letter on the automatic colour.
     SaveOutcome ResetTile(string itemId);
+    /// Puts several logins' tiles back to their letters in batches.
+    ChangedLogins ResetTiles(string[] itemIds);
     /// Adds a login to a folder, or with none as yours alone; returns its id.
     string AddLogin(string? folder, LoginFields fields);
     SaveOutcome UpdateLogin(string itemId, LoginFields fields);
     SaveOutcome DeleteLogin(string itemId);
     SaveOutcome MoveLogin(string itemId, string? folder);
+    MovedLogins MoveLogins(string[] itemIds, string? folder);
     uint ArchiveLogins(string[] itemIds, string reason);
     uint UnarchiveLogins(string[] itemIds);
     /// Archives a folder as a whole, with the folders inside it (managers); returns how many
@@ -81,6 +87,8 @@ internal interface ILoginSource
     ToChange[] ToChange();
     /// Takes a login off To change for one person, without changing its password.
     void DismissToChange(string itemId, long userId);
+    /// Takes a login off To change for everyone listed on it, in one save.
+    uint DismissItemToChange(string itemId);
     /// The logins that may hold the mailbox or account a login signs in with.
     string[] SignInCandidates(string with, string username, string itemId);
     /// The icon of the website `url` is on: one another login keeps for the site, or else
@@ -92,6 +100,8 @@ internal interface ILoginSource
 
     /// Everyone on the team, fetched fresh: approved, waiting and removed.
     User[] Users();
+    /// Everyone on the team as known locally from the last sync, without contacting the server.
+    User[] KnownUsers();
     /// How many people wait for the owner's approval, as the last sync left the team.
     int WaitingForApproval();
     /// Whether the server keeps people's pictures (0.28.0 and later).
@@ -213,10 +223,16 @@ internal sealed record ServerAbilities(
     bool NamesPasswords, bool Tiles, bool WebsiteIcons, bool SignIn, bool Related, bool Archive)
 {
     public static readonly ServerAbilities All = new(true, true, true, true, true, true);
+
+    public static ServerAbilities From(LocalAbilities abilities) => new(
+        NamesPasswords: abilities.NamesPasswords, Tiles: abilities.Tiles,
+        WebsiteIcons: abilities.WebsiteIcons, SignIn: abilities.SignIn,
+        Related: abilities.Related, Archive: abilities.Archive);
 }
 
 internal sealed class VaultSource(Vault vault) : ILoginSource
 {
+    public LocalSnapshot LocalSnapshot() => vault.LocalSnapshot();
     public ItemSummary[] Items() => vault.Items();
     public FolderSummary[] FolderSummaries() => vault.FolderSummaries();
     public string Password(string itemId) => vault.Password(itemId);
@@ -243,12 +259,15 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public WebsiteIconJob[] WebsiteIconJobs(string[] itemIds) => vault.WebsiteIconJobs(itemIds);
     public byte[] FetchWebsiteIcon(string url) => KeysteadFfiMethods.FetchWebsiteIcon(url);
     public SaveOutcome SetTileImage(string itemId, byte[] png) => vault.SetTileImage(itemId, png);
+    public ChangedLogins SetTileImages(TileImageUpdate[] updates) => vault.SetTileImages(updates);
     public SaveOutcome ResetTile(string itemId) => vault.ResetTile(itemId);
+    public ChangedLogins ResetTiles(string[] itemIds) => vault.ResetTiles(itemIds);
 
     public string AddLogin(string? folder, LoginFields fields) => vault.AddLogin(folder, fields);
     public SaveOutcome UpdateLogin(string itemId, LoginFields fields) => vault.UpdateLogin(itemId, fields);
     public SaveOutcome DeleteLogin(string itemId) => vault.DeleteLogin(itemId);
     public SaveOutcome MoveLogin(string itemId, string? folder) => vault.MoveLogin(itemId, folder);
+    public MovedLogins MoveLogins(string[] itemIds, string? folder) => vault.MoveLogins(itemIds, folder);
     public uint ArchiveLogins(string[] itemIds, string reason) => vault.ArchiveLogins(itemIds, reason);
     public uint UnarchiveLogins(string[] itemIds) => vault.UnarchiveLogins(itemIds);
     public uint ArchiveFolder(string folder, string reason) => vault.ArchiveFolder(folder, reason);
@@ -261,6 +280,7 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public SettingsSaved StopIgnoringHealth(string itemId) => vault.StopIgnoringHealth(itemId);
     public ToChange[] ToChange() => vault.ToChange();
     public void DismissToChange(string itemId, long userId) => vault.DismissToChange(itemId, userId);
+    public uint DismissItemToChange(string itemId) => vault.DismissItemToChange(itemId);
     public string[] SignInCandidates(string with, string username, string itemId) =>
         vault.SignInCandidates(with, username, itemId);
     public byte[] WebsiteIcon(string url) => vault.WebsiteIcon(url);
@@ -274,6 +294,7 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     }
 
     public User[] Users() => vault.Users();
+    public User[] KnownUsers() => vault.KnownUsers();
     public int WaitingForApproval() => vault.KnownUsers().Count(user => !user.Approved && !user.Removed);
     public bool ServerTakesAvatars() => vault.ServerTakesAvatars();
     public byte[]? Avatar(long userId) => vault.Avatar(userId);

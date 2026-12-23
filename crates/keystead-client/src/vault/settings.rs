@@ -124,14 +124,16 @@ impl Vault {
 
     /// Makes these the settings: keeps them here, then saves them on the server.
     pub(super) fn change_settings(&mut self, settings: Settings) -> Result<SettingsSaved> {
-        let mut record = self.profile.settings.clone();
-        record.unsaved = self.sealed_unless_saved(&record, settings)?;
-        self.profile
-            .replace(|profile| &mut profile.settings, record);
-        self.save()?;
-        // Kept here whatever happens: if the server can't be reached, the next sync saves
-        // them.
-        Ok(self.save_settings().unwrap_or(SettingsSaved::Later))
+        self.with_coalesced_save(|vault| {
+            let mut record = vault.profile.settings.clone();
+            record.unsaved = vault.sealed_unless_saved(&record, settings)?;
+            vault
+                .profile
+                .replace(|profile| &mut profile.settings, record);
+            // Kept here whatever happens: if the server can't be reached, the next sync saves
+            // them.
+            Ok(vault.save_settings().unwrap_or(SettingsSaved::Later))
+        })
     }
 
     /// `settings` sealed as the version after the record's, unless they're what the server

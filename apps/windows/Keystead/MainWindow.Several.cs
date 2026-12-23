@@ -40,24 +40,63 @@ public partial class MainWindow
     /// Puts the list's selection in step with the model's: one login, several, or none.
     private void ShowListSelection(ListView list, IReadOnlyList<object> wanted)
     {
-        var shown = list.SelectedItems.Cast<object>().ToHashSet();
-        if (shown.Count == wanted.Count && wanted.All(shown.Contains))
+        var selected = list.SelectedItems;
+        if (selected.Count == wanted.Count)
         {
-            return;
+            if (wanted.Count == 0 || (wanted.Count == 1 && Equals(selected[0], wanted[0])))
+            {
+                return;
+            }
+            var shown = selected.Cast<object>().ToHashSet();
+            if (wanted.All(shown.Contains))
+            {
+                return;
+            }
         }
         syncingSelection = true;
         try
         {
-            if (wanted.Count == 1)
+            if (wanted.Count == 0)
+            {
+                selected.Clear();
+            }
+            else if (wanted.Count == 1)
             {
                 list.SelectedItem = wanted[0];
             }
             else
             {
-                list.SelectedItems.Clear();
-                foreach (var item in wanted)
+                var wantedSet = wanted.ToHashSet();
+                var toRemove = new List<object>();
+                foreach (var current in selected)
                 {
-                    list.SelectedItems.Add(item);
+                    if (!wantedSet.Contains(current))
+                    {
+                        toRemove.Add(current);
+                    }
+                }
+                if (toRemove.Count == selected.Count)
+                {
+                    selected.Clear();
+                    foreach (var item in wanted)
+                    {
+                        selected.Add(item);
+                    }
+                }
+                else
+                {
+                    foreach (var item in toRemove)
+                    {
+                        selected.Remove(item);
+                    }
+                    var remaining = selected.Cast<object>().ToHashSet();
+                    foreach (var item in wanted)
+                    {
+                        if (!remaining.Contains(item))
+                        {
+                            selected.Add(item);
+                        }
+                    }
                 }
             }
         }

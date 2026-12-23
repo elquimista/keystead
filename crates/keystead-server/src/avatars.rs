@@ -4,27 +4,41 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
-use keystead_core::api::{Avatars, PutAvatarRequest};
-use keystead_core::avatars::Avatar;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use keystead_core::api::PutAvatarRequest;
+use serde::Serialize;
+use serde_json::value::RawValue;
 
-use crate::AppState;
 use crate::accounts::Auth;
 use crate::error::ApiError;
+use crate::{AppState, raw_json};
+
+#[derive(Serialize)]
+struct AvatarsOut {
+    avatars: Vec<Box<RawValue>>,
+}
 
 /// `GET /v1/avatars`: everyone's picture, as each last set it, oldest account first.
 pub(crate) async fn avatars(
     State(state): State<AppState>,
     _auth: Auth,
-) -> Result<Json<Avatars>, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    Ok(state.caches.avatars(&state).await?.into_response(&headers))
+}
+
+/// Builds the serialized JSON bytes of `GET /v1/avatars` by splicing the stored `Avatar`
+/// JSON directly without base64-decoding or re-encoding PNG bytes.
+pub(crate) async fn build_avatars_bytes(state: &AppState) -> Result<Vec<u8>, ApiError> {
     let rows: Vec<(String,)> = sqlx::query_as("SELECT body FROM avatars ORDER BY user_id")
         .fetch_all(&state.readers)
         .await?;
     let avatars = rows
         .into_iter()
-        .map(|(body,)| serde_json::from_str::<Avatar>(&body))
+        .map(|(body,)| raw_json(body))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(Avatars { avatars }))
+    Ok(serde_json::to_vec(&AvatarsOut { avatars })?)
 }
 
 /// `PUT /v1/avatar`: sets the caller's picture over the version they last had, and only
@@ -51,6 +65,7 @@ pub(crate) async fn put_avatar(
             "a picture is set as the version after the one it was based on".into(),
         ));
     }
+    let body = serde_json::to_string(&avatar)?;
     let mut tx = state.writer.begin().await?;
     let current: Option<i64> = sqlx::query_scalar("SELECT version FROM avatars WHERE user_id = ?")
         .bind(auth.user_id.0)
@@ -67,9 +82,10 @@ pub(crate) async fn put_avatar(
     )
     .bind(auth.user_id.0)
     .bind(avatar.version as i64)
-    .bind(serde_json::to_string(&avatar)?)
+    .bind(body)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.caches.invalidate_avatars();
     Ok(StatusCode::NO_CONTENT)
 }

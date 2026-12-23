@@ -7,7 +7,7 @@ use keystead_core::groups::{GroupEntry, GroupKeyring};
 use keystead_core::ids::{GroupId, ItemId, UserId};
 use keystead_core::keys::AccountPublicKeys;
 
-use super::{DELETE_STEP_LOGINS, NewVersion, People, Shared, Vault};
+use super::{BATCH_LOGINS, NewVersion, People, Shared, Vault};
 
 /// Whom several logins are shared with.
 #[derive(Debug, Clone, Copy)]
@@ -64,78 +64,83 @@ impl Vault {
         };
         let mut summary = SharedMany::default();
         let mut shareable = Vec::new();
-        for &item_id in item_ids {
-            let current = self.live_item(item_id)?;
-            if self.profile.item_role(current) < Role::Manage {
-                summary.not_managed += 1;
-                continue;
-            }
-            let already = match &recipient {
-                Recipient::User(user, _) => {
-                    current.reaches_directly(*user, &GroupKeyring::default())
+        {
+            let roles = self.profile.role_lookup();
+            for &item_id in item_ids {
+                let current = self.live_item(item_id)?;
+                if roles.item_role(current) < Role::Manage {
+                    summary.not_managed += 1;
+                    continue;
                 }
-                Recipient::Group(group_id, _) => current
-                    .keys
-                    .groups
-                    .iter()
-                    .any(|copy| copy.group_id == *group_id),
-            };
-            if already {
-                summary.already += 1;
-            } else {
-                shareable.push(item_id);
+                let already = match &recipient {
+                    Recipient::User(user, _) => {
+                        current.reaches_directly(*user, &GroupKeyring::default())
+                    }
+                    Recipient::Group(group_id, _) => current
+                        .keys
+                        .groups
+                        .iter()
+                        .any(|copy| copy.group_id == *group_id),
+                };
+                if already {
+                    summary.already += 1;
+                } else {
+                    shareable.push(item_id);
+                }
             }
         }
         let total = shareable.len();
+        let step_size = (total / 20).clamp(50, BATCH_LOGINS);
         progress(0, total);
         let mut done = 0;
         let mut again = Vec::new();
-        for step in shareable.chunks(DELETE_STEP_LOGINS) {
-            let mut versions = Vec::new();
-            for &item_id in step {
-                let current = self.live_item(item_id)?.clone();
-                let change = match &recipient {
-                    Recipient::User(user, keys) => People::Add(*user, keys, role),
-                    Recipient::Group(_, entry) => People::AddGroup(entry, role),
+        self.with_coalesced_save(|vault| {
+            for step in shareable.chunks(step_size) {
+                let mut versions = Vec::with_capacity(step.len());
+                for &item_id in step {
+                    let current = vault.live_item(item_id)?.clone();
+                    let change = match &recipient {
+                        Recipient::User(user, keys) => People::Add(*user, keys, role),
+                        Recipient::Group(_, entry) => People::AddGroup(entry, role),
+                    };
+                    let key = vault.item_key(&current)?;
+                    let overview = current.open_overview(&key)?;
+                    let details = current.open_details(&key)?;
+                    let entry = vault.next_item_entry(&current, &change)?;
+                    let (item, roles, group_roles, password_changed) =
+                        vault.seal_version_with_pw(&current, &overview, &details, change, false)?;
+                    versions.push(NewVersion {
+                        current,
+                        item,
+                        roles,
+                        group_roles,
+                        entry,
+                        password_changed,
+                    });
+                }
+                let (saved, changed_first) = vault.put_versions(versions)?;
+                summary.shared += saved.len();
+                again.extend(changed_first);
+                done += step.len();
+                progress(done, total);
+            }
+            // Ones someone saved meanwhile: shared on top of their version, one at a time.
+            for item_id in again {
+                let outcome = match &recipient {
+                    Recipient::User(user, keys) => {
+                        vault.share_item_synced(item_id, *user, keys, role)?
+                    }
+                    Recipient::Group(group_id, entry) => {
+                        vault.share_item_with_group_synced(item_id, *group_id, entry, role)?
+                    }
                 };
-                let key = self.item_key(&current)?;
-                let overview = current.open_overview(&key)?;
-                let details = current.open_details(&key)?;
-                let entry = self.next_item_entry(&current, &change)?;
-                let (item, roles, group_roles, password_changed) =
-                    self.seal_version(&current, &overview, &details, change, true)?;
-                versions.push(NewVersion {
-                    current,
-                    item,
-                    roles,
-                    group_roles,
-                    entry,
-                    password_changed,
-                });
-            }
-            let (saved, changed_first) = self.put_versions(versions)?;
-            summary.shared += saved.len();
-            again.extend(changed_first);
-            self.save()?;
-            done += step.len();
-            progress(done, total);
-        }
-        // Ones someone saved meanwhile: shared on top of their version, one at a time.
-        for item_id in again {
-            let outcome = match &recipient {
-                Recipient::User(user, keys) => {
-                    self.share_item_synced(item_id, *user, keys, role)?
+                match outcome {
+                    Shared::Done => summary.shared += 1,
+                    Shared::Already => summary.already += 1,
+                    Shared::ChangedFirst => summary.changed_first += 1,
                 }
-                Recipient::Group(group_id, entry) => {
-                    self.share_item_with_group_synced(item_id, *group_id, entry, role)?
-                }
-            };
-            match outcome {
-                Shared::Done => summary.shared += 1,
-                Shared::Already => summary.already += 1,
-                Shared::ChangedFirst => summary.changed_first += 1,
             }
-        }
-        Ok(summary)
+            Ok(summary)
+        })
     }
 }

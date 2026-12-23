@@ -15,15 +15,17 @@ mod transfers;
 mod vault;
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use axum::body::Body;
-use axum::extract::Request;
+use axum::body::{Body, Bytes as BodyBytes};
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::handler::Handler;
-use axum::http::header::{ETAG, IF_NONE_MATCH};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -36,6 +38,7 @@ use keystead_core::encoding::Key32;
 use keystead_core::ids::UserId;
 use keystead_core::keys::AccountPublicKeys;
 use rand::Rng;
+use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
@@ -45,6 +48,11 @@ use sqlx::sqlite::{
 pub use error::ApiError;
 
 const SCHEMA: &str = include_str!("schema.sql");
+
+/// Request body limit for bulk item batches, recovery/removal signed-before lists, and
+/// device handover / seen-copy uploads (16 MiB).
+const BULK_BODY_LIMIT: usize = 16 * 1024 * 1024;
+const DEFAULT_READERS: u32 = 24;
 
 /// Changes to the schema since `schema.sql` (version 0.1.0), in order. A database records
 /// how many it has run in SQLite's `user_version`, so each runs once, on new and existing
@@ -377,7 +385,327 @@ const MIGRATIONS: &[&str] = &[
          revision INTEGER PRIMARY KEY,
          step TEXT NOT NULL
      );",
+    // 29 (0.54.0): indexed metadata columns and covering indexes so sync, long-poll wait,
+    // password ages, exposures, recovery/removal signature digests, and hourly tombstone
+    // purges never scan or parse ciphertext JSON blobs.
+    "ALTER TABLE items ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE items ADD COLUMN owner_id INTEGER;
+     ALTER TABLE items ADD COLUMN author_id INTEGER;
+     ALTER TABLE items ADD COLUMN sig_digest BLOB;
+     ALTER TABLE items ADD COLUMN history_purged INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE item_history ADD COLUMN author_id INTEGER;
+     ALTER TABLE item_history ADD COLUMN sig_digest BLOB;
+     ALTER TABLE folder_entries ADD COLUMN signer_id INTEGER;
+     ALTER TABLE folder_entries ADD COLUMN sig_digest BLOB;
+     ALTER TABLE item_entries ADD COLUMN signer_id INTEGER;
+     ALTER TABLE item_entries ADD COLUMN sig_digest BLOB;
+     ALTER TABLE group_entries ADD COLUMN signer_id INTEGER;
+     ALTER TABLE group_entries ADD COLUMN sig_digest BLOB;
+     ALTER TABLE former_group_entries ADD COLUMN signer_id INTEGER;
+     ALTER TABLE former_group_entries ADD COLUMN sig_digest BLOB;
+     UPDATE items SET
+         deleted = CASE WHEN COALESCE(json_extract(body, '$.deleted'), 0) THEN 1 ELSE 0 END,
+         owner_id = json_extract(body, '$.owner'),
+         author_id = json_extract(body, '$.author'),
+         history_purged = CASE
+             WHEN COALESCE(json_extract(body, '$.deleted'), 0)
+                  AND NOT EXISTS (SELECT 1 FROM item_history h WHERE h.item_id = items.id)
+                  AND NOT EXISTS (SELECT 1 FROM exposures e WHERE e.item_id = items.id)
+             THEN 1 ELSE 0 END;
+     UPDATE item_history SET author_id = json_extract(body, '$.author');
+     UPDATE folder_entries SET signer_id = json_extract(body, '$.signer');
+     UPDATE item_entries SET signer_id = json_extract(body, '$.signer');
+     UPDATE group_entries SET signer_id = json_extract(body, '$.signer');
+     UPDATE former_group_entries SET signer_id = json_extract(body, '$.signer');
+     DROP INDEX IF EXISTS items_deleted;
+     CREATE INDEX devices_user ON devices (user_id, COALESCE(added_at, 0));
+     CREATE INDEX items_folder_id ON items (folder_id, id);
+     CREATE INDEX items_folder_ages ON items (folder_id, id, password_saved_at) WHERE NOT deleted;
+     CREATE INDEX items_live_ages ON items (id, password_saved_at) WHERE NOT deleted;
+     CREATE INDEX items_meta ON items (id, seq, folder_id);
+     CREATE INDEX items_deleted_at ON items (saved_at) WHERE deleted;
+     CREATE INDEX items_to_purge ON items (saved_at) WHERE deleted AND NOT history_purged;
+     CREATE INDEX items_author ON items (author_id);
+     CREATE INDEX items_owner ON items (owner_id) WHERE owner_id IS NOT NULL;
+     CREATE INDEX item_history_author ON item_history (author_id);
+     CREATE INDEX folder_entries_signer ON folder_entries (signer_id);
+     CREATE INDEX item_entries_signer ON item_entries (signer_id);
+     CREATE INDEX group_entries_signer ON group_entries (signer_id);
+     CREATE INDEX former_group_entries_signer ON former_group_entries (signer_id);
+     CREATE INDEX exposures_user ON exposures (user_id, item_id);
+     CREATE INDEX device_transfers_user ON device_transfers (user_id, expires_at);
+     CREATE INDEX device_transfers_expires ON device_transfers (expires_at);
+     CREATE INDEX transfer_claims_claimed ON transfer_claims (claimed_at);
+     CREATE INDEX recoveries_kit_device ON recoveries (device_id) WHERE kit_change AND NOT approved;
+     CREATE INDEX users_keys_active ON users (encryption_key, signing_key) WHERE removed_at IS NULL;
+     CREATE INDEX invites_open ON invites (id) WHERE used = 0;
+     CREATE TRIGGER items_body_changed
+     AFTER UPDATE OF body ON items
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE items SET
+             deleted = CASE WHEN COALESCE(json_extract(NEW.body, '$.deleted'), 0) THEN 1 ELSE 0 END,
+             owner_id = json_extract(NEW.body, '$.owner'),
+             author_id = json_extract(NEW.body, '$.author'),
+             sig_digest = NULL
+         WHERE id = NEW.id;
+     END;
+     CREATE TRIGGER item_history_body_changed
+     AFTER UPDATE OF body ON item_history
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE item_history SET
+             author_id = json_extract(NEW.body, '$.author'),
+             sig_digest = NULL
+         WHERE item_id = NEW.item_id AND version = NEW.version;
+     END;
+     CREATE TRIGGER folder_entries_body_changed
+     AFTER UPDATE OF body ON folder_entries
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE folder_entries SET
+             signer_id = json_extract(NEW.body, '$.signer'),
+             sig_digest = NULL
+         WHERE folder_id = NEW.folder_id AND revision = NEW.revision;
+     END;
+     CREATE TRIGGER item_entries_body_changed
+     AFTER UPDATE OF body ON item_entries
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE item_entries SET
+             signer_id = json_extract(NEW.body, '$.signer'),
+             sig_digest = NULL
+         WHERE item_id = NEW.item_id AND revision = NEW.revision;
+     END;
+     CREATE TRIGGER group_entries_body_changed
+     AFTER UPDATE OF body ON group_entries
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE group_entries SET
+             signer_id = json_extract(NEW.body, '$.signer'),
+             sig_digest = NULL
+         WHERE group_id = NEW.group_id AND revision = NEW.revision;
+     END;
+     CREATE TRIGGER former_group_entries_body_changed
+     AFTER UPDATE OF body ON former_group_entries
+     WHEN NEW.body != OLD.body AND NEW.sig_digest IS OLD.sig_digest
+     BEGIN
+         UPDATE former_group_entries SET
+             signer_id = json_extract(NEW.body, '$.signer'),
+             sig_digest = NULL
+         WHERE group_id = NEW.group_id AND revision = NEW.revision;
+     END;",
 ];
+
+/// Pre-serialized JSON payload with its weak ETag (`W/"<raw_tag>"`) and bare `raw_tag`.
+#[derive(Clone)]
+pub(crate) struct CachedJson {
+    pub generation: u64,
+    pub raw_tag: String,
+    pub weak_tag: String,
+    pub etag: HeaderValue,
+    pub bytes: BodyBytes,
+}
+
+impl CachedJson {
+    pub(crate) fn from_bytes(generation: u64, bytes: Vec<u8>) -> Self {
+        let raw_tag = content_tag(&bytes);
+        let weak_tag = format!("W/\"{raw_tag}\"");
+        let etag = HeaderValue::from_str(&weak_tag).expect("base64url fits in a header");
+        Self {
+            generation,
+            raw_tag,
+            weak_tag,
+            etag,
+            bytes: BodyBytes::from(bytes),
+        }
+    }
+
+    pub(crate) fn into_response(self, headers: &HeaderMap) -> Response {
+        let had = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok());
+        if had.is_some_and(|had| names_tag(had, &self.weak_tag)) {
+            return (StatusCode::NOT_MODIFIED, [(ETAG, self.etag)]).into_response();
+        }
+        (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+                (ETAG, self.etag),
+            ],
+            self.bytes,
+        )
+            .into_response()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CachedDirectory {
+    pub json: CachedJson,
+    /// Unix timestamp of the earliest unapproved recovery/kit-change expiry (`None` when
+    /// none is pending), so time-based expiry automatically invalidates the cached view.
+    pub earliest_expiry: Option<i64>,
+}
+
+impl CachedDirectory {
+    fn is_fresh(&self, generation: u64, now_unix: i64) -> bool {
+        self.json.generation == generation && self.earliest_expiry.is_none_or(|exp| now_unix < exp)
+    }
+}
+
+/// Shared singleflight response caches for team-wide read endpoints (`/v1/directory`,
+/// `/v1/groups`, `/v1/avatars`) and `/v1/sync/wait` `team_tags`.
+pub(crate) struct ResponseCaches {
+    directory_gen: AtomicU64,
+    directory: RwLock<Option<CachedDirectory>>,
+    directory_flight: tokio::sync::Mutex<()>,
+
+    groups_gen: AtomicU64,
+    groups_approved: RwLock<Option<CachedJson>>,
+    groups_empty: CachedJson,
+    groups_flight: tokio::sync::Mutex<()>,
+
+    avatars_gen: AtomicU64,
+    avatars: RwLock<Option<CachedJson>>,
+    avatars_flight: tokio::sync::Mutex<()>,
+}
+
+impl ResponseCaches {
+    fn new() -> Self {
+        let empty_groups = CachedJson::from_bytes(0, br#"{"groups":[]}"#.to_vec());
+        Self {
+            directory_gen: AtomicU64::new(1),
+            directory: RwLock::new(None),
+            directory_flight: tokio::sync::Mutex::new(()),
+            groups_gen: AtomicU64::new(1),
+            groups_approved: RwLock::new(None),
+            groups_empty: empty_groups,
+            groups_flight: tokio::sync::Mutex::new(()),
+            avatars_gen: AtomicU64::new(1),
+            avatars: RwLock::new(None),
+            avatars_flight: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub(crate) fn invalidate_directory(&self) {
+        self.directory_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn invalidate_groups(&self) {
+        self.groups_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn invalidate_avatars(&self) {
+        self.avatars_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) async fn directory(&self, state: &AppState) -> Result<CachedDirectory, ApiError> {
+        let now = unix_now();
+        let epoch = self.directory_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .directory
+            .read()
+            .expect("directory cache poisoned")
+            .as_ref()
+            .filter(|c| c.is_fresh(epoch, now))
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let _guard = self.directory_flight.lock().await;
+        let now = unix_now();
+        let epoch = self.directory_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .directory
+            .read()
+            .expect("directory cache poisoned")
+            .as_ref()
+            .filter(|c| c.is_fresh(epoch, now))
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let (bytes, earliest_expiry) = accounts::build_directory_bytes(state).await?;
+        let built = CachedDirectory {
+            json: CachedJson::from_bytes(epoch, bytes),
+            earliest_expiry,
+        };
+        let mut slot = self.directory.write().expect("directory cache poisoned");
+        if self.directory_gen.load(Ordering::Acquire) == epoch {
+            *slot = Some(built.clone());
+        }
+        Ok(built)
+    }
+
+    pub(crate) async fn groups_approved(&self, state: &AppState) -> Result<CachedJson, ApiError> {
+        let epoch = self.groups_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .groups_approved
+            .read()
+            .expect("groups cache poisoned")
+            .as_ref()
+            .filter(|c| c.generation == epoch)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let _guard = self.groups_flight.lock().await;
+        let epoch = self.groups_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .groups_approved
+            .read()
+            .expect("groups cache poisoned")
+            .as_ref()
+            .filter(|c| c.generation == epoch)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let bytes = groups::build_team_groups_bytes(state).await?;
+        let built = CachedJson::from_bytes(epoch, bytes);
+        let mut slot = self.groups_approved.write().expect("groups cache poisoned");
+        if self.groups_gen.load(Ordering::Acquire) == epoch {
+            *slot = Some(built.clone());
+        }
+        Ok(built)
+    }
+
+    pub(crate) fn groups_empty(&self) -> CachedJson {
+        self.groups_empty.clone()
+    }
+
+    pub(crate) async fn avatars(&self, state: &AppState) -> Result<CachedJson, ApiError> {
+        let epoch = self.avatars_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .avatars
+            .read()
+            .expect("avatars cache poisoned")
+            .as_ref()
+            .filter(|c| c.generation == epoch)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let _guard = self.avatars_flight.lock().await;
+        let epoch = self.avatars_gen.load(Ordering::Acquire);
+        if let Some(cached) = self
+            .avatars
+            .read()
+            .expect("avatars cache poisoned")
+            .as_ref()
+            .filter(|c| c.generation == epoch)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let bytes = avatars::build_avatars_bytes(state).await?;
+        let built = CachedJson::from_bytes(epoch, bytes);
+        let mut slot = self.avatars.write().expect("avatars cache poisoned");
+        if self.avatars_gen.load(Ordering::Acquire) == epoch {
+            *slot = Some(built.clone());
+        }
+        Ok(built)
+    }
+}
 
 /// Shared by every request. Writes go through one connection so change numbers commit in
 /// order (see `prototypes/change-feed`); reads use a pool.
@@ -389,15 +717,19 @@ pub struct AppState {
     /// work never queues ahead of people's saves.
     writer: SqlitePool,
     readers: SqlitePool,
-    sessions: Arc<Mutex<HashMap<[u8; 32], accounts::SessionInfo>>>,
-    challenges: Arc<Mutex<HashMap<Vec<u8>, accounts::PendingChallenge>>>,
-    recoveries: Arc<Mutex<HashMap<Vec<u8>, accounts::PendingRecovery>>>,
+    sessions: Arc<RwLock<accounts::SessionStore>>,
+    challenges: Arc<Mutex<accounts::ChallengeStore<keystead_core::ids::DeviceId>>>,
+    recoveries: Arc<Mutex<accounts::ChallengeStore<UserId>>>,
     /// Word of writes for the requests waiting for changes (`GET /v1/sync/wait`).
     changes: Arc<changes::Changes>,
+    /// Pre-serialized singleflight response caches for `/v1/directory`, `/v1/groups`, and
+    /// `/v1/avatars`.
+    pub(crate) caches: Arc<ResponseCaches>,
     /// For each account whose Recovery Kit is being changed, the device that started it:
     /// the only one that makes changes for the account until it's done (see
     /// `kit_changes::check_writes`).
     changing_kits: Arc<Mutex<HashMap<UserId, kit_changes::Changing>>>,
+    changing_kits_count: Arc<AtomicUsize>,
     /// How long the owner's change waits, in seconds: 72 hours unless set otherwise.
     owner_change_wait: i64,
 }
@@ -406,36 +738,57 @@ impl AppState {
     /// Opens (or creates) the database. On a new server this also creates the one-time
     /// setup code that whoever runs it uses to claim it.
     pub async fn open(path: &Path) -> Result<Self, sqlx::Error> {
-        let options = SqliteConnectOptions::new()
+        let sync_mode = match std::env::var("KEYSTEAD_SQLITE_SYNC") {
+            Ok(val) if val.trim().eq_ignore_ascii_case("normal") => SqliteSynchronous::Normal,
+            _ => SqliteSynchronous::Full,
+        };
+        let max_readers = std::env::var("KEYSTEAD_READERS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&n| (2..=128).contains(&n))
+            .unwrap_or(DEFAULT_READERS);
+
+        let writer_options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Full)
+            .synchronous(sync_mode)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5))
             // Reads straight from the operating system's cache of the file, shared by every
             // connection, rather than copying each page in: this is address space, not
             // memory set aside. A bigger cache of SQLite's own (8 MB a connection, from
             // 2 MB), and sorting in memory.
-            .pragma("mmap_size", "268435456")
+            .pragma("mmap_size", "1073741824")
             .pragma("cache_size", "-8192")
             .pragma("temp_store", "memory");
         let writer = SqlitePoolOptions::new()
             .max_connections(1)
-            .connect_with(options.clone())
+            .connect_with(writer_options)
             .await?;
         sqlx::raw_sql(SCHEMA).execute(&writer).await?;
         migrate(&writer).await?;
+        backfill_signature_digests(&writer).await?;
         // What SQLite knows about the tables, for its query plans: gathered now for any
         // that need it, which takes a moment at most, then kept up by `tidy`.
         sqlx::query("PRAGMA optimize = 0x10002")
             .execute(&writer)
             .await?;
+        let reader_options = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(sync_mode)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5))
+            .pragma("mmap_size", "1073741824")
+            .pragma("cache_size", "-8192")
+            .pragma("temp_store", "memory");
         // Two readers stay open through quiet hours, with what they have cached.
         let readers = SqlitePoolOptions::new()
-            .max_connections(8)
+            .max_connections(max_readers)
             .min_connections(2)
-            .connect_with(options)
+            .connect_with(reader_options)
             .await?;
 
         let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
@@ -466,6 +819,7 @@ impl AppState {
         }
 
         let changing_kits = kit_changes::load_changing(&mut *writer.acquire().await?).await?;
+        let changing_count = changing_kits.len();
         Ok(Self {
             writer,
             readers,
@@ -473,7 +827,9 @@ impl AppState {
             challenges: Arc::default(),
             recoveries: Arc::default(),
             changes: Arc::new(changes::Changes::new()),
+            caches: Arc::new(ResponseCaches::new()),
             changing_kits: Arc::new(Mutex::new(changing_kits)),
+            changing_kits_count: Arc::new(AtomicUsize::new(changing_count)),
             owner_change_wait: OWNER_CHANGE_WAIT,
         })
     }
@@ -512,30 +868,73 @@ impl AppState {
         .await
     }
 
-    /// Housekeeping, which the server does at start and then every hour: forgets the
-    /// history of logins deleted more than 30 days ago, and keeps what SQLite knows about
-    /// the tables up to date. Saves and requests don't wait on it.
+    /// Housekeeping, which the server does every hour: forgets the history of logins
+    /// deleted more than 30 days ago, keeps what SQLite knows about the tables up to date,
+    /// and checkpoints the WAL without blocking readers. Saves and requests don't wait on it.
     pub async fn tidy(&self) -> Result<(), sqlx::Error> {
         let mut tx = self.writer.begin().await?;
         vault::purge_deleted(&mut tx).await?;
         tx.commit().await?;
         sqlx::query("PRAGMA optimize").execute(&self.writer).await?;
+        sqlx::query("PRAGMA wal_checkpoint(PASSIVE)")
+            .execute(&self.writer)
+            .await?;
         Ok(())
+    }
+
+    /// Writes a consistent online snapshot of `source` to `destination` via SQLite's
+    /// `VACUUM INTO`, without stopping the running server or dropping active sessions.
+    pub async fn backup_database(source: &Path, destination: &Path) -> Result<(), sqlx::Error> {
+        if destination.exists() {
+            let _ = std::fs::remove_file(destination);
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(source)
+            .read_only(true)
+            .busy_timeout(Duration::from_secs(30));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        let dest = destination.to_string_lossy().replace('\'', "''");
+        let sql = format!("VACUUM INTO '{dest}'");
+        let result = sqlx::query(AssertSqlSafe(sql)).execute(&pool).await;
+        pool.close().await;
+        result?;
+        Ok(())
+    }
+
+    /// Clears cached team read responses and notifies waiting sync clients after an
+    /// out-of-band SQLite modification (such as a test mutating the database directly).
+    pub fn invalidate_caches(&self) {
+        self.caches.invalidate_directory();
+        self.caches.invalidate_groups();
+        self.caches.invalidate_avatars();
+        self.changes.wrote_all();
     }
 }
 
 /// A short tag of some content: the first 16 bytes of its SHA-256, base64url. Equal
 /// content, equal tag.
 pub(crate) fn content_tag(content: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
     URL_SAFE_NO_PAD.encode(&Sha256::digest(content)[..16])
 }
 
-/// For the lists apps fetch on every sync (the directory, groups, passwords to change):
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+pub(crate) fn raw_json(body: String) -> Result<Box<serde_json::value::RawValue>, ApiError> {
+    Ok(serde_json::value::RawValue::from_string(body)?)
+}
+
+/// For per-user lists apps fetch (`GET /v1/exposures`, `GET /v1/password-ages`):
 /// a tag of the answer (`ETag`), and `304 Not Modified` with no body for a client that
 /// sends the tag of what it has (`If-None-Match`), so an idle sync doesn't download them
 /// again (0.19.0 and later). Weak tags, as proxies that compress answers (nginx,
-/// Cloudflare) drop strong ones. The list is still built each time.
+/// Cloudflare) drop strong ones.
 async fn tagged(request: Request, next: Next) -> Response {
     let had = request
         .headers()
@@ -563,13 +962,17 @@ async fn tagged(request: Request, next: Next) -> Response {
 }
 
 /// Whether an `If-None-Match` names this tag, compared weakly (RFC 9110, 13.1.2).
-fn names_tag(had: &str, tag: &str) -> bool {
-    let opaque = |tag: &str| tag.trim().trim_start_matches("W/").to_owned();
+pub(crate) fn names_tag(had: &str, tag: &str) -> bool {
+    fn opaque(tag: &str) -> &str {
+        tag.trim().trim_start_matches("W/")
+    }
+    let target = opaque(tag);
     had.split(',')
-        .any(|one| one.trim() == "*" || opaque(one) == opaque(tag))
+        .any(|one| one.trim() == "*" || opaque(one) == target)
 }
 
 pub fn router(state: AppState) -> Router {
+    let bulk = DefaultBodyLimit::max(BULK_BODY_LIMIT);
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/setup", post(accounts::setup))
@@ -590,7 +993,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/devices/kit", get(accounts::kit_devices_watched))
         .route(
             "/v1/devices/seen",
-            get(accounts::seen_copies).put(accounts::put_seen_copy),
+            get(accounts::seen_copies).put(accounts::put_seen_copy.layer(bulk)),
         )
         .route("/v1/devices/{device_id}", delete(accounts::remove_device))
         .route("/v1/devices/{device_id}/name", put(accounts::rename_device))
@@ -600,8 +1003,8 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/users/{user_id}/removal",
             get(accounts::removal)
-                .post(accounts::remove_user_with)
-                .put(accounts::sign_removal),
+                .post(accounts::remove_user_with.layer(bulk))
+                .put(accounts::sign_removal.layer(bulk)),
         )
         .route(
             "/v1/users/{user_id}/recovery",
@@ -611,7 +1014,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/v1/users/{user_id}/recovery/approval",
-            post(accounts::approve_recovery),
+            post(accounts::approve_recovery.layer(bulk)),
         )
         .route(
             "/v1/users/{user_id}/retired/{revision}",
@@ -626,7 +1029,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/v1/owner/key-change/finish",
-            post(kit_changes::finish_owner_change),
+            post(kit_changes::finish_owner_change.layer(bulk)),
         )
         .route("/v1/owner/keys", get(kit_changes::owner_chain))
         .route("/v1/recovery/claim", post(accounts::claim_recovery))
@@ -639,15 +1042,9 @@ pub fn router(state: AppState) -> Router {
             "/v1/settings",
             get(settings::settings).put(settings::put_settings),
         )
-        .route(
-            "/v1/avatars",
-            get(avatars::avatars.layer(middleware::from_fn(tagged))),
-        )
+        .route("/v1/avatars", get(avatars::avatars))
         .route("/v1/avatar", put(avatars::put_avatar))
-        .route(
-            "/v1/directory",
-            get(accounts::directory.layer(middleware::from_fn(tagged))),
-        )
+        .route("/v1/directory", get(accounts::directory))
         .route("/v1/device-transfers", post(transfers::start))
         .route("/v1/device-transfers/join", post(transfers::join))
         .route("/v1/device-transfers/claim", post(transfers::claim))
@@ -657,7 +1054,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/v1/device-transfers/{id}/secret",
-            put(transfers::send_secret),
+            put(transfers::send_secret.layer(bulk)),
         )
         .route("/v1/folders", post(vault::create_folder))
         .route("/v1/folders/{folder_id}", delete(vault::delete_folder))
@@ -690,10 +1087,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/folders/{folder_id}/groups/{group_id}",
             put(vault::set_folder_group_role).delete(vault::remove_folder_group),
         )
-        .route(
-            "/v1/groups",
-            post(groups::create_group).get(groups::groups.layer(middleware::from_fn(tagged))),
-        )
+        .route("/v1/groups", post(groups::create_group).get(groups::groups))
         .route(
             "/v1/groups/{group_id}",
             put(groups::update_group).delete(groups::delete_group),
@@ -711,7 +1105,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/groups/{group_id}/members/{user_id}/secret",
             put(groups::restore_group_secret),
         )
-        .route("/v1/items", post(vault::put_items))
+        .route("/v1/items", post(vault::put_items.layer(bulk)))
         .route("/v1/items/{item_id}", put(vault::put_item))
         .route("/v1/items/{item_id}/people", get(vault::item_people))
         .route("/v1/items/{item_id}/history", get(vault::item_history))
@@ -732,7 +1126,10 @@ pub fn router(state: AppState) -> Router {
             "/v1/exposures",
             get(vault::exposures.layer(middleware::from_fn(tagged))),
         )
-        .route("/v1/password-ages", get(vault::password_ages))
+        .route(
+            "/v1/password-ages",
+            get(vault::password_ages.layer(middleware::from_fn(tagged))),
+        )
         .route("/v1/deleted", get(vault::deleted_items))
         .route("/v1/deleted/purge", post(vault::purge_items))
         .route("/v1/deleted/{item_id}", delete(vault::purge_item))
@@ -802,6 +1199,81 @@ async fn migrate(writer: &SqlitePool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+fn decode_sig_digest(sig_b64: &str) -> Option<[u8; 32]> {
+    let bytes = URL_SAFE_NO_PAD.decode(sig_b64.trim()).ok()?;
+    Some(Sha256::digest(&bytes).into())
+}
+
+/// Populates `sig_digest` for any existing rows upgraded from pre-0.54.0 databases where
+/// SQLite's built-in functions couldn't compute SHA-256 directly. Runs once on upgrade;
+/// fresh or already-backfilled databases exit after a single fast `EXISTS` check.
+async fn backfill_signature_digests(writer: &SqlitePool) -> Result<(), sqlx::Error> {
+    let any_missing: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM items WHERE sig_digest IS NULL)
+             OR EXISTS (SELECT 1 FROM item_history WHERE sig_digest IS NULL)
+             OR EXISTS (SELECT 1 FROM folder_entries WHERE sig_digest IS NULL)
+             OR EXISTS (SELECT 1 FROM item_entries WHERE sig_digest IS NULL)
+             OR EXISTS (SELECT 1 FROM group_entries WHERE sig_digest IS NULL)
+             OR EXISTS (SELECT 1 FROM former_group_entries WHERE sig_digest IS NULL)",
+    )
+    .fetch_one(writer)
+    .await?;
+    if !any_missing {
+        return Ok(());
+    }
+
+    let mut tx = writer.begin().await?;
+    let items: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT id, json_extract(body, '$.signature') FROM items WHERE sig_digest IS NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, sig) in items {
+        if let Some(digest) = sig.as_deref().and_then(decode_sig_digest) {
+            sqlx::query("UPDATE items SET sig_digest = ? WHERE id = ?")
+                .bind(&digest[..])
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+
+    for (table, key_col) in [
+        ("item_history", "item_id"),
+        ("folder_entries", "folder_id"),
+        ("item_entries", "item_id"),
+        ("group_entries", "group_id"),
+        ("former_group_entries", "group_id"),
+    ] {
+        let num_col = if table == "item_history" {
+            "version"
+        } else {
+            "revision"
+        };
+        let select = format!(
+            "SELECT {key_col}, {num_col}, json_extract(body, '$.signature')
+             FROM {table} WHERE sig_digest IS NULL"
+        );
+        let update =
+            format!("UPDATE {table} SET sig_digest = ? WHERE {key_col} = ? AND {num_col} = ?");
+        let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(AssertSqlSafe(select))
+            .fetch_all(&mut *tx)
+            .await?;
+        for (id, num, sig) in rows {
+            if let Some(digest) = sig.as_deref().and_then(decode_sig_digest) {
+                sqlx::query(AssertSqlSafe(update.as_str()))
+                    .bind(&digest[..])
+                    .bind(id)
+                    .bind(num)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The next change number: one more than the last, and never behind the clock, in
 /// milliseconds since 1970 (0.17.0 and later). A server restored from a backup then goes
 /// on from now, past every number a device saw before the restore, instead of handing out
@@ -815,6 +1287,25 @@ async fn next_seq(conn: &mut SqliteConnection) -> Result<i64, sqlx::Error> {
     )
     .fetch_one(conn)
     .await
+}
+
+/// Allocates `count` consecutive change numbers in one statement, identical to calling
+/// [`next_seq`] `count` times in sequence.
+pub(crate) async fn next_seqs(
+    conn: &mut SqliteConnection,
+    count: usize,
+) -> Result<RangeInclusive<i64>, sqlx::Error> {
+    let count = i64::try_from(count.max(1)).unwrap_or(1);
+    let end: i64 = sqlx::query_scalar(
+        "UPDATE feed_counter
+         SET last_seq = MAX(last_seq + ?1,
+                            CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + ?1 - 1)
+         WHERE id = 1 RETURNING last_seq",
+    )
+    .bind(count)
+    .fetch_one(conn)
+    .await?;
+    Ok((end - count + 1)..=end)
 }
 
 type UserRow = (

@@ -59,6 +59,7 @@ internal sealed partial class AppModel
     }
 
     private ServerAbilities? abilities;
+    private bool abilitiesVerified;
     private bool? keepsDeleted;
 
     /// The login whose changes the question is about, as it reads in it.
@@ -84,16 +85,44 @@ internal sealed partial class AppModel
 
     public bool ServerTakesArchive => abilities?.Archive ?? true;
 
-    private ItemSummary? Find(string id) => items.FirstOrDefault(item => item.Id == id);
+    internal ItemSummary? FindItem(string id) => itemById.GetValueOrDefault(id);
+
+    private ItemSummary? Find(string id) => itemById.GetValueOrDefault(id);
 
     private async Task<ServerAbilities> AbilitiesAsync()
     {
-        if (abilities is { } known || source is not { } from)
+        if ((abilitiesVerified && abilities is not null) || source is not { } from)
         {
             return abilities ?? ServerAbilities.All;
         }
-        abilities = await Task.Run(from.Abilities);
-        return abilities;
+        try
+        {
+            abilities = await Task.Run(from.Abilities);
+            abilitiesVerified = true;
+        }
+        catch (Exception)
+        {
+            // Keep local snapshot's cached abilities while offline.
+        }
+        return abilities ?? ServerAbilities.All;
+    }
+
+    private async Task VerifyAbilitiesAsync(ILoginSource from)
+    {
+        try
+        {
+            var (fetched, takesAvatars) = await Task.Run(() => (from.Abilities(), from.ServerTakesAvatars()));
+            if (source == from)
+            {
+                abilities = fetched;
+                abilitiesVerified = true;
+                ServerTakesAvatars = takesAvatars;
+            }
+        }
+        catch (Exception)
+        {
+            // Retried after the next sync.
+        }
     }
 
     // MARK: Editing
@@ -819,13 +848,49 @@ internal sealed partial class AppModel
     /// Those of them found for what's typed, as quick search finds them: every word, or each
     /// word's letters in order ("dreg" for Domain registrar), the best first; all of them by
     /// name when nothing is. Archived ones still last.
-    public IReadOnlyList<ItemSummary> LoginsToChoose(string except, IEnumerable<string> leavingOut, string query)
+    public IReadOnlyList<ItemSummary> LoginsToChoose(
+        string except, IEnumerable<string> leavingOut, string query, int limit = int.MaxValue)
     {
-        chooseIndex ??= new SearchIndex(items, withArchived: true);
+        if (limit <= 0)
+        {
+            return [];
+        }
+        var index = EnsureSearchIndex();
         var left = leavingOut.ToHashSet();
-        return [.. chooseIndex.Search(query, int.MaxValue)
+        var words = FuzzyMatch.Words(query);
+        if (words.Length == 0 && limit < int.MaxValue)
+        {
+            // Fast path for bounded empty-query login pickers: take live items in pre-sorted
+            // name order first, only falling back to archived ones if fewer than `limit` exist.
+            var live = new List<ItemSummary>(Math.Min(limit, items.Length));
+            foreach (var item in index.Search("", limit + left.Count + 1, includeArchived: false))
+            {
+                if (item.Id != except && !left.Contains(item.Id))
+                {
+                    live.Add(item);
+                    if (live.Count == limit)
+                    {
+                        return live;
+                    }
+                }
+            }
+            foreach (var item in index.Search("", int.MaxValue, includeArchived: true))
+            {
+                if (item.ArchivedAt is not null && item.Id != except && !left.Contains(item.Id))
+                {
+                    live.Add(item);
+                    if (live.Count == limit)
+                    {
+                        break;
+                    }
+                }
+            }
+            return live;
+        }
+        return [.. index.Search(query, int.MaxValue, includeArchived: true)
             .Where(item => item.Id != except && !left.Contains(item.Id))
-            .OrderBy(item => item.ArchivedAt is null ? 0 : 1)];
+            .OrderBy(item => item.ArchivedAt is null ? 0 : 1)
+            .Take(limit)];
     }
 }
 

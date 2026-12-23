@@ -51,6 +51,7 @@ impl DeviceSigner for P256Signer {
 
 struct Fixture {
     _runtime: tokio::runtime::Runtime,
+    state: AppState,
     url: String,
     setup_code: String,
     root: PathBuf,
@@ -221,7 +222,7 @@ impl Fixture {
         let single_saves = Arc::new(AtomicU32::new(0));
         let restores_fail = Arc::new(AtomicBool::new(false));
         let lost_answers = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let router = keystead_server::router(state)
+        let router = keystead_server::router(state.clone())
             .layer(axum::middleware::from_fn_with_state(
                 lost_answers.clone(),
                 losing_answers,
@@ -251,6 +252,7 @@ impl Fixture {
         });
         Self {
             _runtime: runtime,
+            state,
             url,
             setup_code,
             root,
@@ -290,6 +292,7 @@ impl Fixture {
                 .unwrap();
             pool.close().await;
         });
+        self.state.invalidate_caches();
     }
 
     /// Reads one text value from the server's database.
@@ -7783,4 +7786,201 @@ fn the_owners_app_signs_removals_from_before() {
             .signed_before(bob_id, 0)
             .is_some_and(|list| list.removal)
     );
+}
+
+#[test]
+fn label_and_avatars_split_migrate_and_clean_up_on_sign_out() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        bob,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+    let bob_id = bob.whoami().user_id;
+    let png = picture([220, 110, 40]);
+    alice.set_avatar(&png).unwrap();
+    alice.sync().unwrap();
+
+    let profile_path = fixture.profile("alice");
+    let dir = profile_path.parent().unwrap();
+    let label_path = dir.join("label.json");
+    let avatars_path = dir.join("avatars.json");
+    assert!(profile_path.exists());
+    assert!(label_path.exists());
+    assert!(avatars_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&profile_path, &label_path, &avatars_path] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "unexpected mode {mode:o} on {path:?}");
+        }
+    }
+
+    // profile.json on disk omits avatars once split to avatars.json.
+    let profile_disk = std::fs::read_to_string(&profile_path).unwrap();
+    assert!(!profile_disk.contains("\"avatars\""));
+    let label = keystead_client::profile::Profile::account_label(&profile_path).unwrap();
+    assert_eq!(label.name, "Alice");
+    assert_eq!(label.avatar, png);
+    assert!(
+        kit_devices_while_locked(&profile_path)
+            .unwrap()
+            .is_some_and(|devices| devices.is_empty())
+    );
+
+    // Legacy monolithic profile.json (without label.json or avatars.json) loads and
+    // migrates cleanly on the next save.
+    let in_memory_full = serde_json::to_string(alice.profile()).unwrap();
+    assert!(in_memory_full.contains("\"avatars\""));
+    drop(alice);
+    std::fs::remove_file(&label_path).unwrap();
+    std::fs::remove_file(&avatars_path).unwrap();
+    std::fs::write(&profile_path, &in_memory_full).unwrap();
+
+    let legacy_label = keystead_client::profile::Profile::account_label(&profile_path).unwrap();
+    assert_eq!(legacy_label.name, "Alice");
+    assert_eq!(legacy_label.avatar, png);
+
+    let mut reopened = Vault::open(&profile_path, &alice_secret, alice_signer).unwrap();
+    assert_eq!(reopened.avatar(alice_id), Some(png));
+    reopened.create_folder("Migrated").unwrap();
+    let _ = bob_id;
+    assert!(label_path.exists());
+    assert!(avatars_path.exists());
+
+    // Signing out deletes profile.json and both sibling files.
+    assert_eq!(reopened.sign_out().unwrap(), None);
+    assert!(!profile_path.exists());
+    assert!(!label_path.exists());
+    assert!(!avatars_path.exists());
+}
+
+#[test]
+fn idle_and_self_echo_syncs_report_unchanged_while_peer_changes_report_changed() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    alice.create_folder("Shared").unwrap();
+    alice.share_folder("Shared", bob_id, Role::Edit).unwrap();
+    let first_bob = bob.sync().unwrap();
+    assert!(first_bob.changed);
+    assert!(!bob.sync().unwrap().changed);
+
+    // Alice saves a login in Shared: her own subsequent sync only advances her cursor /
+    // seen_copy over the version she already holds, so changed is false; Bob's sync
+    // receives the new login, so changed is true.
+    let _ = alice.sync().unwrap();
+    let (overview, details) = login("Service", "pw-1");
+    let item = alice.add(Some("Shared"), overview, details).unwrap();
+    let echo = alice.sync().unwrap();
+    assert!(!echo.changed);
+    assert!(!alice.sync().unwrap().changed);
+
+    let peer = bob.sync().unwrap();
+    assert!(peer.changed);
+    assert!(!bob.sync().unwrap().changed);
+
+    // Editing locally also produces no self-echo reload.
+    bob.edit(item, "pw-2").unwrap();
+    assert!(!bob.sync().unwrap().changed);
+    assert!(alice.sync().unwrap().changed);
+}
+
+#[test]
+fn batched_tiles_moves_dismiss_item_and_prepared_export_work_in_bulk() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let carol = invited(&fixture, &mut alice, "Carol-2", true);
+    alice.sync().unwrap();
+
+    alice.create_folder("One").unwrap();
+    alice.create_folder("Two").unwrap();
+    alice.share_folder("One", bob_id, Role::View).unwrap();
+    alice.share_folder("One", carol, Role::View).unwrap();
+
+    let mut ids = Vec::new();
+    for idx in 0..5 {
+        let (overview, details) = login(&format!("App {idx}"), &format!("secret-{idx}"));
+        ids.push(alice.add(Some("One"), overview, details).unwrap());
+    }
+    fixture.single_saves.store(0, Ordering::Relaxed);
+
+    // Batch tile updates & resets use POST /v1/items rather than single PUTs.
+    let icon = picture([40, 120, 210]);
+    let updates: Vec<(ItemId, Vec<u8>)> = ids.iter().map(|&id| (id, icon.clone())).collect();
+    let set_summary = alice.set_tile_images(&updates).unwrap();
+    assert_eq!(set_summary.changed, 5);
+    assert_eq!(fixture.single_saves.load(Ordering::Relaxed), 0);
+    assert!(
+        alice
+            .list()
+            .unwrap()
+            .iter()
+            .all(|row| !row.tile_image_id.is_empty())
+    );
+
+    let reset_summary = alice.reset_tiles(&ids).unwrap();
+    assert_eq!(reset_summary.changed, 5);
+    assert_eq!(fixture.single_saves.load(Ordering::Relaxed), 0);
+    assert!(
+        alice
+            .list()
+            .unwrap()
+            .iter()
+            .all(|row| row.tile_image_id.is_empty())
+    );
+
+    // Removing two viewers puts multiple exposures on ids[0]; dismiss_item clears them all.
+    alice.remove_from_folder("One", bob_id).unwrap();
+    alice.remove_from_folder("One", carol).unwrap();
+    alice.sync().unwrap();
+    assert_eq!(
+        alice
+            .to_change()
+            .unwrap()
+            .iter()
+            .filter(|e| e.item_id == ids[0])
+            .count(),
+        2
+    );
+    assert_eq!(alice.dismiss_item(ids[0]).unwrap(), 2);
+    assert!(
+        alice
+            .to_change()
+            .unwrap()
+            .iter()
+            .all(|e| e.item_id != ids[0])
+    );
+    let _ = &mut bob;
+
+    // Batch move_many moves all 5 items to folder Two with zero single-item PUTs.
+    fixture.single_saves.store(0, Ordering::Relaxed);
+    let moved = alice.move_many(&ids, Some("Two")).unwrap();
+    assert_eq!(moved.moved, 5);
+    assert_eq!(fixture.single_saves.load(Ordering::Relaxed), 0);
+    assert!(
+        alice
+            .list()
+            .unwrap()
+            .iter()
+            .all(|row| row.folder.as_deref() == Some("Two"))
+    );
+
+    // prepare_export_kdbx collects plaintext under the vault and encrypts outside it.
+    let passphrase = "correct horse battery staple";
+    let prepared = alice.prepare_export_kdbx(passphrase).unwrap();
+    assert_eq!((prepared.logins(), prepared.left_out()), (5, 0));
+    drop(alice);
+    let exported = prepared.encrypt(passphrase).unwrap();
+    let imported = keystead_client::read_kdbx(&exported.file, passphrase).unwrap();
+    assert_eq!(imported.len(), 5);
 }

@@ -187,11 +187,35 @@ internal partial class PanelWindow : Window
 
     private void ScrollToPicked()
     {
-        if (list.Picked < list.Rows.Count
-            && Results.ItemContainerGenerator.ContainerFromIndex(list.Picked) is FrameworkElement row)
+        if (list.Picked >= list.Rows.Count)
+        {
+            return;
+        }
+        if (Results.ItemContainerGenerator.ContainerFromIndex(list.Picked) is FrameworkElement row)
         {
             row.BringIntoView();
         }
+        else if (FindVirtualizingPanel(Results) is { } panel)
+        {
+            panel.BringIndexIntoViewPublic(list.Picked);
+        }
+    }
+
+    private static VirtualizingPanel? FindVirtualizingPanel(DependencyObject parent)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is VirtualizingPanel panel)
+            {
+                return panel;
+            }
+            if (FindVirtualizingPanel(child) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
     }
 
     private async void KeyPressed(object sender, KeyEventArgs e)
@@ -244,7 +268,7 @@ internal partial class PanelWindow : Window
     {
         if (sender is FrameworkElement { DataContext: QuickRow row })
         {
-            list.Picked = list.Rows.ToList().IndexOf(row);
+            list.Picked = row.Index;
         }
     }
 
@@ -298,7 +322,7 @@ internal partial class PanelWindow : Window
         {
             return;
         }
-        list.Picked = list.Rows.ToList().IndexOf(row);
+        list.Picked = row.Index;
         menu.Items.Clear();
         // With the main window's menus' icons.
         void Add(string header, string glyph, Func<Task> action, bool enabled = true)

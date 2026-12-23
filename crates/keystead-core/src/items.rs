@@ -29,10 +29,12 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::Error;
-use crate::encoding::{Bytes, transcript};
+use crate::encoding::{Bytes, TranscriptWriter, transcript};
 use crate::groups::GroupKeyring;
 use crate::ids::{FolderId, GroupId, ItemId, UserId};
-use crate::keys::{AccountKeys, AccountPublicKeys, FolderKey, ItemKey, PersonalKey, WrappedKey};
+use crate::keys::{
+    AccountKeys, AccountPublicKeys, CheckedSignatures, FolderKey, ItemKey, PersonalKey, WrappedKey,
+};
 
 impl FolderKey {
     /// Seals the folder's previous key with this one, the key of `generation`: one link of
@@ -366,7 +368,7 @@ pub fn split_fields(
 }
 
 /// The searchable fields of an item.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Overview {
     pub name: String,
     #[serde(default)]
@@ -425,6 +427,110 @@ pub struct Overview {
     /// Keys a newer app added, kept as they are (format 8 and later).
     #[serde(flatten)]
     pub unknown: Unknown,
+}
+
+impl<'de> Deserialize<'de> for Overview {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Name,
+            Username,
+            Url,
+            Tags,
+            Description,
+            OneTimeCode,
+            Fields,
+            ShownFields,
+            PasswordLabel,
+            TileColor,
+            TileIcon,
+            TileImage,
+            SignIn,
+            Archived,
+            Related,
+            Unknown(String),
+        }
+
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct FieldVisitor;
+
+                impl serde::de::Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("an overview field name")
+                    }
+
+                    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<Field, E> {
+                        Ok(match key {
+                            "name" => Field::Name,
+                            "username" => Field::Username,
+                            "url" => Field::Url,
+                            "tags" => Field::Tags,
+                            "description" => Field::Description,
+                            "one_time_code" => Field::OneTimeCode,
+                            "fields" => Field::Fields,
+                            "shown_fields" => Field::ShownFields,
+                            "password_label" => Field::PasswordLabel,
+                            "tile_color" => Field::TileColor,
+                            "tile_icon" => Field::TileIcon,
+                            "tile_image" => Field::TileImage,
+                            "sign_in" => Field::SignIn,
+                            "archived" => Field::Archived,
+                            "related" => Field::Related,
+                            other => Field::Unknown(other.to_owned()),
+                        })
+                    }
+                }
+
+                deserializer.deserialize_str(FieldVisitor)
+            }
+        }
+
+        struct OverviewVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for OverviewVisitor {
+            type Value = Overview;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an item overview object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Overview, A::Error> {
+                let mut name: Option<String> = None;
+                let mut overview = Overview::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Name => name = Some(map.next_value()?),
+                        Field::Username => overview.username = map.next_value()?,
+                        Field::Url => overview.url = map.next_value()?,
+                        Field::Tags => overview.tags = map.next_value()?,
+                        Field::Description => overview.description = map.next_value()?,
+                        Field::OneTimeCode => overview.one_time_code = map.next_value()?,
+                        Field::Fields => overview.fields = map.next_value()?,
+                        Field::ShownFields => overview.shown_fields = map.next_value()?,
+                        Field::PasswordLabel => overview.password_label = map.next_value()?,
+                        Field::TileColor => overview.tile_color = map.next_value()?,
+                        Field::TileIcon => overview.tile_icon = map.next_value()?,
+                        Field::TileImage => overview.tile_image = map.next_value()?,
+                        Field::SignIn => overview.sign_in = map.next_value()?,
+                        Field::Archived => overview.archived = map.next_value()?,
+                        Field::Related => overview.related = map.next_value()?,
+                        Field::Unknown(key) => {
+                            overview.unknown.0.insert(key, map.next_value()?);
+                        }
+                    }
+                }
+                overview.name = name.ok_or_else(|| serde::de::Error::missing_field("name"))?;
+                Ok(overview)
+            }
+        }
+
+        deserializer.deserialize_map(OverviewVisitor)
+    }
 }
 
 impl Overview {
@@ -749,6 +855,16 @@ impl EncryptedItem {
         author_keys.verify(&self.signed_message(), self.signature.as_slice())
     }
 
+    /// [`verify`](Self::verify), remembering a good signature in `checked`.
+    pub fn verify_checked(
+        &self,
+        author_keys: &AccountPublicKeys,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        self.check_shape().map_err(Error::InvalidItem)?;
+        author_keys.verify_checked(&self.signed_message(), self.signature.as_slice(), checked)
+    }
+
     /// Whether the item's fields fit its format: what servers store and clients accept.
     /// Each format's signature covers only the fields that format has, so one that came
     /// with more (a format 1 item with an owner or key copies, a format 2 item with copies
@@ -939,56 +1055,70 @@ impl EncryptedItem {
                 ],
             );
         }
-        // Absent fields are empty parts; the length prefixes keep that unambiguous.
-        let mut parts: Vec<Vec<u8>> = vec![
-            vec![self.format],
-            self.id.as_bytes().to_vec(),
-            self.folder_id
-                .map(|id| id.as_bytes().to_vec())
-                .unwrap_or_default(),
-            self.owner
-                .map(|owner| owner.to_be_bytes().to_vec())
-                .unwrap_or_default(),
-            self.version.to_be_bytes().to_vec(),
-            self.author.to_be_bytes().to_vec(),
-            vec![u8::from(self.deleted)],
-        ];
-        for copy in [&self.keys.folder, &self.keys.owner] {
-            parts.push(vec![u8::from(copy.is_some())]);
-            let copy = copy.clone().unwrap_or_default();
-            parts.push(copy.nonce.0);
-            parts.push(copy.ciphertext.0);
-        }
-        parts.push((self.keys.people.len() as u32).to_be_bytes().to_vec());
-        for person in &self.keys.people {
-            parts.push(person.user_id.to_be_bytes().to_vec());
-            parts.push(person.wrapped_key.scheme.name().as_bytes().to_vec());
-            parts.push(person.wrapped_key.encapsulated_key.0.clone());
-            parts.push(person.wrapped_key.ciphertext.0.clone());
-        }
-        // Format 3 adds the group copies; format 2 has none, and signs as it always did.
-        // Format 4 signs as 3 does: only its details differ, and the format is signed.
-        if self.format >= 3 {
-            parts.push((self.keys.groups.len() as u32).to_be_bytes().to_vec());
-            for copy in &self.keys.groups {
-                parts.push(copy.group_id.as_bytes().to_vec());
-                parts.push(copy.generation.to_be_bytes().to_vec());
-                parts.push(copy.wrapped_key.scheme.name().as_bytes().to_vec());
-                parts.push(copy.wrapped_key.encapsulated_key.0.clone());
-                parts.push(copy.wrapped_key.ciphertext.0.clone());
-            }
-        }
-        for sealed in [&self.overview, &self.details] {
-            parts.push(sealed.nonce.0.clone());
-            parts.push(sealed.ciphertext.0.clone());
-        }
-        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         let domain = if self.format >= 3 {
             "keystead/item-signature/v3"
         } else {
             "keystead/item-signature/v2"
         };
-        transcript(domain, &parts)
+        let capacity = 4
+            + domain.len()
+            + 160
+            + self.overview.ciphertext.0.len()
+            + self.details.ciphertext.0.len()
+            + (self.keys.people.len() + self.keys.groups.len()) * 160;
+        // Absent fields are empty parts; the length prefixes keep that unambiguous.
+        let mut out = TranscriptWriter::with_capacity(domain, capacity);
+        out.part(&[self.format]);
+        out.part(self.id.as_bytes());
+        match self.folder_id {
+            Some(id) => out.part(id.as_bytes()),
+            None => out.part(&[]),
+        }
+        match self.owner {
+            Some(owner) => out.part(&owner.to_be_bytes()),
+            None => out.part(&[]),
+        }
+        out.part(&self.version.to_be_bytes());
+        out.part(&self.author.to_be_bytes());
+        out.part(&[u8::from(self.deleted)]);
+        for copy in [&self.keys.folder, &self.keys.owner] {
+            match copy {
+                Some(sealed) => {
+                    out.part(&[1]);
+                    out.part(sealed.nonce.as_slice());
+                    out.part(sealed.ciphertext.as_slice());
+                }
+                None => {
+                    out.part(&[0]);
+                    out.part(&[]);
+                    out.part(&[]);
+                }
+            }
+        }
+        out.u32(self.keys.people.len() as u32);
+        for person in &self.keys.people {
+            out.part(&person.user_id.to_be_bytes());
+            out.part(person.wrapped_key.scheme.name().as_bytes());
+            out.part(person.wrapped_key.encapsulated_key.as_slice());
+            out.part(person.wrapped_key.ciphertext.as_slice());
+        }
+        // Format 3 adds the group copies; format 2 has none, and signs as it always did.
+        // Format 4 signs as 3 does: only its details differ, and the format is signed.
+        if self.format >= 3 {
+            out.u32(self.keys.groups.len() as u32);
+            for copy in &self.keys.groups {
+                out.part(copy.group_id.as_bytes());
+                out.u32(copy.generation);
+                out.part(copy.wrapped_key.scheme.name().as_bytes());
+                out.part(copy.wrapped_key.encapsulated_key.as_slice());
+                out.part(copy.wrapped_key.ciphertext.as_slice());
+            }
+        }
+        for sealed in [&self.overview, &self.details] {
+            out.part(sealed.nonce.as_slice());
+            out.part(sealed.ciphertext.as_slice());
+        }
+        out.finish()
     }
 }
 

@@ -1226,6 +1226,8 @@
                          KeyboardNavigation.TabIndex="0"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
                          Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListView.ItemTemplate>
@@ -2594,7 +2596,7 @@
                  while it's folded to icons. -->
             <GridSplitter x:Name="PaneEdge" Grid.Column="0" Width="8" Margin="0,0,-4,0" HorizontalAlignment="Right"
                           Style="{StaticResource PaneEdge}" ResizeBehavior="CurrentAndNext"
-                          DragCompleted="PaneEdgeMoved" />
+                          DragDelta="PaneEdgeDragging" DragCompleted="PaneEdgeMoved" />
         </Grid>
 
         <!-- Why something failed, or what to know about it. -->
@@ -3134,6 +3136,9 @@
                         <ListView x:Name="PickList" FocusVisualStyle="{x:Null}" Background="Transparent" BorderThickness="0" MinHeight="120"
                                   ItemTemplate="{StaticResource PickTemplate}"
                                   ItemContainerStyle="{StaticResource PickItem}"
+                                  VirtualizingPanel.IsVirtualizing="True"
+                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                  VirtualizingPanel.ScrollUnit="Pixel"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                   MouseDoubleClick="PickDoubleClicked" KeyDown="PickListKeyDown" />
                         <TextBlock x:Name="PickEmpty" Margin="0,24" HorizontalAlignment="Center" TextWrapping="Wrap"
@@ -3198,7 +3203,26 @@
                             <StackPanel x:Name="ShareLoginsPanel">
                                 <TextBlock Text="Logins" Style="{StaticResource SectionTitle}" />
                                 <Border Style="{StaticResource Card}" Padding="0,2">
-                                    <ItemsControl x:Name="ShareLoginsList" Focusable="False">
+                                    <ItemsControl x:Name="ShareLoginsList" Focusable="False" MaxHeight="280"
+                                                  VirtualizingPanel.IsVirtualizing="True"
+                                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <VirtualizingStackPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.Template>
+                                            <ControlTemplate TargetType="ItemsControl">
+                                                <ScrollViewer Focusable="False" CanContentScroll="True"
+                                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                                    <ItemsPresenter />
+                                                </ScrollViewer>
+                                            </ControlTemplate>
+                                        </ItemsControl.Template>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <DockPanel MinHeight="40" Margin="14,0,14,0">

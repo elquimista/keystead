@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::Error;
-use crate::encoding::{Bytes, transcript};
+use crate::encoding::{Bytes, TranscriptWriter, transcript};
 use crate::ids::UserId;
 use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures};
 
@@ -87,25 +87,25 @@ impl<'a> OwnerKeys<'a> {
         signature: &[u8],
         checked: &CheckedSignatures,
     ) -> Result<(), Error> {
-        if self
-            .current
-            .verify_checked(message, signature, checked)
-            .is_ok()
-        {
+        if self.earlier.is_empty() {
+            return self.current.verify_checked(message, signature, checked);
+        }
+        if self.current.is_checked(message, signature, checked) {
             return Ok(());
         }
+        // Check whether an earlier owner key listed this signature digest before paying an
+        // uncached failing Ed25519 verification against `self.current` on historical entries.
         let digest = signature_digest(signature);
-        self.earlier
-            .iter()
-            .find(|earlier| {
-                earlier.signed.contains(&digest)
-                    && earlier
-                        .keys
-                        .verify_checked(message, signature, checked)
-                        .is_ok()
-            })
-            .map(|_| ())
-            .ok_or(Error::BadSignature)
+        if self.earlier.iter().any(|earlier| {
+            earlier.signed.contains(&digest)
+                && earlier
+                    .keys
+                    .verify_checked(message, signature, checked)
+                    .is_ok()
+        }) {
+            return Ok(());
+        }
+        self.current.verify_checked(message, signature, checked)
     }
 
     /// Whether `keys` are the owner's now or were before, from `revision` on.
@@ -503,11 +503,36 @@ impl DirectoryEntry {
         })
     }
 
+    /// [`removal_verifies`](Self::removal_verifies), remembering a good signature in `checked`.
+    pub fn removal_verifies_checked(
+        &self,
+        owner: OwnerKeys<'_>,
+        checked: &CheckedSignatures,
+    ) -> bool {
+        self.user_id != OWNER
+            && self.removal.as_ref().is_some_and(|removal| {
+                owner
+                    .verify_checked(&removal_message(self.user_id), removal.as_slice(), checked)
+                    .is_ok()
+            })
+    }
+
     /// Whether the person agreed to escrow with their current keys.
     pub fn consented_to_escrow(&self) -> bool {
         self.escrow_consent.as_ref().is_some_and(|consent| {
             let at = (self.revision, self.escrow_sequence);
             verify_escrow_consent(&self.keys, self.user_id, at, consent).is_ok()
+        })
+    }
+
+    /// [`consented_to_escrow`](Self::consented_to_escrow), remembering a good signature in
+    /// `checked`.
+    pub fn consented_to_escrow_checked(&self, checked: &CheckedSignatures) -> bool {
+        self.escrow_consent.as_ref().is_some_and(|consent| {
+            let message = escrow_consent_message(self.user_id, self.revision, self.escrow_sequence);
+            self.keys
+                .verify_checked(&message, consent.as_slice(), checked)
+                .is_ok()
         })
     }
 
@@ -524,6 +549,30 @@ impl DirectoryEntry {
                 verify_escrow_consent(&retired.keys, self.user_id, at, consent).is_ok()
             })
         })
+    }
+
+    /// [`earlier_keys_consented`](Self::earlier_keys_consented), remembering good signatures in
+    /// `checked`.
+    pub fn earlier_keys_consented_checked(
+        &self,
+        owner: OwnerKeys<'_>,
+        checked: &CheckedSignatures,
+    ) -> bool {
+        self.retired_keys_checked(owner, checked)
+            .into_iter()
+            .any(|retired| {
+                retired.escrow_consent.as_ref().is_some_and(|consent| {
+                    let message = escrow_consent_message(
+                        self.user_id,
+                        retired.revision,
+                        retired.escrow_sequence,
+                    );
+                    retired
+                        .keys
+                        .verify_checked(&message, consent.as_slice(), checked)
+                        .is_ok()
+                })
+            })
     }
 
     /// The keys the owner approved for this person before their current ones, from
@@ -543,6 +592,32 @@ impl DirectoryEntry {
                                 &retired.keys,
                             ),
                             retired.approval.as_slice(),
+                        )
+                        .is_ok()
+            })
+            .collect()
+    }
+
+    /// [`retired_keys`](Self::retired_keys), remembering good signatures in `checked`.
+    pub fn retired_keys_checked(
+        &self,
+        owner: OwnerKeys<'_>,
+        checked: &CheckedSignatures,
+    ) -> Vec<&RetiredKeys> {
+        self.retired
+            .iter()
+            .filter(|retired| {
+                retired.revision < self.revision
+                    && owner
+                        .verify_checked(
+                            &approval_message(
+                                self.user_id,
+                                retired.revision,
+                                &retired.name,
+                                &retired.keys,
+                            ),
+                            retired.approval.as_slice(),
+                            checked,
                         )
                         .is_ok()
             })
@@ -659,24 +734,37 @@ impl SignedBefore {
         owner.verify(&self.message(), self.approval.as_slice())
     }
 
+    /// [`verify`](Self::verify), remembering a good signature in `checked`.
+    pub fn verify_checked(
+        &self,
+        owner: OwnerKeys<'_>,
+        checked: &CheckedSignatures,
+    ) -> Result<(), Error> {
+        if !self.digests.is_sorted_by(|a, b| a < b) {
+            return Err(Error::BadSignature);
+        }
+        owner.verify_checked(&self.message(), self.approval.as_slice(), checked)
+    }
+
     /// Whether these keys had signed what this digest names. Only for a verified list.
     pub fn contains(&self, digest: &Bytes) -> bool {
         self.digests.binary_search(digest).is_ok()
     }
 
     fn message(&self) -> Vec<u8> {
-        let user = self.user_id.to_be_bytes();
-        let revision = self.revision.to_be_bytes();
-        let parts: Vec<&[u8]> = [user.as_slice(), revision.as_slice()]
-            .into_iter()
-            .chain(self.digests.iter().map(Bytes::as_slice))
-            .collect();
         let context = if self.removal {
             "keystead/signed-before-removal/v1"
         } else {
             "keystead/signed-before-recovery/v1"
         };
-        transcript(context, &parts)
+        let capacity = 4 + context.len() + 24 + self.digests.len() * 36;
+        let mut out = TranscriptWriter::with_capacity(context, capacity);
+        out.part(&self.user_id.to_be_bytes());
+        out.u32(self.revision);
+        for digest in &self.digests {
+            out.part(digest.as_slice());
+        }
+        out.finish()
     }
 }
 

@@ -137,7 +137,7 @@ struct PanelView: View {
     }
 
     private var me: User? {
-        model.identity.flatMap { identity in model.users.first { $0.userId == identity.userId } }
+        model.identity.flatMap { model.user(id: $0.userId) }
     }
 
     // MARK: Phases
@@ -221,9 +221,9 @@ struct PanelView: View {
     private var recent: [ItemSummary] { model.recentItems }
 
     /// The logins for what's typed, found as quick search finds them, closest first, letters
-    /// spread out too; every login before anything is typed.
+    /// spread out too; up to 200 logins before anything is typed.
     private var matches: [ItemSummary] {
-        model.search.trimmed.isEmpty ? model.filteredItems : model.pickerResults(model.search)
+        model.search.trimmed.isEmpty ? model.pickerInitialItems : model.pickerResults(model.search)
     }
 
     /// The rows, in the order the arrows go through them.
@@ -253,7 +253,7 @@ struct PanelView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        RowStack(lazy: rows.count > 60) {
+                        RowStack(lazy: rows.count > 20) {
                             if showsRecent {
                                 section("Recent")
                                     .id(SectionTitle.recent)

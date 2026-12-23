@@ -6,6 +6,210 @@ import Observation
 import OSLog
 import SystemConfiguration
 
+/// Immutable precomputed indexes and packed UTF-8 search buffers for a vault's logins,
+/// built off the main thread on unlock and after syncs so `@MainActor` stays responsive.
+struct VaultSnapshot: Sendable {
+    let items: [ItemSummary]
+    let itemIndexByID: [ItemSummary.ID: Int]
+    let signingInByID: [ItemSummary.ID: [ItemSummary]]
+    let linkingByID: [ItemSummary.ID: [ItemSummary]]
+    let archivedFolders: Set<String>
+    let nonEmptyFolders: Set<String>
+    let hasSharedWithMe: Bool
+    let hasStandaloneArchived: Bool
+    let initialPickerItems: [ItemSummary]
+    let searchBytes: [UInt8]
+    let searchRanges: [(offset: Int, length: Int)]
+    let searchMasks: [UInt64]
+    let fuzzyBytes: [UInt8]
+    let placeRanges: [(offset: Int, length: Int)]
+    let itemPlaces: [(start: Int, count: Int)]
+    let nameRanks: [Int]
+    let indicesByNameRank: [Int]
+
+    static let empty = VaultSnapshot(
+        items: [], itemIndexByID: [:], signingInByID: [:], linkingByID: [:],
+        archivedFolders: [], nonEmptyFolders: [], hasSharedWithMe: false,
+        hasStandaloneArchived: false, initialPickerItems: [], searchBytes: [],
+        searchRanges: [], searchMasks: [], fuzzyBytes: [], placeRanges: [],
+        itemPlaces: [], nameRanks: [], indicesByNameRank: [])
+
+    static func byteMask<S: Sequence>(_ bytes: S) -> UInt64 where S.Element == UInt8 {
+        var mask: UInt64 = 0
+        for byte in bytes where byte > 0x20 {
+            mask |= (1 &<< UInt64(byte & 63))
+        }
+        return mask
+    }
+
+    static func build(
+        items: [ItemSummary], archivedFolders knownArchived: Set<String>? = nil
+    ) -> VaultSnapshot {
+        guard !items.isEmpty else {
+            return VaultSnapshot(
+                items: [], itemIndexByID: [:], signingInByID: [:], linkingByID: [:],
+                archivedFolders: knownArchived ?? [], nonEmptyFolders: [],
+                hasSharedWithMe: false, hasStandaloneArchived: false, initialPickerItems: [],
+                searchBytes: [], searchRanges: [], searchMasks: [], fuzzyBytes: [],
+                placeRanges: [], itemPlaces: [], nameRanks: [], indicesByNameRank: [])
+        }
+        let archivedFolders = knownArchived ?? AppModel.workOutArchivedFolders(items)
+        var itemIndexByID: [ItemSummary.ID: Int] = [:]
+        itemIndexByID.reserveCapacity(items.count)
+        var signingInGroups: [ItemSummary.ID: [ItemSummary]] = [:]
+        var linkingGroups: [ItemSummary.ID: [ItemSummary]] = [:]
+        var nonEmptyFolders: Set<String> = []
+        var seenFolders: Set<String> = []
+        var hasSharedWithMe = false
+        var hasStandaloneArchived = false
+        var initialPickerItems: [ItemSummary] = []
+        initialPickerItems.reserveCapacity(min(items.count, 200))
+
+        var searchBytes: [UInt8] = []
+        searchBytes.reserveCapacity(items.count * 96)
+        var searchRanges: [(offset: Int, length: Int)] = []
+        searchRanges.reserveCapacity(items.count)
+        var searchMasks: [UInt64] = []
+        searchMasks.reserveCapacity(items.count)
+
+        var fuzzyBytes: [UInt8] = []
+        fuzzyBytes.reserveCapacity(items.count * 64)
+        var placeRanges: [(offset: Int, length: Int)] = []
+        placeRanges.reserveCapacity(items.count * 4)
+        var itemPlaces: [(start: Int, count: Int)] = []
+        itemPlaces.reserveCapacity(items.count)
+
+        for (index, item) in items.enumerated() {
+            itemIndexByID[item.id] = index
+            if item.sharedWithMe { hasSharedWithMe = true }
+            if !item.isArchived {
+                if initialPickerItems.count < 200 {
+                    initialPickerItems.append(item)
+                }
+                if !item.signInLogin.isEmpty {
+                    signingInGroups[item.signInLogin, default: []].append(item)
+                }
+            } else if !hasStandaloneArchived {
+                let inArchived = item.folder.map { folder in
+                    archivedFolders.contains { folder == $0 || folder.hasPrefix($0 + FolderNode.separator) }
+                } ?? false
+                if !inArchived { hasStandaloneArchived = true }
+            }
+            if !item.related.isEmpty {
+                var seenTargets: Set<String> = []
+                for rel in item.related where rel.login != item.id && seenTargets.insert(rel.login).inserted {
+                    linkingGroups[rel.login, default: []].append(item)
+                }
+            }
+            if let folder = item.folder, seenFolders.insert(folder).inserted {
+                nonEmptyFolders.insert(folder)
+                let parts = folder.components(separatedBy: FolderNode.separator)
+                if parts.count > 1 {
+                    for depth in 1..<parts.count {
+                        nonEmptyFolders.insert(parts.prefix(depth).joined(separator: FolderNode.separator))
+                    }
+                }
+            }
+
+            let text = AppModel.searchText(item)
+            let searchStart = searchBytes.count
+            var mask: UInt64 = 0
+            for byte in text.utf8 {
+                let clean = byte == 0 ? UInt8(0x20) : byte
+                searchBytes.append(clean)
+                if clean > 0x20 { mask |= (1 &<< UInt64(clean & 63)) }
+            }
+            let searchLength = searchBytes.count - searchStart
+            searchBytes.append(0)
+            searchRanges.append((searchStart, searchLength))
+
+            let placesStart = placeRanges.count
+            for place in item.searchPlaces {
+                let normalizedPlace = AppModel.normalized(place)
+                let pStart = fuzzyBytes.count
+                for byte in normalizedPlace.utf8 {
+                    fuzzyBytes.append(byte)
+                    if byte > 0x20 { mask |= (1 &<< UInt64(byte & 63)) }
+                }
+                placeRanges.append((pStart, fuzzyBytes.count - pStart))
+            }
+            itemPlaces.append((placesStart, placeRanges.count - placesStart))
+            searchMasks.append(mask)
+        }
+
+        for key in signingInGroups.keys {
+            signingInGroups[key]?.sort {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+        for key in linkingGroups.keys {
+            linkingGroups[key]?.sort {
+                ($0.isArchived ? 1 : 0, $0.name.localizedLowercase)
+                    < ($1.isArchived ? 1 : 0, $1.name.localizedLowercase)
+            }
+        }
+
+        let order = items.indices.sorted {
+            items[$0].name.localizedStandardCompare(items[$1].name) == .orderedAscending
+        }
+        var ranks = [Int](repeating: 0, count: items.count)
+        for (rank, idx) in order.enumerated() {
+            ranks[idx] = rank
+        }
+
+        return VaultSnapshot(
+            items: items, itemIndexByID: itemIndexByID, signingInByID: signingInGroups,
+            linkingByID: linkingGroups, archivedFolders: archivedFolders,
+            nonEmptyFolders: nonEmptyFolders, hasSharedWithMe: hasSharedWithMe,
+            hasStandaloneArchived: hasStandaloneArchived, initialPickerItems: initialPickerItems,
+            searchBytes: searchBytes, searchRanges: searchRanges, searchMasks: searchMasks,
+            fuzzyBytes: fuzzyBytes, placeRanges: placeRanges, itemPlaces: itemPlaces,
+            nameRanks: ranks, indicesByNameRank: order)
+    }
+
+    /// Updates only tile appearance fields on `updated` (same count, order and searchable text),
+    /// reusing every precomputed search buffer and name rank.
+    func replacingItemsPreservingSearch(_ updated: [ItemSummary]) -> VaultSnapshot {
+        var signingInGroups: [ItemSummary.ID: [ItemSummary]] = [:]
+        var linkingGroups: [ItemSummary.ID: [ItemSummary]] = [:]
+        var initialPicker: [ItemSummary] = []
+        initialPicker.reserveCapacity(min(updated.count, 200))
+        for item in updated {
+            if !item.isArchived {
+                if initialPicker.count < 200 { initialPicker.append(item) }
+                if !item.signInLogin.isEmpty {
+                    signingInGroups[item.signInLogin, default: []].append(item)
+                }
+            }
+            if !item.related.isEmpty {
+                var seenTargets: Set<String> = []
+                for rel in item.related where rel.login != item.id && seenTargets.insert(rel.login).inserted {
+                    linkingGroups[rel.login, default: []].append(item)
+                }
+            }
+        }
+        for key in signingInGroups.keys {
+            signingInGroups[key]?.sort {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+        for key in linkingGroups.keys {
+            linkingGroups[key]?.sort {
+                ($0.isArchived ? 1 : 0, $0.name.localizedLowercase)
+                    < ($1.isArchived ? 1 : 0, $1.name.localizedLowercase)
+            }
+        }
+        return VaultSnapshot(
+            items: updated, itemIndexByID: itemIndexByID, signingInByID: signingInGroups,
+            linkingByID: linkingGroups, archivedFolders: archivedFolders,
+            nonEmptyFolders: nonEmptyFolders, hasSharedWithMe: hasSharedWithMe,
+            hasStandaloneArchived: hasStandaloneArchived, initialPickerItems: initialPicker,
+            searchBytes: searchBytes, searchRanges: searchRanges, searchMasks: searchMasks,
+            fuzzyBytes: fuzzyBytes, placeRanges: placeRanges, itemPlaces: itemPlaces,
+            nameRanks: nameRanks, indicesByNameRank: indicesByNameRank)
+    }
+}
+
 /// The app's state and actions, shared by the main window and the menu bar panel. The Rust
 /// `Vault` does the real work; every call into it runs off the main thread because it may
 /// wait on the network or disk.
@@ -195,30 +399,20 @@ final class AppModel {
     @ObservationIgnored private var lastSyncFailed = false
     @ObservationIgnored private var autoSyncTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    @ObservationIgnored private var snapshot = VaultSnapshot.empty
+    @ObservationIgnored private var applyingSnapshot = false
+    @ObservationIgnored private var fuzzyScratch = FuzzyMatch.Scratch()
+    @ObservationIgnored private var cachedAbilities: LocalAbilities?
     private(set) var items: [ItemSummary] = [] {
         didSet {
-            searchTexts = items.map(Self.searchText)
-            fuzzyPlaces = items.map { $0.searchPlaces.map { Array(Self.normalized($0).utf8) } }
-            archivedFolders = Self.workOutArchivedFolders(items)
-            itemsRevision += 1
-            nameRanks = nil
-            // The login being edited is gone (deleted, or access removed, by someone else):
-            // there's nothing left to save, or to ask about. A new one isn't there yet.
-            if let editing = editingItemID, editing != Self.newLoginID,
-               !items.contains(where: { $0.id == editing })
-            {
-                stopEditing()
+            if !applyingSnapshot {
+                snapshot = VaultSnapshot.build(items: items)
+                archivedFolders = snapshot.archivedFolders
             }
+            itemsRevision += 1
+            checkEditingItemStillPresent()
         }
     }
-    /// Where each of `items` comes by name, for quick search; worked out when first needed.
-    @ObservationIgnored private var nameRanks: [Int]?
-    /// What search looks in for each of `items`, in the same order: lowercased once when
-    /// the list changes, not on every keystroke.
-    private(set) var searchTexts: [String] = []
-    /// Each login's places to look for letters spread out (its name, website, username and
-    /// field names), as fuzzy matching takes them, in the order of `items`.
-    @ObservationIgnored private var fuzzyPlaces: [[[UInt8]]] = []
     /// Goes up each time `items` changes, for what's worked out from it to know it's stale.
     private(set) var itemsRevision = 0
     /// The folders archived as a whole, by name, as the core works them out from `items`:
@@ -226,22 +420,116 @@ final class AppModel {
     private(set) var archivedFolders: Set<String> = []
     /// The menu bar panel's last results, worked out once per search as it's drawn.
     @ObservationIgnored private var pickerMemo: (query: String, revision: Int, results: [ItemSummary])?
+    @ObservationIgnored private var listMemo: (
+        query: String, section: Section, itemsRev: Int, toChangeRev: Int, healthRev: Int,
+        results: [ItemSummary]
+    )?
+    @ObservationIgnored private var archivedListMemo: (
+        section: Section, itemsRev: Int, results: [ItemSummary]
+    )?
     private(set) var folders: [String] = []
     /// Your role in each folder, by name.
     private(set) var folderRoles: [String: Role] = [:]
     /// Each folder's ID, by name: what's kept on disk about a folder, since names are
     /// encrypted.
     private(set) var folderIDs: [String: String] = [:]
-    private(set) var users: [User] = []
+    private(set) var users: [User] = [] {
+        didSet {
+            userByID = Dictionary(users.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+    @ObservationIgnored private var userByID: [Int64: User] = [:]
     /// The team's groups, by name.
     private(set) var groups: [GroupSummary] = []
     /// Passwords to change: who lost access to which logins you can change, most recent
     /// first.
     private(set) var toChange: [ToChange] = [] {
-        didSet { toChangeByItem = Dictionary(grouping: toChange, by: \.itemId) }
+        didSet {
+            toChangeByItem = Dictionary(grouping: toChange, by: \.itemId)
+            toChangeRevision += 1
+        }
     }
+    private(set) var toChangeRevision = 0
     /// `toChange` by login, for the list and each login's page.
     private(set) var toChangeByItem: [String: [ToChange]] = [:]
+
+    private func checkEditingItemStillPresent() {
+        // The login being edited is gone (deleted, or access removed, by someone else):
+        // there's nothing left to save, or to ask about. A new one isn't there yet.
+        if let editing = editingItemID, editing != Self.newLoginID,
+           snapshot.itemIndexByID[editing] == nil
+        {
+            stopEditing()
+        }
+    }
+
+    private func applyBuiltSnapshot(_ built: VaultSnapshot) {
+        let itemsChanged = items != built.items
+        let archivedChanged = archivedFolders != built.archivedFolders
+        snapshot = built
+        if archivedChanged { archivedFolders = built.archivedFolders }
+        if itemsChanged {
+            applyingSnapshot = true
+            items = built.items
+            applyingSnapshot = false
+        } else if archivedChanged {
+            itemsRevision += 1
+        }
+    }
+
+    private func applyTileUpdates(_ updated: [ItemSummary]) {
+        snapshot = snapshot.replacingItemsPreservingSearch(updated)
+        applyingSnapshot = true
+        items = updated
+        applyingSnapshot = false
+    }
+
+    /// O(1) lookup of a saved login by ID.
+    func item(id: ItemSummary.ID) -> ItemSummary? {
+        snapshot.itemIndexByID[id].map { snapshot.items[$0] }
+    }
+
+    /// O(1) lookup of a known user by ID.
+    func user(id: Int64) -> User? {
+        userByID[id]
+    }
+
+    /// Saved logins matching `ids`, preserving `items` order, in O(K log K) for small selections.
+    func items(withIDs ids: Set<ItemSummary.ID>) -> [ItemSummary] {
+        guard !ids.isEmpty else { return [] }
+        if ids.count * 8 < snapshot.items.count {
+            return ids.compactMap { snapshot.itemIndexByID[$0] }.sorted().map { snapshot.items[$0] }
+        }
+        return snapshot.items.filter { ids.contains($0.id) }
+    }
+
+    /// Logins in use that sign in through `itemID`, sorted by name.
+    func signingInLogins(for itemID: ItemSummary.ID) -> [ItemSummary] {
+        snapshot.signingInByID[itemID] ?? []
+    }
+
+    /// Logins that link to `item` (excluding ones `item` already links to), active first.
+    func linkingLogins(for item: ItemSummary) -> [ItemSummary] {
+        guard let candidates = snapshot.linkingByID[item.id], !candidates.isEmpty else { return [] }
+        if item.related.isEmpty { return candidates }
+        let outgoing = Set(item.related.map(\.login))
+        return candidates.filter { !outgoing.contains($0.id) }
+    }
+
+    /// Whether `folder` or any folder inside it holds at least one login, in O(1).
+    func hasLogins(inside folder: String) -> Bool {
+        snapshot.nonEmptyFolders.contains(folder)
+    }
+
+    /// Whether Archive has any standalone archived logins outside archived folders, in O(1).
+    var hasStandaloneArchivedLogins: Bool {
+        snapshot.hasStandaloneArchived
+    }
+
+    /// Bounded initial rows for the menu bar panel before anything is typed.
+    var pickerInitialItems: [ItemSummary] {
+        snapshot.initialPickerItems
+    }
     /// Reads an export file (.kdbx) with its passphrase, off the main thread.
     func readExport(_ file: Data, passphrase: String) async throws -> LoginExport {
         try await Task.detached { try LoginExport.read(file: file, passphrase: passphrase) }.value
@@ -377,7 +665,10 @@ final class AppModel {
     /// The logins copied from lately that are still here and in use, newest first: Recent, in
     /// the menu bar panel and in quick search before anything is typed.
     var recentItems: [ItemSummary] {
-        recentItemIDs.compactMap { id in items.first { $0.id == id && !$0.isArchived } }
+        recentItemIDs.compactMap { id in
+            guard let login = item(id: id), !login.isArchived else { return nil }
+            return login
+        }
     }
     /// Goes up each time the logins are reloaded from this Mac's copy, so views that show
     /// something decrypted (like a one-time code) know to fetch it again.
@@ -449,7 +740,7 @@ final class AppModel {
     var editedItem: ItemSummary? {
         guard let id = editingItemID else { return nil }
         if let newLogin, newLogin.id == id { return newLogin }
-        return items.first { $0.id == id }
+        return item(id: id)
     }
 
     /// Where a login added from the list shown goes: the folder it shows (`.some(nil)` for
@@ -1086,23 +1377,55 @@ final class AppModel {
     /// section, in the list's order, when nothing is typed.
     func items(matching query: String, in section: Section = .allLogins) -> [ItemSummary] {
         if section == .recentlyDeleted { return [] }
+        let snap = snapshot
+        let items = snap.items
+        guard !items.isEmpty else { return [] }
         let search = SearchWords(query)
-        let ranks = search.isEmpty ? [] : nameRanks ?? rankByName()
-        var found: [ItemSummary] = []
-        var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
-        // Archived logins show in Archive only, and in an archived folder, and only they do.
         let archivedOnly = section == .archive
             || section.folderName.map { archivedFolder(containing: $0) != nil } == true
-        for (index, item) in items.enumerated() where lists(item, in: section, archivedOnly: archivedOnly) {
-            if search.isEmpty {
+        if search.isEmpty {
+            var found: [ItemSummary] = []
+            found.reserveCapacity(section == .allLogins ? items.count : min(items.count, 128))
+            for item in items where lists(item, in: section, archivedOnly: archivedOnly) {
                 found.append(item)
-            } else if let hit = searchRank(of: index, for: search) {
-                hits.append((hit.tier, hit.score, ranks[index], index))
+            }
+            return found
+        }
+        let ranks = snap.nameRanks
+        var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
+        snap.searchBytes.withUnsafeBufferPointer { searchBuf in
+            snap.fuzzyBytes.withUnsafeBufferPointer { fuzzyBuf in
+                let cBase = UnsafeRawPointer(searchBuf.baseAddress!).assumingMemoryBound(to: CChar.self)
+                for index in items.indices {
+                    guard (snap.searchMasks[index] & search.mask) == search.mask,
+                          lists(items[index], in: section, archivedOnly: archivedOnly)
+                    else { continue }
+                    if let hit = Self.searchRank(
+                        of: index, for: search, snap: snap, cBase: cBase,
+                        fuzzyBuf: fuzzyBuf, scratch: &fuzzyScratch)
+                    {
+                        hits.append((hit.tier, hit.score, ranks[index], index))
+                    }
+                }
             }
         }
-        if search.isEmpty { return found }
         hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
         return hits.map { items[$0.index] }
+    }
+
+    /// Memoized `items(matching:in:)` for `LoginList` and section-switch selection restoration,
+    /// so unrelated view-state updates don't rescan the vault.
+    func listedItems(matching query: String, in section: Section = .allLogins) -> [ItemSummary] {
+        let (iRev, tcRev, hRev) = (itemsRevision, toChangeRevision, healthRevision)
+        if let memo = listMemo,
+           memo.query == query, memo.section == section,
+           memo.itemsRev == iRev, memo.toChangeRev == tcRev, memo.healthRev == hRev
+        {
+            return memo.results
+        }
+        let results = items(matching: query, in: section)
+        listMemo = (query, section, iRev, tcRev, hRev, results)
+        return results
     }
 
     /// Whether `section`'s list has `item`, with nothing typed; `archivedOnly` for a list of
@@ -1145,12 +1468,34 @@ final class AppModel {
     /// payo-007 at login.payoneer.com. At most `limit`. The main window's search finds them
     /// the same way.
     func quickSearch(_ query: String, limit: Int = 50) -> [ItemSummary] {
+        guard limit > 0 else { return [] }
+        let snap = snapshot
+        let items = snap.items
+        guard !items.isEmpty else { return [] }
         let search = SearchWords(query)
-        let ranks = nameRanks ?? rankByName()
+        if search.isEmpty {
+            var results: [ItemSummary] = []
+            results.reserveCapacity(min(limit, items.count))
+            for index in snap.indicesByNameRank where !items[index].isArchived {
+                results.append(items[index])
+                if results.count == limit { break }
+            }
+            return results
+        }
+        let ranks = snap.nameRanks
         var hits: [(tier: Int, score: Int, rank: Int, index: Int)] = []
-        for index in items.indices where !items[index].isArchived {
-            if let hit = searchRank(of: index, for: search) {
-                hits.append((hit.tier, hit.score, ranks[index], index))
+        snap.searchBytes.withUnsafeBufferPointer { searchBuf in
+            snap.fuzzyBytes.withUnsafeBufferPointer { fuzzyBuf in
+                let cBase = UnsafeRawPointer(searchBuf.baseAddress!).assumingMemoryBound(to: CChar.self)
+                for index in items.indices where !items[index].isArchived {
+                    guard (snap.searchMasks[index] & search.mask) == search.mask else { continue }
+                    if let hit = Self.searchRank(
+                        of: index, for: search, snap: snap, cBase: cBase,
+                        fuzzyBuf: fuzzyBuf, scratch: &fuzzyScratch)
+                    {
+                        hits.append((hit.tier, hit.score, ranks[index], index))
+                    }
+                }
             }
         }
         hits.sort { ($0.tier, $0.score, $0.rank) < ($1.tier, $1.score, $1.rank) }
@@ -1165,11 +1510,26 @@ final class AppModel {
         let words: [[CChar]]
         /// Each word's bytes, for finding its letters spread out.
         let letters: [[UInt8]]
+        /// Combined 64-bit byte-bloom mask across all query words, for O(1) rejection.
+        let mask: UInt64
 
         init(_ query: String) {
             let typed = AppModel.normalized(query).split(whereSeparator: \.isWhitespace)
-            words = typed.map { Array(String($0).utf8CString) }
-            letters = typed.map { Array(String($0).utf8) }
+            var words: [[CChar]] = []
+            var letters: [[UInt8]] = []
+            words.reserveCapacity(typed.count)
+            letters.reserveCapacity(typed.count)
+            var mask: UInt64 = 0
+            for part in typed {
+                let s = String(part)
+                words.append(Array(s.utf8CString))
+                let utf8 = Array(s.utf8)
+                mask |= VaultSnapshot.byteMask(utf8)
+                letters.append(utf8)
+            }
+            self.words = words
+            self.letters = letters
+            self.mask = mask
         }
 
         var isEmpty: Bool { words.isEmpty }
@@ -1180,36 +1540,59 @@ final class AppModel {
     /// with a word's letters spread out in one place, 3 with one running on from one place
     /// into another; and within a tier, how well the letters fall, the lower the better.
     /// Nil if it doesn't match.
-    private func searchRank(of index: Int, for search: SearchWords) -> (tier: Int, score: Int)? {
-        let text = searchTexts[index]
-        let typedIn = text.withCString { text in
-            search.words.map { word in
-                word.withUnsafeBufferPointer { strstr(text, $0.baseAddress!) != nil }
+    private static func searchRank(
+        of index: Int,
+        for search: SearchWords,
+        snap: VaultSnapshot,
+        cBase: UnsafePointer<CChar>,
+        fuzzyBuf: UnsafeBufferPointer<UInt8>,
+        scratch: inout FuzzyMatch.Scratch
+    ) -> (tier: Int, score: Int)? {
+        let cText = cBase.advanced(by: snap.searchRanges[index].offset)
+        let wordCount = search.words.count
+        var typedMask: UInt64 = 0
+        var allTyped = true
+        for w in 0..<wordCount {
+            let hit = search.words[w].withUnsafeBufferPointer { strstr(cText, $0.baseAddress!) != nil }
+            if hit {
+                if w < 64 { typedMask |= (1 &<< UInt64(w)) }
+            } else {
+                allTyped = false
             }
         }
-        if !typedIn.contains(false) {
+        if allTyped {
             // The name comes first in the search text.
             let starts = search.words.first.map { word in
-                text.withCString { text in
-                    word.withUnsafeBufferPointer { strncmp(text, $0.baseAddress!, $0.count - 1) == 0 }
-                }
+                word.withUnsafeBufferPointer { strncmp(cText, $0.baseAddress!, $0.count - 1) == 0 }
             } ?? false
             return (starts ? 0 : 1, 0)
         }
-        let places = fuzzyPlaces[index]
+        let itemPlace = snap.itemPlaces[index]
+        let places = snap.placeRanges[itemPlace.start..<(itemPlace.start + itemPlace.count)]
         var score = 0
         var runsOn = false
-        for (word, typed) in zip(search.letters, typedIn) {
-            if let inOne = FuzzyMatch.inOnePlace(word, in: places) {
-                score += inOne.score
-            } else if typed {
-                // As typed, in its folder, owner or description.
-            } else if let across = FuzzyMatch.runningOn(word, in: places) {
-                score += across.score
-                runsOn = true
+        for w in 0..<wordCount {
+            let typed: Bool
+            if w < 64 {
+                typed = (typedMask & (1 &<< UInt64(w))) != 0
             } else {
-                return nil
+                typed = search.words[w].withUnsafeBufferPointer { strstr(cText, $0.baseAddress!) != nil }
             }
+            let matchedScore: Int? = search.letters[w].withUnsafeBufferPointer { wordBuf in
+                if let inOne = FuzzyMatch.scoreInOnePlace(wordBuf, bytes: fuzzyBuf, places: places, scratch: &scratch) {
+                    return inOne
+                } else if typed {
+                    // As typed, in its folder, owner or description.
+                    return 0
+                } else if let across = FuzzyMatch.scoreRunningOn(wordBuf, bytes: fuzzyBuf, places: places, scratch: &scratch) {
+                    runsOn = true
+                    return across
+                } else {
+                    return nil
+                }
+            }
+            guard let matchedScore else { return nil }
+            score += matchedScore
         }
         return (runsOn ? 3 : 2, -score)
     }
@@ -1226,19 +1609,6 @@ final class AppModel {
         return results
     }
 
-    /// Ranks `items` by name, as Finder sorts ("Login 9" before "Login 10"), once per list.
-    private func rankByName() -> [Int] {
-        let order = items.indices.sorted {
-            items[$0].name.localizedStandardCompare(items[$1].name) == .orderedAscending
-        }
-        var ranks = [Int](repeating: 0, count: items.count)
-        for (rank, index) in order.enumerated() {
-            ranks[index] = rank
-        }
-        nameRanks = ranks
-        return ranks
-    }
-
     /// What search looks in for a login, lowercased: its name first, as quick search takes
     /// it, then its username, website, folder, owner, description, field names and the
     /// values of fields shown rather than hidden.
@@ -1250,12 +1620,15 @@ final class AppModel {
     }
 
     /// Lowercased, with accents composed, so the same text always has the same bytes.
-    private nonisolated static func normalized(_ text: String) -> String {
+    nonisolated static func normalized(_ text: String) -> String {
         text.lowercased().precomposedStringWithCanonicalMapping
     }
 
     /// Whether any login was shared with you one by one, so the sidebar shows them.
-    var hasSharedWithMe: Bool { items.contains(where: \.sharedWithMe) }
+    var hasSharedWithMe: Bool {
+        _ = itemsRevision
+        return snapshot.hasSharedWithMe
+    }
 
     /// Who lost access to this login while its password stayed the same, most recent first.
     func toChange(for item: ItemSummary) -> [ToChange] {
@@ -1269,7 +1642,8 @@ final class AppModel {
         case .people, .groups, .recentlyDeleted: return nil
         case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health, .archive: break
         }
-        return items.first { $0.id == id }
+        _ = itemsRevision
+        return item(id: id)
     }
 
     /// The logins selected, when there are several.
@@ -1279,7 +1653,8 @@ final class AppModel {
         case .people, .groups, .recentlyDeleted: return []
         case .allLogins, .sharedWithMe, .folder, .folders, .noFolder, .toChange, .health, .archive: break
         }
-        return items.filter { selectedItemIDs.contains($0.id) }
+        _ = itemsRevision
+        return items(withIDs: selectedItemIDs)
     }
 
     /// How many logins are on the To Change list.
@@ -1292,8 +1667,10 @@ final class AppModel {
             healthByItem = Dictionary(
                 (health?.logins ?? []).map { ($0.itemId, $0) }, uniquingKeysWith: { a, _ in a })
             healthCount = health?.logins.count { !$0.unignored.isEmpty } ?? 0
+            healthRevision += 1
         }
     }
+    private(set) var healthRevision = 0
     /// `health` by login, ignored or not.
     private(set) var healthByItem: [String: HealthLogin] = [:]
     /// How many logins have a password with something wrong you don't ignore: Password
@@ -1313,20 +1690,27 @@ final class AppModel {
     /// order: folded at the end of its list, so it's clear what it had. None in other lists:
     /// All Logins leaves them to Archive.
     func archivedLogins(in section: Section) -> [ItemSummary] {
+        let rev = itemsRevision
+        if let memo = archivedListMemo, memo.section == section, memo.itemsRev == rev {
+            return memo.results
+        }
+        let results: [ItemSummary]
         switch section {
         case .folder(let folder):
             // An archived folder lists them as its logins, not folded.
-            archivedFolder(containing: folder) != nil
-                ? [] : items.filter { $0.isArchived && $0.folder == folder }
+            results = archivedFolder(containing: folder) != nil
+                ? [] : snapshot.items.filter { $0.isArchived && $0.folder == folder }
         case .folders(let folders):
-            items.filter { $0.isArchived && $0.folder.map(folders.contains) == true }
+            results = snapshot.items.filter { $0.isArchived && $0.folder.map(folders.contains) == true }
         case .noFolder:
-            items.filter { $0.isArchived && $0.folder == nil && !$0.sharedWithMe }
+            results = snapshot.items.filter { $0.isArchived && $0.folder == nil && !$0.sharedWithMe }
         case .sharedWithMe:
-            items.filter { $0.isArchived && $0.sharedWithMe }
+            results = snapshot.items.filter { $0.isArchived && $0.sharedWithMe }
         case .allLogins, .toChange, .health, .archive, .people, .groups, .recentlyDeleted:
-            []
+            return []
         }
+        archivedListMemo = (section, rev, results)
+        return results
     }
 
     /// The archived folder `folder` is, or the nearest one it's inside, if any.
@@ -1367,7 +1751,7 @@ final class AppModel {
 
     /// Which folders are archived, as the core works it out: only a login archived with its
     /// folder can make one, so with none, as is usual, there's nothing to ask.
-    private static func workOutArchivedFolders(_ items: [ItemSummary]) -> Set<String> {
+    nonisolated static func workOutArchivedFolders(_ items: [ItemSummary]) -> Set<String> {
         guard items.contains(where: { $0.archivedWith != nil }) else { return [] }
         let places = items.compactMap { item in
             item.folder.map {
@@ -1464,9 +1848,7 @@ final class AppModel {
         if archivedLogins(in: shown).contains(where: { $0.id == id }) {
             // Archived in the folder shown: there, under its heading, opened.
             showsArchivedInFolders = true
-        } else if !items(matching: "", in: shown).contains(where: { $0.id == id }),
-           let login = items.first(where: { $0.id == id })
-        {
+        } else if let login = item(id: id), !shows(login, in: shown) {
             // Where it lives, as Finder's Show in Enclosing Folder goes: its folder, opened in
             // the sidebar; No Folder for one of yours outside folders, Shared with Me for one
             // shared with you directly; Archive, the only list an archived one is in.
@@ -1505,7 +1887,7 @@ final class AppModel {
     /// The login shown on its own in a list that has it: what's a step.
     private var shownVisit: Visit? {
         guard let id = selectedItemID, id != Self.newLoginID, let section,
-              let item = items.first(where: { $0.id == id }), shows(item, in: section)
+              let item = item(id: id), shows(item, in: section)
         else { return nil }
         return Visit(login: id, section: section)
     }
@@ -1537,7 +1919,7 @@ final class AppModel {
 
     /// Whether a step's login is still there to show: not deleted, and still yours to open.
     private func canShow(_ visit: Visit, besides shown: ItemSummary.ID?) -> Bool {
-        visit.login != shown && items.contains { $0.id == visit.login }
+        visit.login != shown && snapshot.itemIndexByID[visit.login] != nil
     }
 
     /// Where Back goes: the step before the login shown, or the one last shown while
@@ -1580,7 +1962,7 @@ final class AppModel {
     private func go(to step: Int) {
         visitIndex = step
         let visit = visits[step]
-        if visit.section != section, let item = items.first(where: { $0.id == visit.login }),
+        if visit.section != section, let item = item(id: visit.login),
            shows(item, in: visit.section)
         {
             section = visit.section
@@ -2459,7 +2841,11 @@ final class AppModel {
         vault = nil
         signer = nil
         lockNote = nil
-        items = []
+        cachedAbilities = nil
+        listMemo = nil
+        archivedListMemo = nil
+        pickerMemo = nil
+        applyBuiltSnapshot(.empty)
         folders = []
         folderRoles = [:]
         folderIDs = [:]
@@ -2640,12 +3026,10 @@ final class AppModel {
         // Its syncs are followed by waiting for changes (see `startAutoSync`).
         try vault.willWaitForChanges()
         lockNote = nil
-        identity = try vault.identity()
-        // The window opens with the copy on this Mac, then syncs: the server may be slow
-        // or out of reach, and an empty list meanwhile looks like the logins are gone.
-        update(\.users, to: try await perform { try $0.knownUsers() })
-        // Password Health after the sync: checked now, it would sign in on its own and hold
-        // the vault while the sync waits for it.
+        // The window opens with the copy on this Mac, read and indexed in one off-thread
+        // pass, then syncs: the server may be slow or out of reach, and an empty list
+        // meanwhile looks like the logins are gone. Password Health waits until after the
+        // sync so it doesn't sign in on its own while the sync waits for the vault.
         await reloadLocal(checkingHealth: false)
         TileImages.shared.model = self
         Pictures.shared.model = self
@@ -2658,10 +3042,6 @@ final class AppModel {
         // Waiting for changes from where that sync left off: started before it was done, the
         // first wait would answer at once and call for the same sync again.
         startAutoSync()
-        // Recently Deleted once, so Delete knows whether the server keeps deleted logins,
-        // after the sync rather than as part of it.
-        await reloadDeleted()
-        launchSteps?.done("fetched Recently Deleted")
         if launchSteps != nil {
             for request in takeRequestTimings() {
                 Self.launchLog.notice(
@@ -2771,6 +3151,8 @@ final class AppModel {
     }
 
     private func syncOnce() async {
+        var needsReload = false
+        var checkInvites = !hasSynced
         do {
             let result = try await perform { try $0.sync() }
             launchSteps?.done("synced")
@@ -2784,19 +3166,15 @@ final class AppModel {
                 dropNewSecret()
             }
             lastSyncFailed = false
-            // The sync fetched the directory already.
-            update(\.users, to: try await perform { try $0.knownUsers() })
-            update(\.identity, to: try await perform { try $0.identity() })
             if !result.approved.isEmpty {
                 approvedNames += result.approved
             }
-            update(\.kitDevices, to: try await perform { try $0.kitDevices() })
             if !result.revokedInvites.isEmpty {
                 revokedInvites = result.revokedInvites
             }
-            update(\.kitChange, to: try await perform { try $0.kitChange() })
-            update(\.ownerChangeNotice, to: try await perform { try $0.ownerChangeNotice() })
-            launchSteps?.done("read who's on the team and the kit's state")
+            needsReload = result.changed || result.kitChanged || result.kitChangeEnded
+                || !result.approved.isEmpty || !result.revokedInvites.isEmpty
+            checkInvites = checkInvites || needsReload
             if result.kitChangeEnded {
                 message = "The change of your Recovery Kit ended without being done: it was "
                     + "cancelled, or it lapsed. Your current kit works as before."
@@ -2825,16 +3203,24 @@ final class AppModel {
             // Locked meanwhile, as to sign in again: the lock screen says why.
             guard phase == .unlocked else { return }
             message = "Couldn't sync (\(describe(error))). Showing the copy on this Mac."
+            return
         }
-        await reloadLocal()
-        launchSteps?.done("listed the logins")
-        // Recently Deleted only while it's shown (and once after unlocking; see
-        // `finishUnlocking`). Showing it fetches it afresh.
-        if section == .recentlyDeleted {
+        if needsReload {
+            await reloadLocal()
+            launchSteps?.done("listed the logins")
+        } else if !hasSynced && health == nil {
+            // The first sync after unlocking brought nothing new, so `finishUnlocking`'s
+            // snapshot still stands; run the deferred initial Password Health check now.
+            Task { await checkHealth(quietly: section != .health) }
+        }
+        // Recently Deleted only while it's shown; showing it or opening Delete fetches it.
+        if section == .recentlyDeleted && (!hasSynced || needsReload) {
             await reloadDeleted()
         }
-        await reloadInvites()
-        launchSteps?.done("fetched the invites")
+        if checkInvites {
+            await reloadInvites()
+            launchSteps?.done("fetched the invites")
+        }
     }
 
     /// Sets a property only if its value changed, so the views that show it aren't drawn
@@ -3210,12 +3596,15 @@ final class AppModel {
         #if DEBUG
         if isDemo { return true }
         #endif
-        return (try? await perform { try $0.serverTakesAvatars() }) ?? false
+        if cachedAbilities?.avatars == true { return true }
+        let takes = (try? await perform { try $0.serverTakesAvatars() }) ?? false
+        if takes { cachedAbilities?.avatars = true }
+        return takes
     }
 
     /// Someone's picture by its contents, as the people list says; empty without one.
     func avatarID(of userID: Int64) -> String {
-        users.first { $0.userId == userID }?.avatarId ?? ""
+        userByID[userID]?.avatarId ?? ""
     }
 
     /// Someone's picture, a PNG, for drawing it; nil without one.
@@ -3270,7 +3659,44 @@ final class AppModel {
         #if DEBUG
         if isDemo { return true }
         #endif
-        return (try? await perform { try $0.serverTakesWebsiteIcons() }) ?? false
+        if cachedAbilities?.websiteIcons == true { return true }
+        let takes = (try? await perform { try $0.serverTakesWebsiteIcons() }) ?? false
+        if takes { cachedAbilities?.websiteIcons = true }
+        return takes
+    }
+
+    /// All five server abilities `LoginEditor` asks for, checked in a single vault call (or
+    /// immediately from memory once known).
+    func editorAbilities() async -> LocalAbilities {
+        #if DEBUG
+        if isDemo {
+            return LocalAbilities(
+                namesPasswords: true, tiles: true, websiteIcons: true,
+                signIn: true, related: true, archive: true, avatars: true)
+        }
+        #endif
+        if let cached = cachedAbilities, cached.websiteIcons {
+            return cached
+        }
+        let fetched = try? await perform { vault in
+            let namesPasswords = try vault.serverNamesPasswords()
+            return LocalAbilities(
+                namesPasswords: namesPasswords,
+                tiles: try vault.serverTakesTiles(),
+                websiteIcons: try vault.serverTakesWebsiteIcons(),
+                signIn: try vault.serverTakesSignIn(),
+                related: try vault.serverTakesRelated(),
+                archive: try vault.serverTakesRelated(),
+                avatars: try vault.serverTakesAvatars())
+        }
+        if let fetched {
+            cachedAbilities = fetched
+            if keepsDeleted == nil && fetched.namesPasswords { keepsDeleted = true }
+            return fetched
+        }
+        return cachedAbilities ?? LocalAbilities(
+            namesPasswords: false, tiles: false, websiteIcons: false,
+            signIn: false, related: false, archive: false, avatars: false)
     }
 
     /// Archives logins whose accounts are no longer in use, for everyone who has them, with
@@ -3610,26 +4036,21 @@ final class AppModel {
             arriving: while let (index, icon) = await group.next() {
                 let job = jobs[index]
                 if Task.isCancelled { break }
-                if icon == nil { sitesWithout.append(job.site) }
-                for id in job.itemIds {
-                    if let icon {
-                        if Task.isCancelled { break arriving }
-                        do {
-                            switch try await saveTileImage(icon, to: id) {
-                            case .saved:
-                                got += 1
-                                show(icon, on: id)
-                            case .conflict:
-                                changedFirst += 1
-                            }
-                        } catch {
-                            problem = describe(error)
-                            break arriving
-                        }
+                if let icon {
+                    do {
+                        let outcome = try await saveTileImages(icon, to: job.itemIds)
+                        got += Int(outcome.changed)
+                        changedFirst += Int(outcome.changedFirst)
+                        showTileIcon(icon, on: Set(job.itemIds))
+                    } catch {
+                        problem = describe(error)
+                        break arriving
                     }
-                    iconChange?.done += 1
-                    iconChange?.waiting.remove(id)
+                } else {
+                    sitesWithout.append(job.site)
                 }
+                iconChange?.done += job.itemIds.count
+                iconChange?.waiting.subtract(job.itemIds)
                 start()
             }
             group.cancelAll()
@@ -3668,23 +4089,49 @@ final class AppModel {
         defer { iconChange = nil }
         var changedFirst = 0
         var problem: String?
-        for id in ids {
-            if Task.isCancelled { break }
-            #if DEBUG
-            if isDemo { try? await Task.sleep(for: demoIconDelay) }
-            #endif
-            do {
-                switch try await saveTileImage(png, to: id) {
-                case .saved: show(png, on: id)
-                case .conflict: changedFirst += 1
+        #if DEBUG
+        if isDemo {
+            for id in ids {
+                if Task.isCancelled { break }
+                try? await Task.sleep(for: demoIconDelay)
+                showTileIcon(png, on: [id])
+                iconChange?.done += 1
+                iconChange?.waiting.remove(id)
+            }
+        } else {
+            let chunkSize = 100
+            for start in stride(from: 0, to: ids.count, by: chunkSize) {
+                if Task.isCancelled { break }
+                let chunk = Array(ids[start..<min(start + chunkSize, ids.count)])
+                do {
+                    let result = try await saveTileImages(png, to: chunk)
+                    changedFirst += Int(result.changedFirst)
+                    showTileIcon(png, on: Set(chunk))
+                } catch {
+                    problem = describe(error)
+                    break
                 }
+                iconChange?.done += chunk.count
+                iconChange?.waiting.subtract(chunk)
+            }
+        }
+        #else
+        let chunkSize = 100
+        for start in stride(from: 0, to: ids.count, by: chunkSize) {
+            if Task.isCancelled { break }
+            let chunk = Array(ids[start..<min(start + chunkSize, ids.count)])
+            do {
+                let result = try await saveTileImages(png, to: chunk)
+                changedFirst += Int(result.changedFirst)
+                showTileIcon(png, on: Set(chunk))
             } catch {
                 problem = describe(error)
                 break
             }
-            iconChange?.done += 1
-            iconChange?.waiting.remove(id)
+            iconChange?.done += chunk.count
+            iconChange?.waiting.subtract(chunk)
         }
+        #endif
         // Locked meanwhile: nothing to reload or say.
         guard stillUnlocked else { return }
         await reloadAfterIcons()
@@ -3700,20 +4147,49 @@ final class AppModel {
         defer { iconChange = nil }
         var changedFirst = 0
         var problem: String?
-        for id in ids {
-            if Task.isCancelled { break }
-            do {
-                switch try await resetTile(of: id) {
-                case .saved: showLetter(on: id)
-                case .conflict: changedFirst += 1
+        #if DEBUG
+        if isDemo {
+            for id in ids {
+                if Task.isCancelled { break }
+                try? await Task.sleep(for: demoIconDelay)
+                showLetters(on: [id])
+                iconChange?.done += 1
+                iconChange?.waiting.remove(id)
+            }
+        } else {
+            let chunkSize = 100
+            for start in stride(from: 0, to: ids.count, by: chunkSize) {
+                if Task.isCancelled { break }
+                let chunk = Array(ids[start..<min(start + chunkSize, ids.count)])
+                do {
+                    let result = try await perform { try $0.resetTiles(itemIds: chunk) }
+                    changedFirst += Int(result.changedFirst)
+                    showLetters(on: Set(chunk))
+                } catch {
+                    problem = describe(error)
+                    break
                 }
+                iconChange?.done += chunk.count
+                iconChange?.waiting.subtract(chunk)
+            }
+        }
+        #else
+        let chunkSize = 100
+        for start in stride(from: 0, to: ids.count, by: chunkSize) {
+            if Task.isCancelled { break }
+            let chunk = Array(ids[start..<min(start + chunkSize, ids.count)])
+            do {
+                let result = try await perform { try $0.resetTiles(itemIds: chunk) }
+                changedFirst += Int(result.changedFirst)
+                showLetters(on: Set(chunk))
             } catch {
                 problem = describe(error)
                 break
             }
-            iconChange?.done += 1
-            iconChange?.waiting.remove(id)
+            iconChange?.done += chunk.count
+            iconChange?.waiting.subtract(chunk)
         }
+        #endif
         // Locked meanwhile: nothing to reload or say.
         guard stillUnlocked else { return }
         await reloadAfterIcons()
@@ -3756,38 +4232,49 @@ final class AppModel {
         return try await perform { try $0.websiteIconJobs(itemIds: ids) }
     }
 
-    private func saveTileImage(_ icon: Data, to id: ItemSummary.ID) async throws -> SaveOutcome {
-        #if DEBUG
-        if isDemo { return .saved(version: 2) }
-        #endif
-        return try await perform { try $0.setTileImage(itemId: id, png: icon) }
-    }
-
-    private func resetTile(of id: ItemSummary.ID) async throws -> SaveOutcome {
+    private func saveTileImages(_ icon: Data, to ids: [ItemSummary.ID]) async throws -> ChangedLogins {
         #if DEBUG
         if isDemo {
-            try? await Task.sleep(for: demoIconDelay)
-            return .saved(version: 2)
+            return ChangedLogins(
+                changed: UInt32(ids.count), unchanged: 0, viewOnly: 0, changedFirst: 0)
         }
         #endif
-        return try await perform { try $0.resetTile(itemId: id) }
+        let updates = ids.map { TileImageUpdate(itemId: $0, png: icon) }
+        return try await perform { try $0.setTileImages(updates: updates) }
     }
 
-    /// A login's new website icon on its tile at once, before the list is read again.
-    private func show(_ icon: Data, on id: ItemSummary.ID) {
+    /// Logins' new website icon on their tiles at once, in a single state update that skips
+    /// rebuilding search text and fuzzy buffers.
+    private func showTileIcon(_ icon: Data, on ids: Set<ItemSummary.ID>) {
+        guard !ids.isEmpty else { return }
         let imageID = tileImageId(png: icon)
         TileImages.shared.keep(icon, as: imageID)
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].tileImageId = imageID
-        items[index].tileIcon = ""
+        var updated = items
+        var any = false
+        for id in ids {
+            if let index = snapshot.itemIndexByID[id] {
+                updated[index].tileImageId = imageID
+                updated[index].tileIcon = ""
+                any = true
+            }
+        }
+        if any { applyTileUpdates(updated) }
     }
 
-    /// A login's letter back on its tile at once, before the list is read again.
-    private func showLetter(on id: ItemSummary.ID) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].tileColor = ""
-        items[index].tileIcon = ""
-        items[index].tileImageId = ""
+    /// Logins' letters back on their tiles at once, in a single state update.
+    private func showLetters(on ids: Set<ItemSummary.ID>) {
+        guard !ids.isEmpty else { return }
+        var updated = items
+        var any = false
+        for id in ids {
+            if let index = snapshot.itemIndexByID[id] {
+                updated[index].tileColor = ""
+                updated[index].tileIcon = ""
+                updated[index].tileImageId = ""
+                any = true
+            }
+        }
+        if any { applyTileUpdates(updated) }
     }
 
     /// Whether the vault is still open, as it may not be after waiting for something.
@@ -3896,8 +4383,7 @@ final class AppModel {
     /// there already, and only to a folder you can do more in than view.
     func movable(_ ids: [ItemSummary.ID], to folder: String?) -> [ItemSummary] {
         guard folder.map({ folderRoles[$0] != .view }) ?? true else { return [] }
-        let wanted = Set(ids)
-        return items.filter { wanted.contains($0.id) && canMove($0) && $0.folder != folder }
+        return items(withIDs: Set(ids)).filter { canMove($0) && $0.folder != folder }
     }
 
     /// Moves logins dropped on a folder, asking first if that changes anyone's access but
@@ -3962,19 +4448,41 @@ final class AppModel {
         selectedItemIDs = selectedItemIDs.filter { shown.contains($0) || !ids.contains($0) }
         var notes: [String] = []
         do {
-            for login in move.logins {
-                #if DEBUG
-                if isDemo {
+            #if DEBUG
+            if isDemo {
+                for _ in move.logins {
                     try? await Task.sleep(for: demoMoveDelay)
-                    continue
                 }
-                #endif
+            } else if move.logins.count == 1, let login = move.logins.first {
                 let id = login.id
                 let outcome = try await perform { try $0.moveLogin(itemId: id, toFolder: move.folder) }
                 if let note = conflictNote(outcome, doing: "\u{201C}\(login.name)\u{201D} wasn't moved") {
                     notes.append(note)
                 }
+            } else if !move.logins.isEmpty {
+                let itemIds = move.logins.map(\.id)
+                let target = move.folder
+                let moved = try await perform { try $0.moveLogins(itemIds: itemIds, toFolder: target) }
+                if moved.changedFirst > 0 {
+                    notes.append(Self.changedFirstNote(Int(moved.changedFirst), kept: "folder"))
+                }
             }
+            #else
+            if move.logins.count == 1, let login = move.logins.first {
+                let id = login.id
+                let outcome = try await perform { try $0.moveLogin(itemId: id, toFolder: move.folder) }
+                if let note = conflictNote(outcome, doing: "\u{201C}\(login.name)\u{201D} wasn't moved") {
+                    notes.append(note)
+                }
+            } else if !move.logins.isEmpty {
+                let itemIds = move.logins.map(\.id)
+                let target = move.folder
+                let moved = try await perform { try $0.moveLogins(itemIds: itemIds, toFolder: target) }
+                if moved.changedFirst > 0 {
+                    notes.append(Self.changedFirstNote(Int(moved.changedFirst), kept: "folder"))
+                }
+            }
+            #endif
         } catch {
             notes.append(describe(error))
         }
@@ -4169,7 +4677,7 @@ final class AppModel {
         }
         let names = Set(chosen.map(\.name))
         unselect(folders: names.contains)
-        if let id = selectedItemID, let folder = items.first(where: { $0.id == id })?.folder,
+        if let id = selectedItemID, let folder = item(id: id)?.folder,
             names.contains(folder)
         {
             selectedItemID = nil
@@ -4498,9 +5006,8 @@ final class AppModel {
             return
         }
         #endif
-        for entry in toChange(for: item) {
-            try await perform { try $0.dismissToChange(itemId: entry.itemId, userId: entry.userId) }
-        }
+        let id = item.id
+        _ = try await perform { try $0.dismissItemToChange(itemId: id) }
         await reloadLocal()
     }
 
@@ -4848,12 +5355,29 @@ final class AppModel {
 
     private func reloadLocal(checkingHealth: Bool = true) async {
         do {
-            update(\.items, to: try await perform { try $0.items() })
-            update(\.groups, to: try await perform { try $0.groups() }.sorted { $0.name < $1.name })
-            update(\.toChange, to: try await perform { try $0.toChange() })
-            let tooNew = try await perform { try $0.tooNew() }
-            if tooNew > 0 && message == nil {
-                message = "\(tooNew == 1 ? "A login is" : "\(tooNew) logins are") from a newer "
+            let (raw, built, sortedGroups, sortedFolders) = try await perform { vault in
+                let raw = try vault.localSnapshot()
+                let built = VaultSnapshot.build(
+                    items: raw.items, archivedFolders: Set(raw.archivedFolders))
+                let sortedGroups = raw.groups.sorted { $0.name < $1.name }
+                let sortedFolders = raw.folders.map(\.name).sorted()
+                return (raw, built, sortedGroups, sortedFolders)
+            }
+            update(\.identity, to: raw.identity)
+            update(\.users, to: raw.knownUsers)
+            update(\.kitDevices, to: raw.kitDevices)
+            update(\.kitChange, to: raw.kitChange)
+            update(\.ownerChangeNotice, to: raw.ownerChangeNotice)
+            cachedAbilities = raw.abilities
+            if keepsDeleted == nil && raw.abilities.namesPasswords {
+                keepsDeleted = true
+            }
+            applyBuiltSnapshot(built)
+            checkEditingItemStillPresent()
+            update(\.groups, to: sortedGroups)
+            update(\.toChange, to: raw.toChange)
+            if raw.tooNew > 0 && message == nil {
+                message = "\(raw.tooNew == 1 ? "A login is" : "\(raw.tooNew) logins are") from a newer "
                     + "Keystead and can't be shown. Update Keystead to see them."
             }
             localRevision += 1
@@ -4862,12 +5386,12 @@ final class AppModel {
             if checkingHealth {
                 Task { await checkHealth(quietly: section != .health) }
             }
-            let summaries = try await perform { try $0.folderSummaries() }
+            let summaries = raw.folders
             update(
                 \.folderIDs,
                 to: Dictionary(summaries.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a }))
             restoreExpandedFolders()
-            update(\.folders, to: summaries.map(\.name).sorted())
+            update(\.folders, to: sortedFolders)
             update(
                 \.folderRoles,
                 to: Dictionary(summaries.map { ($0.name, $0.role) }, uniquingKeysWith: { a, _ in a }))

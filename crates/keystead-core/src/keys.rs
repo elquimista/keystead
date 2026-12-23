@@ -327,6 +327,7 @@ fn personal_key_aad(user: UserId) -> Vec<u8> {
 
 /// An account's personal key on its own: in escrow with the team owner, or an earlier
 /// one brought back after a recovery, to open the account's own items sealed with it.
+#[derive(Clone)]
 pub struct PersonalKey(Zeroizing<[u8; 32]>);
 
 impl PersonalKey {
@@ -436,32 +437,44 @@ impl Key32 {
 /// as a device does with signed entries at each sync, costs a SHA-256 hash rather than an
 /// Ed25519 verification. Each is remembered by a digest of the key, the message and the
 /// signature together, so it vouches for that signature alone; bad ones aren't remembered.
-/// In memory only, up to [`CheckedSignatures::MAX`], then started again.
+/// In memory only, in two generations of [`CheckedSignatures::MAX`] each, rotating the
+/// older generation out when the current one fills so vaults larger than one generation do
+/// not thrash from cold.
 #[derive(Debug, Default)]
-pub struct CheckedSignatures(Mutex<HashSet<[u8; 32]>>);
+pub struct CheckedSignatures(Mutex<CheckedSet>);
+
+#[derive(Debug, Default)]
+struct CheckedSet {
+    current: HashSet<[u8; 32]>,
+    older: HashSet<[u8; 32]>,
+}
 
 impl CheckedSignatures {
-    /// About 4 MB at most.
+    /// Entries per generation (two generations kept: about 8 MB at most).
     pub const MAX: usize = 100_000;
 
     fn contains(&self, id: &[u8; 32]) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(id)
+        let checked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        checked.current.contains(id) || checked.older.contains(id)
     }
 
     fn insert(&self, id: [u8; 32]) {
         let mut checked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if checked.len() >= Self::MAX {
-            checked.clear();
+        if checked.current.contains(&id) || checked.older.contains(&id) {
+            return;
         }
-        checked.insert(id);
+        if checked.current.len() >= Self::MAX {
+            let mut recycled = std::mem::take(&mut checked.older);
+            recycled.clear();
+            checked.older = std::mem::replace(&mut checked.current, recycled);
+        }
+        checked.current.insert(id);
     }
 
-    /// How many it remembers.
+    /// How many unique signatures it currently remembers across both generations.
     pub fn len(&self) -> usize {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+        let checked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        checked.current.len() + checked.older.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -523,6 +536,16 @@ impl AccountPublicKeys {
             .map_err(|_| Error::BadSignature)
     }
 
+    /// Whether `checked` already remembers this signature as good for these keys.
+    pub(crate) fn is_checked(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+        checked: &CheckedSignatures,
+    ) -> bool {
+        checked.contains(&checked_signature_id(&self.signing.0, message, signature))
+    }
+
     /// [`verify`](Self::verify), skipping the check for a signature `checked` already
     /// found good, and remembering this one if it is.
     pub fn verify_checked(
@@ -531,11 +554,7 @@ impl AccountPublicKeys {
         signature: &[u8],
         checked: &CheckedSignatures,
     ) -> Result<(), Error> {
-        let id: [u8; 32] = Sha256::digest(transcript(
-            CHECKED_SIGNATURE,
-            &[&self.signing.0, message, signature],
-        ))
-        .into();
+        let id = checked_signature_id(&self.signing.0, message, signature);
         if checked.contains(&id) {
             return Ok(());
         }
@@ -571,6 +590,20 @@ impl AccountPublicKeys {
 /// The first 80 bits of a digest as five groups of four hex digits: "1a2b-3c4d-…".
 /// How long a fingerprint was before 0.20.0: five groups of four, with their dashes.
 const EARLIER_FINGERPRINT_LEN: usize = 24;
+
+fn checked_signature_id(signing: &[u8; 32], message: &[u8], signature: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for part in [
+        CHECKED_SIGNATURE.as_bytes(),
+        signing.as_slice(),
+        message,
+        signature,
+    ] {
+        hasher.update((part.len() as u32).to_be_bytes());
+        hasher.update(part);
+    }
+    hasher.finalize().into()
+}
 
 /// A fingerprint as typed or read out, in the form `fingerprint` gives, whatever spacing,
 /// dashes or case were used: "AB12 cd34ef56 7890-abcd" becomes "ab12-cd34-ef56-7890-abcd".
@@ -686,7 +719,7 @@ fn transfer_aad(transfer: &str, key: &Key32) -> Vec<u8> {
 
 /// The symmetric key of one folder. It seals the folder's info and the keys of the items
 /// in it. (Format 1 items were encrypted with it directly.)
-#[derive(Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct FolderKey([u8; 32]);
 
 impl FolderKey {
@@ -1176,23 +1209,38 @@ mod tests {
     }
 
     #[test]
-    fn checked_signatures_start_again_when_full() {
+    fn checked_signatures_rotate_generations_when_full() {
         let keys = AccountKeys::derive(&AccountSecret::generate());
         let checked = CheckedSignatures::default();
+        let make_id = |index: usize, tag: u8| -> [u8; 32] {
+            [index as u8, (index >> 8) as u8, (index >> 16) as u8, tag]
+                .repeat(8)
+                .try_into()
+                .unwrap()
+        };
         for index in 0..CheckedSignatures::MAX {
-            checked.insert(
-                [index as u8, (index >> 8) as u8, (index >> 16) as u8, 1]
-                    .repeat(8)
-                    .try_into()
-                    .unwrap(),
-            );
+            checked.insert(make_id(index, 1));
         }
         assert_eq!(checked.len(), CheckedSignatures::MAX);
+        // Rotating into the second generation preserves the first generation instead of
+        // wiping all 100k remembered signatures at once.
         let signature = keys.sign(b"one more");
         keys.public()
             .verify_checked(b"one more", signature.as_slice(), &checked)
             .unwrap();
-        assert_eq!(checked.len(), 1);
+        assert_eq!(checked.len(), CheckedSignatures::MAX + 1);
+        assert!(checked.contains(&make_id(0, 1)));
+
+        // Filling the second generation and inserting one more drops the oldest generation
+        // while keeping the recent one bounded below 2 * MAX.
+        for index in 1..CheckedSignatures::MAX {
+            checked.insert(make_id(index, 2));
+        }
+        assert_eq!(checked.len(), CheckedSignatures::MAX * 2);
+        checked.insert(make_id(0, 3));
+        assert_eq!(checked.len(), CheckedSignatures::MAX + 1);
+        assert!(!checked.contains(&make_id(0, 1)));
+        assert!(checked.contains(&make_id(1, 2)));
     }
 
     #[test]

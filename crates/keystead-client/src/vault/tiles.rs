@@ -10,7 +10,7 @@ use anyhow::Result;
 use keystead_core::api::Role;
 use keystead_core::ids::ItemId;
 
-use super::{EditOutcome, Vault};
+use super::{ArchivedMany, BATCH_LOGINS, EditOutcome, NewVersion, People, Vault, without_password};
 use crate::icons::{main_site_of, site_of};
 
 /// A site whose icon some logins can take, fetched once for them all.
@@ -32,11 +32,14 @@ pub fn tile_image_id(image: &[u8]) -> String {
     if image.is_empty() {
         return String::new();
     }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = <sha2::Sha256 as sha2::Digest>::digest(image);
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let mut out = [0u8; 16];
+    for (i, &byte) in digest[..8].iter().enumerate() {
+        out[i * 2] = HEX[usize::from(byte >> 4)];
+        out[i * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+    }
+    String::from_utf8(out.to_vec()).expect("hex digits are valid UTF-8")
 }
 
 impl Vault {
@@ -45,6 +48,7 @@ impl Vault {
     /// Ones that aren't here any more are left out, as are the rest.
     pub fn website_icon_jobs(&self, item_ids: &[ItemId]) -> Result<Vec<WebsiteIconJob>> {
         let roles = self.profile.role_lookup();
+        let _ = self.ensure_overviews();
         let mut jobs: Vec<WebsiteIconJob> = Vec::new();
         let mut by_site: HashMap<String, usize> = HashMap::new();
         for &item_id in item_ids {
@@ -54,11 +58,17 @@ impl Vault {
             if roles.item_role(item) == Role::View {
                 continue;
             }
-            let overview = item.open_overview(&self.item_key(item)?)?;
-            if !overview.tile_image.is_empty() {
+            let (has_image, url) = match self.cached_overview(item) {
+                Some(cached) => (!cached.tile_image_id.is_empty(), cached.url.clone()),
+                None => {
+                    let overview = item.open_overview(&self.item_key(item)?)?;
+                    (!overview.tile_image.is_empty(), overview.url)
+                }
+            };
+            if has_image {
                 continue;
             }
-            let Some(site) = site_of(&overview.url) else {
+            let Some(site) = site_of(&url) else {
                 continue;
             };
             match by_site.get(&site) {
@@ -67,7 +77,7 @@ impl Vault {
                     by_site.insert(site.clone(), jobs.len());
                     jobs.push(WebsiteIconJob {
                         site,
-                        url: overview.url,
+                        url,
                         saved: None,
                         item_ids: vec![item_id],
                     });
@@ -102,7 +112,22 @@ impl Vault {
         if sites.is_empty() {
             return kept;
         }
+        let _ = self.ensure_overviews();
         for item in self.openable_items() {
+            if kept.len() == sites.len() {
+                break;
+            }
+            if let Some(cached) = self.cached_overview(item) {
+                if cached.tile_image_id.is_empty() {
+                    continue;
+                }
+                let Some(site) = site_of(&cached.url).filter(|site| sites.contains(site)) else {
+                    continue;
+                };
+                if kept.contains_key(&site) {
+                    continue;
+                }
+            }
             let Some(overview) = self
                 .item_key(item)
                 .ok()
@@ -150,6 +175,75 @@ impl Vault {
         overview.tile_icon.clear();
         overview.tile_image = Vec::new().into();
         self.update(item_id, &overview, &details)
+    }
+
+    /// Sets website/tile pictures on several logins at once, after one sync, in batch
+    /// requests with a single profile write at the end.
+    pub fn set_tile_images(&mut self, updates: &[(ItemId, Vec<u8>)]) -> Result<ArchivedMany> {
+        self.check_server_takes_items()?;
+        self.sync_first()?;
+        let mut summary = ArchivedMany::default();
+        let editable = {
+            let roles = self.profile.role_lookup();
+            let mut editable = Vec::with_capacity(updates.len());
+            for (item_id, png) in updates {
+                let current = self.live_item(*item_id)?.clone();
+                if roles.item_role(&current) < Role::Edit {
+                    summary.view_only += 1;
+                    continue;
+                }
+                editable.push((current, png.as_slice()));
+            }
+            editable
+        };
+        let mut edits = Vec::new();
+        for (current, png) in editable {
+            let key = self.item_key(&current)?;
+            let mut overview = current.open_overview(&key)?;
+            if overview.tile_image.as_slice() == png && overview.tile_icon.is_empty() {
+                summary.unchanged += 1;
+                continue;
+            }
+            overview.tile_image = png.to_vec().into();
+            overview.tile_icon.clear();
+            let overview = self.prepare_overview(&overview)?;
+            let details = without_password(
+                &overview,
+                self.prepare_details(current.open_details(&key)?)?,
+            );
+            edits.push((current, overview, details));
+        }
+        let step_size = (edits.len() / 20).clamp(50, BATCH_LOGINS);
+        for step in edits.chunks(step_size) {
+            let mut versions = Vec::with_capacity(step.len());
+            for (current, overview, details) in step {
+                let (item, ..) =
+                    self.seal_version_with_pw(current, overview, details, People::Same, false)?;
+                versions.push(NewVersion::plain(current.clone(), item));
+            }
+            let (saved, changed_first) = self.put_versions(versions)?;
+            summary.changed += saved.len();
+            summary.changed_first += changed_first.len();
+        }
+        self.save()?;
+        Ok(summary)
+    }
+
+    /// Resets several logins' tiles to their letter on the automatic colour in batches,
+    /// after one sync, with a single profile write.
+    pub fn reset_tiles(&mut self, item_ids: &[ItemId]) -> Result<ArchivedMany> {
+        self.change_many(item_ids, |overview| {
+            if overview.tile_color.is_empty()
+                && overview.tile_icon.is_empty()
+                && overview.tile_image.is_empty()
+            {
+                return false;
+            }
+            overview.tile_color.clear();
+            overview.tile_icon.clear();
+            overview.tile_image = Vec::new().into();
+            true
+        })
     }
 
     /// The outcome of a change that had nothing to change: the version there is.

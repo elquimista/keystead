@@ -142,9 +142,7 @@ private struct DetailPane: View {
     /// list has logins. Each row already says what's wrong with its login.
     private var sectionAbout: String? {
         switch model.section {
-        case .archive where model.items.contains(where: { item in
-            item.isArchived && item.folder.map { model.archivedFolder(containing: $0) == nil } != false
-        }):
+        case .archive where model.hasStandaloneArchivedLogins:
             "These logins' accounts are no longer in use. Each is kept as it was, for everyone "
                 + "who has it; Unarchive brings one back."
         case .toChange where !model.toChangeByItem.isEmpty:
@@ -167,7 +165,7 @@ private struct DetailPane: View {
             LoginDetail(model: model, item: item)
                 .id(item.id == AppModel.newLoginID ? model.newLoginStart.uuidString : item.id)
         } else if model.section == .people {
-            if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
+            if let id = model.selectedUserID, let user = model.user(id: id) {
                 PersonDetail(model: model, user: user)
             } else if let invite = model.invites.first(where: { $0.id == model.selectedInviteID }) {
                 InviteDetail(model: model, invite: invite)
@@ -216,23 +214,26 @@ private struct DetailPane: View {
                 }
                 .toolbar { GroupActions(model: model, group: nil) }
             }
-        } else if let item = model.items.first(where: { $0.id == model.selectedItemID }) {
+        } else if let item = model.selectedItem {
             LoginDetail(model: model, item: item)
                 .id(item.id)
-        } else if !model.selectedItems.isEmpty {
-            SeveralSelected(model: model, logins: model.selectedItems)
-            .toolbar { LoginActions(model: model, item: nil) }
         } else {
-            NothingSelected {
-                ContentUnavailableView {
-                    Label("No Login Selected", systemImage: "key.horizontal")
-                } description: {
-                    if let about = sectionAbout {
-                        Text(about)
+            let several = model.selectedItems
+            if !several.isEmpty {
+                SeveralSelected(model: model, logins: several)
+                    .toolbar { LoginActions(model: model, item: nil) }
+            } else {
+                NothingSelected {
+                    ContentUnavailableView {
+                        Label("No Login Selected", systemImage: "key.horizontal")
+                    } description: {
+                        if let about = sectionAbout {
+                            Text(about)
+                        }
                     }
                 }
+                .toolbar { LoginActions(model: model, item: nil) }
             }
-            .toolbar { LoginActions(model: model, item: nil) }
         }
     }
 }
@@ -356,7 +357,7 @@ extension VaultView {
     fileprivate func keepOrBringBackSelection() {
         let section = model.section ?? .allLogins
         guard Self.listsLogins(section) else { return }
-        var listed = Set(model.items(matching: search, in: section).map(\.id))
+        var listed = Set(model.listedItems(matching: search, in: section).map(\.id))
         if let newLogin = model.newLogin { listed.insert(newLogin.id) }
         if model.showsArchivedInFolders && search.trimmed.isEmpty {
             listed.formUnion(model.archivedLogins(in: section).map(\.id))
@@ -807,7 +808,7 @@ private struct FolderRow: View {
             if model.archivedFolder(containing: folder) == nil {
                 // Something to archive: an empty folder is for deleting.
                 Button("Archive Folder…") { model.sheet = .archiveFolder(folder) }
-                    .disabled(model.logins(inside: folder).isEmpty)
+                    .disabled(!model.hasLogins(inside: folder))
             }
             Button("Delete Folder…", role: .destructive) {
                 model.show(.deleteFolders([folder]), making: [folder])
@@ -930,32 +931,18 @@ private struct KeepsListsPlace: NSViewRepresentable {
     }
 
     func updateNSView(_ keeper: Keeper, context: Context) {
-        keeper.rows = rows
-        keeper.selectedRows = selectedRows
-        keeper.selectionChanged(to: selection)
-        keeper.query = query
+        keeper.update(
+            section: section, rows: rows, selectedRows: selectedRows,
+            selection: selection, query: query)
     }
 
     final class Keeper: BehindList {
         private let model: AppModel
-        private let section: AppModel.Section
+        private var section: AppModel.Section
         private var selection: Set<ItemSummary.ID>?
         var rows = 0
         var selectedRows: [Int] = []
-        var query = "" {
-            didSet {
-                guard query != oldValue, placed else { return }
-                // Once the table has them: a search's results from the top. Cancelled, the
-                // whole list shows the login picked from them, and that's where it is now.
-                onceRowsAreIn = query.isEmpty
-                    ? { [weak self] in
-                        self?.revealSelection()
-                        self?.remember()
-                    }
-                    : { [weak self] in self?.showTop() }
-                DispatchQueue.main.async { [weak self] in self?.runOnceRowsAreIn() }
-            }
-        }
+        private var query = ""
         private var searching: Bool { !query.isEmpty }
         /// What's to happen once the table has the rows SwiftUI is giving it.
         private var onceRowsAreIn: (() -> Void)?
@@ -987,12 +974,40 @@ private struct KeepsListsPlace: NSViewRepresentable {
             super.viewWillMove(toWindow: newWindow)
         }
 
-        func selectionChanged(to selection: Set<ItemSummary.ID>) {
-            guard selection != self.selection else { return }
-            self.selection = selection
-            // Once the table has it.
-            if placed {
+        func update(
+            section newSection: AppModel.Section, rows newRows: Int,
+            selectedRows newSelectedRows: [Int], selection newSelection: Set<ItemSummary.ID>,
+            query newQuery: String
+        ) {
+            let sectionChanged = newSection != section
+            let queryChanged = newQuery != query
+            let selectionChanged = newSelection != selection
+            rows = newRows
+            selectedRows = newSelectedRows
+            selection = newSelection
+            query = newQuery
+
+            if sectionChanged {
+                section = newSection
+                placed = false
+                onceRowsAreIn = nil
+                placeOnceRowsAreIn()
+                DispatchQueue.main.async { [weak self] in self?.placeOnceRowsAreIn() }
+                return
+            }
+            if selectionChanged, placed {
                 DispatchQueue.main.async { [weak self] in self?.revealSelection() }
+            }
+            if queryChanged, placed {
+                // Once the table has them: a search's results from the top. Cancelled, the
+                // whole list shows the login picked from them, and that's where it is now.
+                onceRowsAreIn = query.isEmpty
+                    ? { [weak self] in
+                        self?.revealSelection()
+                        self?.remember()
+                    }
+                    : { [weak self] in self?.showTop() }
+                DispatchQueue.main.async { [weak self] in self?.runOnceRowsAreIn() }
             }
         }
 
@@ -1020,6 +1035,14 @@ private struct KeepsListsPlace: NSViewRepresentable {
                     DispatchQueue.main.async { self?.runOnceRowsAreIn() }
                 }
             })
+            if let clip = table.enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.remember() }
+                })
+            }
             placeOnceRowsAreIn()
         }
 
@@ -1036,14 +1059,19 @@ private struct KeepsListsPlace: NSViewRepresentable {
         }
 
         private func placeOnceRowsAreIn() {
-            guard !placed, let table, table.numberOfRows > 0,
-                  let scroll = table.enclosingScrollView
-            else { return }
+            guard !placed, let table, let scroll = table.enclosingScrollView else { return }
+            if rows == 0 && table.numberOfRows == 0 {
+                placed = true
+                return
+            }
+            guard table.numberOfRows > 0, (rows == 0 || table.numberOfRows == rows) else { return }
             placed = true
             // A search's results, from the top.
             let place = searching ? nil : model.scrolledBySection[section]
             if let place, place.row < table.numberOfRows {
                 setTop(of: scroll) { table.rect(ofRow: place.row).minY + place.down }
+            } else {
+                showTop()
             }
             // A login brought from another row is shown. Back with the one this row was left
             // with, it's left where it was, even if scrolled away from.
@@ -1056,20 +1084,12 @@ private struct KeepsListsPlace: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.selectRowsOutOfView() }
             // From now on, wherever it's scrolled to is this row's place.
             remember()
-            let clip = scroll.contentView
-            clip.postsBoundsChangedNotifications = true
-            observers.append(NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.remember() }
-            })
         }
 
         private func remember() {
-            // Not while the list is taken down: its table is gone from its scroll view, or
-            // another row's list is shown. Nor in a search's results, which aren't the row's
-            // list.
-            guard !searching, isShown, let table, let scroll = table.enclosingScrollView,
+            // Not while the list is taken down or switching sections, nor in a search's
+            // results, which aren't the row's list.
+            guard placed, !searching, isShown, let table, let scroll = table.enclosingScrollView,
                   scroll.documentView != nil
             else { return }
             let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
@@ -1256,7 +1276,7 @@ private struct LoginList: View {
     }
 
     var body: some View {
-        let saved = model.items(matching: search, in: section)
+        let saved = model.listedItems(matching: search, in: section)
         // A new login being added comes first, as Contacts puts a new card.
         let items = (model.newLogin.map { [$0] } ?? []) + saved
         // Rows only, like every other list; what a section is for shows in the login pane
@@ -1311,13 +1331,15 @@ private struct LoginList: View {
         // The new login has none of these until it's saved.
         .contextMenu(forSelectionType: ItemSummary.ID.self) { ids in
             // The Login menu's items, for the logins clicked.
-            let chosen = (saved + archived).filter { ids.contains($0.id) }
+            let chosen = ids.count == 1
+                ? ids.compactMap(model.item(id:))
+                : (saved.filter { ids.contains($0.id) } + archived.filter { ids.contains($0.id) })
             if !chosen.isEmpty {
                 LoginMenuItems(model: model, logins: chosen)
             }
         } primaryAction: { ids in
             // Double-click or Return copies the password.
-            if ids.count == 1, let item = (saved + archived).first(where: { ids.contains($0.id) }) {
+            if ids.count == 1, let id = ids.first, let item = model.item(id: id) {
                 Task { await model.copyPassword(of: item) }
             }
         }
@@ -1337,13 +1359,11 @@ private struct LoginList: View {
                 model.sheet = .deleteLogin(item)
             }
         }
-        // Logins added or deleted slide in and out; typing a search doesn't animate.
-        .animation(.snappy(duration: 0.25), value: model.items.count)
+        // Logins added or deleted slide in and out on short lists; typing a search or changing
+        // thousands of rows doesn't animate.
+        .animation(shown.count < 200 ? .snappy(duration: 0.25) : nil, value: model.items.count)
         // Logins dropped on a folder: moved on screen at once, sliding out of a folder's list.
-        .animation(.snappy(duration: 0.25), value: model.movesShown)
-        // A list of its own for each sidebar row, as each mailbox in Mail has, rather than
-        // one list whose rows change and which stays scrolled to wherever the last one was.
-        .id(section)
+        .animation(shown.count < 200 ? .snappy(duration: 0.25) : nil, value: model.movesShown)
         .background(SearchSession(model: model, text: $search, startedOrEnded: searchStartedOrEnded))
         .overlay {
             // A folder whose logins are all archived shows their heading instead.
@@ -1668,8 +1688,7 @@ private struct LoginDetail: View {
             }
             // The logins that sign in with this one, by Sign in with Google or a code or link sent
             // to its mailbox: what's behind it when it changes or someone leaves.
-            let signingIn = model.items.filter { $0.signInLogin == item.id && !$0.isArchived }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let signingIn = model.signingInLogins(for: item.id)
             if !signingIn.isEmpty {
                 Section {
                     ForEach(signingIn) { login in
@@ -1723,8 +1742,14 @@ private struct LoginDetail: View {
             if model.demoShowsNotes != showsNotes { await reveal(\.showsNotes) }
         }
         #endif
-        .onChange(of: model.items) {
+        .onChange(of: item) {
             // The login may have changed; don't keep showing the old password or notes.
+            details = nil
+            showsPassword = false
+            showsNotes = false
+            shownFields = []
+        }
+        .onChange(of: model.localRevision) {
             details = nil
             showsPassword = false
             showsNotes = false
@@ -1736,7 +1761,7 @@ private struct LoginDetail: View {
     /// who can help, before you're left waiting for a code you won't see.
     private var signInNote: String? {
         guard item.signsIn, !item.signInLogin.isEmpty,
-              !model.items.contains(where: { $0.id == item.signInLogin }),
+              model.item(id: item.signInLogin) == nil,
               !model.recentlyDeleted.contains(where: { $0.itemId == item.signInLogin })
         else { return nil }
         let who = item.owner.map { "\($0), who shared this login," } ?? "Whoever manages it"
@@ -2001,12 +2026,12 @@ private struct SignInLoginPicker: View {
     }
 
     var body: some View {
-        let offered = candidates.compactMap { id in model.items.first { $0.id == id } }
+        let offered = candidates.compactMap(model.item(id:))
         // One chosen from them all shows too, after those offered.
-        let chosen = model.items.first { $0.id == login && !candidates.contains(login) }
+        let chosen = !login.isEmpty && !candidates.contains(login) ? model.item(id: login) : nil
         var first = [LoginPopUp.Choice(id: "", title: "None")]
         // One it's linked to that you can't open stays, as it is.
-        if !login.isEmpty, !model.items.contains(where: { $0.id == login }) {
+        if !login.isEmpty, model.item(id: login) == nil {
             first.append(LoginPopUp.Choice(id: login, title: "A Login You Can\u{2019}t Open"))
         }
         let logins = (offered + [chosen].compactMap { $0 }).map(LoginPopUp.Choice.init)
@@ -2156,10 +2181,11 @@ private struct LoginChooser: View {
     /// word's letters in order ("dreg" for Domain registrar), the best first; by name before
     /// anything is typed. Archived ones aren't, as quick search doesn't find them.
     private func offered() -> [ItemSummary] {
-        model.quickSearch(query, limit: .max).filter {
+        let candidates = model.quickSearch(query, limit: 300).filter {
             $0.id != excluding && $0.id != AppModel.newLoginID && !leavingOut.contains($0.id)
                 && (offersSignIns || !$0.signsIn)
         }
+        return Array(candidates.prefix(250))
     }
 
     var body: some View {
@@ -2301,7 +2327,7 @@ private struct LinkedLoginRow: View {
 
     var body: some View {
         LabeledContent(item.signsInByEmail ? "Mailbox login" : "\(item.signInName) login") {
-            if let login = model.items.first(where: { $0.id == item.signInLogin }) {
+            if let login = model.item(id: item.signInLogin) {
                 Button {
                     model.showLogin(login.id)
                 } label: {
@@ -2392,16 +2418,7 @@ private struct RelatedSection: View {
     let item: ItemSummary
 
     var body: some View {
-        let linking = model.items
-            .filter { login in
-                login.id != item.id
-                    && login.related.contains { $0.login == item.id }
-                    && !item.related.contains { $0.login == login.id }
-            }
-            .sorted {
-                ($0.isArchived ? 1 : 0, $0.name.localizedLowercase)
-                    < ($1.isArchived ? 1 : 0, $1.name.localizedLowercase)
-            }
+        let linking = model.linkingLogins(for: item)
         if !item.related.isEmpty || !linking.isEmpty {
             Section {
                 ForEach(item.related, id: \.login) { related in
@@ -2435,7 +2452,7 @@ private struct RelatedRow: View {
     let label: String
 
     var body: some View {
-        if let login = model.items.first(where: { $0.id == loginID }) {
+        if let login = model.item(id: loginID) {
             Button {
                 model.showLogin(login.id)
             } label: {
@@ -2584,7 +2601,7 @@ private struct RelatedEditorRow: View {
                 .focused(labelFocus, equals: link.id)
             LoginPopUp(
                 sections: [
-                    [model.items.first { $0.id == link.login }.map(LoginPopUp.Choice.init)
+                    [model.item(id: link.login).map(LoginPopUp.Choice.init)
                         ?? LoginPopUp.Choice(id: link.login, title: "A Login You Can\u{2019}t Open")],
                     [LoginPopUp.Choice(id: Self.another, title: "Choose Another Login\u{2026}")],
                 ],
@@ -2776,11 +2793,12 @@ private struct LoginEditor: View {
         .toolbar { LoginActions(model: model, item: item) }
         .task {
             await load()
-            canNamePassword = await model.serverNamesPasswords()
-            canTile = await model.serverTakesTiles()
-            canUseWebsiteIcon = await model.serverTakesWebsiteIcons()
-            canSignIn = await model.serverTakesSignIn()
-            canRelate = await model.serverTakesRelated()
+            let abilities = await model.editorAbilities()
+            canNamePassword = abilities.namesPasswords
+            canTile = abilities.tiles
+            canUseWebsiteIcon = abilities.websiteIcons
+            canSignIn = abilities.signIn
+            canRelate = abilities.related
             if let copying {
                 // The copy keeps the same icon: saved with it, as one chosen here is.
                 if !copying.tileImageId.isEmpty, !tileImageChanged,
@@ -2796,6 +2814,10 @@ private struct LoginEditor: View {
         // Logins that may hold the mailbox or account, for the pop-up, as it changes.
         .task(id: signIn.isEmpty ? "" : "\(signIn)\n\(username.trimmed)") {
             guard !signIn.isEmpty else { return }
+            if !username.trimmed.isEmpty {
+                try? await Task.sleep(for: .milliseconds(120))
+                if Task.isCancelled { return }
+            }
             signInCandidates = await model.signInCandidates(
                 with: signIn, username: username.trimmed, itemID: item.id)
         }

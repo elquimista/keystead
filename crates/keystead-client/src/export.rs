@@ -141,3 +141,32 @@ impl KdbxWriter {
         Ok(file)
     }
 }
+
+/// A KeePass export whose logins have been decrypted into an in-memory [`Database`] (with
+/// secrets stored in zeroize-on-drop protected strings), ready to run Argon2id key derivation
+/// and KDBX encryption without holding the vault lock.
+pub struct PreparedKdbx {
+    pub(crate) writer: KdbxWriter,
+    pub(crate) left_out: usize,
+}
+
+impl PreparedKdbx {
+    pub fn logins(&self) -> usize {
+        self.writer.logins()
+    }
+
+    pub fn left_out(&self) -> usize {
+        self.left_out
+    }
+
+    /// Runs Argon2id and encrypts the `.kdbx` file in memory.
+    pub fn encrypt(self, passphrase: &str) -> Result<crate::vault::KdbxExport> {
+        let logins = self.writer.logins();
+        let left_out = self.left_out;
+        Ok(crate::vault::KdbxExport {
+            file: self.writer.finish(passphrase)?,
+            logins,
+            left_out,
+        })
+    }
+}

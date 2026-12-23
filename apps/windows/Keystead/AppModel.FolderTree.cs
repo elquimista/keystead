@@ -232,15 +232,18 @@ internal sealed partial class AppModel
                 AfterEditing(() => ShowPlaces(picked, clicked), () => Notify(nameof(Section)));
                 return;
             }
-            severalFolders = [.. folders.Select(entry => entry.Folder!)];
-            if (!folders.Contains(section!))
+            using (BatchChanges())
             {
-                Set(ref section, folders.Contains(clicked) ? clicked : folders[^1], nameof(Section));
-                Notify(nameof(IsAccountPage));
+                severalFolders = [.. folders.Select(entry => entry.Folder!)];
+                if (!folders.Contains(section!))
+                {
+                    Set(ref section, folders.Contains(clicked) ? clicked : folders[^1], nameof(Section));
+                    Notify(nameof(IsAccountPage));
+                }
+                Refilter();
+                Notify(nameof(SeveralFolders));
+                Notify(nameof(Section));
             }
-            Refilter();
-            Notify(nameof(SeveralFolders));
-            Notify(nameof(Section));
             return;
         }
         var alone = severalFolders.Count > 0 && Equals(section, clicked);
@@ -275,20 +278,36 @@ internal sealed partial class AppModel
         return Find(id) is { } item && CanMove(item) ? [id] : [];
     }
 
+    /// Resolves dragged login IDs once when a drag begins so hovering across folders in the
+    /// navigation pane checks each drop target in O(1) without re-scanning logins.
+    public IReadOnlyList<ItemSummary> MovableLogins(IReadOnlyCollection<string> ids)
+    {
+        var moving = new List<ItemSummary>(ids.Count);
+        foreach (var id in ids)
+        {
+            if (Find(id) is { } item && CanMove(item))
+            {
+                moving.Add(item);
+            }
+        }
+        return moving;
+    }
+
     /// Whether a pane entry takes logins dropped on it: a folder you can do more in than
     /// view that some aren't in already, or No folder for those in one. Not a level, which
     /// is no folder.
-    public bool TakesLogins(NavEntry entry, IReadOnlyCollection<string> ids)
-    {
-        var moving = ids.Select(Find).OfType<ItemSummary>().Where(CanMove).ToList();
-        return moving.Count > 0 && entry switch
+    public bool TakesLogins(NavEntry entry, IReadOnlyCollection<string> ids) =>
+        TakesMovableLogins(entry, MovableLogins(ids));
+
+    public bool TakesMovableLogins(NavEntry entry, IReadOnlyList<ItemSummary> moving) =>
+        moving.Count > 0 && entry switch
         {
             { Kind: NavKind.Folder, IsLevel: false, Archived: false, Folder: { } folder } =>
-                folderList.Any(each => each.Name == folder && each.Role != Role.View) && moving.Any(item => item.Folder != folder),
+                folderRoles.TryGetValue(folder, out var role) && role != Role.View
+                && moving.Any(item => item.Folder != folder),
             { Kind: NavKind.NoFolder } => moving.Any(item => item.Folder is not null),
             _ => false,
         };
-    }
 
     /// Forgotten on locking, and read again after unlocking: names are known only then.
     private void ForgetFolderTree()

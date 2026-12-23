@@ -2,10 +2,13 @@
 //! server, the pinned owner keys, the feed cursor, and the encrypted copy of folders,
 //! items, groups and the directory. Stored as `profile.json`, the same on every platform.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io::Write;
-use std::path::Path;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use keystead_core::api::{DeviceInfo, Exposure, GroupInfo, KeyLink, Role, Roles, ViaGroup};
@@ -22,6 +25,113 @@ use keystead_core::keys::{
 };
 use keystead_core::shares::{ItemEntry, verify_item_entries};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+thread_local! {
+    /// Set only while `Profile::save` streams `profile.json`, after `avatars.json` has been
+    /// written beside it, so in-memory `serde_json::to_string(&profile)` continues to
+    /// round-trip `avatars` unchanged.
+    static OMIT_PROFILE_AVATARS: Cell<bool> = const { Cell::new(false) };
+}
+
+struct OmitAvatarsGuard;
+
+impl OmitAvatarsGuard {
+    fn enter() -> Self {
+        OMIT_PROFILE_AVATARS.with(|flag| flag.set(true));
+        Self
+    }
+}
+
+impl Drop for OmitAvatarsGuard {
+    fn drop(&mut self) {
+        OMIT_PROFILE_AVATARS.with(|flag| flag.set(false));
+    }
+}
+
+fn skip_profile_avatars(avatars: &[Avatar]) -> bool {
+    avatars.is_empty() || OMIT_PROFILE_AVATARS.with(Cell::get)
+}
+
+pub(crate) fn label_path(path: &Path) -> PathBuf {
+    if path.file_name().is_some_and(|name| name == "profile.json") {
+        path.with_file_name("label.json")
+    } else {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".label.json");
+        PathBuf::from(os)
+    }
+}
+
+pub(crate) fn avatars_path(path: &Path) -> PathBuf {
+    if path.file_name().is_some_and(|name| name == "profile.json") {
+        path.with_file_name("avatars.json")
+    } else {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".avatars.json");
+        PathBuf::from(os)
+    }
+}
+
+#[derive(Serialize)]
+struct StoredLabel<'a> {
+    name: &'a str,
+    server: &'a str,
+    user_id: UserId,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    kit_devices_known: &'a BTreeSet<DeviceId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watch_token: &'a Option<Bytes>,
+    #[serde(skip_serializing_if = "Bytes::is_empty")]
+    avatar: &'a Bytes,
+}
+
+#[derive(Deserialize)]
+struct StoredLabelOwned {
+    name: String,
+    server: String,
+    #[serde(default)]
+    kit_devices_known: BTreeSet<DeviceId>,
+    #[serde(default)]
+    watch_token: Option<Bytes>,
+    #[serde(default)]
+    avatar: Bytes,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct IndexStamp {
+    epoch: u64,
+    dir_ptr: usize,
+    dir_len: usize,
+    owner_revision: u32,
+    earlier_owners_len: usize,
+    key_revisions_len: usize,
+    removals_len: usize,
+    signed_before_len: usize,
+    team_groups_ptr: usize,
+    team_groups_len: usize,
+    former_groups_ptr: usize,
+    former_groups_len: usize,
+    folders_len: usize,
+    outside_folders_len: usize,
+}
+
+struct VerifiedGroup {
+    team_index: Option<usize>,
+    latest_index: usize,
+    current_members: HashSet<UserId>,
+    ever_members: HashSet<UserId>,
+}
+
+struct ProfileIndex {
+    stamp: IndexStamp,
+    directory_by_id: HashMap<UserId, usize>,
+    trusted_users: HashMap<UserId, usize>,
+    retired_by_user: HashMap<UserId, Vec<usize>>,
+    signed_before_by_key: HashMap<(UserId, u32), usize>,
+    groups: OnceLock<HashMap<GroupId, VerifiedGroup>>,
+    folder_roles_ever: Mutex<HashMap<(FolderId, UserId), Option<Role>>>,
+}
 
 /// See [`Profile::watch_label`].
 pub struct WatchLabel {
@@ -92,14 +202,28 @@ impl FolderRecord {
         generation: u32,
     ) -> Result<FolderKey> {
         let mut key = self.open_key(keys, groups, folder_id)?;
+        let mut by_gen: Option<HashMap<u32, &Sealed>> = None;
         let mut at = self.generation;
         while at > generation {
-            let link = self
-                .chain
-                .iter()
-                .find(|link| link.generation == at)
-                .context("the folder's key chain is missing a link")?;
-            key = key.open_previous(&link.previous, folder_id, at)?;
+            let direct = at
+                .checked_sub(1)
+                .and_then(|idx| self.chain.get(idx as usize))
+                .filter(|link| link.generation == at)
+                .map(|link| &link.previous);
+            let sealed = match direct {
+                Some(previous) => previous,
+                None => by_gen
+                    .get_or_insert_with(|| {
+                        self.chain
+                            .iter()
+                            .map(|link| (link.generation, &link.previous))
+                            .collect()
+                    })
+                    .get(&at)
+                    .copied()
+                    .context("the folder's key chain is missing a link")?,
+            };
+            key = key.open_previous(sealed, folder_id, at)?;
             at -= 1;
         }
         if at != generation {
@@ -280,12 +404,20 @@ pub struct Profile {
     /// against its owner's directory entry; one taken away is kept, empty, for its version.
     /// Not secret, as names aren't, so the lock screen shows this account's before
     /// unlocking.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "skip_profile_avatars")]
     pub avatars: Vec<Avatar>,
     /// Signatures on directory, folder, group and login entries already found good while
     /// this profile is open, as each sync checks them all again. Never saved.
     #[serde(skip)]
     pub checked: CheckedSignatures,
+    #[serde(skip)]
+    cache_epoch: AtomicU64,
+    #[serde(skip)]
+    index: Mutex<Option<Arc<ProfileIndex>>>,
+    #[serde(skip)]
+    saved_avatars_tag: Mutex<Option<[u8; 32]>>,
+    #[serde(skip)]
+    saved_label_tag: Mutex<Option<[u8; 32]>>,
 }
 
 /// This account's personal settings as this device has them: the server's latest version
@@ -464,7 +596,203 @@ impl Profile {
             settings: SettingsRecord::default(),
             avatars: Vec::new(),
             checked: CheckedSignatures::default(),
+            cache_epoch: AtomicU64::new(0),
+            index: Mutex::new(None),
+            saved_avatars_tag: Mutex::new(None),
+            saved_label_tag: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn invalidate_cache(&self) {
+        self.cache_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn current_stamp(&self) -> IndexStamp {
+        IndexStamp {
+            epoch: self.cache_epoch.load(Ordering::Relaxed),
+            dir_ptr: self.directory.as_ptr() as usize,
+            dir_len: self.directory.len(),
+            owner_revision: self.owner_revision,
+            earlier_owners_len: self.earlier_owners.len(),
+            key_revisions_len: self.key_revisions.len(),
+            removals_len: self.removals.len(),
+            signed_before_len: self.signed_before.len(),
+            team_groups_ptr: self.team_groups.as_ptr() as usize,
+            team_groups_len: self.team_groups.len(),
+            former_groups_ptr: self.former_groups.as_ptr() as usize,
+            former_groups_len: self.former_groups.len(),
+            folders_len: self.folders.len(),
+            outside_folders_len: self.outside_folders.len(),
+        }
+    }
+
+    fn cached_index(&self) -> Arc<ProfileIndex> {
+        let stamp = self.current_stamp();
+        let mut guard = self
+            .index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.as_ref()
+            && existing.stamp == stamp
+        {
+            return Arc::clone(existing);
+        }
+        let owner = self.owner_keys();
+        let mut directory_by_id = HashMap::with_capacity(self.directory.len());
+        let mut trusted_users = HashMap::with_capacity(self.directory.len());
+        let mut retired_by_user = HashMap::new();
+        for (idx, entry) in self.directory.iter().enumerate() {
+            directory_by_id.entry(entry.user_id).or_insert(idx);
+            if trusted_users.contains_key(&entry.user_id) {
+                continue;
+            }
+            let pinned = self.key_revisions.get(&entry.user_id).copied().unwrap_or(0);
+            if entry.revision >= pinned && entry.verify_checked(owner, &self.checked).is_ok() {
+                trusted_users.insert(entry.user_id, idx);
+                if !entry.retired.is_empty() {
+                    let valid: Vec<usize> = entry
+                        .retired
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, retired)| {
+                            retired.revision < entry.revision
+                                && entry
+                                    .retired_keys_checked(owner, &self.checked)
+                                    .iter()
+                                    .any(|ok| std::ptr::eq(*ok, *retired))
+                        })
+                        .map(|(r_idx, _)| r_idx)
+                        .collect();
+                    if !valid.is_empty() {
+                        retired_by_user.insert(entry.user_id, valid);
+                    }
+                }
+            }
+        }
+        let mut signed_before_by_key = HashMap::with_capacity(self.signed_before.len());
+        for (idx, list) in self.signed_before.iter().enumerate() {
+            signed_before_by_key
+                .entry((list.user_id, list.revision))
+                .or_insert(idx);
+        }
+        let built = Arc::new(ProfileIndex {
+            stamp,
+            directory_by_id,
+            trusted_users,
+            retired_by_user,
+            signed_before_by_key,
+            groups: OnceLock::new(),
+            folder_roles_ever: Mutex::new(HashMap::new()),
+        });
+        *guard = Some(Arc::clone(&built));
+        built
+    }
+
+    fn verified_groups<'a>(&self, index: &'a ProfileIndex) -> &'a HashMap<GroupId, VerifiedGroup> {
+        index.groups.get_or_init(|| {
+            let mut map = HashMap::with_capacity(self.team_groups.len() + self.former_groups.len());
+            let mut seen_ids =
+                HashSet::with_capacity(self.team_groups.len() + self.former_groups.len());
+            for (team_idx, info) in self.team_groups.iter().enumerate() {
+                let Some(first) = info.entries.first() else {
+                    continue;
+                };
+                seen_ids.insert(first.group_id);
+                if let Ok(latest) = self.verify_group_with_index(&info.entries, index) {
+                    let current_members = latest
+                        .members
+                        .as_ref()
+                        .map_or_else(HashSet::new, |m| m.iter().copied().collect());
+                    let ever_members = info
+                        .entries
+                        .iter()
+                        .filter_map(|e| e.members.as_ref())
+                        .flatten()
+                        .copied()
+                        .collect();
+                    map.insert(
+                        latest.group_id,
+                        VerifiedGroup {
+                            team_index: Some(team_idx),
+                            latest_index: info.entries.len() - 1,
+                            current_members,
+                            ever_members,
+                        },
+                    );
+                }
+            }
+            for entries in &self.former_groups {
+                let Some(first) = entries.first() else {
+                    continue;
+                };
+                if !seen_ids.insert(first.group_id) {
+                    continue;
+                }
+                if let Ok(latest) = self.verify_group_with_index(entries, index) {
+                    let current_members = latest
+                        .members
+                        .as_ref()
+                        .map_or_else(HashSet::new, |m| m.iter().copied().collect());
+                    let ever_members = entries
+                        .iter()
+                        .filter_map(|e| e.members.as_ref())
+                        .flatten()
+                        .copied()
+                        .collect();
+                    map.insert(
+                        latest.group_id,
+                        VerifiedGroup {
+                            team_index: None,
+                            latest_index: entries.len() - 1,
+                            current_members,
+                            ever_members,
+                        },
+                    );
+                }
+            }
+            map
+        })
+    }
+
+    fn avatars_tag(&self) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update((self.avatars.len() as u64).to_be_bytes());
+        for avatar in &self.avatars {
+            hasher.update(avatar.user_id.to_be_bytes());
+            hasher.update(avatar.version.to_be_bytes());
+            hasher.update(avatar.revision.to_be_bytes());
+            hasher.update((avatar.signature.as_slice().len() as u32).to_be_bytes());
+            hasher.update(avatar.signature.as_slice());
+        }
+        hasher.finalize().into()
+    }
+
+    fn label_tag(&self) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update((self.name.len() as u32).to_be_bytes());
+        hasher.update(self.name.as_bytes());
+        hasher.update((self.server.len() as u32).to_be_bytes());
+        hasher.update(self.server.as_bytes());
+        hasher.update(self.user_id.to_be_bytes());
+        hasher.update((self.kit_devices_known.len() as u32).to_be_bytes());
+        for device_id in &self.kit_devices_known {
+            hasher.update(device_id.as_bytes());
+        }
+        match &self.watch_token {
+            Some(token) => {
+                hasher.update([1]);
+                hasher.update(token.as_slice());
+            }
+            None => hasher.update([0]),
+        }
+        if let Some(own) = self.avatars.iter().find(|a| a.user_id == self.user_id) {
+            hasher.update([1]);
+            hasher.update(own.version.to_be_bytes());
+            hasher.update(own.signature.as_slice());
+        } else {
+            hasher.update([0]);
+        }
+        hasher.finalize().into()
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -472,12 +800,27 @@ impl Profile {
             bail!("no Keystead profile at {}", path.display());
         }
         let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))
+        let mut profile: Self =
+            serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
+        let avatars_file = avatars_path(path);
+        if avatars_file.exists()
+            && let Ok(bytes) = fs::read(&avatars_file)
+            && let Ok(avatars) = serde_json::from_slice::<Vec<Avatar>>(&bytes)
+        {
+            profile.avatars = avatars;
+            let tag = profile.avatars_tag();
+            *profile
+                .saved_avatars_tag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tag);
+        }
+        Ok(profile)
     }
 
     /// Whose account the profile at `path` is, its server and its picture, read without
     /// unlocking: none of them is secret (a Mac's login window shows its user too), and the
-    /// lock screen shows them. Only those are read.
+    /// lock screen shows them. Reads the tiny sibling `label.json` when present so cold
+    /// launches and locked checks don't read a multi-megabyte `profile.json`.
     pub fn account_label(path: &Path) -> Result<AccountLabel> {
         #[derive(Deserialize)]
         struct Label {
@@ -487,9 +830,29 @@ impl Profile {
             #[serde(default)]
             avatars: Vec<Avatar>,
         }
+        let label_file = label_path(path);
+        if path.exists()
+            && label_file.exists()
+            && let Ok(bytes) = fs::read(&label_file)
+            && let Ok(stored) = serde_json::from_slice::<StoredLabelOwned>(&bytes)
+        {
+            return Ok(AccountLabel {
+                name: stored.name,
+                server: stored.server,
+                avatar: stored.avatar.0,
+            });
+        }
         let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let label: Label =
+        let mut label: Label =
             serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
+        if label.avatars.is_empty() {
+            let avatars_file = avatars_path(path);
+            if let Ok(bytes) = fs::read(&avatars_file)
+                && let Ok(avatars) = serde_json::from_slice::<Vec<Avatar>>(&bytes)
+            {
+                label.avatars = avatars;
+            }
+        }
         let avatar = label
             .avatars
             .into_iter()
@@ -505,7 +868,7 @@ impl Profile {
 
     /// What a locked device needs to ask which of its account's devices were added with the
     /// Recovery Kit (see `vault::kit_devices_while_locked`): its server, its check token, and
-    /// the devices the person said were theirs. None is secret; only those are read.
+    /// the devices the person said were theirs. None is secret; reads `label.json` first.
     pub fn watch_label(path: &Path) -> Result<WatchLabel> {
         #[derive(Deserialize)]
         struct Label {
@@ -514,6 +877,18 @@ impl Profile {
             kit_devices_known: BTreeSet<DeviceId>,
             #[serde(default)]
             watch_token: Option<Bytes>,
+        }
+        let label_file = label_path(path);
+        if path.exists()
+            && label_file.exists()
+            && let Ok(bytes) = fs::read(&label_file)
+            && let Ok(stored) = serde_json::from_slice::<StoredLabelOwned>(&bytes)
+        {
+            return Ok(WatchLabel {
+                server: stored.server,
+                known: stored.kit_devices_known,
+                token: stored.watch_token,
+            });
         }
         let text = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let label: Label =
@@ -525,10 +900,72 @@ impl Profile {
         })
     }
 
-    /// Writes the profile atomically, readable only by the current user. Compact JSON:
-    /// it's about 1 KB per login, and nobody reads it but Keystead.
+    /// Writes the profile atomically, readable only by the current user, streaming compact
+    /// JSON directly through a `BufWriter` and keeping non-secret `label.json` and
+    /// `avatars.json` beside it so locked checks stay instant and login saves don't rewrite
+    /// team avatars.
     pub fn save(&self, path: &Path) -> Result<()> {
-        write_private(path, &serde_json::to_vec(self)?)
+        let avatars_file = avatars_path(path);
+        let avatars_tag = self.avatars_tag();
+        let avatars_needs_write = {
+            let saved = self
+                .saved_avatars_tag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *saved != Some(avatars_tag) || (!self.avatars.is_empty() && !avatars_file.exists())
+        };
+        if avatars_needs_write {
+            if self.avatars.is_empty() {
+                match fs::remove_file(&avatars_file) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        return Err(err)
+                            .with_context(|| format!("removing {}", avatars_file.display()));
+                    }
+                }
+            } else {
+                write_json_private(&avatars_file, &self.avatars)?;
+            }
+            *self
+                .saved_avatars_tag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(avatars_tag);
+        }
+
+        let label_file = label_path(path);
+        let label_tag = self.label_tag();
+        let label_needs_write = {
+            let saved = self
+                .saved_label_tag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *saved != Some(label_tag) || !label_file.exists()
+        };
+        if label_needs_write {
+            let empty = Bytes::default();
+            let own_avatar = self
+                .avatars
+                .iter()
+                .find(|avatar| avatar.user_id == self.user_id && !avatar.png.is_empty())
+                .map_or(&empty, |avatar| &avatar.png);
+            let stored = StoredLabel {
+                name: &self.name,
+                server: &self.server,
+                user_id: self.user_id,
+                kit_devices_known: &self.kit_devices_known,
+                watch_token: &self.watch_token,
+                avatar: own_avatar,
+            };
+            write_json_private(&label_file, &stored)?;
+            *self
+                .saved_label_tag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(label_tag);
+        }
+
+        let _omit = OmitAvatarsGuard::enter();
+        write_json_private(path, self)
     }
 
     /// The folder's current key.
@@ -557,16 +994,32 @@ impl Profile {
             .folders
             .get(&folder_id)
             .context("you don't have access to that folder")?;
-        let mut all = vec![record.open_key(keys, groups, folder_id)?];
+        let mut all = Vec::with_capacity(record.generation as usize + 1);
+        all.push(record.open_key(keys, groups, folder_id)?);
+        let mut by_gen: Option<HashMap<u32, &Sealed>> = None;
         let mut generation = record.generation;
         while generation > 0 {
-            let link = record
-                .chain
-                .iter()
-                .find(|link| link.generation == generation)
-                .context("the folder's key chain is missing a link")?;
+            let direct = generation
+                .checked_sub(1)
+                .and_then(|idx| record.chain.get(idx as usize))
+                .filter(|link| link.generation == generation)
+                .map(|link| &link.previous);
+            let sealed = match direct {
+                Some(previous) => previous,
+                None => by_gen
+                    .get_or_insert_with(|| {
+                        record
+                            .chain
+                            .iter()
+                            .map(|link| (link.generation, &link.previous))
+                            .collect()
+                    })
+                    .get(&generation)
+                    .copied()
+                    .context("the folder's key chain is missing a link")?,
+            };
             let newer = all.last().expect("starts with the current key");
-            all.push(newer.open_previous(&link.previous, folder_id, generation)?);
+            all.push(newer.open_previous(sealed, folder_id, generation)?);
             generation -= 1;
         }
         Ok(all)
@@ -724,6 +1177,7 @@ impl Profile {
                 self.recovered_personal_keys.push(wrapped);
             }
         }
+        self.invalidate_cache();
     }
 
     /// Takes the owner's keys a new device checked, and the earlier ones they handed over
@@ -737,6 +1191,7 @@ impl Profile {
         self.owner = trusted.keys;
         self.owner_revision = trusted.revision;
         self.earlier_owners = trusted.earlier;
+        self.invalidate_cache();
     }
 
     /// The owner's keys as this device trusts them: the pinned ones, and earlier ones for
@@ -751,18 +1206,21 @@ impl Profile {
     /// Whether the owner removed this user from the team: as the server says, or as the
     /// owner signed, which a server can't take back.
     pub fn is_removed(&self, user: UserId) -> bool {
-        self.removals.contains(&user)
-            || self
-                .directory
-                .iter()
-                .any(|entry| entry.user_id == user && entry.removed)
+        if self.removals.contains(&user) {
+            return true;
+        }
+        let index = self.cached_index();
+        index
+            .directory_by_id
+            .get(&user)
+            .is_some_and(|&idx| self.directory[idx].removed)
     }
 
     /// Takes the directory from the server, and remembers the highest key revision the
     /// owner approved for each person.
     pub fn set_directory(&mut self, entries: Vec<DirectoryEntry>) {
         for entry in &entries {
-            if entry.removal_verifies(self.owner_keys()) {
+            if entry.removal_verifies_checked(self.owner_keys(), &self.checked) {
                 self.removals.insert(entry.user_id);
             }
             if entry
@@ -774,19 +1232,17 @@ impl Profile {
             }
         }
         self.directory = entries;
+        self.invalidate_cache();
     }
 
     /// A user's entry, if the pinned owner approved it and it isn't from before keys
     /// they've had since.
     pub fn trusted_entry(&self, user: UserId) -> Option<&DirectoryEntry> {
-        let pinned = self.key_revisions.get(&user).copied().unwrap_or(0);
-        self.directory.iter().find(|entry| {
-            entry.user_id == user
-                && entry.revision >= pinned
-                && entry
-                    .verify_checked(self.owner_keys(), &self.checked)
-                    .is_ok()
-        })
+        let index = self.cached_index();
+        index
+            .trusted_users
+            .get(&user)
+            .map(|&idx| &self.directory[idx])
     }
 
     /// A user's keys, if the pinned owner approved their directory entry and they're still
@@ -801,7 +1257,7 @@ impl Profile {
     /// Whether an item version's signature checks out against its author's approved keys.
     pub fn signed_by_author(&self, item: &EncryptedItem) -> bool {
         self.signed_by(item.author, &item.signature_digest(), |keys| {
-            item.verify(keys).is_ok()
+            item.verify_checked(keys, &self.checked).is_ok()
         })
     }
 
@@ -837,6 +1293,45 @@ impl Profile {
         })
     }
 
+    /// The highest role `folder_id`'s signed entries ever gave `user`, cached in
+    /// `ProfileIndex` across items and idle syncs.
+    fn most_folder_role_ever(&self, folder_id: FolderId, user: UserId) -> Option<Option<Role>> {
+        let entries = self.folder_entries(folder_id)?;
+        let index = self.cached_index();
+        if let Some(&cached) = index
+            .folder_roles_ever
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&(folder_id, user))
+        {
+            return Some(cached);
+        }
+        let groups = self.verified_groups(&index);
+        let latest = entries.len();
+        let most = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, entry)| {
+                let is_latest = pos + 1 == latest;
+                entry.role_of(user, |group, who| {
+                    groups.get(&group).is_some_and(|verified| {
+                        if is_latest {
+                            verified.current_members.contains(&who)
+                        } else {
+                            verified.ever_members.contains(&who)
+                        }
+                    })
+                })
+            })
+            .max();
+        index
+            .folder_roles_ever
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((folder_id, user), most);
+        Some(most)
+    }
+
     /// What a login's place says of whether `author` could save it there: yes for its
     /// owner, outside folders; by its folder's signed entries if they name the author, as
     /// the most they ever were there; none if it's for the login's own entries to say. Yes
@@ -845,22 +1340,10 @@ impl Profile {
         let Some(folder_id) = place.folder_id else {
             return (place.owner == Some(author)).then_some(true);
         };
-        let Some(entries) = self.folder_entries(folder_id) else {
-            return Some(true);
-        };
-        let latest = entries.len();
-        entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                // A group's members now, for the folder's latest entry; anyone it ever
-                // had, for the ones before.
-                entry.role_of(author, |group, user| {
-                    self.in_group(group, user, index + 1 == latest)
-                })
-            })
-            .max()
-            .map(|most| most != Role::View)
+        match self.most_folder_role_ever(folder_id, author) {
+            None => Some(true),
+            Some(most) => most.map(|most| most != Role::View),
+        }
     }
 
     /// Whether `author` could save a login by its own signed entries: if they ever made
@@ -923,13 +1406,8 @@ impl Profile {
         let Some(folder_id) = place.folder_id else {
             return Some(place.owner == Some(user));
         };
-        let entries = self.folder_entries(folder_id)?;
-        let latest = entries.len();
-        Some(entries.iter().enumerate().any(|(index, entry)| {
-            entry.role_of(user, |group, user| {
-                self.in_group(group, user, index + 1 == latest)
-            }) == Some(Role::Manage)
-        }))
+        self.most_folder_role_ever(folder_id, user)
+            .map(|most| most == Some(Role::Manage))
     }
 
     /// A folder's signed entries, as this device has them: its own record's, if it's in the
@@ -961,40 +1439,58 @@ impl Profile {
         digest: &Bytes,
         verify: impl Fn(&AccountPublicKeys) -> bool,
     ) -> bool {
-        let Some(entry) = self.trusted_entry(user) else {
+        let index = self.cached_index();
+        self.signed_by_with_index(&index, user, digest, verify)
+    }
+
+    fn signed_by_with_index(
+        &self,
+        index: &ProfileIndex,
+        user: UserId,
+        digest: &Bytes,
+        verify: impl Fn(&AccountPublicKeys) -> bool,
+    ) -> bool {
+        let Some(&entry_idx) = index.trusted_users.get(&user) else {
             return false;
+        };
+        let entry = &self.directory[entry_idx];
+        let list_at = |rev: u32| {
+            index
+                .signed_before_by_key
+                .get(&(user, rev))
+                .map(|&idx| &self.signed_before[idx])
         };
         // Someone the owner removed: only what they had signed by then, as the owner
         // listed it. Nothing until this device has the list.
         let counts = !self.removals.contains(&user)
-            || self
-                .signed_before(user, entry.revision)
-                .is_some_and(|list| list.removal && list.contains(digest));
+            || list_at(entry.revision).is_some_and(|list| list.removal && list.contains(digest));
         (counts && verify(&entry.keys))
-            || entry
-                .retired_keys(self.owner_keys())
-                .into_iter()
-                .any(|retired| {
-                    self.signed_before(user, retired.revision)
-                        .is_some_and(|list| list.contains(digest))
+            || index.retired_by_user.get(&user).is_some_and(|indices| {
+                indices.iter().any(|&r_idx| {
+                    let retired = &entry.retired[r_idx];
+                    list_at(retired.revision).is_some_and(|list| list.contains(digest))
                         && verify(&retired.keys)
                 })
+            })
     }
 
     /// The owner's list of what `user`'s keys at `revision` had signed, if fetched.
     pub fn signed_before(&self, user: UserId, revision: u32) -> Option<&SignedBefore> {
-        self.signed_before
-            .iter()
-            .find(|list| list.user_id == user && list.revision == revision)
+        let index = self.cached_index();
+        index
+            .signed_before_by_key
+            .get(&(user, revision))
+            .map(|&idx| &self.signed_before[idx])
     }
 
     /// Keeps the owner's list of what someone's retired keys had signed, if the owner
     /// signed it.
     pub fn add_signed_before(&mut self, list: SignedBefore) -> Result<()> {
-        list.verify(self.owner_keys())
+        list.verify_checked(self.owner_keys(), &self.checked)
             .context("the list of what someone's earlier keys signed isn't the owner's")?;
         if self.signed_before(list.user_id, list.revision).is_none() {
             self.signed_before.push(list);
+            self.invalidate_cache();
         }
         Ok(())
     }
@@ -1002,22 +1498,28 @@ impl Profile {
     /// Retired keys of approved people, and keys of people the owner removed, whose list of
     /// what they had signed isn't here yet.
     pub fn missing_signed_before(&self) -> Vec<(UserId, u32)> {
+        let index = self.cached_index();
         let mut missing = Vec::new();
-        for entry in &self.directory {
-            if self.trusted_entry(entry.user_id) != Some(entry) {
+        for (idx, entry) in self.directory.iter().enumerate() {
+            if index.trusted_users.get(&entry.user_id) != Some(&idx) {
                 continue;
             }
-            for retired in entry.retired_keys(self.owner_keys()) {
-                if self
-                    .signed_before(entry.user_id, retired.revision)
-                    .is_none()
-                {
-                    missing.push((entry.user_id, retired.revision));
+            if let Some(retired_indices) = index.retired_by_user.get(&entry.user_id) {
+                for &r_idx in retired_indices {
+                    let retired = &entry.retired[r_idx];
+                    if !index
+                        .signed_before_by_key
+                        .contains_key(&(entry.user_id, retired.revision))
+                    {
+                        missing.push((entry.user_id, retired.revision));
+                    }
                 }
             }
             // And of their keys now, if the owner signed their removal.
             if self.removals.contains(&entry.user_id)
-                && self.signed_before(entry.user_id, entry.revision).is_none()
+                && !index
+                    .signed_before_by_key
+                    .contains_key(&(entry.user_id, entry.revision))
             {
                 missing.push((entry.user_id, entry.revision));
             }
@@ -1026,17 +1528,27 @@ impl Profile {
     }
 
     pub fn user_name(&self, user: UserId) -> String {
-        self.directory
-            .iter()
-            .find(|entry| entry.user_id == user)
-            .map_or_else(|| format!("user {user}"), |entry| entry.name.clone())
+        let index = self.cached_index();
+        index.directory_by_id.get(&user).map_or_else(
+            || format!("user {user}"),
+            |&idx| self.directory[idx].name.clone(),
+        )
     }
 
     /// Checks a group's entries against the owner and the approved directory, and returns
     /// the latest.
     pub fn verify_group<'a>(&self, entries: &'a [GroupEntry]) -> Result<&'a GroupEntry> {
+        let index = self.cached_index();
+        self.verify_group_with_index(entries, &index)
+    }
+
+    fn verify_group_with_index<'a>(
+        &self,
+        entries: &'a [GroupEntry],
+        index: &ProfileIndex,
+    ) -> Result<&'a GroupEntry> {
         Ok(verify_entries_with(entries, OWNER, |entry| {
-            self.signed_by(entry.signer, &entry.signature_digest(), |keys| {
+            self.signed_by_with_index(index, entry.signer, &entry.signature_digest(), |keys| {
                 entry.verify_checked(keys, &self.checked).is_ok()
             })
         })?)
@@ -1046,25 +1558,16 @@ impl Profile {
     /// if `current`, else in any of them, for a folder entry signed when the group's
     /// members may have been others. A group since deleted counts by the entries it had.
     pub fn in_group(&self, group_id: GroupId, user: UserId, current: bool) -> bool {
-        let live = self
-            .team_groups
-            .iter()
-            .map(|info| &info.entries)
-            .find(|entries| entries.first().is_some_and(|e| e.group_id == group_id));
-        let former = self
-            .former_groups
-            .iter()
-            .find(|entries| entries.first().is_some_and(|e| e.group_id == group_id));
-        if current {
-            // A deleted group's last entry is who was in it to the end.
-            return live
-                .or(former)
-                .and_then(|entries| self.verify_group(entries).ok())
-                .is_some_and(|latest| latest.has_member(user));
-        }
-        live.or(former).is_some_and(|entries| {
-            self.verify_group(entries).is_ok() && entries.iter().any(|e| e.has_member(user))
-        })
+        let index = self.cached_index();
+        self.verified_groups(&index)
+            .get(&group_id)
+            .is_some_and(|verified| {
+                if current {
+                    verified.current_members.contains(&user)
+                } else {
+                    verified.ever_members.contains(&user)
+                }
+            })
     }
 
     /// Checks a folder's signed entries, oldest first, and returns the latest: each is
@@ -1092,6 +1595,13 @@ impl Profile {
 
     /// A group on the team, checked, with its latest entry.
     pub fn team_group(&self, group_id: GroupId) -> Result<(&GroupInfo, &GroupEntry)> {
+        let index = self.cached_index();
+        if let Some(verified) = self.verified_groups(&index).get(&group_id)
+            && let Some(team_idx) = verified.team_index
+        {
+            let info = &self.team_groups[team_idx];
+            return Ok((info, &info.entries[verified.latest_index]));
+        }
         let info = self
             .team_groups
             .iter()
@@ -1165,16 +1675,50 @@ impl Profile {
 /// Writes a file atomically, readable only by the current user, creating its folder
 /// (readable only by the current user) if needed.
 pub fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
+    write_private_with(path, |file| {
+        file.write_all(contents)?;
+        Ok(())
+    })
+}
+
+/// Streams `value` as compact JSON directly into an atomically renamed private (`0600`) file.
+pub fn write_json_private<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    write_private_with(path, |file| {
+        let mut writer = BufWriter::with_capacity(256 * 1024, file);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+        Ok(())
+    })
+}
+
+fn write_private_with(path: &Path, write: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
     let folder = path.parent().context("a profile path needs a folder")?;
     fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     restrict(folder, 0o700)?;
     let temporary = path.with_extension("tmp");
-    let mut file = fs::File::create(&temporary)?;
+    let mut file = create_private_file(&temporary)?;
     restrict(&temporary, 0o600)?;
-    file.write_all(contents)?;
+    write(&mut file)?;
     file.sync_all()?;
     fs::rename(&temporary, path)?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn create_private_file(path: &Path) -> Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn create_private_file(path: &Path) -> Result<fs::File> {
+    fs::File::create(path).with_context(|| format!("creating {}", path.display()))
 }
 
 #[cfg(unix)]

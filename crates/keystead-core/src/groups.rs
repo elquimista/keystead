@@ -14,7 +14,7 @@
 //! When someone leaves, the group gets a new secret, the next generation, with the previous
 //! one sealed under it, so members can still open what was shared with older keys.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 use crate::api::KeyLink;
-use crate::encoding::{Bytes, Key32, transcript};
+use crate::encoding::{Bytes, Key32, TranscriptWriter, transcript};
+use crate::folders::is_sorted_subset;
 use crate::ids::{GroupId, UserId};
 use crate::items::{Sealed, open_part, seal_part};
 use crate::keys::{AccountKeys, AccountPublicKeys, CheckedSignatures, GroupKeys, GroupSecret};
@@ -140,29 +141,34 @@ impl GroupEntry {
     }
 
     fn signed_message(&self) -> Vec<u8> {
-        let mut parts: Vec<Vec<u8>> = vec![
-            self.group_id.as_bytes().to_vec(),
-            self.revision.to_be_bytes().to_vec(),
-            self.name.as_bytes().to_vec(),
-            self.generation.to_be_bytes().to_vec(),
-            self.encryption.0.to_vec(),
-            (self.managers.len() as u32).to_be_bytes().to_vec(),
-        ];
-        parts.extend(self.managers.iter().map(|user| user.to_be_bytes().to_vec()));
-        // An entry with members signs them, under its own domain: one from before, which
-        // has none, signs as it always did.
-        if let Some(members) = &self.members {
-            parts.push((members.len() as u32).to_be_bytes().to_vec());
-            parts.extend(members.iter().map(|user| user.to_be_bytes().to_vec()));
-        }
-        parts.push(self.signer.to_be_bytes().to_vec());
-        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         let domain = if self.members.is_some() {
             "keystead/group-entry/v2"
         } else {
             "keystead/group-entry/v1"
         };
-        transcript(domain, &parts)
+        let members_len = self.members.as_ref().map_or(0, |m| 8 + m.len() * 12);
+        let capacity =
+            4 + domain.len() + 96 + self.name.len() + self.managers.len() * 12 + members_len;
+        let mut out = TranscriptWriter::with_capacity(domain, capacity);
+        out.part(self.group_id.as_bytes());
+        out.u32(self.revision);
+        out.part(self.name.as_bytes());
+        out.u32(self.generation);
+        out.part(&self.encryption.0);
+        out.u32(self.managers.len() as u32);
+        for user in &self.managers {
+            out.part(&user.to_be_bytes());
+        }
+        // An entry with members signs them, under its own domain: one from before, which
+        // has none, signs as it always did.
+        if let Some(members) = &self.members {
+            out.u32(members.len() as u32);
+            for user in members {
+                out.part(&user.to_be_bytes());
+            }
+        }
+        out.part(&self.signer.to_be_bytes());
+        out.finish()
     }
 }
 
@@ -234,7 +240,7 @@ pub fn verify_entries_with(
                     } else {
                         (now, before)
                     };
-                    if !part.iter().all(|user| whole.contains(user)) {
+                    if !is_sorted_subset(part, whole) {
                         return bad("the group's members changed out of order");
                     }
                 }
@@ -291,12 +297,14 @@ fn chain_aad(group: GroupId, generation: u32) -> Vec<u8> {
 #[derive(Default)]
 pub struct GroupKeyring {
     keys: HashMap<(GroupId, u32), GroupKeys>,
+    groups: HashSet<GroupId>,
 }
 
 impl GroupKeyring {
     /// Adds a group's keys: those of its current `secret`, and each older generation's,
     /// opened from the chain. Checks the current key against the group's verified entry,
-    /// so a secret the server made up is never used.
+    /// so a secret the server made up is never used. Replaces any older keys held for the
+    /// same group once the full chain opens.
     pub fn add(
         &mut self,
         entry: &GroupEntry,
@@ -310,19 +318,51 @@ impl GroupKeyring {
                 "the group's secret doesn't match its signed key".into(),
             ));
         }
+        let mut by_gen: Option<HashMap<u32, &Sealed>> = None;
+        let mut opened = Vec::with_capacity(entry.generation as usize);
         let mut generation = entry.generation;
         while generation > 1 {
-            let Some(link) = chain.iter().find(|link| link.generation == generation) else {
+            let direct = generation
+                .checked_sub(2)
+                .and_then(|idx| chain.get(idx as usize))
+                .filter(|link| link.generation == generation)
+                .map(|link| &link.previous);
+            let sealed = match direct {
+                Some(previous) => Some(previous),
+                None => by_gen
+                    .get_or_insert_with(|| {
+                        chain
+                            .iter()
+                            .map(|link| (link.generation, &link.previous))
+                            .collect()
+                    })
+                    .get(&generation)
+                    .copied(),
+            };
+            let Some(sealed) = sealed else {
                 break;
             };
-            let previous = keys.open_previous(&link.previous, group, generation)?;
+            let previous = keys.open_previous(sealed, group, generation)?;
             let older = GroupKeys::derive(&previous);
-            self.keys.insert((group, generation), keys);
+            opened.push((generation, keys));
             keys = older;
             generation -= 1;
         }
-        self.keys.insert((group, generation), keys);
+        opened.push((generation, keys));
+        if self.groups.contains(&group) {
+            self.remove(group);
+        }
+        self.groups.insert(group);
+        for (generation, group_keys) in opened {
+            self.keys.insert((group, generation), group_keys);
+        }
         Ok(())
+    }
+
+    pub fn remove(&mut self, group: GroupId) {
+        if self.groups.remove(&group) {
+            self.keys.retain(|(id, _), _| *id != group);
+        }
     }
 
     pub fn get(&self, group: GroupId, generation: u32) -> Option<&GroupKeys> {
@@ -330,7 +370,7 @@ impl GroupKeyring {
     }
 
     pub fn contains(&self, group: GroupId) -> bool {
-        self.keys.keys().any(|(id, _)| *id == group)
+        self.groups.contains(&group)
     }
 }
 

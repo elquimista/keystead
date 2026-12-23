@@ -138,7 +138,7 @@ public partial class MainWindow
                 _ = FillSignInLoginsAsync(editing);
                 break;
             case nameof(LoginEditor.Username) when editing.SignsIn:
-                _ = FillSignInLoginsAsync(editing);
+                _ = FillSignInLoginsAsync(editing, debounce: true);
                 break;
             case nameof(LoginEditor.SignInLogin):
                 _ = FillSignInLoginsAsync(editing);
@@ -364,9 +364,17 @@ public partial class MainWindow
 
     /// The login of the mailbox or account it signs in with: None, those that may hold it,
     /// and Choose another login… for one it doesn't know.
-    private async Task FillSignInLoginsAsync(LoginEditor editing)
+    private async Task FillSignInLoginsAsync(LoginEditor editing, bool debounce = false)
     {
         var asked = ++candidatesAsked;
+        if (debounce)
+        {
+            await Task.Delay(120);
+            if (asked != candidatesAsked || model.Editor != editing)
+            {
+                return;
+            }
+        }
         var candidates = editing.SignsIn
             ? await model.SignInCandidatesAsync(editing.SignIn, editing.Username.Trim(), editing.Item.Id)
             : [];
@@ -378,16 +386,24 @@ public partial class MainWindow
         SignInLoginBox.Items.Clear();
         SignInLoginBox.Items.Add(new ComboBoxItem { Content = "None", Tag = "" });
         var chosen = editing.SignInLogin;
-        var items = model.LoginsToChoose(editing.Item.Id, []);
-        if (chosen.Length > 0 && items.All(item => item.Id != chosen))
+        var chosenLogin = chosen.Length > 0 && chosen != editing.Item.Id ? model.FindItem(chosen) : null;
+        if (chosen.Length > 0 && chosenLogin is null)
         {
             // One it's linked to that you can't open stays, as it is.
             SignInLoginBox.Items.Add(new ComboBoxItem { Content = "A login you can't open", Tag = chosen });
         }
-        var offered = candidates.Select(id => items.FirstOrDefault(item => item.Id == id)).OfType<ItemSummary>().ToList();
-        if (chosen.Length > 0 && !candidates.Contains(chosen) && items.FirstOrDefault(item => item.Id == chosen) is { } picked)
+        var offered = new List<ItemSummary>(candidates.Length + 1);
+        var seen = new HashSet<string>();
+        foreach (var id in candidates)
         {
-            offered.Add(picked);
+            if (id != editing.Item.Id && seen.Add(id) && model.FindItem(id) is { } found)
+            {
+                offered.Add(found);
+            }
+        }
+        if (chosenLogin is not null && seen.Add(chosenLogin.Id))
+        {
+            offered.Add(chosenLogin);
         }
         if (offered.Count > 0)
         {
@@ -1441,9 +1457,8 @@ public partial class MainWindow
     private Task<string?> PickLoginAsync(string title, string text, string except, IEnumerable<string> leavingOut)
     {
         var left = leavingOut.ToList();
-        return PickAsync(title, text, "Choose", "No logins match",
-            [.. model.LoginsToChoose(except, left).Select(login => PickItem.Of(login, ""))],
-            query => model.LoginsToChoose(except, left, query));
+        return PickAsync(title, text, "Choose", "No logins match", [],
+            query => model.LoginsToChoose(except, left, query, limit: 250));
     }
 
     /// Logins as quick search finds them, the best first; anything else whose name or detail
@@ -1463,7 +1478,7 @@ public partial class MainWindow
                 .ToList();
         PickList.ItemsSource = shown;
         PickList.SelectedIndex = shown.FindIndex(item => item.Enabled);
-        PickEmpty.Text = pickAll.Count == 0 ? "There's nowhere else for it to go." : pickEmpty;
+        PickEmpty.Text = pickLogins is null && pickAll.Count == 0 ? "There's nowhere else for it to go." : pickEmpty;
         PickEmpty.Visibility = Visible(shown.Count == 0);
         PickButton.IsEnabled = shown.Any(item => item.Enabled);
     }

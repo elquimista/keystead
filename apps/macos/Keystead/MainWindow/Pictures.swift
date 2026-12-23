@@ -2,34 +2,56 @@ import AppKit
 import Collaboration
 import SwiftUI
 
-/// People's pictures, drawn once each by their contents. Kept while unlocked, forgotten on
-/// locking, like logins' website icons.
-@Observable
+/// People's pictures, drawn once each by their contents. Kept while unlocked in a bounded
+/// cache, forgotten on locking, like logins' website icons.
+@MainActor
 final class Pictures {
     static let shared = Pictures()
     /// Set while unlocked, to open someone's picture.
-    @ObservationIgnored weak var model: AppModel?
-    private(set) var images: [String: NSImage] = [:]
-    @ObservationIgnored private var loading: Set<String> = []
+    weak var model: AppModel?
+    private let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+    private var inFlight: [String: Task<NSImage?, Never>] = [:]
 
-    func load(_ avatarID: String, of userID: Int64) async {
-        guard images[avatarID] == nil, !loading.contains(avatarID), let model else { return }
-        loading.insert(avatarID)
-        defer { loading.remove(avatarID) }
-        if let data = await model.avatar(of: userID), let image = NSImage(data: data) {
-            images[avatarID] = image
+    func cached(_ avatarID: String) -> NSImage? {
+        cache.object(forKey: avatarID as NSString)
+    }
+
+    func load(_ avatarID: String, of userID: Int64) async -> NSImage? {
+        if let existing = cached(avatarID) { return existing }
+        if let running = inFlight[avatarID] { return await running.value }
+        guard let model else { return nil }
+        let task = Task<NSImage?, Never> { @MainActor [weak self, weak model] in
+            guard let model, let data = await model.avatar(of: userID) else { return nil }
+            let image = await Task.detached { () -> NSImage? in
+                guard let decoded = NSImage(data: data) else { return nil }
+                _ = decoded.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                return decoded
+            }.value
+            if let self, let image, !Task.isCancelled {
+                self.cache.setObject(image, forKey: avatarID as NSString)
+            }
+            return image
         }
+        inFlight[avatarID] = task
+        let result = await task.value
+        inFlight[avatarID] = nil
+        return result
     }
 
     /// Keeps a picture just set, so it shows without opening the vault.
     func keep(_ data: Data, as avatarID: String) {
-        guard images[avatarID] == nil, let image = NSImage(data: data) else { return }
-        images[avatarID] = image
+        guard cached(avatarID) == nil, let image = NSImage(data: data) else { return }
+        cache.setObject(image, forKey: avatarID as NSString)
     }
 
     func forget() {
-        images = [:]
-        loading = []
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        cache.removeAllObjects()
     }
 
     /// The picture this Mac's account has, as its login window shows it; nil if there's
@@ -64,7 +86,7 @@ struct PicturePopover: View {
     @State private var canSet = true
 
     private var me: User? {
-        model.identity.flatMap { identity in model.users.first { $0.userId == identity.userId } }
+        model.identity.flatMap { model.user(id: $0.userId) }
     }
 
     var body: some View {
@@ -165,7 +187,7 @@ struct PicturePopover: View {
         panel.allowedContentTypes = [.image]
         panel.message = "Choose a picture of yourself for your team to see."
         panel.prompt = "Choose"
-        let use = { (picture: NSImage) in Task { await self.use(picture) } }
+        let use = { (picture: NSImage) in _ = Task { await self.use(picture) } }
         panel.begin { response in
             guard response == .OK, let url = panel.url, let picture = NSImage(contentsOf: url) else { return }
             use(picture)
@@ -184,9 +206,7 @@ struct MyPicture: View {
             showsPopover = true
         } label: {
             Group {
-                if let me = model.identity.flatMap({ identity in
-                    model.users.first { $0.userId == identity.userId }
-                }) {
+                if let me = model.identity.flatMap({ model.user(id: $0.userId) }) {
                     Avatar(me, size: size)
                 } else {
                     Avatar(name: model.identity?.name ?? "", size: size)

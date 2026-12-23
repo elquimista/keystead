@@ -73,9 +73,27 @@
                 </Grid>
                 <StackPanel x:Name="HintPanel" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="14,6,14,2" />
                 <Grid>
-                    <ScrollViewer x:Name="ResultsScroller" VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <ItemsControl x:Name="Results" ItemsSource="{Binding Rows}" Margin="6,0" Focusable="False">
-                            <ItemsControl.ItemTemplate>
+                    <ItemsControl x:Name="Results" ItemsSource="{Binding Rows}" Focusable="False"
+                                  VirtualizingPanel.IsVirtualizing="True"
+                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel Margin="6,0" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer Focusable="False" CanContentScroll="True"
+                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel>
                                         <TextBlock Text="{Binding Header}" Visibility="{Binding HeaderVisibility}" FontSize="12"
@@ -131,10 +149,9 @@
                                             <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <TextBlock x:Name="EmptyText" Text="{Binding EmptyText}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </Grid>

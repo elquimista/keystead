@@ -16,27 +16,29 @@ use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use keystead_core::api::{
-    AddFolderGroupRequest, AddMemberRequest, CreateFolderRequest, DeletedItem, DeletedItems,
-    EscrowedFolder, Exposure, Exposures, FolderEntryRequest, FolderEscrowRequest, FolderMember,
-    FolderRole, GroupMember, GroupShare, ItemEntryRequest, ItemHistory, ItemRole, KeyLink, Member,
-    Members, PasswordAge, PasswordAges, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
-    RekeyRequest, Restore, RestoreFolderKeyRequest, Role, RoleRequest, Roles, SavedItems,
-    SavedVersion, SyncEntry, SyncPage, ViaGroup,
+    AddFolderGroupRequest, AddMemberRequest, CreateFolderRequest, DeviceInfo, Exposure, Exposures,
+    FolderEntryRequest, FolderEscrowRequest, FolderMember, FolderRole, GroupMember, GroupShare,
+    ItemEntryRequest, ItemRole, KeyChangeWaiting, Member, Members, OwnerChangeWaiting, PasswordAge,
+    PasswordAges, PurgeItemsRequest, PutItemRequest, PutItemsRequest, RekeyRequest,
+    RestoreFolderKeyRequest, Role, RoleRequest, SavedItems, ViaGroup,
 };
 use keystead_core::folders::{FolderEntry, verify_folder_step};
 use keystead_core::ids::{DeviceId, FolderId, GroupId, ItemId, UserId};
-use keystead_core::items::{EncryptedItem, ITEM_FORMAT, Sealed};
-use keystead_core::keys::WrappedKey;
+use keystead_core::items::{EncryptedItem, ITEM_FORMAT};
+use keystead_core::keys::{AccountPublicKeys, WrappedKey};
 use keystead_core::shares::{ItemEntry, verify_item_step};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use sqlx::AssertSqlSafe;
 use sqlx::SqliteConnection;
 
 use crate::accounts::Auth;
 use crate::groups::{group_key_state, group_member_ids, group_state, parse_group};
-use crate::{ApiError, AppState, content_tag, next_seq, user_entry};
+use crate::{ApiError, AppState, content_tag, next_seq, next_seqs, raw_json, user_entry};
 
 const DEFAULT_PAGE: i64 = 500;
 /// How far a saved version may skip ahead of the one after its base (0.17.0 and later).
@@ -85,7 +87,199 @@ const FEED_QUERY: &str = "
     LIMIT ?3
 ";
 
+/// Lightweight existence check for `/v1/sync/wait`: uses covering indexes (`items_folder_seq`,
+/// `items_meta`, and the 5 `*_log_user` indexes) with zero `i.body` page reads and no sort.
+const FEED_MOVED_QUERY: &str = "
+    SELECT EXISTS (
+        SELECT 1 FROM access a JOIN items i ON i.folder_id = a.folder_id
+        WHERE a.user_id = ?1 AND a.joined_seq <= ?2 AND i.seq > ?2
+    ) OR EXISTS (
+        SELECT 1 FROM item_reach r JOIN items i ON i.id = r.item_id
+        WHERE r.user_id = ?1 AND i.seq > ?2
+          AND (i.folder_id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id
+          ))
+    ) OR EXISTS (
+        SELECT 1 FROM membership_log WHERE user_id = ?1 AND seq > ?2
+    ) OR EXISTS (
+        SELECT 1 FROM rekey_log WHERE user_id = ?1 AND seq > ?2
+    ) OR EXISTS (
+        SELECT 1 FROM item_leave_log WHERE user_id = ?1 AND seq > ?2
+    ) OR EXISTS (
+        SELECT 1 FROM item_join_log WHERE user_id = ?1 AND seq > ?2
+    ) OR EXISTS (
+        SELECT 1 FROM group_log WHERE user_id = ?1 AND seq > ?2
+    )
+";
+
 type FeedRow = (i64, String, Option<String>, Option<String>, Option<bool>);
+
+// MARK: - Zero-copy JSON output shapes
+
+#[derive(Serialize)]
+pub(crate) struct KeyLinkOut {
+    pub generation: u32,
+    pub previous: Box<RawValue>,
+}
+
+#[derive(Serialize)]
+struct EscrowedFolderOut {
+    folder_id: FolderId,
+    generation: u32,
+    sealed: Box<RawValue>,
+}
+
+#[derive(Default, Serialize)]
+struct RestoreOut {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<FolderMember>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupMember>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    items: Vec<ItemId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    escrowed: Vec<EscrowedFolderOut>,
+}
+
+impl RestoreOut {
+    fn is_empty(&self) -> bool {
+        self.folders.is_empty()
+            && self.groups.is_empty()
+            && self.items.is_empty()
+            && self.escrowed.is_empty()
+    }
+}
+
+#[derive(Serialize)]
+struct RolesOut {
+    folders: Vec<FolderRole>,
+    items: Vec<ItemRole>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    item_entries: Vec<Box<RawValue>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folder_entries: Vec<Box<RawValue>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum SyncEntryOut {
+    Item {
+        seq: i64,
+        item: Box<RawValue>,
+    },
+    Joined {
+        seq: i64,
+        folder_id: FolderId,
+        info: Box<RawValue>,
+        wrapped_key: Box<RawValue>,
+        generation: u32,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chain: Vec<KeyLinkOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via_group: Option<ViaGroup>,
+        items: Vec<Box<RawValue>>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<Box<RawValue>>,
+    },
+    Left {
+        seq: i64,
+        folder_id: FolderId,
+    },
+    Rekeyed {
+        seq: i64,
+        folder_id: FolderId,
+        info: Box<RawValue>,
+        wrapped_key: Box<RawValue>,
+        generation: u32,
+        chain: Vec<KeyLinkOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via_group: Option<ViaGroup>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<Box<RawValue>>,
+    },
+    LeftItem {
+        seq: i64,
+        item_id: ItemId,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        moved: bool,
+    },
+    Group {
+        seq: i64,
+        group_id: GroupId,
+        entries: Vec<Box<RawValue>>,
+        generation: u32,
+        wrapped_secret: Box<RawValue>,
+        chain: Vec<KeyLinkOut>,
+    },
+    LeftGroup {
+        seq: i64,
+        group_id: GroupId,
+    },
+}
+
+#[derive(Serialize)]
+struct SyncPageOut {
+    entries: Vec<SyncEntryOut>,
+    cursor: i64,
+    more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    rekey_needed: Vec<FolderId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roles: Option<RolesOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roles_tag: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    group_rekey_needed: Vec<GroupId>,
+    #[serde(skip_serializing_if = "RestoreOut::is_empty")]
+    restore: RestoreOut,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered_key: Option<Box<RawValue>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    escrow_needed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    escrow_folders: Vec<FolderId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kit_devices: Vec<DeviceInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_change: Option<KeyChangeWaiting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_change: Option<OwnerChangeWaiting>,
+}
+
+#[derive(Serialize)]
+struct DeletedItemsOut {
+    items: Vec<DeletedItemOut>,
+}
+
+#[derive(Serialize)]
+struct DeletedItemOut {
+    deleted_at: i64,
+    deleted: Box<RawValue>,
+    last: Box<RawValue>,
+}
+
+#[derive(Serialize)]
+struct ItemHistoryOut {
+    versions: Vec<SavedVersionOut>,
+}
+
+#[derive(Serialize)]
+struct SavedVersionOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_at: Option<i64>,
+    item: Box<RawValue>,
+}
+
+fn json_bytes_response(bytes: Vec<u8>) -> Response {
+    (
+        StatusCode::OK,
+        [(CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+        bytes,
+    )
+        .into_response()
+}
 
 // MARK: - Folders
 
@@ -127,6 +321,7 @@ pub(crate) async fn create_folder(
         add_folder_entry(&mut tx, request.folder_id, auth.user_id, entry, &change).await?;
     }
     tx.commit().await?;
+    auth.wake_only(auth.user_id);
     Ok(StatusCode::CREATED)
 }
 
@@ -319,8 +514,9 @@ pub(crate) async fn rekey(
         let entry = request.entry.as_ref().expect("checked by entry_needed");
         add_folder_entry(&mut tx, folder_id, auth.user_id, entry, &change).await?;
     }
+    let folder_str = folder_id.to_string();
     sqlx::query("INSERT INTO folder_keys (folder_id, generation, previous) VALUES (?, ?, ?)")
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .bind(request.generation)
         .bind(serde_json::to_string(&request.previous)?)
         .execute(&mut *tx)
@@ -328,14 +524,14 @@ pub(crate) async fn rekey(
     sqlx::query("UPDATE folders SET generation = ?, info = ?, needs_rekey = 0 WHERE id = ?")
         .bind(request.generation)
         .bind(serde_json::to_string(&request.info)?)
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .execute(&mut *tx)
         .await?;
     for key in &request.wrapped_keys {
         sqlx::query("UPDATE members SET wrapped_key = ? WHERE user_id = ? AND folder_id = ?")
             .bind(serde_json::to_string(&key.wrapped_key)?)
             .bind(key.user_id.0)
-            .bind(folder_id.to_string())
+            .bind(&folder_str)
             .execute(&mut *tx)
             .await?;
     }
@@ -346,7 +542,7 @@ pub(crate) async fn rekey(
         )
         .bind(serde_json::to_string(&key.wrapped_key)?)
         .bind(key.group_generation)
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .bind(key.group_id.to_string())
         .execute(&mut *tx)
         .await?;
@@ -355,26 +551,28 @@ pub(crate) async fn rekey(
     let restored: Vec<i64> = sqlx::query_scalar(
         "UPDATE members SET pending = 0 WHERE folder_id = ? AND pending = 1 RETURNING user_id",
     )
-    .bind(folder_id.to_string())
+    .bind(&folder_str)
     .fetch_all(&mut *tx)
     .await?;
     for user in restored {
-        reconcile(&mut tx, UserId(user)).await?;
+        reconcile_folder(&mut tx, UserId(user), &folder_str, true).await?;
     }
     // Everyone who can open the folder, whichever way, hears about the new key.
     let users: Vec<i64> =
         sqlx::query_scalar("SELECT user_id FROM access WHERE folder_id = ? ORDER BY user_id")
-            .bind(folder_id.to_string())
+            .bind(&folder_str)
             .fetch_all(&mut *tx)
             .await?;
-    for user in users {
-        let seq = next_seq(&mut tx).await?;
-        sqlx::query("INSERT INTO rekey_log (seq, user_id, folder_id) VALUES (?, ?, ?)")
-            .bind(seq)
-            .bind(user)
-            .bind(folder_id.to_string())
-            .execute(&mut *tx)
-            .await?;
+    if !users.is_empty() {
+        let seqs = next_seqs(&mut tx, users.len()).await?;
+        for (user, seq) in users.into_iter().zip(seqs) {
+            sqlx::query("INSERT INTO rekey_log (seq, user_id, folder_id) VALUES (?, ?, ?)")
+                .bind(seq)
+                .bind(user)
+                .bind(&folder_str)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -392,6 +590,7 @@ pub(crate) async fn restore_folder_key(
     Json(request): Json<RestoreFolderKeyRequest>,
 ) -> Result<StatusCode, ApiError> {
     let user = UserId(user_id);
+    let folder_str = folder_id.to_string();
     let mut tx = state.writer.begin().await?;
     if user == auth.user_id {
         let escrowed: bool = sqlx::query_scalar(
@@ -399,7 +598,7 @@ pub(crate) async fn restore_folder_key(
                             WHERE user_id = ? AND folder_id = ? AND generation = ?)",
         )
         .bind(user.0)
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .bind(request.generation)
         .fetch_one(&mut *tx)
         .await?;
@@ -422,7 +621,7 @@ pub(crate) async fn restore_folder_key(
         "SELECT EXISTS (SELECT 1 FROM members WHERE user_id = ? AND folder_id = ? AND pending)",
     )
     .bind(user.0)
-    .bind(folder_id.to_string())
+    .bind(&folder_str)
     .fetch_one(&mut *tx)
     .await?;
     if !waiting {
@@ -440,16 +639,16 @@ pub(crate) async fn restore_folder_key(
     )
     .bind(serde_json::to_string(&request.wrapped_key)?)
     .bind(user.0)
-    .bind(folder_id.to_string())
+    .bind(&folder_str)
     .execute(&mut *tx)
     .await?;
     // The copy in escrow was sealed with their earlier personal key; a new one follows.
     sqlx::query("DELETE FROM folder_escrow WHERE user_id = ? AND folder_id = ?")
         .bind(user.0)
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .execute(&mut *tx)
         .await?;
-    reconcile(&mut tx, user).await?;
+    reconcile_folder(&mut tx, user, &folder_str, true).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -463,6 +662,7 @@ pub(crate) async fn put_folder_escrow(
     Path(folder_id): Path<FolderId>,
     Json(request): Json<FolderEscrowRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let sealed = serde_json::to_string(&request.sealed)?;
     let mut tx = state.writer.begin().await?;
     crate::accounts::refuse_while_recovering(&mut tx, auth.user_id).await?;
     let escrow_on: bool = sqlx::query_scalar("SELECT escrow_on FROM users WHERE id = ?")
@@ -509,10 +709,11 @@ pub(crate) async fn put_folder_escrow(
     .bind(auth.user_id.0)
     .bind(folder_id.to_string())
     .bind(request.generation)
-    .bind(serde_json::to_string(&request.sealed)?)
+    .bind(sealed)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    auth.wake_only(auth.user_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -546,7 +747,7 @@ pub(crate) async fn recovered(conn: &mut SqliteConnection, user: UserId) -> Resu
     sqlx::query(
         "UPDATE item_access SET pending = 1
          WHERE user_id = ?1
-           AND item_id NOT IN (SELECT id FROM items WHERE json_extract(body, '$.owner') = ?1)",
+           AND item_id NOT IN (SELECT id FROM items WHERE owner_id = ?1)",
     )
     .bind(user.0)
     .execute(&mut *conn)
@@ -580,13 +781,11 @@ pub(crate) async fn delete_folder(
         "delete this folder",
     )?;
     let folder = folder_id.to_string();
-    let live: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM items
-         WHERE folder_id = ? AND NOT COALESCE(json_extract(body, '$.deleted'), 0)",
-    )
-    .bind(&folder)
-    .fetch_one(&mut *tx)
-    .await?;
+    let live: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE folder_id = ? AND NOT deleted")
+            .bind(&folder)
+            .fetch_one(&mut *tx)
+            .await?;
     if live != params.logins {
         return Err(ApiError::Conflict(format!(
             "the folder has {live} logins now, not {}; sync and try again",
@@ -636,10 +835,16 @@ pub(crate) async fn delete_folder(
         .execute(&mut *tx)
         .await?;
     // Their feeds drop the folder first, then the logins they had without it.
-    for user in affected {
+    for &user in &affected {
         reconcile(&mut tx, UserId(user)).await?;
     }
     tx.commit().await?;
+    auth.wake_users(
+        affected
+            .into_iter()
+            .map(UserId)
+            .chain(std::iter::once(auth.user_id)),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -651,6 +856,7 @@ pub(crate) async fn add_folder_group(
     Path(folder_id): Path<FolderId>,
     Json(request): Json<AddFolderGroupRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let folder_str = folder_id.to_string();
     let mut tx = state.writer.begin().await?;
     require(
         folder_role(&mut tx, auth.user_id, folder_id).await?,
@@ -681,7 +887,7 @@ pub(crate) async fn add_folder_group(
         "INSERT INTO folder_groups (folder_id, group_id, role, group_generation, wrapped_key)
          VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(folder_id.to_string())
+    .bind(&folder_str)
     .bind(request.group_id.to_string())
     .bind(request.role.name())
     .bind(request.group_generation)
@@ -697,7 +903,7 @@ pub(crate) async fn add_folder_group(
         add_folder_entry(&mut tx, folder_id, auth.user_id, entry, &change).await?;
     }
     for member in group_member_ids(&mut tx, request.group_id).await? {
-        reconcile(&mut tx, member).await?;
+        reconcile_folder(&mut tx, member, &folder_str, true).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -795,6 +1001,31 @@ pub(crate) async fn folder_entries(
         .collect()
 }
 
+async fn folder_entries_raw(
+    conn: &mut SqliteConnection,
+    folder_id: FolderId,
+) -> Result<Vec<Box<RawValue>>, ApiError> {
+    let bodies: Vec<String> =
+        sqlx::query_scalar("SELECT body FROM folder_entries WHERE folder_id = ? ORDER BY revision")
+            .bind(folder_id.to_string())
+            .fetch_all(conn)
+            .await?;
+    bodies.into_iter().map(raw_json).collect()
+}
+
+async fn latest_folder_entry(
+    conn: &mut SqliteConnection,
+    folder_id: FolderId,
+) -> Result<Option<FolderEntry>, ApiError> {
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT body FROM folder_entries WHERE folder_id = ? ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(folder_id.to_string())
+    .fetch_optional(conn)
+    .await?;
+    body.map(|b| Ok(serde_json::from_str(&b)?)).transpose()
+}
+
 /// Whether a folder's roles are signed: its latest entry has them.
 pub(crate) async fn signed_roles(
     conn: &mut SqliteConnection,
@@ -810,9 +1041,8 @@ async fn signed_membership(
     conn: &mut SqliteConnection,
     folder_id: FolderId,
 ) -> Result<Option<Membership>, ApiError> {
-    Ok(folder_entries(conn, folder_id)
+    Ok(latest_folder_entry(conn, folder_id)
         .await?
-        .pop()
         .map(|latest| Membership {
             generation: latest.generation,
             roles: latest.roles.is_some(),
@@ -851,9 +1081,9 @@ async fn add_folder_entry(
     expected: &Membership,
 ) -> Result<(), ApiError> {
     let bad = |message: &str| Err(ApiError::BadRequest(message.into()));
-    let entries = folder_entries(conn, folder_id).await?;
-    let latest = entries.last();
-    let revision = latest.map_or(1, |latest| latest.revision + 1);
+    let latest = latest_folder_entry(conn, folder_id).await?;
+    let latest_ref = latest.as_ref();
+    let revision = latest_ref.map_or(1, |latest| latest.revision + 1);
     if entry.revision != revision {
         return Err(ApiError::Conflict(format!(
             "the folder's members are at revision {}; sync and try again",
@@ -888,7 +1118,7 @@ async fn add_folder_entry(
             let now = listed.iter().find(|member| member.user_id == user);
             let expected = match now {
                 Some(member) => Some(member.role),
-                None => before(latest.and_then(|latest| latest.member_role(user))),
+                None => before(latest_ref.and_then(|latest| latest.member_role(user))),
             };
             entry.member_role(user) == expected
         });
@@ -897,7 +1127,7 @@ async fn add_folder_entry(
             let now = listed.iter().find(|share| share.group_id == group);
             let expected = match now {
                 Some(share) => Some(share.role),
-                None => before(latest.and_then(|latest| latest.group_role(group))),
+                None => before(latest_ref.and_then(|latest| latest.group_role(group))),
             };
             entry.group_role(group) == expected
         });
@@ -909,14 +1139,14 @@ async fn add_folder_entry(
     }
     // As clients check it: the caller's place in the folder or one of its groups, the
     // order of the change, and their signature. Earlier entries were checked as they came.
-    let named = latest.map_or(&entry.groups, |latest| &latest.groups);
+    let named = latest_ref.map_or(&entry.groups, |latest| &latest.groups);
     let mut in_groups = HashSet::new();
     for &group in named {
         if group_member_ids(conn, group).await?.contains(&signer) {
             in_groups.insert(group);
         }
     }
-    verify_folder_step(latest, entry, |group, user| {
+    verify_folder_step(latest_ref, entry, |group, user| {
         user == signer && in_groups.contains(&group)
     })
     .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -927,12 +1157,18 @@ async fn add_folder_entry(
     entry
         .verify(&keys)
         .map_err(|_| ApiError::BadRequest("folder entry signature does not verify".into()))?;
-    sqlx::query("INSERT INTO folder_entries (folder_id, revision, body) VALUES (?, ?, ?)")
-        .bind(folder_id.to_string())
-        .bind(entry.revision)
-        .bind(serde_json::to_string(entry)?)
-        .execute(conn)
-        .await?;
+    let digest = entry.signature_digest();
+    sqlx::query(
+        "INSERT INTO folder_entries (folder_id, revision, body, signer_id, sig_digest)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(folder_id.to_string())
+    .bind(entry.revision)
+    .bind(serde_json::to_string(entry)?)
+    .bind(signer.0)
+    .bind(digest.as_slice())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -974,6 +1210,7 @@ pub(crate) async fn remove_folder_group(
     auth: Auth,
     Path((folder_id, group_id)): Path<(FolderId, GroupId)>,
 ) -> Result<StatusCode, ApiError> {
+    let folder_str = folder_id.to_string();
     let mut tx = state.writer.begin().await?;
     require(
         folder_role(&mut tx, auth.user_id, folder_id).await?,
@@ -987,19 +1224,199 @@ pub(crate) async fn remove_folder_group(
         require_another_manager(&mut tx, folder_id, None, Some(group_id)).await?;
     }
     sqlx::query("DELETE FROM folder_groups WHERE folder_id = ? AND group_id = ?")
-        .bind(folder_id.to_string())
+        .bind(&folder_str)
         .bind(group_id.to_string())
         .execute(&mut *tx)
         .await?;
     for member in group_member_ids(&mut tx, group_id).await? {
-        reconcile(&mut tx, member).await?;
-        resend_keys(&mut tx, member, &[folder_id.to_string()]).await?;
+        reconcile_folder(&mut tx, member, &folder_str, true).await?;
+        resend_keys(&mut tx, member, std::slice::from_ref(&folder_str)).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 // MARK: - Items
+
+struct PreparedItemSave {
+    request: PutItemRequest,
+    serialized: String,
+    sig_digest: [u8; 32],
+    verified_against: AccountPublicKeys,
+}
+
+/// Pre-validates item shapes, verifies Ed25519 signatures on a reader connection, and
+/// pre-serializes JSON before acquiring `state.writer`.
+async fn prepare_item_saves(
+    state: &AppState,
+    caller: UserId,
+    requests: Vec<PutItemRequest>,
+) -> Result<Vec<PreparedItemSave>, ApiError> {
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    for req in &requests {
+        if req.item.author != caller {
+            return Err(ApiError::Forbidden(
+                "you can only save versions you authored".into(),
+            ));
+        }
+        check_shape(&req.item)?;
+    }
+    let author = {
+        let mut conn = state.readers.acquire().await?;
+        user_entry(&mut conn, caller).await?
+    }
+    .ok_or(ApiError::Unauthorized)?;
+    if author.approval.is_none() || author.removed {
+        return Err(ApiError::Forbidden(
+            "the owner hasn't approved you yet, so you can't save anything; once they have, \
+             try again"
+                .into(),
+        ));
+    }
+
+    let mut prepared = Vec::with_capacity(requests.len());
+    for request in requests {
+        request
+            .item
+            .verify(&author.keys)
+            .map_err(|_| ApiError::BadRequest("item signature does not verify".into()))?;
+        let serialized = serde_json::to_string(&request.item)?;
+        let digest_bytes = request.item.signature_digest();
+        let sig_digest: [u8; 32] = digest_bytes
+            .as_slice()
+            .try_into()
+            .expect("SHA-256 digest is 32 bytes");
+        prepared.push(PreparedItemSave {
+            request,
+            serialized,
+            sig_digest,
+            verified_against: author.keys.clone(),
+        });
+    }
+    Ok(prepared)
+}
+
+/// Per-transaction lookup cache shared across all items in `put_item` / `put_items`,
+/// eliminating hundreds of duplicate `user_entry`, `folder_role`, `folder_entries`,
+/// `group_key_state`, and `access` queries inside `state.writer`.
+struct SaveContext {
+    caller: UserId,
+    caller_keys: AccountPublicKeys,
+    roles: UserRoleChecker,
+    /// `UserId -> (removed_or_missing, shareable)`
+    user_state: HashMap<UserId, (bool, bool)>,
+    /// `GroupId -> Option<generation>`
+    group_generations: HashMap<GroupId, Option<u32>>,
+    /// `FolderId -> Vec<UserId>` from `access`
+    folder_audience: HashMap<FolderId, Vec<UserId>>,
+    affected_users: HashSet<UserId>,
+}
+
+impl SaveContext {
+    async fn begin(tx: &mut SqliteConnection, caller: UserId) -> Result<Self, ApiError> {
+        let entry = user_entry(&mut *tx, caller)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+        if entry.approval.is_none() || entry.removed {
+            return Err(ApiError::Forbidden(
+                "the owner hasn't approved you yet, so you can't save anything; once they have, \
+                 try again"
+                    .into(),
+            ));
+        }
+        let mut user_state = HashMap::new();
+        user_state.insert(caller, (false, true));
+        let mut affected_users = HashSet::new();
+        affected_users.insert(caller);
+        Ok(Self {
+            caller,
+            caller_keys: entry.keys,
+            roles: UserRoleChecker::new(caller),
+            user_state,
+            group_generations: HashMap::new(),
+            folder_audience: HashMap::new(),
+            affected_users,
+        })
+    }
+
+    async fn is_removed_or_missing(
+        &mut self,
+        tx: &mut SqliteConnection,
+        user: UserId,
+    ) -> Result<bool, ApiError> {
+        if let Some(&(removed, _)) = self.user_state.get(&user) {
+            return Ok(removed);
+        }
+        let status = match user_entry(tx, user).await? {
+            Some(entry) => (entry.removed, entry.approval.is_some() && !entry.removed),
+            None => (true, false),
+        };
+        self.user_state.insert(user, status);
+        Ok(status.0)
+    }
+
+    async fn check_shareable(
+        &mut self,
+        tx: &mut SqliteConnection,
+        user: UserId,
+    ) -> Result<(), ApiError> {
+        let shareable = if let Some(&(_, shareable)) = self.user_state.get(&user) {
+            shareable
+        } else {
+            let status = match user_entry(tx, user).await? {
+                Some(entry) => (entry.removed, entry.approval.is_some() && !entry.removed),
+                None => (true, false),
+            };
+            self.user_state.insert(user, status);
+            status.1
+        };
+        if shareable {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(format!(
+                "user {user} is not approved, or was removed"
+            )))
+        }
+    }
+
+    async fn group_generation(
+        &mut self,
+        tx: &mut SqliteConnection,
+        group: GroupId,
+    ) -> Result<Option<u32>, ApiError> {
+        if let Some(&cached) = self.group_generations.get(&group) {
+            return Ok(cached);
+        }
+        let generation: Option<u32> =
+            sqlx::query_scalar("SELECT generation FROM team_groups WHERE id = ?")
+                .bind(group.to_string())
+                .fetch_optional(tx)
+                .await?;
+        self.group_generations.insert(group, generation);
+        Ok(generation)
+    }
+
+    async fn note_folder_audience(
+        &mut self,
+        tx: &mut SqliteConnection,
+        folder_id: FolderId,
+    ) -> Result<(), ApiError> {
+        if let Some(users) = self.folder_audience.get(&folder_id) {
+            self.affected_users.extend(users.iter().copied());
+            return Ok(());
+        }
+        let users: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM access WHERE folder_id = ?")
+            .bind(folder_id.to_string())
+            .fetch_all(tx)
+            .await?;
+        let users: Vec<UserId> = users.into_iter().map(UserId).collect();
+        self.affected_users.extend(users.iter().copied());
+        self.folder_audience.insert(folder_id, users);
+        Ok(())
+    }
+}
 
 /// `PUT /v1/items/{item_id}`: saves a new version if it builds on the latest one. Editors
 /// can change an item; managers can also share it with more people or groups, or take a
@@ -1015,9 +1432,13 @@ pub(crate) async fn put_item(
             "item id doesn't match the path".into(),
         ));
     }
+    let mut prepared = prepare_item_saves(&state, auth.user_id, vec![request]).await?;
+    let one = prepared.pop().expect("prepared one item");
     let mut tx = state.writer.begin().await?;
-    let item = save_item(&mut tx, auth.user_id, request).await?;
+    let mut ctx = SaveContext::begin(&mut tx, auth.user_id).await?;
+    let item = save_item(&mut tx, &mut ctx, one).await?;
     tx.commit().await?;
+    auth.wake_users(ctx.affected_users);
     Ok(Json(item))
 }
 
@@ -1037,42 +1458,44 @@ pub(crate) async fn put_items(
             "save at most {MAX_BATCH} logins at once"
         )));
     }
+    if request.items.is_empty() {
+        auth.wake_only(auth.user_id);
+        return Ok(Json(SavedItems { items: Vec::new() }));
+    }
+    let prepared = prepare_item_saves(&state, auth.user_id, request.items).await?;
     let mut tx = state.writer.begin().await?;
-    let mut items = Vec::with_capacity(request.items.len());
-    for request in request.items {
-        items.push(save_item(&mut tx, auth.user_id, request).await?);
+    let mut ctx = SaveContext::begin(&mut tx, auth.user_id).await?;
+    let mut items = Vec::with_capacity(prepared.len());
+    for prep in prepared {
+        items.push(save_item(&mut tx, &mut ctx, prep).await?);
     }
     tx.commit().await?;
+    auth.wake_users(ctx.affected_users);
     Ok(Json(SavedItems { items }))
 }
 
-/// Saves one version for `caller`, within a transaction the caller commits: everything
+/// Saves one pre-verified version within a transaction the caller commits: everything
 /// `PUT /v1/items/{item_id}` checks and does.
 async fn save_item(
     tx: &mut SqliteConnection,
-    caller: UserId,
-    request: PutItemRequest,
+    ctx: &mut SaveContext,
+    prepared: PreparedItemSave,
 ) -> Result<EncryptedItem, ApiError> {
+    let caller = ctx.caller;
+    let request = prepared.request;
     let item = request.item;
     let item_id = item.id;
-    if item.author != caller {
-        return Err(ApiError::Forbidden(
-            "you can only save versions you authored".into(),
-        ));
-    }
-    check_shape(&item)?;
-    require_approved_to_save(&mut *tx, caller).await?;
+    let item_id_str = item_id.to_string();
 
-    // A courtesy check: clients verify signatures themselves, but rejecting bad ones here
-    // keeps garbage out of everyone's feed.
-    let author = user_entry(&mut *tx, caller)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
-    item.verify(&author.keys)
-        .map_err(|_| ApiError::BadRequest("item signature does not verify".into()))?;
+    // Only re-verify inside `state.writer` in the rare case the caller's keys rotated
+    // between `prepare_item_saves` and `tx.begin()`.
+    if prepared.verified_against != ctx.caller_keys {
+        item.verify(&ctx.caller_keys)
+            .map_err(|_| ApiError::BadRequest("item signature does not verify".into()))?;
+    }
 
     let current: Option<String> = sqlx::query_scalar("SELECT body FROM items WHERE id = ?")
-        .bind(item_id.to_string())
+        .bind(&item_id_str)
         .fetch_optional(&mut *tx)
         .await?;
     let current: Option<EncryptedItem> = current
@@ -1081,7 +1504,7 @@ async fn save_item(
     let (role, expected_version) = match (request.base_version, &current) {
         (None, None) => {
             let role = match item.folder_id {
-                Some(folder_id) => folder_role(&mut *tx, caller, folder_id).await?,
+                Some(folder_id) => ctx.roles.folder_role(&mut *tx, folder_id).await?,
                 None if item.owner == Some(caller) => Some(Role::Manage),
                 None => {
                     return Err(ApiError::Forbidden(
@@ -1094,16 +1517,25 @@ async fn save_item(
         // The id is taken. Only someone who can open that login gets it back: anyone
         // else, such as a person who lost access and kept its id, learns nothing more.
         (None, Some(current)) => {
-            return Err(if item_role(&mut *tx, caller, current).await?.is_some() {
-                ApiError::ItemConflict(Box::new(current.clone()))
-            } else {
-                ApiError::Conflict("a login with that id already exists".into())
-            });
+            return Err(
+                if ctx
+                    .roles
+                    .item_role(&mut *tx, &item_id_str, current.folder_id)
+                    .await?
+                    .is_some()
+                {
+                    ApiError::ItemConflict(Box::new(current.clone()))
+                } else {
+                    ApiError::Conflict("a login with that id already exists".into())
+                },
+            );
         }
         (Some(_), None) => return Err(ApiError::NotFound),
         (Some(base), Some(current)) => {
             let role = require(
-                item_role(&mut *tx, caller, current).await?,
+                ctx.roles
+                    .item_role(&mut *tx, &item_id_str, current.folder_id)
+                    .await?,
                 Role::Edit,
                 "change this login",
             )?;
@@ -1119,7 +1551,7 @@ async fn save_item(
                 match (item.folder_id, item.owner) {
                     (Some(folder_id), _) => {
                         require(
-                            folder_role(&mut *tx, caller, folder_id).await?,
+                            ctx.roles.folder_role(&mut *tx, folder_id).await?,
                             Role::Edit,
                             "move logins into that folder",
                         )?;
@@ -1174,9 +1606,7 @@ async fn save_item(
         .filter(|&user| Some(user) != item.owner)
         .collect();
     for &user in &dropped {
-        let removed = user_entry(&mut *tx, user)
-            .await?
-            .is_none_or(|entry| entry.removed);
+        let removed = ctx.is_removed_or_missing(&mut *tx, user).await?;
         dropped_active |= !removed;
     }
     let groups_before: HashSet<GroupId> = current
@@ -1187,12 +1617,8 @@ async fn save_item(
     // Dropping the copy of a group that was deleted is anyone's to do, like dropping
     // people removed from the team; other changes to groups take a manager.
     let mut groups_changed = groups_after.difference(&groups_before).next().is_some();
-    for group in groups_before.difference(&groups_after) {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM team_groups WHERE id = ?)")
-                .bind(group.to_string())
-                .fetch_one(&mut *tx)
-                .await?;
+    for &group in groups_before.difference(&groups_after) {
+        let exists = ctx.group_generation(&mut *tx, group).await?.is_some();
         groups_changed |= exists;
     }
     if (!added.is_empty() || dropped_active || groups_changed) && role != Role::Manage {
@@ -1200,18 +1626,16 @@ async fn save_item(
             "you need manage access to change who this login is shared with".into(),
         ));
     }
-    if !added.is_empty() || groups_after.difference(&groups_before).next().is_some() {
-        require_approved_to_share(&mut *tx, caller).await?;
-    }
     for &user in &added {
-        require_shareable(&mut *tx, user).await?;
+        ctx.check_shareable(&mut *tx, user).await?;
     }
     // Copies for a group are for one of its generations: the current one when the group
     // is new to the item, and never one that doesn't exist yet.
     for copy in &item.keys.groups {
-        let (generation, _) = group_key_state(&mut *tx, copy.group_id)
-            .await
-            .map_err(|_| ApiError::BadRequest(format!("no group {}", copy.group_id)))?;
+        let generation = ctx
+            .group_generation(&mut *tx, copy.group_id)
+            .await?
+            .ok_or_else(|| ApiError::BadRequest(format!("no group {}", copy.group_id)))?;
         let new = !groups_before.contains(&copy.group_id);
         if copy.generation > generation || (new && copy.generation != generation) {
             return Err(ApiError::Conflict(
@@ -1225,14 +1649,15 @@ async fn save_item(
     // brought back; `AppState::tidy` forgets it after that.
     if let Some(current) = current.as_ref().filter(|current| !current.deleted) {
         sqlx::query(
-            "INSERT INTO item_history (item_id, version, saved_at, body)
-             SELECT id, version, saved_at, body FROM items WHERE id = ?",
+            "INSERT INTO item_history (item_id, version, saved_at, body, author_id, sig_digest)
+             SELECT id, version, saved_at, body, author_id, sig_digest
+             FROM items WHERE id = ?",
         )
-        .bind(item_id.to_string())
+        .bind(&item_id_str)
         .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM item_history WHERE item_id = ? AND version <= ?")
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .bind(current.version as i64 - HISTORY_KEPT)
             .execute(&mut *tx)
             .await?;
@@ -1240,89 +1665,128 @@ async fn save_item(
 
     let seq = next_seq(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO items (id, folder_id, version, seq, body, saved_at, password_saved_at)
+        "INSERT INTO items
+             (id, folder_id, version, seq, body, saved_at, password_saved_at,
+              deleted, owner_id, author_id, sig_digest, history_purged)
          VALUES (?1, ?2, ?3, ?4, ?5, CAST(strftime('%s', 'now') AS INTEGER),
-                 CAST(strftime('%s', 'now') AS INTEGER))
-         ON CONFLICT (id) DO UPDATE SET folder_id = excluded.folder_id, version = excluded.version,
-                                        seq = excluded.seq, body = excluded.body, saved_at = excluded.saved_at,
-                                        password_saved_at = CASE WHEN ?6 THEN excluded.saved_at
-                                                                 ELSE items.password_saved_at END",
+                 CAST(strftime('%s', 'now') AS INTEGER), ?7, ?8, ?9, ?10, 0)
+         ON CONFLICT (id) DO UPDATE SET
+             folder_id = excluded.folder_id,
+             version = excluded.version,
+             seq = excluded.seq,
+             body = excluded.body,
+             saved_at = excluded.saved_at,
+             password_saved_at = CASE WHEN ?6 THEN excluded.saved_at
+                                      ELSE items.password_saved_at END,
+             deleted = excluded.deleted,
+             owner_id = excluded.owner_id,
+             author_id = excluded.author_id,
+             sig_digest = excluded.sig_digest,
+             history_purged = 0",
     )
-    .bind(item_id.to_string())
+    .bind(&item_id_str)
     .bind(item.folder_id.map(|folder_id| folder_id.to_string()))
     .bind(item.version as i64)
     .bind(seq)
-    .bind(serde_json::to_string(&item)?)
+    .bind(&prepared.serialized)
     .bind(request.password_changed)
+    .bind(item.deleted)
+    .bind(item.owner.map(|o| o.0))
+    .bind(item.author.0)
+    .bind(&prepared.sig_digest[..])
     .execute(&mut *tx)
     .await?;
 
-    // Direct access, with roles: kept for people who had it, as asked for newcomers.
-    let roles: Vec<(i64, String)> =
-        sqlx::query_as("SELECT user_id, role FROM item_access WHERE item_id = ?")
-            .bind(item_id.to_string())
-            .fetch_all(&mut *tx)
-            .await?;
-    let mut roles: HashMap<UserId, Role> = roles
-        .into_iter()
-        .map(|(user, role)| Ok((UserId(user), parse_role(&role)?)))
-        .collect::<Result<_, ApiError>>()?;
-    for member in &request.roles {
-        if added.contains(&member.user_id) {
-            roles.insert(member.user_id, member.role);
-        }
-    }
-    sqlx::query("DELETE FROM item_access WHERE item_id = ?")
-        .bind(item_id.to_string())
-        .execute(&mut *tx)
+    // Check whether direct shares (`owner`, `people`, `groups`, and any `pending` recovery
+    // flag) are completely unchanged on an existing item — true for >95% of edits, icon
+    // updates, and personal resaves, skipping 7 SQL queries per item.
+    let same_direct_sets = current.as_ref().is_some_and(|c| c.owner == item.owner)
+        && added.is_empty()
+        && before.len() == after.len()
+        && groups_before == groups_after;
+    let has_any_direct = item.owner.is_some() || !after.is_empty() || !groups_after.is_empty();
+    let skip_direct_rewrite = if !same_direct_sets {
+        false
+    } else if !has_any_direct {
+        true
+    } else {
+        let has_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM item_access WHERE item_id = ? AND pending)",
+        )
+        .bind(&item_id_str)
+        .fetch_one(&mut *tx)
         .await?;
-    let direct = item
-        .owner
-        .map(|owner| (owner, Role::Manage))
-        .into_iter()
-        .chain(item.keys.people.iter().map(|person| {
-            let role = roles
-                .get(&person.user_id)
-                .copied()
-                .unwrap_or_else(Role::before_roles);
-            (person.user_id, role)
-        }));
-    for (user, role) in direct {
-        sqlx::query("INSERT INTO item_access (user_id, item_id, role) VALUES (?, ?, ?)")
-            .bind(user.0)
-            .bind(item_id.to_string())
-            .bind(role.name())
-            .execute(&mut *tx)
-            .await?;
-    }
+        !has_pending
+    };
 
-    // Groups the same way; a group shared with before roles existed can't happen.
-    let group_roles: Vec<(String, String)> =
-        sqlx::query_as("SELECT group_id, role FROM item_groups WHERE item_id = ?")
-            .bind(item_id.to_string())
-            .fetch_all(&mut *tx)
-            .await?;
-    let mut group_roles: HashMap<GroupId, Role> = group_roles
-        .into_iter()
-        .map(|(group, role)| Ok((parse_group(&group)?, parse_role(&role)?)))
-        .collect::<Result<_, ApiError>>()?;
-    for share in &request.group_roles {
-        if !groups_before.contains(&share.group_id) {
-            group_roles.insert(share.group_id, share.role);
+    if !skip_direct_rewrite {
+        // Direct access, with roles: kept for people who had it, as asked for newcomers.
+        let roles: Vec<(i64, String)> =
+            sqlx::query_as("SELECT user_id, role FROM item_access WHERE item_id = ?")
+                .bind(&item_id_str)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut roles: HashMap<UserId, Role> = roles
+            .into_iter()
+            .map(|(user, role)| Ok((UserId(user), parse_role(&role)?)))
+            .collect::<Result<_, ApiError>>()?;
+        for member in &request.roles {
+            if added.contains(&member.user_id) {
+                roles.insert(member.user_id, member.role);
+            }
         }
-    }
-    sqlx::query("DELETE FROM item_groups WHERE item_id = ?")
-        .bind(item_id.to_string())
-        .execute(&mut *tx)
-        .await?;
-    for group in &groups_after {
-        let role = group_roles.get(group).copied().unwrap_or(Role::View);
-        sqlx::query("INSERT INTO item_groups (item_id, group_id, role) VALUES (?, ?, ?)")
-            .bind(item_id.to_string())
-            .bind(group.to_string())
-            .bind(role.name())
+        sqlx::query("DELETE FROM item_access WHERE item_id = ?")
+            .bind(&item_id_str)
             .execute(&mut *tx)
             .await?;
+        let direct = item
+            .owner
+            .map(|owner| (owner, Role::Manage))
+            .into_iter()
+            .chain(item.keys.people.iter().map(|person| {
+                let role = roles
+                    .get(&person.user_id)
+                    .copied()
+                    .unwrap_or_else(Role::before_roles);
+                (person.user_id, role)
+            }));
+        for (user, role) in direct {
+            sqlx::query("INSERT INTO item_access (user_id, item_id, role) VALUES (?, ?, ?)")
+                .bind(user.0)
+                .bind(&item_id_str)
+                .bind(role.name())
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        // Groups the same way; a group shared with before roles existed can't happen.
+        let group_roles: Vec<(String, String)> =
+            sqlx::query_as("SELECT group_id, role FROM item_groups WHERE item_id = ?")
+                .bind(&item_id_str)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut group_roles: HashMap<GroupId, Role> = group_roles
+            .into_iter()
+            .map(|(group, role)| Ok((parse_group(&group)?, parse_role(&role)?)))
+            .collect::<Result<_, ApiError>>()?;
+        for share in &request.group_roles {
+            if !groups_before.contains(&share.group_id) {
+                group_roles.insert(share.group_id, share.role);
+            }
+        }
+        sqlx::query("DELETE FROM item_groups WHERE item_id = ?")
+            .bind(&item_id_str)
+            .execute(&mut *tx)
+            .await?;
+        for group in &groups_after {
+            let role = group_roles.get(group).copied().unwrap_or(Role::View);
+            sqlx::query("INSERT INTO item_groups (item_id, group_id, role) VALUES (?, ?, ?)")
+                .bind(&item_id_str)
+                .bind(group.to_string())
+                .bind(role.name())
+                .execute(&mut *tx)
+                .await?;
+        }
     }
 
     // Once its sharing is signed, a change to it comes with the next entry, which says
@@ -1342,14 +1806,26 @@ async fn save_item(
     // exposures, for if it's brought back; the listing leaves it out meanwhile.)
     if request.password_changed {
         sqlx::query("DELETE FROM exposures WHERE item_id = ?")
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .execute(&mut *tx)
             .await?;
     }
 
-    // Who reaches this item directly may have changed, and nothing else: a save changes no
-    // folder's members, no group, and no other item.
-    reconcile_item(&mut *tx, &item_id.to_string()).await?;
+    if !skip_direct_rewrite {
+        reconcile_item_collecting(&mut *tx, &item_id_str, &mut ctx.affected_users).await?;
+    } else if has_any_direct && !(after.is_empty() && groups_after.is_empty()) {
+        let reached: Vec<i64> =
+            sqlx::query_scalar("SELECT user_id FROM item_reach WHERE item_id = ?")
+                .bind(&item_id_str)
+                .fetch_all(&mut *tx)
+                .await?;
+        ctx.affected_users.extend(reached.into_iter().map(UserId));
+    }
+
+    if let Some(folder_id) = item.folder_id {
+        ctx.note_folder_audience(&mut *tx, folder_id).await?;
+    }
+
     // Moved out of a folder: its members who can't reach it now lose it, as if removed,
     // and their devices are told it moved.
     if let Some(old_folder) = current
@@ -1357,6 +1833,7 @@ async fn save_item(
         .and_then(|current| current.folder_id)
         .filter(|&folder_id| Some(folder_id) != item.folder_id)
     {
+        ctx.note_folder_audience(&mut *tx, old_folder).await?;
         let members: Vec<i64> =
             sqlx::query_scalar("SELECT user_id FROM access WHERE folder_id = ?")
                 .bind(old_folder.to_string())
@@ -1369,7 +1846,7 @@ async fn save_item(
             )
             .bind(member)
             .bind(item.folder_id.map(|folder_id| folder_id.to_string()))
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .fetch_one(&mut *tx)
             .await?;
             if reaches {
@@ -1381,13 +1858,13 @@ async fn save_item(
             )
             .bind(seq)
             .bind(member)
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .execute(&mut *tx)
             .await?;
             sqlx::query(AssertSqlSafe(format!(
                 "{EXPOSE} VALUES (?1, ?2, CAST(strftime('%s', 'now') AS INTEGER)) {EXPOSE_AGAIN}"
             )))
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .bind(member)
             .execute(&mut *tx)
             .await?;
@@ -1396,20 +1873,17 @@ async fn save_item(
     Ok(item)
 }
 
-/// `GET /v1/items/{item_id}/people`: who has the item directly (its owner, and everyone
-/// and every group it's shared with) and their roles, for anyone who can open it.
 /// How many earlier versions of each item the server keeps.
 const HISTORY_KEPT: i64 = 10;
 /// How long a deleted item can be brought back.
 const DELETED_KEPT_DAYS: i64 = 30;
 
 /// Forgets the history (and passwords to change) of items deleted more than
-/// `DELETED_KEPT_DAYS` ago; their deletion markers stay, for everyone's devices. Run by
-/// `AppState::tidy` every hour, so saves don't wait on it; the index `items_deleted`
-/// makes it look only at deleted items.
+/// `DELETED_KEPT_DAYS` ago; their deletion markers stay, for everyone's devices, marked
+/// `history_purged = 1` so future hourly runs skip them via `items_to_purge`.
 pub(crate) async fn purge_deleted(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
     let expired = format!(
-        "SELECT id FROM items WHERE COALESCE(json_extract(body, '$.deleted'), 0)
+        "SELECT id FROM items WHERE deleted AND NOT history_purged
          AND saved_at < CAST(strftime('%s', 'now') AS INTEGER) - {}",
         DELETED_KEPT_DAYS * 86_400
     );
@@ -1420,6 +1894,13 @@ pub(crate) async fn purge_deleted(conn: &mut SqliteConnection) -> Result<(), sql
         .execute(&mut *conn)
         .await?;
     }
+    sqlx::query(AssertSqlSafe(format!(
+        "UPDATE items SET history_purged = 1 WHERE deleted AND NOT history_purged
+         AND saved_at < CAST(strftime('%s', 'now') AS INTEGER) - {}",
+        DELETED_KEPT_DAYS * 86_400
+    )))
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -1430,31 +1911,50 @@ pub(crate) async fn purge_deleted(conn: &mut SqliteConnection) -> Result<(), sql
 pub(crate) async fn deleted_items(
     State(state): State<AppState>,
     auth: Auth,
-) -> Result<Json<DeletedItems>, ApiError> {
-    let mut conn = state.readers.acquire().await?;
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT i.saved_at, i.body, h.body FROM items i
-         JOIN item_history h ON h.item_id = i.id
-         WHERE COALESCE(json_extract(i.body, '$.deleted'), 0)
+) -> Result<Response, ApiError> {
+    let mut tx = state.readers.begin().await?;
+    let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT i.id, i.folder_id, i.saved_at
+         FROM items i
+         WHERE i.deleted
            AND i.saved_at >= CAST(strftime('%s', 'now') AS INTEGER) - {}
-           AND h.version = (SELECT MAX(version) FROM item_history WHERE item_id = i.id)
+           AND (EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
+                OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = i.id))
+           AND EXISTS (SELECT 1 FROM item_history h WHERE h.item_id = i.id)
          ORDER BY i.saved_at DESC",
         DELETED_KEPT_DAYS * 86_400
     )))
-    .fetch_all(&mut *conn)
+    .bind(auth.user_id.0)
+    .fetch_all(&mut *tx)
     .await?;
+
+    let mut roles = UserRoleChecker::new(auth.user_id);
     let mut items = Vec::new();
-    for (deleted_at, deleted, last) in rows {
-        let deleted: EncryptedItem = serde_json::from_str(&deleted)?;
-        if item_role(&mut conn, auth.user_id, &deleted).await? >= Some(Role::Edit) {
-            items.push(DeletedItem {
-                deleted_at,
-                deleted,
-                last: serde_json::from_str(&last)?,
-            });
+    for (item_id, folder_id, deleted_at) in candidates {
+        let folder = folder_id.as_deref().map(parse_folder).transpose()?;
+        if roles.item_role(&mut tx, &item_id, folder).await? >= Some(Role::Edit) {
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT i.body, h.body
+                 FROM items i JOIN item_history h ON h.item_id = i.id
+                 WHERE i.id = ?1
+                 ORDER BY h.version DESC LIMIT 1",
+            )
+            .bind(&item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((deleted, last)) = row {
+                items.push(DeletedItemOut {
+                    deleted_at,
+                    deleted: raw_json(deleted)?,
+                    last: raw_json(last)?,
+                });
+            }
         }
     }
-    Ok(Json(DeletedItems { items }))
+    tx.commit().await?;
+    Ok(json_bytes_response(serde_json::to_vec(&DeletedItemsOut {
+        items,
+    })?))
 }
 
 /// `DELETE /v1/deleted/{item_id}`: forgets a deleted item's history now, so it can't be
@@ -1465,8 +1965,8 @@ pub(crate) async fn purge_item(
     Path(item_id): Path<ItemId>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.writer.begin().await?;
-    let item = stored_item(&mut tx, item_id).await?;
-    purge_one(&mut tx, auth.user_id, &item).await?;
+    let mut roles = UserRoleChecker::new(auth.user_id);
+    purge_one(&mut tx, &mut roles, item_id, false).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1487,35 +1987,43 @@ pub(crate) async fn purge_items(
         )));
     }
     let mut tx = state.writer.begin().await?;
+    let mut roles = UserRoleChecker::new(auth.user_id);
     for item_id in request.item_ids {
-        let item = match stored_item(&mut tx, item_id).await {
-            Err(ApiError::NotFound) => {
-                return Err(ApiError::BadRequest(format!(
-                    "there's no login {item_id} to delete for good"
-                )));
-            }
-            found => found?,
-        };
-        purge_one(&mut tx, auth.user_id, &item).await?;
+        purge_one(&mut tx, &mut roles, item_id, true).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Forgets a deleted item's history for `caller`, within a transaction the caller commits,
-/// if they can change it.
+/// if they can change it — checking metadata columns without parsing `i.body`.
 async fn purge_one(
     tx: &mut SqliteConnection,
-    caller: UserId,
-    item: &EncryptedItem,
+    roles: &mut UserRoleChecker,
+    item_id: ItemId,
+    missing_is_bad_request: bool,
 ) -> Result<(), ApiError> {
-    if !item.deleted {
+    let item_id_str = item_id.to_string();
+    let meta: Option<(bool, Option<String>)> =
+        sqlx::query_as("SELECT deleted, folder_id FROM items WHERE id = ?")
+            .bind(&item_id_str)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((deleted, folder_id)) = meta else {
+        return Err(if missing_is_bad_request {
+            ApiError::BadRequest(format!("there's no login {item_id} to delete for good"))
+        } else {
+            ApiError::NotFound
+        });
+    };
+    if !deleted {
         return Err(ApiError::BadRequest(
             "only a deleted login can be deleted for good".into(),
         ));
     }
+    let folder = folder_id.as_deref().map(parse_folder).transpose()?;
     require(
-        item_role(&mut *tx, caller, item).await?,
+        roles.item_role(&mut *tx, &item_id_str, folder).await?,
         Role::Edit,
         "delete this for good",
     )?;
@@ -1523,10 +2031,14 @@ async fn purge_one(
         sqlx::query(AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE item_id = ?"
         )))
-        .bind(item.id.to_string())
+        .bind(&item_id_str)
         .execute(&mut *tx)
         .await?;
     }
+    sqlx::query("UPDATE items SET history_purged = 1 WHERE id = ?")
+        .bind(&item_id_str)
+        .execute(&mut *tx)
+        .await?;
     Ok(())
 }
 
@@ -1537,53 +2049,80 @@ pub(crate) async fn item_history(
     State(state): State<AppState>,
     auth: Auth,
     Path(item_id): Path<ItemId>,
-) -> Result<Json<ItemHistory>, ApiError> {
-    let mut conn = state.readers.acquire().await?;
-    let item = stored_item(&mut conn, item_id).await?;
-    if item.deleted {
+) -> Result<Response, ApiError> {
+    let item_id_str = item_id.to_string();
+    let mut tx = state.readers.begin().await?;
+    let meta: Option<(bool, Option<String>)> =
+        sqlx::query_as("SELECT deleted, folder_id FROM items WHERE id = ?")
+            .bind(&item_id_str)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((deleted, folder_id)) = meta else {
+        return Err(ApiError::NotFound);
+    };
+    if deleted {
         return Err(ApiError::NotFound);
     }
+    let folder = folder_id.as_deref().map(parse_folder).transpose()?;
+    let mut roles = UserRoleChecker::new(auth.user_id);
     require(
-        item_role(&mut conn, auth.user_id, &item).await?,
+        roles.item_role(&mut tx, &item_id_str, folder).await?,
         Role::Edit,
         "see this login's history",
     )?;
-    let rows: Vec<(Option<i64>, String)> = sqlx::query_as(
-        "SELECT saved_at, body FROM items WHERE id = ?1
+    let rows: Vec<(i64, Option<i64>, String)> = sqlx::query_as(
+        "SELECT version, saved_at, body FROM items WHERE id = ?1
          UNION ALL
-         SELECT saved_at, body FROM item_history WHERE item_id = ?1",
+         SELECT version, saved_at, body FROM item_history WHERE item_id = ?1
+         ORDER BY version DESC",
     )
-    .bind(item_id.to_string())
-    .fetch_all(&mut *conn)
+    .bind(&item_id_str)
+    .fetch_all(&mut *tx)
     .await?;
-    let mut versions = rows
+    tx.commit().await?;
+
+    let versions = rows
         .into_iter()
-        .map(|(saved_at, body)| {
-            Ok(SavedVersion {
+        .map(|(_, saved_at, body)| {
+            Ok(SavedVersionOut {
                 saved_at,
-                item: serde_json::from_str(&body)?,
+                item: raw_json(body)?,
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
-    versions.sort_by_key(|saved| std::cmp::Reverse(saved.item.version));
-    Ok(Json(ItemHistory { versions }))
+    Ok(json_bytes_response(serde_json::to_vec(&ItemHistoryOut {
+        versions,
+    })?))
 }
 
+/// `GET /v1/items/{item_id}/people`: who has the item directly (its owner, and everyone
+/// and every group it's shared with) and their roles, for anyone who can open it.
 pub(crate) async fn item_people(
     State(state): State<AppState>,
     auth: Auth,
     Path(item_id): Path<ItemId>,
 ) -> Result<Json<Members>, ApiError> {
+    let item_id_str = item_id.to_string();
     let mut conn = state.readers.acquire().await?;
-    let item = stored_item(&mut conn, item_id).await?;
+    let folder_id: Option<Option<String>> =
+        sqlx::query_scalar("SELECT folder_id FROM items WHERE id = ?")
+            .bind(&item_id_str)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let folder_id = folder_id
+        .ok_or(ApiError::NotFound)?
+        .as_deref()
+        .map(parse_folder)
+        .transpose()?;
+    let mut roles = UserRoleChecker::new(auth.user_id);
     require(
-        item_role(&mut conn, auth.user_id, &item).await?,
+        roles.item_role(&mut conn, &item_id_str, folder_id).await?,
         Role::View,
         "see this login",
     )?;
     let rows: Vec<(i64, String)> =
         sqlx::query_as("SELECT user_id, role FROM item_access WHERE item_id = ? ORDER BY user_id")
-            .bind(item_id.to_string())
+            .bind(&item_id_str)
             .fetch_all(&mut *conn)
             .await?;
     let members = rows
@@ -1598,7 +2137,7 @@ pub(crate) async fn item_people(
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT group_id, role FROM item_groups WHERE item_id = ? ORDER BY group_id",
     )
-    .bind(item_id.to_string())
+    .bind(&item_id_str)
     .fetch_all(&mut *conn)
     .await?;
     let groups = rows
@@ -1611,7 +2150,7 @@ pub(crate) async fn item_people(
         })
         .collect::<Result<_, ApiError>>()?;
     // Someone outside its folder gets the folder's entries, to tell who may change it there.
-    let outside = match item.folder_id {
+    let outside = match folder_id {
         Some(folder_id) => {
             let member: Option<i64> =
                 sqlx::query_scalar("SELECT 1 FROM access WHERE user_id = ? AND folder_id = ?")
@@ -1732,8 +2271,8 @@ pub(crate) async fn put_item_entry(
         Role::Manage,
         "sign for whom this login is shared with",
     )?;
-    if let Some(latest) = item_entries(&mut tx, item_id).await?.last()
-        && !request.entry.same_shares(latest)
+    if let Some(latest) = latest_item_entry(&mut tx, item_id).await?
+        && !request.entry.same_shares(&latest)
     {
         return Err(ApiError::Conflict(
             "whom this login is shared with changed; sync and try again".into(),
@@ -1760,6 +2299,28 @@ pub(crate) async fn item_entries(
         .collect()
 }
 
+async fn latest_item_entry(
+    conn: &mut SqliteConnection,
+    item_id: ItemId,
+) -> Result<Option<ItemEntry>, ApiError> {
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT body FROM item_entries WHERE item_id = ? ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(item_id.to_string())
+    .fetch_optional(conn)
+    .await?;
+    body.map(|b| Ok(serde_json::from_str(&b)?)).transpose()
+}
+
+async fn has_item_entries(conn: &mut SqliteConnection, item_id: ItemId) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM item_entries WHERE item_id = ?)")
+            .bind(item_id.to_string())
+            .fetch_one(conn)
+            .await?,
+    )
+}
+
 /// After whom a login is shared with, or a role there, changed: takes its next entry if
 /// one came, and refuses the change without one (409) if `changed` and the login's sharing
 /// is signed already. A login without entries may get its first this way.
@@ -1772,13 +2333,11 @@ async fn item_entry_needed(
 ) -> Result<(), ApiError> {
     match entry {
         Some(entry) => add_item_entry(conn, item, caller, entry).await,
-        None if changed && !item_entries(conn, item.id).await?.is_empty() => {
-            Err(ApiError::Conflict(
-                "whom this login is shared with is signed, and this change isn't; update \
-                 Keystead"
-                    .into(),
-            ))
-        }
+        None if changed && has_item_entries(conn, item.id).await? => Err(ApiError::Conflict(
+            "whom this login is shared with is signed, and this change isn't; update \
+             Keystead"
+                .into(),
+        )),
         None => Ok(()),
     }
 }
@@ -1793,9 +2352,9 @@ async fn add_item_entry(
     signer: UserId,
     entry: &ItemEntry,
 ) -> Result<(), ApiError> {
-    let entries = item_entries(conn, item.id).await?;
-    let latest = entries.last();
-    let revision = latest.map_or(1, |latest| latest.revision + 1);
+    let latest = latest_item_entry(conn, item.id).await?;
+    let latest_ref = latest.as_ref();
+    let revision = latest_ref.map_or(1, |latest| latest.revision + 1);
     if entry.revision != revision {
         return Err(ApiError::Conflict(format!(
             "whom this login is shared with is at revision {}; sync and try again",
@@ -1807,7 +2366,7 @@ async fn add_item_entry(
             "you can only send entries you signed, for this login".into(),
         ));
     }
-    verify_item_step(latest, entry).map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    verify_item_step(latest_ref, entry).map_err(|error| ApiError::BadRequest(error.to_string()))?;
     let people: Vec<(i64, String)> =
         sqlx::query_as("SELECT user_id, role FROM item_access WHERE item_id = ?")
             .bind(item.id.to_string())
@@ -1833,14 +2392,16 @@ async fn add_item_entry(
         .all(|(&user, &role)| entry.member_role(user) == Some(role))
         && entry.members.iter().all(|user| {
             listed_people.contains_key(user)
-                || latest.and_then(|latest| latest.member_role(*user)) == entry.member_role(*user)
+                || latest_ref.and_then(|latest| latest.member_role(*user))
+                    == entry.member_role(*user)
         });
     let groups_match = listed_groups
         .iter()
         .all(|(&group, &role)| entry.group_role(group) == Some(role))
         && entry.groups.iter().all(|group| {
             listed_groups.contains_key(group)
-                || latest.and_then(|latest| latest.group_role(*group)) == entry.group_role(*group)
+                || latest_ref.and_then(|latest| latest.group_role(*group))
+                    == entry.group_role(*group)
         });
     if !people_match || !groups_match {
         return Err(ApiError::Conflict(
@@ -1854,12 +2415,18 @@ async fn add_item_entry(
     entry
         .verify(&keys)
         .map_err(|_| ApiError::BadRequest("the login's entry signature does not verify".into()))?;
-    sqlx::query("INSERT INTO item_entries (item_id, revision, body) VALUES (?, ?, ?)")
-        .bind(item.id.to_string())
-        .bind(entry.revision)
-        .bind(serde_json::to_string(entry)?)
-        .execute(conn)
-        .await?;
+    let digest = entry.signature_digest();
+    sqlx::query(
+        "INSERT INTO item_entries (item_id, revision, body, signer_id, sig_digest)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(item.id.to_string())
+    .bind(entry.revision)
+    .bind(serde_json::to_string(entry)?)
+    .bind(signer.0)
+    .bind(digest.as_slice())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -1898,7 +2465,7 @@ pub(crate) async fn sync(
     State(state): State<AppState>,
     auth: Auth,
     Query(params): Query<SyncParams>,
-) -> Result<Json<SyncPage>, ApiError> {
+) -> Result<Response, ApiError> {
     let limit = params.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let cursor = params.cursor.max(0);
     let user = auth.user_id.0;
@@ -1946,7 +2513,7 @@ pub(crate) async fn sync(
         let resume = params.resume.as_deref().filter(|_| params.parts);
         let part = (auth.user_id, folder_id, seq, cursor, resume);
         let (entries, next_cursor, resume) = folder_part(&mut tx, part, params.parts).await?;
-        let page = SyncPage {
+        let page = SyncPageOut {
             entries,
             cursor: next_cursor,
             more: true,
@@ -1961,7 +2528,7 @@ pub(crate) async fn sync(
             .await?
         };
         tx.commit().await?;
-        return Ok(Json(page));
+        return Ok(json_bytes_response(serde_json::to_vec(&page)?));
     }
     more |= fits < rows.len();
     rows.truncate(fits);
@@ -1996,12 +2563,12 @@ pub(crate) async fn sync(
                 .fetch_all(&mut *tx)
                 .await?;
         let items = items
-            .iter()
-            .map(|body| serde_json::from_str(body))
-            .collect::<Result<Vec<EncryptedItem>, _>>()?;
+            .into_iter()
+            .map(raw_json)
+            .collect::<Result<Vec<_>, _>>()?;
         joined.insert(
             joined_seq,
-            SyncEntry::Joined {
+            SyncEntryOut::Joined {
                 seq: joined_seq,
                 folder_id,
                 info: key.info,
@@ -2018,15 +2585,15 @@ pub(crate) async fn sync(
     let mut entries = Vec::with_capacity(rows.len());
     for (seq, kind, body, target, was_join) in rows {
         match (kind.as_str(), body, target) {
-            ("item", Some(body), _) => entries.push(SyncEntry::Item {
+            ("item", Some(body), _) => entries.push(SyncEntryOut::Item {
                 seq,
-                item: serde_json::from_str(&body)?,
+                item: raw_json(body)?,
             }),
             // A join that is no longer current is skipped: a later leave follows it.
             ("membership", _, Some(_)) if was_join == Some(true) => {
                 entries.extend(joined.remove(&seq));
             }
-            ("membership", _, Some(folder_id)) => entries.push(SyncEntry::Left {
+            ("membership", _, Some(folder_id)) => entries.push(SyncEntryOut::Left {
                 seq,
                 folder_id: parse_folder(&folder_id)?,
             }),
@@ -2035,7 +2602,7 @@ pub(crate) async fn sync(
             ("rekey", _, Some(folder_id)) => {
                 let folder_id = parse_folder(&folder_id)?;
                 if let Some(key) = current_key(&mut tx, auth.user_id, folder_id).await? {
-                    entries.push(SyncEntry::Rekeyed {
+                    entries.push(SyncEntryOut::Rekeyed {
                         seq,
                         folder_id,
                         info: key.info,
@@ -2047,11 +2614,13 @@ pub(crate) async fn sync(
                     });
                 }
             }
-            ("left_item" | "moved_item", _, Some(item_id)) => entries.push(SyncEntry::LeftItem {
-                seq,
-                item_id: parse_item(&item_id)?,
-                moved: kind == "moved_item",
-            }),
+            ("left_item" | "moved_item", _, Some(item_id)) => {
+                entries.push(SyncEntryOut::LeftItem {
+                    seq,
+                    item_id: parse_item(&item_id)?,
+                    moved: kind == "moved_item",
+                })
+            }
             // Reached through a group joined after the item's latest version, which the
             // item rows would never send again. Later versions arrive as item rows.
             ("joined_item", _, Some(item_id)) => {
@@ -2068,9 +2637,9 @@ pub(crate) async fn sync(
                 if let Some((body, item_seq)) = row
                     && item_seq <= cursor
                 {
-                    entries.push(SyncEntry::Item {
+                    entries.push(SyncEntryOut::Item {
                         seq,
-                        item: serde_json::from_str(&body)?,
+                        item: raw_json(body)?,
                     });
                 }
             }
@@ -2079,7 +2648,7 @@ pub(crate) async fn sync(
                 let group_id = parse_group(&group_id)?;
                 entries.extend(group_state(&mut tx, auth.user_id, group_id, seq).await?);
             }
-            ("group", _, Some(group_id)) => entries.push(SyncEntry::LeftGroup {
+            ("group", _, Some(group_id)) => entries.push(SyncEntryOut::LeftGroup {
                 seq,
                 group_id: parse_group(&group_id)?,
             }),
@@ -2087,7 +2656,7 @@ pub(crate) async fn sync(
         }
     }
 
-    let page = SyncPage {
+    let page = SyncPageOut {
         entries,
         cursor: next_cursor,
         more,
@@ -2101,7 +2670,7 @@ pub(crate) async fn sync(
         .await?
     };
     tx.commit().await?;
-    Ok(Json(page))
+    Ok(json_bytes_response(serde_json::to_vec(&page)?))
 }
 
 /// Whether a sync from `cursor` would bring this user any entries, or follow a server that
@@ -2117,13 +2686,15 @@ pub(crate) async fn feed_moved(
     if cursor > newest {
         return Ok(true);
     }
-    let first: Option<FeedRow> = sqlx::query_as(FEED_QUERY)
+    if cursor == newest {
+        return Ok(false);
+    }
+    let moved: bool = sqlx::query_scalar(FEED_MOVED_QUERY)
         .bind(user.0)
         .bind(cursor)
-        .bind(1_i64)
-        .fetch_optional(&mut *conn)
+        .fetch_one(&mut *conn)
         .await?;
-    Ok(first.is_some())
+    Ok(moved)
 }
 
 /// A tag of what a sync's last page tells this user besides its entries: what to do, and
@@ -2154,7 +2725,8 @@ async fn page_without_entries(
     device: DeviceId,
     more: bool,
     roles: RolesWanted<'_>,
-) -> Result<SyncPage, ApiError> {
+) -> Result<SyncPageOut, ApiError> {
+    let mut role_checker = UserRoleChecker::new(user);
     // Folders wait for the groups they're shared with to get their new keys first.
     let rekey_needed: Vec<String> = sqlx::query_scalar(
         "SELECT a.folder_id FROM access a JOIN folders f ON f.id = a.folder_id
@@ -2169,12 +2741,12 @@ async fn page_without_entries(
     let mut folders = Vec::new();
     for folder_id in rekey_needed {
         let folder_id = parse_folder(&folder_id)?;
-        if folder_role(&mut *conn, user, folder_id).await? == Some(Role::Manage) {
+        if role_checker.folder_role(&mut *conn, folder_id).await? == Some(Role::Manage) {
             folders.push(folder_id);
         }
     }
     let group_rekey_needed = crate::groups::rekey_needed(&mut *conn, user).await?;
-    let restore = restore_needed(&mut *conn, user).await?;
+    let restore = restore_needed(&mut *conn, &mut role_checker).await?;
     let (recovered_key, escrow_needed): (Option<String>, bool) = sqlx::query_as(
         "SELECT recovered_key, escrow_on AND (escrow IS NULL OR escrow_revision < revision)
          FROM users WHERE id = ?",
@@ -2224,7 +2796,7 @@ async fn page_without_entries(
         };
         (roles, Some(tag))
     };
-    Ok(SyncPage {
+    Ok(SyncPageOut {
         entries: Vec::new(),
         cursor: 0,
         more,
@@ -2234,10 +2806,7 @@ async fn page_without_entries(
         roles_tag,
         group_rekey_needed,
         restore,
-        recovered_key: recovered_key
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?,
+        recovered_key: recovered_key.map(raw_json).transpose()?,
         escrow_needed,
         escrow_folders: escrow_folders
             .iter()
@@ -2267,7 +2836,7 @@ async fn joined_bytes(
     seq: i64,
 ) -> Result<usize, ApiError> {
     let bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) FROM items
+        "SELECT COALESCE(SUM(OCTET_LENGTH(body)), 0) FROM items
          WHERE folder_id = ?2
            AND EXISTS (SELECT 1 FROM access
                        WHERE user_id = ?1 AND folder_id = ?2 AND joined_seq = ?3)",
@@ -2283,17 +2852,11 @@ async fn joined_bytes(
 /// A folder too big for a page, on a page of its own: the join with its items from
 /// before the join, oldest change first. The cursor ends at the join, so what changed in
 /// the folder since comes after it like any change, in pages.
-///
-/// A client that takes it in parts (`in_parts`) gets the join with the first of those
-/// items, then more of them as item entries. Until the last part the cursor stays where
-/// it was and `resume` says where this part ended, so a client that stops halfway starts
-/// the folder again. Any other client gets them all at once, as apps before 0.17.0
-/// expect; that answer is as big as the folder was when they joined.
 async fn folder_part(
     conn: &mut SqliteConnection,
     (user, folder_id, join_seq, cursor, resume): (UserId, FolderId, i64, i64, Option<&str>),
     in_parts: bool,
-) -> Result<(Vec<SyncEntry>, i64, Option<String>), ApiError> {
+) -> Result<(Vec<SyncEntryOut>, i64, Option<String>), ApiError> {
     // A `resume` from another join, or none, starts this one from its first item.
     let after = resume
         .and_then(|resume| resume.split_once('.'))
@@ -2310,31 +2873,32 @@ async fn folder_part(
     .bind(if in_parts { MAX_PAGE + 1 } else { -1 })
     .fetch_all(&mut *conn)
     .await?;
+    let total_rows = rows.len();
     let most = if in_parts {
         MAX_PAGE as usize
     } else {
-        rows.len()
+        total_rows
     };
     let mut bytes = 0;
     let mut items = Vec::new();
-    for (seq, body) in rows.iter().take(most) {
+    for (seq, body) in rows.into_iter().take(most) {
         if in_parts && !items.is_empty() && bytes + body.len() > PAGE_BYTES {
             break;
         }
         bytes += body.len();
-        items.push((*seq, serde_json::from_str::<EncryptedItem>(body)?));
+        items.push((seq, raw_json(body)?));
     }
     let position = match items.last() {
-        Some((last, _)) if items.len() < rows.len() => Some(format!("{join_seq}.{last}")),
+        Some((last, _)) if items.len() < total_rows => Some(format!("{join_seq}.{last}")),
         _ => None,
     };
     let entries = match after {
         Some(_) => items
             .into_iter()
-            .map(|(seq, item)| SyncEntry::Item { seq, item })
+            .map(|(seq, item)| SyncEntryOut::Item { seq, item })
             .collect(),
         None => match current_key(conn, user, folder_id).await? {
-            Some(key) => vec![SyncEntry::Joined {
+            Some(key) => vec![SyncEntryOut::Joined {
                 seq: join_seq,
                 folder_id,
                 info: key.info,
@@ -2360,7 +2924,11 @@ async fn folder_part(
 /// a folder `user` can open, of the secret of a group `user` is in, and of logins `user`
 /// can change, by saving them again. And after `user` recovered, the folders only they
 /// could open, from the copies of their keys they put in escrow.
-async fn restore_needed(conn: &mut SqliteConnection, user: UserId) -> Result<Restore, ApiError> {
+async fn restore_needed(
+    conn: &mut SqliteConnection,
+    roles: &mut UserRoleChecker,
+) -> Result<RestoreOut, ApiError> {
+    let user = roles.user;
     let folders: Vec<(String, i64)> = sqlx::query_as(
         "SELECT m.folder_id, m.user_id FROM members m
          JOIN access a ON a.folder_id = m.folder_id AND a.user_id = ?1
@@ -2377,17 +2945,24 @@ async fn restore_needed(conn: &mut SqliteConnection, user: UserId) -> Result<Res
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
-    let waiting: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT item_id FROM item_access WHERE pending AND user_id != ? ORDER BY item_id",
+    let waiting: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.item_id, i.folder_id
+         FROM item_access p
+         JOIN items i ON i.id = p.item_id
+         WHERE p.pending AND p.user_id != ?1 AND NOT i.deleted
+           AND (EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
+                OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = p.item_id))
+         GROUP BY p.item_id
+         ORDER BY p.item_id",
     )
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
     let mut items = Vec::new();
-    for item_id in waiting {
-        let item = stored_item(conn, parse_item(&item_id)?).await?;
-        if !item.deleted && item_role(conn, user, &item).await? >= Some(Role::Edit) {
-            items.push(item.id);
+    for (item_id, folder_id) in waiting {
+        let folder = folder_id.as_deref().map(parse_folder).transpose()?;
+        if roles.item_role(conn, &item_id, folder).await? >= Some(Role::Edit) {
+            items.push(parse_item(&item_id)?);
         }
     }
     let escrowed: Vec<(String, u32, String)> = sqlx::query_as(
@@ -2400,14 +2975,14 @@ async fn restore_needed(conn: &mut SqliteConnection, user: UserId) -> Result<Res
     .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
-    Ok(Restore {
+    Ok(RestoreOut {
         escrowed: escrowed
             .into_iter()
             .map(|(folder_id, generation, sealed)| {
-                Ok(EscrowedFolder {
+                Ok(EscrowedFolderOut {
                     folder_id: parse_folder(&folder_id)?,
                     generation,
-                    sealed: serde_json::from_str(&sealed)?,
+                    sealed: raw_json(sealed)?,
                 })
             })
             .collect::<Result<_, ApiError>>()?,
@@ -2434,6 +3009,93 @@ async fn restore_needed(conn: &mut SqliteConnection, user: UserId) -> Result<Res
 }
 
 // MARK: - Helpers
+
+/// Per-request memoized role evaluator for one `user`: caches `folder_role` and whether
+/// signed `folder_entries` clamp `user` to `Role::View`, and evaluates item roles without
+/// reading or deserializing `items.body`.
+struct UserRoleChecker {
+    user: UserId,
+    folder_roles: HashMap<FolderId, Option<Role>>,
+    viewer_clamped: HashMap<FolderId, bool>,
+}
+
+impl UserRoleChecker {
+    fn new(user: UserId) -> Self {
+        Self {
+            user,
+            folder_roles: HashMap::new(),
+            viewer_clamped: HashMap::new(),
+        }
+    }
+
+    async fn folder_role(
+        &mut self,
+        conn: &mut SqliteConnection,
+        folder_id: FolderId,
+    ) -> Result<Option<Role>, ApiError> {
+        if let Some(&cached) = self.folder_roles.get(&folder_id) {
+            return Ok(cached);
+        }
+        let computed = folder_role(conn, self.user, folder_id).await?;
+        self.folder_roles.insert(folder_id, computed);
+        Ok(computed)
+    }
+
+    async fn is_viewer_clamped(
+        &mut self,
+        conn: &mut SqliteConnection,
+        folder_id: FolderId,
+        in_folder: Option<Role>,
+    ) -> Result<bool, ApiError> {
+        if let Some(&cached) = self.viewer_clamped.get(&folder_id) {
+            return Ok(cached);
+        }
+        let entries = folder_entries(conn, folder_id).await?;
+        let signed = entries.last().is_some_and(|latest| latest.roles.is_some());
+        let most = entries
+            .iter()
+            .filter(|entry| entry.members.contains(&self.user))
+            .map(|entry| {
+                entry
+                    .member_role(self.user)
+                    .unwrap_or_else(Role::before_roles)
+            })
+            .max()
+            .max(in_folder);
+        let clamped = signed && most == Some(Role::View);
+        self.viewer_clamped.insert(folder_id, clamped);
+        Ok(clamped)
+    }
+
+    async fn item_role(
+        &mut self,
+        conn: &mut SqliteConnection,
+        item_id: &str,
+        folder_id: Option<FolderId>,
+    ) -> Result<Option<Role>, ApiError> {
+        let in_folder = match folder_id {
+            Some(fid) => self.folder_role(&mut *conn, fid).await?,
+            None => None,
+        };
+        let direct: Vec<String> = sqlx::query_scalar(
+            "SELECT role FROM item_access WHERE user_id = ?1 AND item_id = ?2 AND NOT pending
+             UNION ALL
+             SELECT ig.role FROM item_groups ig JOIN group_members gm ON gm.group_id = ig.group_id
+             WHERE gm.user_id = ?1 AND ig.item_id = ?2 AND NOT gm.pending",
+        )
+        .bind(self.user.0)
+        .bind(item_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        let role = in_folder.max(highest(direct)?);
+        if let (Some(fid), true) = (folder_id, role > Some(Role::View))
+            && self.is_viewer_clamped(&mut *conn, fid, in_folder).await?
+        {
+            return Ok(Some(Role::View));
+        }
+        Ok(role)
+    }
+}
 
 /// What `require` lets through, or why not.
 fn require(role: Option<Role>, needed: Role, action: &str) -> Result<Role, ApiError> {
@@ -2518,36 +3180,10 @@ async fn item_role(
     user: UserId,
     item: &EncryptedItem,
 ) -> Result<Option<Role>, ApiError> {
-    let in_folder = match item.folder_id {
-        Some(folder_id) => folder_role(conn, user, folder_id).await?,
-        None => None,
-    };
-    let direct: Vec<String> = sqlx::query_scalar(
-        "SELECT role FROM item_access WHERE user_id = ?1 AND item_id = ?2 AND NOT pending
-         UNION ALL
-         SELECT ig.role FROM item_groups ig JOIN group_members gm ON gm.group_id = ig.group_id
-         WHERE gm.user_id = ?1 AND ig.item_id = ?2 AND NOT gm.pending",
-    )
-    .bind(user.0)
-    .bind(item.id.to_string())
-    .fetch_all(&mut *conn)
-    .await?;
-    let role = in_folder.max(highest(direct)?);
-    if let (Some(folder_id), true) = (item.folder_id, role > Some(Role::View)) {
-        let entries = folder_entries(conn, folder_id).await?;
-        let signed = entries.last().is_some_and(|latest| latest.roles.is_some());
-        // By the entries that name them; through a group, by the group's role now.
-        let most = entries
-            .iter()
-            .filter(|entry| entry.members.contains(&user))
-            .map(|entry| entry.member_role(user).unwrap_or_else(Role::before_roles))
-            .max()
-            .max(in_folder);
-        if signed && most == Some(Role::View) {
-            return Ok(most);
-        }
-    }
-    Ok(role)
+    let mut checker = UserRoleChecker::new(user);
+    checker
+        .item_role(conn, &item.id.to_string(), item.folder_id)
+        .await
 }
 
 async fn stored_item(
@@ -2567,11 +3203,12 @@ pub(crate) async fn require_shareable(
     conn: &mut SqliteConnection,
     user: UserId,
 ) -> Result<(), ApiError> {
-    match user_entry(conn, user).await? {
-        Some(entry) if entry.approval.is_some() && !entry.removed => Ok(()),
-        _ => Err(ApiError::Forbidden(format!(
+    if is_approved(conn, user).await? {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(format!(
             "user {user} is not approved, or was removed"
-        ))),
+        )))
     }
 }
 
@@ -2590,9 +3227,7 @@ pub(crate) async fn is_approved(
 }
 
 /// Only an account the owner approved saves anything on the team's server: logins (new,
-/// changed or deleted) and folders. An invite alone can leak, and whoever has it shouldn't
-/// be able to store things there; with an invite's key, the owner's app approves an honest
-/// joiner within a minute or so of its next sync.
+/// changed or deleted) and folders.
 pub(crate) async fn require_approved_to_save(
     conn: &mut SqliteConnection,
     user: UserId,
@@ -2608,8 +3243,7 @@ pub(crate) async fn require_approved_to_save(
     }
 }
 
-/// Only an account the owner approved gives anyone else access: it can't put a folder or
-/// a login in a teammate's app for them to save into.
+/// Only an account the owner approved gives anyone else access.
 pub(crate) async fn require_approved_to_share(
     conn: &mut SqliteConnection,
     user: UserId,
@@ -2704,12 +3338,12 @@ async fn generation(conn: &mut SqliteConnection, folder_id: FolderId) -> Result<
 /// A folder's current key as one member holds it: wrapped for them, or for a group
 /// they're in.
 struct MemberFolderKey {
-    info: Sealed,
-    wrapped_key: WrappedKey,
+    info: Box<RawValue>,
+    wrapped_key: Box<RawValue>,
     generation: u32,
-    chain: Vec<KeyLink>,
+    chain: Vec<KeyLinkOut>,
     via_group: Option<ViaGroup>,
-    entries: Vec<FolderEntry>,
+    entries: Vec<Box<RawValue>>,
 }
 
 async fn current_key(
@@ -2762,19 +3396,19 @@ async fn current_key(
     let chain = links
         .into_iter()
         .map(|(generation, previous)| {
-            Ok(KeyLink {
+            Ok(KeyLinkOut {
                 generation,
-                previous: serde_json::from_str(&previous)?,
+                previous: raw_json(previous)?,
             })
         })
         .collect::<Result<_, ApiError>>()?;
     Ok(Some(MemberFolderKey {
-        info: serde_json::from_str(&info)?,
-        wrapped_key: serde_json::from_str(&wrapped_key)?,
+        info: raw_json(info)?,
+        wrapped_key: raw_json(wrapped_key)?,
         generation,
         chain,
         via_group,
-        entries: folder_entries(conn, folder_id).await?,
+        entries: folder_entries_raw(conn, folder_id).await?,
     }))
 }
 
@@ -2814,8 +3448,8 @@ impl RoleLists {
         self,
         conn: &mut SqliteConnection,
         user: UserId,
-    ) -> Result<Roles, ApiError> {
-        Ok(Roles {
+    ) -> Result<RolesOut, ApiError> {
+        Ok(RolesOut {
             folders: self
                 .folders
                 .into_iter()
@@ -2859,11 +3493,21 @@ const ITEM_ROLES: &str =
      JOIN group_members gm ON gm.group_id = ig.group_id
      WHERE gm.user_id = ?1 AND NOT gm.pending";
 
-/// The signed entries of every login they see, through a folder or directly, as `e`;
-/// follows a `SELECT` of its columns.
-const VISIBLE_ITEM_ENTRIES: &str = "FROM item_entries e JOIN items i ON i.id = e.item_id
-     WHERE EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
-        OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = e.item_id)";
+/// Index-driven union of `(item_id, revision)` pairs in `item_entries` visible to `?1`,
+/// using covering index `items_folder_id` + `item_reach` with zero table scans and zero
+/// `items` table page reads.
+const VISIBLE_ITEM_ENTRY_REVISIONS: &str = "
+    SELECT e.item_id AS item_id, e.revision AS revision
+    FROM access a
+    JOIN items i ON i.folder_id = a.folder_id
+    JOIN item_entries e ON e.item_id = i.id
+    WHERE a.user_id = ?1
+    UNION
+    SELECT e.item_id AS item_id, e.revision AS revision
+    FROM item_reach r
+    JOIN item_entries e ON e.item_id = r.item_id
+    WHERE r.user_id = ?1
+";
 
 /// The signed entries of each folder they aren't in but have logins of, shared with them
 /// directly (through `item_reach`), as `f`; follows a `SELECT` of its columns.
@@ -2875,19 +3519,15 @@ const OUTSIDE_FOLDER_ENTRIES: &str = "FROM folder_entries f
                            WHERE a.user_id = ?1 AND a.folder_id = i.folder_id))";
 
 /// The tag of `user`'s roles (`roles_tag` on a sync's last page), worked out without reading
-/// them, as every sync and every check for changes needs it: from each way they have a role,
-/// and the id and revision of each login entry and outside folder entry they see, as SQLite
-/// lists them in one row. An entry is never changed once stored (`add_item_entry`,
-/// `add_folder_entry`), so those say what it is. Two ways to the same role can make a new
-/// tag for the same roles, which only sends them again.
+/// entry bodies, using covering indexes only.
 async fn roles_tag(conn: &mut SqliteConnection, user: UserId) -> Result<String, ApiError> {
     let listed: (Option<String>, Option<String>, Option<String>, Option<String>) =
         sqlx::query_as(AssertSqlSafe(format!(
             "SELECT
                (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({FOLDER_ROLES})),
                (SELECT group_concat(id || ' ' || role, ',' ORDER BY id, role) FROM ({ITEM_ROLES})),
-               (SELECT group_concat(e.item_id || ' ' || e.revision, ','
-                                    ORDER BY e.item_id, e.revision) {VISIBLE_ITEM_ENTRIES}),
+               (SELECT group_concat(item_id || ' ' || revision, ','
+                                    ORDER BY item_id, revision) FROM ({VISIBLE_ITEM_ENTRY_REVISIONS})),
                (SELECT group_concat(f.folder_id || ' ' || f.revision, ','
                                     ORDER BY f.folder_id, f.revision) {OUTSIDE_FOLDER_ENTRIES})"
         )))
@@ -2904,34 +3544,40 @@ async fn roles_tag(conn: &mut SqliteConnection, user: UserId) -> Result<String, 
 async fn outside_folder_entries(
     conn: &mut SqliteConnection,
     user: UserId,
-) -> Result<Vec<FolderEntry>, ApiError> {
+) -> Result<Vec<Box<RawValue>>, ApiError> {
     let bodies: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT f.body {OUTSIDE_FOLDER_ENTRIES} ORDER BY f.folder_id, f.revision"
     )))
     .bind(user.0)
     .fetch_all(conn)
     .await?;
-    bodies
-        .iter()
-        .map(|body| Ok(serde_json::from_str(body)?))
-        .collect()
+    bodies.into_iter().map(raw_json).collect()
 }
 
-/// The signed entries of every login `user` sees (see `VISIBLE_ITEM_ENTRIES`).
+/// The signed entries of every login `user` sees, each login's oldest first.
 async fn visible_item_entries(
     conn: &mut SqliteConnection,
     user: UserId,
-) -> Result<Vec<ItemEntry>, ApiError> {
-    let bodies: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT e.body {VISIBLE_ITEM_ENTRIES} ORDER BY e.item_id, e.revision"
-    )))
+) -> Result<Vec<Box<RawValue>>, ApiError> {
+    let bodies: Vec<String> = sqlx::query_scalar(
+        "SELECT e.body
+         FROM (
+             SELECT i.id AS item_id
+             FROM access a
+             JOIN items i ON i.folder_id = a.folder_id
+             WHERE a.user_id = ?1
+             UNION
+             SELECT r.item_id AS item_id
+             FROM item_reach r
+             WHERE r.user_id = ?1
+         ) v
+         JOIN item_entries e ON e.item_id = v.item_id
+         ORDER BY e.item_id, e.revision",
+    )
     .bind(user.0)
     .fetch_all(conn)
     .await?;
-    bodies
-        .iter()
-        .map(|body| Ok(serde_json::from_str(body)?))
-        .collect()
+    bodies.into_iter().map(raw_json).collect()
 }
 
 /// Makes `user` a member of a folder themselves.
@@ -2942,19 +3588,41 @@ async fn join(
     wrapped_key: &WrappedKey,
     role: Role,
 ) -> Result<(), ApiError> {
+    let folder_str = folder_id.to_string();
     let seq = next_seq(conn).await?;
     sqlx::query(
         "INSERT INTO members (user_id, folder_id, joined_seq, wrapped_key, role)
          VALUES (?, ?, ?, ?, ?)",
     )
     .bind(user.0)
-    .bind(folder_id.to_string())
+    .bind(&folder_str)
     .bind(seq)
     .bind(serde_json::to_string(wrapped_key)?)
     .bind(role.name())
     .execute(&mut *conn)
     .await?;
-    reconcile(conn, user).await
+    reconcile_folder(conn, user, &folder_str, true).await
+}
+
+/// Removes `user`'s direct membership in `folder_id` without running `reconcile`, for
+/// batched team removal (`accounts::remove_user_with`).
+pub(crate) async fn leave_without_reconcile(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    folder_id: FolderId,
+) -> Result<(), ApiError> {
+    let folder_str = folder_id.to_string();
+    let pending: Option<bool> = sqlx::query_scalar(
+        "DELETE FROM members WHERE user_id = ? AND folder_id = ? RETURNING pending",
+    )
+    .bind(user.0)
+    .bind(&folder_str)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if pending == Some(true) {
+        expose_folder(conn, user, &folder_str).await?;
+    }
+    Ok(())
 }
 
 /// Takes `user` out of a folder they're in themselves. Unless a group still gives it,
@@ -2965,17 +3633,8 @@ pub(crate) async fn leave(
     user: UserId,
     folder_id: FolderId,
 ) -> Result<(), ApiError> {
-    let pending: Option<bool> = sqlx::query_scalar(
-        "DELETE FROM members WHERE user_id = ? AND folder_id = ? RETURNING pending",
-    )
-    .bind(user.0)
-    .bind(folder_id.to_string())
-    .fetch_optional(&mut *conn)
-    .await?;
-    if pending == Some(true) {
-        expose_folder(conn, user, &folder_id.to_string()).await?;
-    }
-    reconcile(conn, user).await
+    leave_without_reconcile(conn, user, folder_id).await?;
+    reconcile_folder(conn, user, &folder_id.to_string(), true).await
 }
 
 /// Puts what a folder holds on passwords to change for `user`, who lost it while waiting
@@ -2988,7 +3647,7 @@ pub(crate) async fn expose_folder(
 ) -> Result<(), ApiError> {
     sqlx::query(AssertSqlSafe(format!(
         "{EXPOSE} SELECT id, ?1, CAST(strftime('%s', 'now') AS INTEGER) FROM items
-         WHERE folder_id = ?2 AND NOT COALESCE(json_extract(body, '$.deleted'), 0)
+         WHERE folder_id = ?2 AND NOT deleted
          {EXPOSE_AGAIN}"
     )))
     .bind(user.0)
@@ -3006,7 +3665,7 @@ pub(crate) async fn expose_item(
 ) -> Result<(), ApiError> {
     sqlx::query(AssertSqlSafe(format!(
         "{EXPOSE} SELECT id, ?1, CAST(strftime('%s', 'now') AS INTEGER) FROM items
-         WHERE id = ?2 AND NOT COALESCE(json_extract(body, '$.deleted'), 0)
+         WHERE id = ?2 AND NOT deleted
          {EXPOSE_AGAIN}"
     )))
     .bind(user.0)
@@ -3016,9 +3675,9 @@ pub(crate) async fn expose_item(
     Ok(())
 }
 
-/// Takes away `user`'s own direct access to an item; unless a group still gives it, their
-/// devices drop it.
-pub(crate) async fn leave_item(
+/// Removes `user`'s direct access to `item_id` without running `reconcile`, for batched
+/// team removal (`accounts::remove_user_with`).
+pub(crate) async fn leave_item_without_reconcile(
     conn: &mut SqliteConnection,
     user: UserId,
     item_id: &str,
@@ -3033,7 +3692,7 @@ pub(crate) async fn leave_item(
     if pending == Some(true) {
         expose_item(conn, user, item_id).await?;
     }
-    reconcile(conn, user).await
+    Ok(())
 }
 
 /// Sends `user` the current key of each of these folders they can still open, after the
@@ -3061,6 +3720,102 @@ pub(crate) async fn resend_keys(
                 .execute(&mut *conn)
                 .await?;
         }
+    }
+    Ok(())
+}
+
+/// Scoped single-folder reconciliation for `user` on `folder_id` after a folder-only
+/// membership or folder-group change (`O(1)` instead of reading all `item_reach` rows).
+async fn reconcile_folder(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    folder_id: &str,
+    expose: bool,
+) -> Result<(), ApiError> {
+    let reachable: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM members WHERE user_id = ?1 AND folder_id = ?2 AND NOT pending
+         ) OR EXISTS (
+             SELECT 1 FROM folder_groups fg
+             JOIN group_members gm ON gm.group_id = fg.group_id
+             WHERE gm.user_id = ?1 AND fg.folder_id = ?2 AND NOT gm.pending
+         )",
+    )
+    .bind(user.0)
+    .bind(folder_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM access WHERE user_id = ?1 AND folder_id = ?2)",
+    )
+    .bind(user.0)
+    .bind(folder_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    if reachable && !held {
+        gain_folder(conn, user, folder_id).await?;
+    } else if held && !reachable {
+        drop_folder(conn, user, folder_id, expose).await?;
+    }
+    Ok(())
+}
+
+async fn gain_folder(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    folder_id: &str,
+) -> Result<(), ApiError> {
+    let seq = next_seq(conn).await?;
+    sqlx::query("INSERT INTO access (user_id, folder_id, joined_seq) VALUES (?, ?, ?)")
+        .bind(user.0)
+        .bind(folder_id)
+        .bind(seq)
+        .execute(&mut *conn)
+        .await?;
+    // Whoever had it in escrow no longer needs to: this user can give it back.
+    sqlx::query("DELETE FROM folder_escrow WHERE folder_id = ? AND user_id != ?")
+        .bind(folder_id)
+        .bind(user.0)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("INSERT INTO membership_log (seq, user_id, folder_id, joined) VALUES (?, ?, ?, 1)")
+        .bind(seq)
+        .bind(user.0)
+        .bind(folder_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn drop_folder(
+    conn: &mut SqliteConnection,
+    user: UserId,
+    folder_id: &str,
+    expose: bool,
+) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM access WHERE user_id = ? AND folder_id = ?")
+        .bind(user.0)
+        .bind(folder_id)
+        .execute(&mut *conn)
+        .await?;
+    let seq = next_seq(conn).await?;
+    sqlx::query("INSERT INTO membership_log (seq, user_id, folder_id, joined) VALUES (?, ?, ?, 0)")
+        .bind(seq)
+        .bind(user.0)
+        .bind(folder_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE folders SET needs_rekey = 1
+         WHERE id = ?1 AND EXISTS (SELECT 1 FROM access WHERE folder_id = ?1)",
+    )
+    .bind(folder_id)
+    .execute(&mut *conn)
+    .await?;
+    // They could see every password in it.
+    if expose {
+        expose_folder(conn, user, folder_id).await?;
     }
     Ok(())
 }
@@ -3100,62 +3855,10 @@ async fn reconcile_with(
             .into_iter()
             .collect();
     for folder_id in reachable.difference(&held) {
-        let seq = next_seq(conn).await?;
-        sqlx::query("INSERT INTO access (user_id, folder_id, joined_seq) VALUES (?, ?, ?)")
-            .bind(user.0)
-            .bind(folder_id)
-            .bind(seq)
-            .execute(&mut *conn)
-            .await?;
-        // Whoever had it in escrow no longer needs to: this user can give it back.
-        sqlx::query("DELETE FROM folder_escrow WHERE folder_id = ? AND user_id != ?")
-            .bind(folder_id)
-            .bind(user.0)
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query(
-            "INSERT INTO membership_log (seq, user_id, folder_id, joined) VALUES (?, ?, ?, 1)",
-        )
-        .bind(seq)
-        .bind(user.0)
-        .bind(folder_id)
-        .execute(&mut *conn)
-        .await?;
+        gain_folder(conn, user, folder_id).await?;
     }
     for folder_id in held.difference(&reachable) {
-        sqlx::query("DELETE FROM access WHERE user_id = ? AND folder_id = ?")
-            .bind(user.0)
-            .bind(folder_id)
-            .execute(&mut *conn)
-            .await?;
-        let seq = next_seq(conn).await?;
-        sqlx::query(
-            "INSERT INTO membership_log (seq, user_id, folder_id, joined) VALUES (?, ?, ?, 0)",
-        )
-        .bind(seq)
-        .bind(user.0)
-        .bind(folder_id)
-        .execute(&mut *conn)
-        .await?;
-        sqlx::query(
-            "UPDATE folders SET needs_rekey = 1
-             WHERE id = ?1 AND EXISTS (SELECT 1 FROM access WHERE folder_id = ?1)",
-        )
-        .bind(folder_id)
-        .execute(&mut *conn)
-        .await?;
-        // They could see every password in it.
-        if expose {
-            sqlx::query(AssertSqlSafe(format!(
-                "{EXPOSE} SELECT id, ?1, CAST(strftime('%s', 'now') AS INTEGER) FROM items
-                 WHERE folder_id = ?2 AND NOT COALESCE(json_extract(body, '$.deleted'), 0)
-                 {EXPOSE_AGAIN}"
-            )))
-            .bind(user.0)
-            .bind(folder_id)
-            .execute(&mut *conn)
-            .await?;
-        }
+        drop_folder(conn, user, folder_id, expose).await?;
     }
 
     let reachable: BTreeSet<String> = sqlx::query_scalar(
@@ -3187,9 +3890,13 @@ async fn reconcile_with(
 }
 
 /// Like [`reconcile`], for one item and everyone: who reaches it directly, themselves or
-/// through a group, against who did. After a save, which changes that and nothing else, so
-/// it costs what the item's people and groups do, not everything each of them reaches.
-async fn reconcile_item(conn: &mut SqliteConnection, item_id: &str) -> Result<(), ApiError> {
+/// through a group, against who did — recording every before/after direct reader into
+/// `affected`.
+async fn reconcile_item_collecting(
+    conn: &mut SqliteConnection,
+    item_id: &str,
+    affected: &mut HashSet<UserId>,
+) -> Result<(), ApiError> {
     let reachable: BTreeSet<i64> = sqlx::query_scalar(
         "SELECT user_id FROM item_access WHERE item_id = ?1 AND NOT pending
          UNION
@@ -3209,6 +3916,8 @@ async fn reconcile_item(conn: &mut SqliteConnection, item_id: &str) -> Result<()
             .await?
             .into_iter()
             .collect();
+    affected.extend(reachable.iter().copied().map(UserId));
+    affected.extend(held.iter().copied().map(UserId));
     for &user in reachable.difference(&held) {
         reach_item(conn, user, item_id).await?;
     }
@@ -3258,7 +3967,7 @@ async fn lose_item(
     if expose {
         sqlx::query(AssertSqlSafe(format!(
             "{EXPOSE} SELECT id, ?1, CAST(strftime('%s', 'now') AS INTEGER) FROM items
-             WHERE id = ?2 AND NOT COALESCE(json_extract(body, '$.deleted'), 0)
+             WHERE id = ?2 AND NOT deleted
              {EXPOSE_AGAIN}"
         )))
         .bind(user)
@@ -3271,18 +3980,27 @@ async fn lose_item(
 
 /// `GET /v1/password-ages`: when the password of each live item the caller can open was
 /// last set, as apps said when saving, for password health. Unknown for items last saved
-/// before 0.7.0.
+/// before 0.7.0. Uses covering partial indexes (`items_folder_ages`, `items_live_ages`,
+/// `items_owner`) with zero table scans and zero `i.body` reads.
 pub(crate) async fn password_ages(
     State(state): State<AppState>,
     auth: Auth,
 ) -> Result<Json<PasswordAges>, ApiError> {
     let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT i.id, i.password_saved_at FROM items i
-         WHERE NOT COALESCE(json_extract(i.body, '$.deleted'), 0)
-           AND (EXISTS (SELECT 1 FROM access a WHERE a.user_id = ?1 AND a.folder_id = i.folder_id)
-                OR EXISTS (SELECT 1 FROM item_reach r WHERE r.user_id = ?1 AND r.item_id = i.id)
-                OR (i.folder_id IS NULL AND json_extract(i.body, '$.owner') = ?1))
-         ORDER BY i.id",
+        "SELECT i.id AS id, i.password_saved_at AS password_saved_at
+         FROM access a
+         JOIN items i ON i.folder_id = a.folder_id
+         WHERE a.user_id = ?1 AND NOT i.deleted
+         UNION
+         SELECT i.id, i.password_saved_at
+         FROM item_reach r
+         JOIN items i ON i.id = r.item_id
+         WHERE r.user_id = ?1 AND NOT i.deleted
+         UNION
+         SELECT i.id, i.password_saved_at
+         FROM items i
+         WHERE i.owner_id = ?1 AND i.folder_id IS NULL AND NOT i.deleted
+         ORDER BY id",
     )
     .bind(auth.user_id.0)
     .fetch_all(&state.readers)
@@ -3306,38 +4024,55 @@ const EXPOSE: &str = "INSERT INTO exposures (item_id, user_id, since)";
 /// Losing access again moves the time on.
 const EXPOSE_AGAIN: &str = "ON CONFLICT (item_id, user_id) DO UPDATE SET since = excluded.since";
 
-/// `GET /v1/exposures`: who may still know the passwords of the items the caller can
-/// change, because they lost access since those passwords were set. People who can open
-/// the item again (and aren't removed from the team) are left out.
-pub(crate) async fn exposures(
-    State(state): State<AppState>,
-    auth: Auth,
-) -> Result<Json<Exposures>, ApiError> {
-    let mut conn = state.readers.acquire().await?;
-    let rows: Vec<(String, i64, i64, String)> = sqlx::query_as(
-        "SELECT e.item_id, e.user_id, e.since, i.body FROM exposures e
-         JOIN items i ON i.id = e.item_id
-         WHERE (i.folder_id IN (SELECT folder_id FROM access WHERE user_id = ?1)
-                OR e.item_id IN (SELECT item_id FROM item_reach WHERE user_id = ?1))
-           AND NOT EXISTS (
-               SELECT 1 FROM users u
-               WHERE u.id = e.user_id AND u.removed_at IS NULL
-                 AND (i.folder_id IN (SELECT folder_id FROM access WHERE user_id = u.id)
-                      OR e.item_id IN (SELECT item_id FROM item_reach WHERE user_id = u.id)))
+/// Computes `user`'s visible exposures on an already-acquired connection, probing
+/// `exposures` by primary key `item_id` over `user`'s reachable live items with zero
+/// `SCAN exposures` and zero `items.body` reads.
+pub(crate) async fn exposures_for_user(
+    conn: &mut SqliteConnection,
+    user: UserId,
+) -> Result<Exposures, ApiError> {
+    let rows: Vec<(String, i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT e.item_id, e.user_id, e.since, v.folder_id
+         FROM (
+             SELECT i.id AS item_id, i.folder_id AS folder_id
+             FROM access a
+             JOIN items i ON i.folder_id = a.folder_id
+             WHERE a.user_id = ?1 AND NOT i.deleted
+             UNION
+             SELECT i.id AS item_id, i.folder_id AS folder_id
+             FROM item_reach r
+             JOIN items i ON i.id = r.item_id
+             WHERE r.user_id = ?1 AND NOT i.deleted
+         ) v
+         JOIN exposures e ON e.item_id = v.item_id
+         WHERE NOT EXISTS (
+             SELECT 1 FROM users u
+             WHERE u.id = e.user_id AND u.removed_at IS NULL
+               AND ((v.folder_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM access a2
+                        WHERE a2.user_id = u.id AND a2.folder_id = v.folder_id
+                    ))
+                    OR EXISTS (
+                        SELECT 1 FROM item_reach r2
+                        WHERE r2.user_id = u.id AND r2.item_id = e.item_id
+                    ))
+         )
          ORDER BY e.since DESC, e.item_id, e.user_id",
     )
-    .bind(auth.user_id.0)
+    .bind(user.0)
     .fetch_all(&mut *conn)
     .await?;
+
+    let mut roles = UserRoleChecker::new(user);
     let mut can_change: HashMap<String, bool> = HashMap::new();
     let mut exposures = Vec::new();
-    for (item_id, user_id, since, body) in rows {
+    for (item_id, user_id, since, folder_id) in rows {
         let allowed = match can_change.get(&item_id) {
             Some(&allowed) => allowed,
             None => {
-                let item: EncryptedItem = serde_json::from_str(&body)?;
-                let role = item_role(&mut conn, auth.user_id, &item).await?;
-                let allowed = role >= Some(Role::Edit) && !item.deleted;
+                let folder = folder_id.as_deref().map(parse_folder).transpose()?;
+                let allowed =
+                    roles.item_role(&mut *conn, &item_id, folder).await? >= Some(Role::Edit);
                 can_change.insert(item_id.clone(), allowed);
                 allowed
             }
@@ -3350,7 +4085,18 @@ pub(crate) async fn exposures(
             });
         }
     }
-    Ok(Json(Exposures { exposures }))
+    Ok(Exposures { exposures })
+}
+
+/// `GET /v1/exposures`: who may still know the passwords of the items the caller can
+/// change, because they lost access since those passwords were set. People who can open
+/// the item again (and aren't removed from the team) are left out.
+pub(crate) async fn exposures(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> Result<Json<Exposures>, ApiError> {
+    let mut conn = state.readers.acquire().await?;
+    Ok(Json(exposures_for_user(&mut conn, auth.user_id).await?))
 }
 
 /// `DELETE /v1/items/{item_id}/exposures/{user_id}`: someone who can change the item
@@ -3360,15 +4106,26 @@ pub(crate) async fn dismiss_exposure(
     auth: Auth,
     Path((item_id, user_id)): Path<(ItemId, i64)>,
 ) -> Result<StatusCode, ApiError> {
+    let item_id_str = item_id.to_string();
     let mut tx = state.writer.begin().await?;
-    let item = stored_item(&mut tx, item_id).await?;
+    let folder_id: Option<Option<String>> =
+        sqlx::query_scalar("SELECT folder_id FROM items WHERE id = ?")
+            .bind(&item_id_str)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let folder = folder_id
+        .ok_or(ApiError::NotFound)?
+        .as_deref()
+        .map(parse_folder)
+        .transpose()?;
+    let mut roles = UserRoleChecker::new(auth.user_id);
     require(
-        item_role(&mut tx, auth.user_id, &item).await?,
+        roles.item_role(&mut tx, &item_id_str, folder).await?,
         Role::Edit,
         "dismiss this",
     )?;
     sqlx::query("DELETE FROM exposures WHERE item_id = ? AND user_id = ?")
-        .bind(item_id.to_string())
+        .bind(&item_id_str)
         .bind(user_id)
         .execute(&mut *tx)
         .await?;

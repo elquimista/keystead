@@ -39,7 +39,7 @@ rust-argon2 = "3"
 # The login Keychain, for the CLI's keys on a Mac.
 security-framework = "3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["macros", "runtime-tokio", "sqlite"] }
 # Reading websites' icons (PNG, ICO, JPEG, GIF, WebP, BMP), shrinking them and writing PNG,

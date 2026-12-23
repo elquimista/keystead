@@ -37,8 +37,9 @@ internal sealed partial class AppModel
     /// Your picture, or null for your initials.
     public ImageSource? MyPicture => Me is { } me ? PictureOf(me.UserId) : null;
 
-    /// Reads everyone's pictures again after a sync, decoding those that changed.
-    private async Task LoadPicturesAsync()
+    /// Reads everyone's pictures from local profile state after a sync or unlock, decoding
+    /// those that changed off the UI thread without contacting the server.
+    private async Task LoadPicturesAsync(User[]? knownUsers = null)
     {
         if (source is not { } from)
         {
@@ -46,25 +47,32 @@ internal sealed partial class AppModel
         }
         try
         {
-            var everyone = await Task.Run(from.Users);
-            peopleByName = everyone.GroupBy(user => user.Name).ToDictionary(same => same.Key, same => same.First().UserId);
-            var found = await Task.Run(() => everyone
-                .Select(user => (user.UserId, user.AvatarId,
-                    Png: user.AvatarId.Length > 0 && pictures.GetValueOrDefault(user.UserId).Id != user.AvatarId ? from.Avatar(user.UserId) : null))
-                .ToList());
+            var knownSnapshot = pictures.ToDictionary(pair => pair.Key, pair => pair.Value);
+            var (everyone, decoded) = await Task.Run(() =>
+            {
+                var usersList = knownUsers ?? from.KnownUsers();
+                var updates = new List<(long UserId, string AvatarId, ImageSource? Image, bool Updated)>(usersList.Length);
+                foreach (var user in usersList)
+                {
+                    var current = knownSnapshot.GetValueOrDefault(user.UserId);
+                    if (current.Id == user.AvatarId && (user.AvatarId.Length == 0 || current.Image is not null))
+                    {
+                        continue;
+                    }
+                    var image = user.AvatarId.Length > 0 ? PersonCircle.Decode(from.Avatar(user.UserId)) : null;
+                    updates.Add((user.UserId, user.AvatarId, image, true));
+                }
+                return (usersList, updates);
+            });
             if (source != from)
             {
                 return;
             }
+            peopleByName = everyone.GroupBy(user => user.Name).ToDictionary(same => same.Key, same => same.First().UserId);
             var changed = false;
-            foreach (var (userId, avatarId, png) in found)
+            foreach (var (userId, avatarId, image, _) in decoded)
             {
-                var known = pictures.GetValueOrDefault(userId);
-                if (known.Id == avatarId && (avatarId.Length == 0 || known.Image is not null))
-                {
-                    continue;
-                }
-                pictures[userId] = (avatarId, avatarId.Length > 0 ? PersonCircle.Decode(png) : null);
+                pictures[userId] = (avatarId, image);
                 changed = true;
             }
             if (changed)

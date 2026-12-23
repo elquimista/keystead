@@ -19,9 +19,12 @@ use keystead_core::directory::{DirectoryEntry, SignedBefore, escrow_consent};
 use keystead_core::groups::GroupEntry;
 use keystead_core::ids::{FolderId, GroupId, ItemId, UserId};
 use keystead_core::items::{EncryptedItem, ITEM_FORMAT};
-use keystead_core::keys::{AccountKeys, ItemKey, WrappedKey};
+use keystead_core::keys::{AccountKeys, ItemKey, PersonalKey, WrappedKey};
 
-use super::{EditOutcome, NewAccount, Owner, People, SyncSummary, Vault, check_owner, owner_entry};
+use super::{
+    BATCH_BYTES, BATCH_LOGINS, NewAccount, NewVersion, Owner, People, SyncSummary, Vault,
+    check_owner, owner_entry,
+};
 use crate::http::{Client, Failure, check_server_address};
 use crate::profile::{MAX_RECOVERED_KEYS, OWNER, Profile};
 
@@ -330,6 +333,7 @@ impl Vault {
         // Never trust their old keys again, whatever the server shows from now on.
         let pinned = self.profile.key_revisions.entry(user).or_insert(0);
         *pinned = (*pinned).max(approved.revision);
+        self.profile.invalidate_cache();
         self.save()?;
         self.users()?;
         Ok(ApprovedRecovery {
@@ -441,33 +445,47 @@ impl Vault {
         rekeyed: &[FolderId],
         summary: &mut SyncSummary,
     ) -> bool {
-        for share in duties.restore.folders {
-            let name = self.profile.user_name(share.user_id);
-            match self.restore_folder(share.folder_id, share.user_id) {
-                Ok(()) => summary.restored += 1,
-                Err(error) => summary
-                    .rekey_problems
-                    .push(format!("couldn't give {name} a folder back ({error:#})")),
+        if !duties.restore.folders.is_empty() {
+            let mut prepared = Vec::with_capacity(duties.restore.folders.len());
+            for share in duties.restore.folders {
+                let name = self.profile.user_name(share.user_id);
+                match self.prepare_restore_folder(share.folder_id, share.user_id) {
+                    Ok(job) => prepared.push((name, job.0, job.1)),
+                    Err(error) => summary
+                        .rekey_problems
+                        .push(format!("couldn't give {name} a folder back ({error:#})")),
+                }
+            }
+            for (name, outcome) in self.put_restores_parallel(prepared, &[409]) {
+                match outcome {
+                    Ok(()) => summary.restored += 1,
+                    Err(error) => summary
+                        .rekey_problems
+                        .push(format!("couldn't give {name} a folder back ({error:#})")),
+                }
             }
         }
-        for share in duties.restore.groups {
-            let name = self.profile.user_name(share.user_id);
-            match self.restore_group(share.group_id, share.user_id) {
-                Ok(()) => summary.restored += 1,
-                Err(error) => summary
-                    .rekey_problems
-                    .push(format!("couldn't give {name} a group back ({error:#})")),
+        if !duties.restore.groups.is_empty() {
+            let mut prepared = Vec::with_capacity(duties.restore.groups.len());
+            for share in duties.restore.groups {
+                let name = self.profile.user_name(share.user_id);
+                match self.prepare_restore_group(share.group_id, share.user_id) {
+                    Ok(job) => prepared.push((name, job.0, job.1)),
+                    Err(error) => summary
+                        .rekey_problems
+                        .push(format!("couldn't give {name} a group back ({error:#})")),
+                }
+            }
+            for (name, outcome) in self.put_restores_parallel(prepared, &[409]) {
+                match outcome {
+                    Ok(()) => summary.restored += 1,
+                    Err(error) => summary
+                        .rekey_problems
+                        .push(format!("couldn't give {name} a group back ({error:#})")),
+                }
             }
         }
-        for item_id in duties.restore.items {
-            match self.resave(item_id) {
-                Ok(true) => summary.restored += 1,
-                Ok(false) => {}
-                Err(error) => summary
-                    .rekey_problems
-                    .push(format!("couldn't give someone a login back ({error:#})")),
-            }
-        }
+        self.resave_many(&duties.restore.items, true, summary);
         // A server could send any key wrapped for this account; a few are plenty.
         if let Some(wrapped) = duties.recovered_key
             && self.profile.recovered_personal_keys.len() < MAX_RECOVERED_KEYS
@@ -500,11 +518,19 @@ impl Vault {
         let agreed_before = self
             .profile
             .trusted_entry(self.profile.user_id)
-            .is_some_and(|entry| entry.earlier_keys_consented(self.profile.owner_keys()));
-        for item_id in own {
-            if let Err(error) = self.resave(item_id) {
-                summary.rekey_problems.push(format!(
-                    "couldn't seal one of your logins again ({error:#})"
+            .is_some_and(|entry| {
+                entry.earlier_keys_consented_checked(
+                    self.profile.owner_keys(),
+                    &self.profile.checked,
+                )
+            });
+        if !own.is_empty() {
+            let problems_before = summary.rekey_problems.len();
+            self.resave_many(&own, false, summary);
+            if summary.rekey_problems.len() == problems_before {
+                self.legacy_personal_checked = Some((
+                    self.profile.changes,
+                    self.profile.recovered_personal_keys.len(),
                 ));
             }
         }
@@ -566,9 +592,7 @@ impl Vault {
                 return Ok(());
             }
         }
-        let key = self
-            .profile
-            .folder_key(&self.keys, &self.groups, folder_id)?;
+        let key = self.cached_folder_key(folder_id)?;
         let request = FolderEscrowRequest {
             generation,
             sealed: key.seal_for_escrow(&self.keys, folder_id, generation, self.profile.user_id),
@@ -591,7 +615,7 @@ impl Vault {
         self.profile
             .trusted_entry(self.profile.user_id)
             .is_some_and(|entry| {
-                entry.consented_to_escrow()
+                entry.consented_to_escrow_checked(&self.profile.checked)
                     && self
                         .profile
                         .escrow_off_at
@@ -599,15 +623,43 @@ impl Vault {
             })
     }
 
+    /// Unwrapped earlier personal keys of this account, cached in memory while unlocked and
+    /// zeroized on drop.
+    pub(super) fn cached_recovered_personal_keys(&self) -> Vec<PersonalKey> {
+        if self.profile.recovered_personal_keys.is_empty() {
+            return Vec::new();
+        }
+        let stamp = (
+            self.profile.recovered_personal_keys.len(),
+            self.keys.public().encryption,
+        );
+        let mut cache = self
+            .recovered_keys_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_len, cached_pub, keys)) = cache.as_ref()
+            && (*cached_len, *cached_pub) == stamp
+        {
+            return keys.clone();
+        }
+        let me = self.profile.user_id;
+        let unwrapped: Vec<PersonalKey> = self
+            .profile
+            .recovered_personal_keys
+            .iter()
+            .filter_map(|wrapped| self.keys.unwrap_personal_key(wrapped, me).ok())
+            .collect();
+        *cache = Some((stamp.0, stamp.1, unwrapped.clone()));
+        unwrapped
+    }
+
     /// Gives this account back a folder only it could open, from the copy of its key it put
     /// in escrow before recovering, sealed with its earlier personal key.
     fn restore_own_folder(&mut self, escrowed: &EscrowedFolder) -> Result<()> {
         let me = self.profile.user_id;
         let key = self
-            .profile
-            .recovered_personal_keys
-            .iter()
-            .filter_map(|wrapped| self.keys.unwrap_personal_key(wrapped, me).ok())
+            .cached_recovered_personal_keys()
+            .into_iter()
             .find_map(|personal| {
                 personal
                     .open_escrowed_folder_key(
@@ -640,20 +692,37 @@ impl Vault {
         if self.signed_before_complete == Some(self.profile.changes) {
             return Ok(());
         }
-        let missing = self.profile.missing_signed_before();
+        let missing: Vec<(UserId, u32)> = self
+            .profile
+            .missing_signed_before()
+            .into_iter()
+            .filter(|pair| !self.missing_retired_lists.contains(pair))
+            .collect();
         if missing.is_empty() {
             self.signed_before_complete = Some(self.profile.changes);
+            return Ok(());
         }
+        let mut all_resolved = true;
         for (user, revision) in missing {
             let path = format!("/v1/users/{user}/retired/{revision}");
             match self.call(|client| client.get::<SignedBefore>(&path, &[]))? {
                 Ok(list) if list.user_id == user && list.revision == revision => {
                     // A list the owner didn't sign stays out; the next sync asks again.
-                    let _ = self.profile.add_signed_before(list);
+                    if self.profile.add_signed_before(list).is_err() {
+                        all_resolved = false;
+                    }
                 }
-                Ok(_) | Err(Failure::Status { code: 404, .. }) => {}
+                Err(Failure::Status { code: 404, .. }) => {
+                    self.missing_retired_lists.insert((user, revision));
+                }
+                Ok(_) => {
+                    all_resolved = false;
+                }
                 Err(error) => return Err(error.into()),
             }
+        }
+        if all_resolved {
+            self.signed_before_complete = Some(self.profile.changes);
         }
         Ok(())
     }
@@ -662,21 +731,29 @@ impl Vault {
     /// earlier personal key, from before a recovery.
     pub(super) fn recovered_owner_key(&self, item: &EncryptedItem) -> Option<ItemKey> {
         let me = self.profile.user_id;
-        self.profile
-            .recovered_personal_keys
+        let earlier = self.cached_recovered_personal_keys();
+        earlier
             .iter()
-            .filter_map(|wrapped| self.keys.unwrap_personal_key(wrapped, me).ok())
-            .find_map(|personal| item.unlock_as_owner(&personal, me).ok())
+            .find_map(|personal| item.unlock_as_owner(personal, me).ok())
     }
 
     /// This account's own logins still sealed with an earlier personal key.
-    fn own_items_under_earlier_keys(&self) -> Vec<ItemId> {
+    fn own_items_under_earlier_keys(&mut self) -> Vec<ItemId> {
         if self.profile.recovered_personal_keys.is_empty() {
+            return Vec::new();
+        }
+        let stamp = (
+            self.profile.changes,
+            self.profile.recovered_personal_keys.len(),
+        );
+        if self.legacy_personal_checked == Some(stamp) {
             return Vec::new();
         }
         let me = self.profile.user_id;
         let current = self.keys.personal_key();
-        self.profile
+        let earlier = self.cached_recovered_personal_keys();
+        let found: Vec<ItemId> = self
+            .profile
             .items
             .values()
             .filter(|item| {
@@ -684,13 +761,23 @@ impl Vault {
                     && !item.deleted
                     && item.format <= ITEM_FORMAT
                     && item.unlock_as_owner(&current, me).is_err()
-                    && self.recovered_owner_key(item).is_some()
+                    && earlier
+                        .iter()
+                        .any(|personal| item.unlock_as_owner(personal, me).is_ok())
             })
             .map(|item| item.id)
-            .collect()
+            .collect();
+        if found.is_empty() {
+            self.legacy_personal_checked = Some(stamp);
+        }
+        found
     }
 
-    fn restore_folder(&mut self, folder_id: FolderId, user: UserId) -> Result<()> {
+    fn prepare_restore_folder(
+        &mut self,
+        folder_id: FolderId,
+        user: UserId,
+    ) -> Result<(String, RestoreFolderKeyRequest)> {
         // The server says who's waiting; whether they get the key is the folder's say.
         if !self.profile.folders.contains_key(&folder_id) {
             bail!("this account doesn't have that folder");
@@ -709,23 +796,20 @@ impl Vault {
             .context("this account doesn't have that folder")?;
         let generation = record.generation;
 
-        let key = self
-            .profile
-            .folder_key(&self.keys, &self.groups, folder_id)?;
+        let key = self.cached_folder_key(folder_id)?;
         let request = RestoreFolderKeyRequest {
             generation,
             wrapped_key: recipient.wrap_folder_key(&key, folder_id)?,
         };
         let path = format!("/v1/folders/{folder_id}/members/{user}/key");
-        match self.call(|client| client.put::<_, ()>(&path, &request))? {
-            // Not waiting any more: the folder's new key, made a moment ago, went to them
-            // too. Or the key changed since; the next sync asks again if it's still needed.
-            Ok(()) | Err(Failure::Status { code: 409, .. }) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        Ok((path, request))
     }
 
-    fn restore_group(&mut self, group_id: GroupId, user: UserId) -> Result<()> {
+    fn prepare_restore_group(
+        &mut self,
+        group_id: GroupId,
+        user: UserId,
+    ) -> Result<(String, RestoreGroupSecretRequest)> {
         if !self.profile.groups.contains_key(&group_id) {
             bail!("this account isn't in that group");
         }
@@ -751,25 +835,179 @@ impl Vault {
             wrapped_secret: recipient.wrap_group_secret(&secret, group_id, generation)?,
         };
         let path = format!("/v1/groups/{group_id}/members/{user}/secret");
-        match self.call(|client| client.put::<_, ()>(&path, &request))? {
-            // As for a folder: the group's new secret already went to them.
-            Ok(()) | Err(Failure::Status { code: 409, .. }) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        Ok((path, request))
     }
 
-    /// Saves a login again as it is, with every copy made for its people's current keys.
-    /// Returns false if it can't be opened here (a newer format), or someone saved first.
-    fn resave(&mut self, item_id: ItemId) -> Result<bool> {
-        let current = self.live_item(item_id)?.clone();
-        if current.format > ITEM_FORMAT {
-            return Ok(false);
+    /// Sends independent key-restore `PUT` requests in parallel across up to 6 pooled
+    /// connections, treating `ok_statuses` (such as `409`) as already satisfied, and
+    /// falling back to `self.call` if a session expired (`401`).
+    pub(super) fn put_restores_parallel<T, B>(
+        &mut self,
+        jobs: Vec<(T, String, B)>,
+        ok_statuses: &[u16],
+    ) -> Vec<(T, Result<()>)>
+    where
+        T: Send + Sync,
+        B: serde::Serialize + Sync,
+    {
+        if jobs.is_empty() {
+            return Vec::new();
         }
-        let key = self.item_key(&current)?;
-        let overview = current.open_overview(&key)?;
-        let details = current.open_details(&key)?;
-        let outcome = self.save_version_with(&current, &overview, &details, People::Same, false)?;
-        self.save()?;
-        Ok(matches!(outcome, EditOutcome::Saved { .. }))
+        if jobs.len() == 1 {
+            return jobs
+                .into_iter()
+                .map(|(tag, path, body)| {
+                    let outcome = match self.call(|client| client.put::<_, ()>(&path, &body)) {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(Failure::Status { code, .. })) if ok_statuses.contains(&code) => {
+                            Ok(())
+                        }
+                        Ok(Err(error)) => Err(error.into()),
+                        Err(error) => Err(error),
+                    };
+                    (tag, outcome)
+                })
+                .collect();
+        }
+        let client = match self.connection.ready() {
+            Ok(client) => client,
+            Err(error) => {
+                let message = format!("{error:#}");
+                return jobs
+                    .into_iter()
+                    .map(|(tag, _, _)| (tag, Err(anyhow::anyhow!("{message}"))))
+                    .collect();
+            }
+        };
+        self.requests += jobs.len() as u64;
+        let workers = jobs.len().min(6);
+        let chunk_size = jobs.len().div_ceil(workers);
+        let raw_results: Vec<Result<(), Failure>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = jobs
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    let client = &client;
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|(_, path, body)| client.put::<_, ()>(path, body))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        vec![Err(Failure::Transport(
+                            "a restore request stopped short".into(),
+                        ))]
+                    })
+                })
+                .collect()
+        });
+        jobs.into_iter()
+            .zip(raw_results)
+            .map(|((tag, path, body), res)| {
+                let outcome = match res {
+                    Ok(()) => Ok(()),
+                    Err(Failure::Status { code, .. }) if ok_statuses.contains(&code) => Ok(()),
+                    Err(Failure::Status { code: 401, .. }) => {
+                        match self.call(|client| client.put::<_, ()>(&path, &body)) {
+                            Ok(Ok(())) => Ok(()),
+                            Ok(Err(Failure::Status { code, .. }))
+                                if ok_statuses.contains(&code) =>
+                            {
+                                Ok(())
+                            }
+                            Ok(Err(error)) => Err(error.into()),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    Err(error) => Err(error.into()),
+                };
+                (tag, outcome)
+            })
+            .collect()
+    }
+
+    /// Saves logins again as they are in batches (`POST /v1/items`), with every copy made
+    /// for their people's current keys and a single profile write at the end.
+    fn resave_many(
+        &mut self,
+        item_ids: &[ItemId],
+        count_restored: bool,
+        summary: &mut SyncSummary,
+    ) {
+        if item_ids.is_empty() {
+            return;
+        }
+        let report_problem = |summary: &mut SyncSummary, error: anyhow::Error| {
+            let msg = if count_restored {
+                format!("couldn't give someone a login back ({error:#})")
+            } else {
+                format!("couldn't seal one of your logins again ({error:#})")
+            };
+            summary.rekey_problems.push(msg);
+        };
+        let flush = |vault: &mut Self, batch: &mut Vec<NewVersion>, summary: &mut SyncSummary| {
+            if batch.is_empty() {
+                return;
+            }
+            let versions = std::mem::take(batch);
+            match vault.put_versions(versions) {
+                Ok((saved, _)) => {
+                    if count_restored {
+                        summary.restored += saved.len();
+                    }
+                }
+                Err(error) => report_problem(summary, error),
+            }
+        };
+        let mut batch = Vec::new();
+        let mut batch_bytes = 0usize;
+        for &item_id in item_ids {
+            let current = match self.live_item(item_id) {
+                Ok(item) => item.clone(),
+                Err(error) => {
+                    report_problem(summary, error);
+                    continue;
+                }
+            };
+            if current.format > ITEM_FORMAT {
+                continue;
+            }
+            let prepared = (|| -> Result<NewVersion> {
+                let key = self.item_key(&current)?;
+                let overview = current.open_overview(&key)?;
+                let details = current.open_details(&key)?;
+                let (item, ..) =
+                    self.seal_version_with_pw(&current, &overview, &details, People::Same, false)?;
+                Ok(NewVersion::plain(current, item))
+            })();
+            let version = match prepared {
+                Ok(version) => version,
+                Err(error) => {
+                    report_problem(summary, error);
+                    continue;
+                }
+            };
+            let approx_bytes = 512
+                + version.item.overview.ciphertext.0.len() * 4 / 3
+                + version.item.details.ciphertext.0.len() * 4 / 3
+                + (version.item.keys.people.len() + version.item.keys.groups.len()) * 256;
+            if !batch.is_empty()
+                && (batch.len() >= BATCH_LOGINS || batch_bytes + approx_bytes > BATCH_BYTES)
+            {
+                flush(self, &mut batch, summary);
+                batch_bytes = 0;
+            }
+            batch_bytes += approx_bytes;
+            batch.push(version);
+        }
+        flush(self, &mut batch, summary);
+        if let Err(error) = self.save() {
+            summary.rekey_problems.push(format!("{error:#}"));
+        }
     }
 }
