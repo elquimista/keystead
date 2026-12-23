@@ -165,7 +165,7 @@ private struct DetailPane: View {
         // dropped: what was clicked shows behind the question about them.
         if let item = model.editedItem {
             LoginDetail(model: model, item: item)
-                .id(item.id)
+                .id(item.id == AppModel.newLoginID ? model.newLoginStart.uuidString : item.id)
         } else if model.section == .people {
             if let user = model.users.first(where: { $0.id == model.selectedUserID }) {
                 PersonDetail(model: model, user: user)
@@ -1419,13 +1419,15 @@ private struct LoginList: View {
             // The new login's row follows what's typed into it, "New Login" until it's named.
             let new = item.id == AppModel.newLoginID
             let name = new ? (model.newLoginName.isEmpty ? "New Login" : model.newLoginName) : item.name
+            // A copy's tile looks as its login's does.
+            let look = new ? model.newLoginCopying ?? item : item
             HStack(spacing: 10) {
                 // Grey for an archived one, as not in use, while its name stays easy to read.
                 LoginTile(
                     name: name, url: new ? model.newLoginURL : item.url, size: 28,
-                    muted: item.isArchived, color: item.tileColor, icon: item.tileIcon,
-                    imageID: new ? "" : item.tileImageId, itemID: item.id)
-                    .overlay(alignment: .bottomTrailing) { SignInBadge(item: item, tileSize: 28) }
+                    muted: item.isArchived, color: look.tileColor, icon: look.tileIcon,
+                    imageID: look.tileImageId, itemID: look.id)
+                    .overlay(alignment: .bottomTrailing) { SignInBadge(item: look, tileSize: 28) }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name)
@@ -2685,6 +2687,9 @@ private struct LoginEditor: View {
     /// The password, notes, one-time code setup and custom fields as they were, once
     /// decrypted; until then there's nothing to edit or save.
     @State private var original: LoginDetails?
+    /// A copy's login's password, notes, one-time code setup and custom fields, as they
+    /// were copied.
+    @State private var copied: LoginDetails?
     @State private var showsNotes = false
     @State private var saving = false
     @State private var error: String?
@@ -2699,16 +2704,20 @@ private struct LoginEditor: View {
     init(model: AppModel, item: ItemSummary) {
         self.model = model
         self.item = item
-        _name = State(initialValue: item.name)
-        _username = State(initialValue: item.username)
-        _url = State(initialValue: item.url)
-        _description = State(initialValue: item.description)
-        _passwordName = State(initialValue: item.passwordName)
-        _tileColor = State(initialValue: item.tileColor)
-        _tileIcon = State(initialValue: item.tileIcon)
-        _signIn = State(initialValue: item.signIn)
-        _signInLogin = State(initialValue: item.signInLogin)
-        _related = State(initialValue: item.related.map(EditedRelated.init))
+        // A copy starts with what its login has, and its own name; `item` stays empty, so
+        // it all counts as changed, and Save adds it as it is.
+        let copying = item.id == AppModel.newLoginID ? model.newLoginCopying : nil
+        let from = copying ?? item
+        _name = State(initialValue: copying == nil ? item.name : model.newLoginName)
+        _username = State(initialValue: from.username)
+        _url = State(initialValue: from.url)
+        _description = State(initialValue: from.description)
+        _passwordName = State(initialValue: from.passwordName)
+        _tileColor = State(initialValue: from.tileColor)
+        _tileIcon = State(initialValue: from.tileIcon)
+        _signIn = State(initialValue: from.signIn)
+        _signInLogin = State(initialValue: from.signInLogin)
+        _related = State(initialValue: from.related.map(EditedRelated.init))
         #if DEBUG
         _showsTilePicker = State(initialValue: model.demoShowsTilePicker)
         #endif
@@ -2742,8 +2751,11 @@ private struct LoginEditor: View {
         original != nil && changed && !saving && missing == nil
     }
 
-    /// A login being added, not saved yet: it starts empty, and Save adds it.
+    /// A login being added, not saved yet: it starts empty, or as a copy, and Save adds it.
     private var isNew: Bool { item.id == AppModel.newLoginID }
+
+    /// The login this new one copies, after Duplicate.
+    private var copying: ItemSummary? { isNew ? model.newLoginCopying : nil }
 
     var body: some View {
         Group {
@@ -2769,7 +2781,15 @@ private struct LoginEditor: View {
             canUseWebsiteIcon = await model.serverTakesWebsiteIcons()
             canSignIn = await model.serverTakesSignIn()
             canRelate = await model.serverTakesRelated()
-            if !item.tileImageId.isEmpty, !tileImageChanged {
+            if let copying {
+                // The copy keeps the same icon: saved with it, as one chosen here is.
+                if !copying.tileImageId.isEmpty, !tileImageChanged,
+                   let image = await model.tileImage(of: copying.id)
+                {
+                    tileImage = image
+                    tileImageChanged = true
+                }
+            } else if !item.tileImageId.isEmpty, !tileImageChanged {
                 tileImage = await model.tileImage(of: item.id)
             }
         }
@@ -2843,7 +2863,7 @@ private struct LoginEditor: View {
                             model: model, item: item, signIn: signIn, login: $signInLogin,
                             candidates: signInCandidates)
                     }
-                    OneTimeCodeField(setup: $oneTimeCode, saved: original?.oneTimeCode)
+                    OneTimeCodeField(setup: $oneTimeCode, saved: copied?.oneTimeCode ?? original?.oneTimeCode)
                     if !fields.isEmpty {
                         FieldList(
                             fields: $fields, canShow: canRelate, nameFocus: $fieldNameFocused,
@@ -2970,16 +2990,18 @@ private struct LoginEditor: View {
 
     private func load() async {
         do {
-            let details = isNew
-                ? LoginDetails(password: "", notes: "", oneTimeCode: "", fields: [])
-                : try await model.details(of: item)
+            let empty = LoginDetails(password: "", notes: "", oneTimeCode: "", fields: [])
+            if let copying { copied = try await model.details(of: copying) }
+            let details = isNew ? copied ?? empty : try await model.details(of: item)
             password = details.password
             notes = details.notes
             oneTimeCode = details.oneTimeCode
             fields = details.fields.map(EditedField.init)
-            original = details
+            // A new login's changes are all it has, a copy's too.
+            original = isNew ? empty : details
             // Nothing to hide yet in a new login's notes: ready to type, as its other fields.
-            if isNew { showsNotes = true }
+            // A copy's are hidden as its login's are.
+            if isNew, notes.isEmpty { showsNotes = true }
             // Once the fields are there.
             DispatchQueue.main.async {
                 if model.editingPassword { passwordFocused = true } else { nameFocused = true }
@@ -3337,6 +3359,13 @@ struct LoginMenuItems: View {
         }
         .keyboardShortcut(shortcut("e"))
         .disabled(item == nil || item?.role == .view || editing)
+        // As Finder's: a copy to change and save, even of one you can only view, whose
+        // password you can copy anyway.
+        Button("Duplicate") {
+            if let item { model.duplicate(item) }
+        }
+        .keyboardShortcut(shortcut("d"))
+        .disabled(item == nil || editing)
         Button(item?.role == .manage || item == nil ? "Share\u{2026}" : "Access\u{2026}") {
             if let item {
                 model.sheet = .shareLogin(item)
@@ -3379,10 +3408,11 @@ struct LoginMenuItems: View {
 }
 
 /// A login's buttons in the toolbar, each one click away as Mail's are: Edit, Share (or
-/// Access), Move To, Archive and Delete, then More, as Finder's Action button, with History
-/// and Icon. With no login selected, or while one is edited in place, they're there all the
-/// same, greyed out, so the toolbar keeps one layout and the list's New Login button stays
-/// put. With several selected, Move To, Archive, Delete and Icon take them all.
+/// Access), Move To, Archive and Delete, then More, as Finder's Action button, with
+/// Duplicate, History and Icon. With no login selected, or while one is edited in place,
+/// they're there all the same, greyed out, so the toolbar keeps one layout and the list's
+/// New Login button stays put. With several selected, Move To, Archive, Delete and Icon
+/// take them all.
 private struct LoginActions: ToolbarContent {
     let model: AppModel
     let item: ItemSummary?
@@ -3464,6 +3494,10 @@ private struct LoginActions: ToolbarContent {
             // As Finder's Action button: what's needed less often, in one menu, so the search
             // field keeps its room beside the toolbar's buttons.
             Menu {
+                Button("Duplicate") {
+                    if let item { model.duplicate(item) }
+                }
+                .disabled(item == nil)
                 Button("History\u{2026}") {
                     if let item { model.sheet = .history(item) }
                 }
@@ -3473,7 +3507,7 @@ private struct LoginActions: ToolbarContent {
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
             }
-            .help(several.isEmpty ? "This login's history and icon" : "These logins' icons")
+            .help(several.isEmpty ? "Duplicate this login, see its history or change its icon" : "These logins' icons")
             .disabled(editing || chosen.isEmpty)
         }
     }

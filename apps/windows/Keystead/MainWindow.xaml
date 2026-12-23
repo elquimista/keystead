@@ -105,6 +105,10 @@
                       Visibility="{Binding ChangeVisibility}">
                 <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE70F;" /></MenuItem.Icon>
             </MenuItem>
+            <!-- Even for one you can only view, whose password you can copy anyway. -->
+            <MenuItem Header="Duplicate" Click="DuplicateClicked" Visibility="{Binding DuplicateVisibility}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xF413;" /></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="{Binding ShareHeader}" Click="ShareLoginClicked">
                 <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="{Binding ShareGlyph}" /></MenuItem.Icon>
             </MenuItem>

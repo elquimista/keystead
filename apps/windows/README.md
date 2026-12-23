@@ -540,11 +540,11 @@ the new device joined), `kitdevice` (a device added with the Recovery Kit, today
 owner's change heard), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `downloading`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
-selected login), `newlogin`, `filled` (a new login typed in), `changed`, `signin=<how>`
+selected login), `newlogin`, `duplicate` (a copy of the selected login), `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add
 related login's list open, searched; with `chosen`, the best match chosen and its row's
 label ready to type), `editend` (scrolled to the
-foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, and
+foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, `loginmenu` (the selected login's right-click menu), and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
 `share` opens the first role's menu). `history` opens the selected login's History, with
 `pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted

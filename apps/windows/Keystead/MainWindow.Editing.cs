@@ -36,7 +36,8 @@ public partial class MainWindow
         EditorPanel.Visibility = Visible(editing is not null);
         DetailsPanel.Visibility = Visible(model.Selected is not null && editing is null);
         EditButton.IsEnabled = model.CanEditSelected;
-        MoreButton.IsEnabled = editing is null && model.Selected?.Item is { } item && AppModel.CanChange(item);
+        // Duplicate is there even for a login you can only view.
+        MoreButton.IsEnabled = editing is null && model.Selected?.Item is { Id: not LoginEditor.NewLoginId };
         // Share for its managers; Access, to see who has it, for everyone else.
         var shown = model.Selected?.Item;
         var manages = shown is not null && AppModel.Manages(shown);
@@ -112,7 +113,15 @@ public partial class MainWindow
                 return;
             }
             EditName.Focus();
-            EditName.CaretIndex = EditName.Text.Length;
+            // A copy's name ready to type over, as the Mac's is.
+            if (editing.IsCopy)
+            {
+                EditName.SelectAll();
+            }
+            else
+            {
+                EditName.CaretIndex = EditName.Text.Length;
+            }
         });
     }
 
@@ -172,6 +181,8 @@ public partial class MainWindow
     private void NewLoginClicked(object sender, RoutedEventArgs e) => model.NewLogin();
 
     private async void EditClicked(object sender, RoutedEventArgs e) => await model.EditAsync();
+
+    private void DuplicateClicked(object sender, RoutedEventArgs e) => model.Duplicate();
 
     private async void SaveClicked(object sender, RoutedEventArgs e) => await model.SaveAsync();
 
@@ -747,14 +758,15 @@ public partial class MainWindow
 
     // MARK: More: moving, archiving, deleting
 
-    /// More, beside Edit: History…, Move to folder…, Archive… or Unarchive, then Delete…, as
-    /// the list's right-click menu has them.
+    /// More, beside Edit: Duplicate, History…, Move to folder…, Archive… or Unarchive, then
+    /// Delete…, as the list's right-click menu has them.
     private void MoreClicked(object sender, RoutedEventArgs e)
     {
         if (model.Selected?.Item is not { } item)
         {
             return;
         }
+        var changes = AppModel.CanChange(item);
         var menu = new ContextMenu();
         MenuItem Add(string header, string glyph, RoutedEventHandler click, bool enabled = true, string gesture = "")
         {
@@ -763,19 +775,20 @@ public partial class MainWindow
             menu.Items.Add(entry);
             return entry;
         }
+        Add("Duplicate", MenuIcons.Duplicate, DuplicateClicked);
         Add("History…", MenuIcons.History, HistoryClicked, AppModel.CanSeeHistory(item), gesture: "Ctrl+H");
         menu.Items.Add(new Separator());
         Add("Move to folder…", MenuIcons.Move, MoveClicked, AppModel.CanMove(item));
         if (item.ArchivedAt is null)
         {
-            Add("Archive…", MenuIcons.Archive, ArchiveClicked);
+            Add("Archive…", MenuIcons.Archive, ArchiveClicked, changes);
         }
         else
         {
-            Add("Unarchive", MenuIcons.Archive, UnarchiveClicked);
+            Add("Unarchive", MenuIcons.Archive, UnarchiveClicked, changes);
         }
         menu.Items.Add(new Separator());
-        Add("Delete…", MenuIcons.Delete, DeleteClicked, gesture: "Del");
+        Add("Delete…", MenuIcons.Delete, DeleteClicked, changes, gesture: "Del");
         Open(menu, MoreButton, fromRight: true);
     }
 
@@ -1592,10 +1605,10 @@ public partial class MainWindow
         return (shown, new Point(at.X / dpi.DpiScaleX, at.Y / dpi.DpiScaleY));
     }
 
-    /// Editing for `--snapshot`: options `edit`, `newlogin`, `filled`, `changed`,
+    /// Editing for `--snapshot`: options `edit`, `newlogin`, `duplicate`, `filled`, `changed`,
     /// `signin=<how>`, `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (its list
     /// of logins open, searched), `editend`, `tilepicker`,
-    /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`,
+    /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`, `loginmenu`,
     /// `ask=<delete, archive, move, share or leave>`, `rolemenu` (with `ask=share`).
     internal async Task ShowDemoEditingAsync(string[] options)
     {
@@ -1605,6 +1618,11 @@ public partial class MainWindow
         {
             model.NewLogin();
             await Task.Delay(200);
+        }
+        if (options.Contains("duplicate"))
+        {
+            model.Duplicate();
+            await Task.Delay(300);
         }
         if (options.Contains("edit"))
         {
@@ -1694,6 +1712,14 @@ public partial class MainWindow
         if (options.Contains("moremenu"))
         {
             MoreClicked(MoreButton, new RoutedEventArgs());
+        }
+        // The selected login's right-click menu, under its row.
+        if (options.Contains("loginmenu") && LoginList.ItemContainerGenerator.ContainerFromItem(model.Selected) is ListViewItem { ContextMenu: { } loginMenu } loginRow)
+        {
+            loginMenu.PlacementTarget = loginRow;
+            loginMenu.Placement = PlacementMode.Bottom;
+            loginMenu.IsOpen = true;
+            openMenu = loginMenu;
         }
         switch (Option("ask"))
         {

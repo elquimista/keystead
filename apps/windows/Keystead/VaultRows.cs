@@ -216,6 +216,8 @@ internal sealed class LoginRow : INotifyPropertyChanged
 
     /// Which of its menu's changes apply: none for one you can only view.
     public Visibility ChangeVisibility => Shown(AppModel.CanChange(Item));
+    /// Any login but the new one, before it's saved.
+    public Visibility DuplicateVisibility => Shown(Item.Id != LoginEditor.NewLoginId);
     public Visibility MoveVisibility => Shown(AppModel.CanMove(Item));
     public Visibility ArchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is null);
     public Visibility UnarchiveVisibility => Shown(AppModel.CanChange(Item) && Item.ArchivedAt is not null);

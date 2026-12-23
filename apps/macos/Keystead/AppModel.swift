@@ -439,6 +439,11 @@ final class AppModel {
     /// follows them as Contacts' new card does.
     var newLoginName = ""
     var newLoginURL = ""
+    /// The login the new one is a copy of, after Duplicate: what its page starts with.
+    private(set) var newLoginCopying: ItemSummary?
+    /// New with each new login started, so its page starts afresh even straight after
+    /// another's, which has the same id.
+    private(set) var newLoginStart = UUID()
 
     /// The login the detail pane edits: a saved one, or the new one.
     var editedItem: ItemSummary? {
@@ -460,10 +465,22 @@ final class AppModel {
     }
 
     /// Starts a new login in `folder`, or with none as yours alone, in the list that shows
-    /// it: this one if it can, or that folder's, or All Logins.
-    func startNewLogin(in folder: String?) {
+    /// it: this one if it can, or that folder's, or All Logins. With `copying`, it starts
+    /// as a copy of that login (see `duplicate`).
+    func startNewLogin(in folder: String?, copying source: ItemSummary? = nil) {
         afterEditing { [self] in
-            if newLoginPlace != .some(folder) {
+            // Empty: what its page counts as changed against, so a copy can be saved as it is.
+            let new = ItemSummary(
+                id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
+                sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
+                hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
+                tileColor: "", tileIcon: "", tileImageId: "", signIn: "", signInName: "",
+                signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
+            // A copy stays in the list it was made in where that list has it, as All Logins
+            // and its folder's do.
+            let stays = newLoginPlace == .some(folder)
+                || (source != nil && shows(new, in: section ?? .allLogins))
+            if !stays {
                 // Started from elsewhere: in the folder's own list, which gets back what was
                 // selected there if it's dropped.
                 selectedBySection[section ?? .allLogins] = selectedItemIDs
@@ -473,18 +490,38 @@ final class AppModel {
                 selectedItemIDs = (selectedBySection[place] ?? []).intersection(listed)
             }
             selectedBeforeNewLogin = selectedItemIDs
-            newLoginName = ""
-            newLoginURL = ""
-            newLogin = ItemSummary(
-                id: Self.newLoginID, folder: folder, name: "", username: "", url: "", owner: nil,
-                sharedWith: [], sharedWithGroups: [], sharedWithMe: false, role: .manage,
-                hasOneTimeCode: false, fields: [], description: "", passwordLabel: "",
-                tileColor: "", tileIcon: "", tileImageId: "", signIn: "", signInName: "",
-                signInLogin: "", archivedAt: nil, archiveReason: "", related: [])
+            newLoginCopying = source
+            newLoginStart = UUID()
+            newLoginName = source.map { copyName(of: $0, in: folder) } ?? ""
+            newLoginURL = source?.url ?? ""
+            newLogin = new
             selectedItemIDs = [Self.newLoginID]
             editingPassword = false
             editingItemID = Self.newLoginID
         }
+    }
+
+    /// Duplicate (⌘D), as Finder's: a new login with everything `item` has, from its
+    /// password to its icon, named "… copy", in its folder, or yours alone where you can't
+    /// add to that folder. Nothing is saved until Save, as for New Login, and it's shared
+    /// only as its folder is: not with whoever `item` was shared with directly.
+    func duplicate(_ item: ItemSummary) {
+        guard item.id != Self.newLoginID else { return }
+        let folder = item.folder.flatMap { folder in
+            folderRoles[folder] == .view || archivedFolder(containing: folder) != nil ? nil : folder
+        }
+        startNewLogin(in: folder, copying: item)
+    }
+
+    /// A copy's name, as Finder's: "Name copy", or "Name copy 2" and on where a login in
+    /// the same place has that one.
+    func copyName(of item: ItemSummary, in folder: String?) -> String {
+        let taken = Set(items.filter { $0.folder == folder }.map(\.name))
+        let first = "\(item.name) copy"
+        guard taken.contains(first) else { return first }
+        var number = 2
+        while taken.contains("\(first) \(number)") { number += 1 }
+        return "\(first) \(number)"
     }
 
     /// New Login (⌘N): in the list shown, or in All Logins where one can't go there.
@@ -539,6 +576,7 @@ final class AppModel {
         // selected something else.
         if newLogin != nil {
             newLogin = nil
+            newLoginCopying = nil
             if selectedItemIDs == [Self.newLoginID] {
                 selectedItemIDs = selectedBeforeNewLogin
             }

@@ -198,32 +198,108 @@ internal sealed partial class AppModel
         }
     }
 
-    private async Task StartNewLoginAsync()
+    /// Duplicate, as the Mac's: a new login with everything the selected one has, from its
+    /// password to its icon, named "… - Copy" as File Explorer names a copy, in its folder,
+    /// or yours alone where you can't add to that folder. Nothing is saved until Save, as for
+    /// New login, and it's shared only as its folder is: not with whoever the login was
+    /// shared with directly. Even one you can only view, whose password you can copy anyway.
+    public void Duplicate()
+    {
+        if (!changing && editor is null && selected?.Item is { } item && item.Id != LoginEditor.NewLoginId)
+        {
+            _ = StartNewLoginAsync(item);
+        }
+    }
+
+    /// A copy's name, as File Explorer's: "Name - Copy", or "Name - Copy (2)" and on where a
+    /// login in the same place has that one.
+    private string CopyName(ItemSummary item, string? folder)
+    {
+        var taken = items.Where(other => other.Folder == folder).Select(other => other.Name).ToHashSet();
+        var first = $"{item.Name} - Copy";
+        if (!taken.Contains(first))
+        {
+            return first;
+        }
+        var number = 2;
+        while (taken.Contains($"{first} ({number})"))
+        {
+            number++;
+        }
+        return $"{first} ({number})";
+    }
+
+    /// Starts a new login, empty or as a copy of `copying`.
+    private async Task StartNewLoginAsync(ItemSummary? copying = null)
     {
         if (source is not { } from)
         {
             return;
         }
         var known = await AbilitiesAsync();
+        LoginDetails? copied = null;
+        byte[] picture = [];
+        if (copying is not null)
+        {
+            try
+            {
+                copied = await Task.Run(() => from.Details(copying.Id));
+                if (copying.TileImageId.Length > 0)
+                {
+                    picture = await Task.Run(() => from.TileImage(copying.Id));
+                }
+            }
+            catch (Exception error)
+            {
+                Message = Describe(error);
+                return;
+            }
+        }
         // Locked, or another login opened for editing, meanwhile.
         if (source != from || editor is not null || changing)
         {
             return;
         }
         string? folder = null;
-        switch (section?.Kind)
+        if (copying is not null)
         {
-            case NavKind.AllLogins or NavKind.NoFolder:
-                break;
-            case NavKind.Folder when folderList.Any(entry => entry.Name == section.Folder && entry.Role != Role.View):
-                folder = section.Folder;
-                break;
-            default:
-                // Shown where it goes.
+            // In its login's folder, where you can add to it.
+            if (copying.Folder is { } its && ArchivedFolderContaining(its) is null
+                && folderList.Any(entry => entry.Name == its && entry.Role != Role.View))
+            {
+                folder = its;
+            }
+            // In the list shown if it has it, as All logins does; otherwise there.
+            var listed = section?.Kind switch
+            {
+                NavKind.AllLogins => true,
+                NavKind.NoFolder => folder is null,
+                NavKind.Folder => section.Folder == folder,
+                _ => false,
+            };
+            if (!listed)
+            {
                 section = Sections.FirstOrDefault();
                 Notify(nameof(Section));
                 Notify(nameof(IsAccountPage));
-                break;
+            }
+        }
+        else
+        {
+            switch (section?.Kind)
+            {
+                case NavKind.AllLogins or NavKind.NoFolder:
+                    break;
+                case NavKind.Folder when folderList.Any(entry => entry.Name == section.Folder && entry.Role != Role.View):
+                    folder = section.Folder;
+                    break;
+                default:
+                    // Shown where it goes.
+                    section = Sections.FirstOrDefault();
+                    Notify(nameof(Section));
+                    Notify(nameof(IsAccountPage));
+                    break;
+            }
         }
         if (search.Length > 0)
         {
@@ -237,8 +313,17 @@ internal sealed partial class AppModel
             HasOneTimeCode: false, Fields: [], Description: "", PasswordLabel: "", TileColor: "",
             TileIcon: "", TileImageId: "", SignIn: "", SignInName: "", SignInLogin: "",
             ArchivedAt: null, ArchiveReason: "", ArchivedWith: null, Related: [], ShownFields: []);
-        var editing = new LoginEditor(item, new LoginDetails("", "", "", []), known, Find);
-        newRow = new LoginRow(item, LoadImageAsync);
+        var copy = copying is null || copied is null ? null : new LoginCopy(copying, copied, CopyName(copying, folder));
+        var editing = new LoginEditor(item, new LoginDetails("", "", "", []), known, Find, copy);
+        // A copy keeps its login's icon, saved with it as one chosen here is, and its row
+        // shows it, loaded as its login's row loads it.
+        if (picture.Length > 0)
+        {
+            editing.TileImage = picture;
+        }
+        newRow = copying is null
+            ? new LoginRow(item, LoadImageAsync)
+            : new LoginRow(item with { TileImageId = copying.TileImageId }, _ => LoadImageAsync(Row(copying)));
         // Its row follows its name and tile as they're typed, as Contacts' new card does.
         editing.PropertyChanged += (_, e) =>
         {
@@ -248,7 +333,8 @@ internal sealed partial class AppModel
                     editing.TileFill, editing.TileText, editing.TileFont);
             }
         };
-        newRow.ShowAs("New login", editing.TileFill, editing.TileText, editing.TileFont);
+        newRow.ShowAs(editing.Name.Trim().Length > 0 ? editing.Name.Trim() : "New login",
+            editing.TileFill, editing.TileText, editing.TileFont);
         Editor = editing;
         Refilter();
     }

@@ -244,6 +244,14 @@ enum DebugSnapshots {
                 ("6d-new-login", { model.startNewLogin(in: nil) }),
                 ("6d1-new-login-in-production", { model.startNewLogin(in: "Production") }),
                 ("6d2-new-login-cancelled", { model.stopEditing() }),
+                // Duplicate: AWS root's copy, in Production with it, then straight after it
+                // the view-only login's, which goes in no folder, starting afresh.
+                ("6d3-duplicate", { model.duplicate(model.items[0]) }),
+                ("6d4-duplicate-view-only", {
+                    model.stopEditing()
+                    model.duplicate(model.items[1])
+                }),
+                ("6d5-duplicate-cancelled", { model.stopEditing() }),
                 ("6e-shared-with-me", {
                     model.section = .sharedWithMe
                     model.selectedItemID = model.items[3].id

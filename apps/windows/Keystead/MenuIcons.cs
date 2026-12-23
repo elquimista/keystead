@@ -13,6 +13,7 @@ internal static class MenuIcons
     public const string OpenWebsite = "";
     public const string Link = "";
     public const string Edit = "";
+    public const string Duplicate = "\uF413";
     public const string Share = "";
     public const string Access = "";
     public const string History = "";

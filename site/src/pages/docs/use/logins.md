@@ -12,6 +12,8 @@ A login keeps a name, a website, a username and a password, and, as you need the
 
 **+** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac, <kbd>Ctrl</kbd><kbd>N</kbd> on Windows) adds a login to the folder you're in, at the top of the list; outside folders it's yours alone until you share it. **Edit** (<kbd>⌘</kbd><kbd>E</kbd> or <kbd>Ctrl</kbd><kbd>E</kbd>) turns a login's rows into fields where they stand. Leaving a login with unsaved changes asks whether to save them.
 
+**Duplicate** (<kbd>⌘</kbd><kbd>D</kbd> on a Mac; in the right-click and **More** menus on both) starts a copy of a login with everything it keeps, its password, one-time code and icon too, named "… copy" on a Mac and "… - Copy" on Windows. It's added only when you save it, in the same folder, or yours alone if you can't add logins there. It isn't shared with the people the original was shared with directly; a folder's people have it as they have the folder.
+
 **Generate**, beside the password while editing, makes a random one, hidden until shown. Its arrow sets the length (8 to 256) and whether digits and symbols go in with the letters. Each kind it uses appears at least once, and look-alikes such as `l`, `I`, `O`, `0` and `1` are left out.
 
 The password and notes stay hidden until you show them, and are decrypted only then.

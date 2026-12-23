@@ -865,6 +865,60 @@ internal static class EditCheck
             "unlocking brings you back to the folder and login you were on");
         DemoLogins.Nested = false;
 
+        // Duplicate: a copy with everything GitHub has, one-time code and all, in its folder,
+        // added only on Save; another named on from it; one with a picture keeps it; and one
+        // shared with you, which you can only view, copied as yours alone.
+        model.Section = model.Sections.First();
+        model.Selected = Row("GitHub");
+        var original = Row("GitHub").Item;
+        await model.EditAsync();
+        var beforeCopy = model.Editor!.Saved();
+        model.StopEditing();
+        model.Duplicate();
+        await Settle();
+        var copying = model.Editor;
+        var copied = copying?.Saved();
+        Check(copying is { IsNew: true, IsCopy: true, CanSave: true, Name: "GitHub - Copy" } && copying.Item.Folder == original.Folder
+            && model.Rows[0] is { Id: LoginEditor.NewLoginId, Name: "GitHub - Copy" } && model.Selected == model.Rows[0],
+            "Duplicate starts “GitHub - Copy” in GitHub's folder, at the top, ready to save as it is");
+        Check(copied is not null && copied.Username == beforeCopy.Username && copied.Url == beforeCopy.Url
+            && copied.Password == beforeCopy.Password && copied.Notes == beforeCopy.Notes && copied.OneTimeCode == beforeCopy.OneTimeCode
+            && copied.OneTimeCode.Length > 0 && copied.Fields.SequenceEqual(beforeCopy.Fields) && copied.Description == beforeCopy.Description
+            && copied.TileColor == beforeCopy.TileColor && copied.TileIcon == beforeCopy.TileIcon && copied.SignIn == beforeCopy.SignIn
+            && copied.Related.SequenceEqual(beforeCopy.Related),
+            "with everything GitHub has, its password and one-time code too");
+        Check(await model.SaveAsync() && model.Editor is null
+            && model.Selected?.Item is { Name: "GitHub - Copy", HasOneTimeCode: true, Role: Role.Manage, SharedWithMe: false } saved
+            && saved.Folder == original.Folder && saved.Id != original.Id,
+            "Save adds it, selected, a login of its own");
+        model.Selected = Row("GitHub");
+        model.Duplicate();
+        await Settle();
+        Check(model.Editor is { Name: "GitHub - Copy (2)" }, "the next copy is “GitHub - Copy (2)”");
+        model.StopEditing();
+        Check(model.Editor is null && model.Rows.All(row => row.Id != LoginEditor.NewLoginId) && model.Selected?.Name == "GitHub",
+            "Cancel drops it, and GitHub is selected again");
+        model.SelectRows([Row("Cloudflare"), Row("Hetzner Cloud")]);
+        await model.UseSiteIconsAsync();
+        model.Selected = Row("Cloudflare");
+        model.Duplicate();
+        await Settle();
+        _ = model.Rows[0].Image;
+        await Settle();
+        Check(Row("Cloudflare").Item.TileImageId.Length > 0 && model.Editor is { HasTileImage: true, TileImageChanged: true }
+            && model.Rows[0].ImageVisibility == System.Windows.Visibility.Visible,
+            "a copy of Cloudflare keeps its site icon, shown on its row too");
+        model.StopEditing();
+        model.Selected = Row("Analytics");
+        model.Duplicate();
+        await Settle();
+        Check(model.Editor is { IsCopy: true, Name: "Analytics - Copy", CanSave: true } && model.Editor.Item.Folder is null
+            && model.Section?.Kind == NavKind.AllLogins,
+            "a copy of Analytics, which Mo shares with you to view, is yours alone");
+        Check(await model.SaveAsync()
+            && model.Selected?.Item is { Name: "Analytics - Copy", Folder: null, Owner: null, SharedWithMe: false, Role: Role.Manage },
+            "and saved as yours");
+
         // Locking drops the editor.
         model.Selected = Row("Bank of Example");
         await model.EditAsync();

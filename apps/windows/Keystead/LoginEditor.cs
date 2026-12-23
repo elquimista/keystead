@@ -28,6 +28,10 @@ internal abstract class Observable : INotifyPropertyChanged
     protected void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
+/// What a login added by Duplicate starts with: everything `From` has, its password, notes,
+/// one-time code setup and custom fields in `Details`, and a name of its own.
+internal sealed record LoginCopy(ItemSummary From, LoginDetails Details, string Name);
+
 /// A login edited in place, or one being added, as the Mac's editor keeps it: its fields as
 /// typed, against what it was. Its folder and who has it stay as they are (Move to folder
 /// changes the first). The password, notes and the rest are here only while it's edited,
@@ -49,36 +53,45 @@ internal sealed class LoginEditor : Observable
     /// Opened by Change password: the password takes the focus, not the name.
     public bool FocusPassword { get; init; }
 
-    public LoginEditor(ItemSummary item, LoginDetails details, ServerAbilities abilities, Func<string, ItemSummary?> find)
+    public LoginEditor(
+        ItemSummary item, LoginDetails details, ServerAbilities abilities, Func<string, ItemSummary?> find,
+        LoginCopy? copy = null)
     {
         Item = item;
         original = details;
         Abilities = abilities;
         this.find = find;
-        name = item.Name;
-        url = item.Url;
-        username = item.Username;
-        description = item.Description;
-        passwordName = item.PasswordLabel.Length > 0 ? item.PasswordLabel : "Password";
-        tileColor = item.TileColor;
-        tileIcon = item.TileIcon;
-        signIn = item.SignIn;
-        signInLogin = item.SignInLogin;
-        password = details.Password;
-        notes = details.Notes;
-        oneTimeCode = details.OneTimeCode;
+        // A copy starts with what its login has, and its own name; `item` and `details` stay
+        // empty, so it all counts as changed, and Save adds it as it is.
+        IsCopy = copy is not null;
+        var from = copy?.From ?? item;
+        var with = copy?.Details ?? details;
+        copiedOneTimeCode = copy?.Details.OneTimeCode ?? "";
+        name = copy?.Name ?? item.Name;
+        url = from.Url;
+        username = from.Username;
+        description = from.Description;
+        passwordName = from.PasswordLabel.Length > 0 ? from.PasswordLabel : "Password";
+        tileColor = from.TileColor;
+        tileIcon = from.TileIcon;
+        signIn = from.SignIn;
+        signInLogin = from.SignInLogin;
+        password = with.Password;
+        notes = with.Notes;
+        oneTimeCode = with.OneTimeCode;
         oneTimeSecret = SecretOf(oneTimeCode);
         CheckOneTimeCode();
-        foreach (var field in details.Fields)
+        foreach (var field in with.Fields)
         {
             AddField(new EditedField(field.Name, field.Value, field.Hidden));
         }
-        foreach (var link in item.Related)
+        foreach (var link in from.Related)
         {
             AddRelated(link.Login, link.Label);
         }
         // Nothing to hide yet in a new login's notes: ready to type, as its other fields.
-        notesShown = IsNew;
+        // A copy's are hidden as its login's are.
+        notesShown = IsNew && notes.Length == 0;
         Fields.CollectionChanged += (_, _) => Edited();
         Related.CollectionChanged += (_, _) => Edited();
     }
@@ -86,6 +99,10 @@ internal sealed class LoginEditor : Observable
     /// The login as it was, or the new one's placeholder.
     public ItemSummary Item { get; }
     public bool IsNew => Item.Id == NewLoginId;
+    /// A new login that started as a copy of another, by Duplicate.
+    public bool IsCopy { get; }
+    /// The one-time code setup a copy started with, kept, settings and all, while its secret is.
+    private readonly string copiedOneTimeCode;
     public ServerAbilities Abilities { get; }
 
     private string name;
@@ -195,8 +212,9 @@ internal sealed class LoginEditor : Observable
             {
                 return;
             }
-            oneTimeCode = typed.Length > 0 && original.OneTimeCode.Length > 0 && typed == SecretOf(original.OneTimeCode)
-                ? original.OneTimeCode
+            var kept = original.OneTimeCode.Length > 0 ? original.OneTimeCode : copiedOneTimeCode;
+            oneTimeCode = typed.Length > 0 && kept.Length > 0 && typed == SecretOf(kept)
+                ? kept
                 : value;
             CheckOneTimeCode();
             Edited();
