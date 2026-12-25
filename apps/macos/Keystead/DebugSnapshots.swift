@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 enum DebugSnapshots {
     @MainActor
     static func runIfRequested(_ model: AppModel) async {
+        if CommandLine.arguments.contains("-shuffleFolders") { return await shuffleFolders(model) }
         guard CommandLine.arguments.contains("-snapshot") else { return }
         let directory = FileManager.default.temporaryDirectory.appending(path: "snapshots")
         try? FileManager.default.removeItem(at: directory)
@@ -1277,6 +1278,7 @@ enum DebugSnapshots {
             }
             report += "\(name): window \(Int(window.frame.width))x\(Int(window.frame.height))\n"
             report += "  focus: \(focus(in: window))\n"
+            if let wrong = wrongIndents(model) { report += "  SIDEBAR INDENTS WRONG: \(wrong)\n" }
             if model.copiedName != nil {
                 report += "  copied: the \(model.copiedWhat), \(model.copiedClears ? "cleared after 30 seconds" : "kept")\n"
             }
@@ -2152,6 +2154,183 @@ enum DebugSnapshots {
         else { return }
         window.makeFirstResponder(sidebar)
         model.selectInSidebar([section])
+    }
+
+    /// With `-shuffleFolders [seed]`, opens, closes and moves folders, scrolls the sidebar and
+    /// locks and unlocks at random, for about a minute, and prints each time a row is left
+    /// drawn at another depth's indent (`wrongIndents`), with what was done just before.
+    @MainActor
+    private static func shuffleFolders(_ model: AppModel) async {
+        struct Dice: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E37_79B9_7F4A_7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                return z ^ (z >> 31)
+            }
+        }
+        let arguments = CommandLine.arguments
+        let seed = arguments.firstIndex(of: "-shuffleFolders").flatMap { arguments.dropFirst($0 + 1).first }.flatMap(UInt64.init) ?? 1
+        var dice = Dice(state: seed)
+        func say(_ line: String) { print(line); fflush(stdout) }
+        try? await Task.sleep(for: .seconds(2))
+        say("start: \(wrongIndents(model) ?? "right"), window \(mainWindow() != nil)")
+        if arguments.contains("-smallTree") {
+            model.showDemoFolders([
+                "Work", "Work / Clients", "Work / Clients / Acme", "Work / Clients / Birch", "Work / Ops",
+                "Home", "Home / Bank", "Lab", "Lab / Servers", "Lab / Servers / Edge", "Zed",
+            ])
+            if let window = mainWindow(), let screen = window.screen {
+                window.setFrame(screen.visibleFrame.insetBy(dx: 4, dy: 4), display: true)
+            }
+            try? await Task.sleep(for: .seconds(1))
+            say("small tree: \(wrongIndents(model) ?? "right")")
+        }
+        var found = 0, unopened = 0, pictures = 0
+        func act() async -> String {
+            let parents = Set(model.folders.flatMap { name -> [String] in
+                let parts = name.components(separatedBy: FolderNode.separator)
+                return (1..<max(parts.count, 1)).map { parts.prefix($0).joined(separator: FolderNode.separator) }
+            }).sorted()
+            switch Int.random(in: 0..<14, using: &dice) {
+            case 0..<3:
+                guard let folder = parents.randomElement(using: &dice) else { return "nothing" }
+                let open = !model.expandedFolders.contains(folder)
+                model.setFolder(folder, expanded: open)
+                return "\(open ? "opened" : "closed") \(folder)"
+            case 3..<7:
+                // As a click on its triangle does, now and then with ⌥.
+                guard let folder = parents.randomElement(using: &dice) else { return "nothing" }
+                let open = !model.expandedFolders.contains(folder), all = Int.random(in: 0..<4, using: &dice) == 0
+                withAnimation(.folders) { model.open(folder, open, all: all) }
+                return "clicked \(folder) \(open ? "open" : "closed")\(all ? " with all inside" : "")"
+            case 7..<11:
+                let into = Int.random(in: 0..<3, using: &dice) == 0 ? nil : model.folders.randomElement(using: &dice)
+                guard let folder = model.folders.filter({ model.canMove(folder: $0, into: into) }).randomElement(using: &dice)
+                else { return "nothing" }
+                model.demoMoveGap = .milliseconds([0, 20, 150][Int.random(in: 0..<3, using: &dice)])
+                await model.move(folder: folder, into: into)
+                return "moved \(folder) into \(into ?? "the top")"
+            case 11:
+                wheelSidebar(lines: Bool.random(using: &dice) ? 9 : -9, times: 3)
+                return "scrolled"
+            case 12:
+                guard let folder = model.folders.randomElement(using: &dice) else { return "nothing" }
+                model.selectInSidebar([.folder(folder)])
+                return "selected \(folder)"
+            default:
+                model.showDemoLocked()
+                try? await Task.sleep(for: .seconds(0.5))
+                model.showDemoUnlocked()
+                return "locked and unlocked"
+            }
+        }
+        let end = Date().addingTimeInterval(55)
+        var step = 0
+        while Date() < end, found < 5 {
+            step += 1
+            // Now and then several at once, their slides overlapping.
+            var did = [await act()]
+            if step % 3 == 0 {
+                for _ in 0..<2 {
+                    try? await Task.sleep(for: .seconds(0.12))
+                    did.append(await act())
+                }
+            }
+            try? await Task.sleep(for: .seconds(0.6))
+            guard let wrong = wrongIndents(model) else { continue }
+            if wrong.contains(" rows, not ") {
+                unopened += 1
+                if unopened <= 3 {
+                    say("step \(step), \(did.joined(separator: ", ")): \(wrong)\n   open: \(model.expandedFolders.sorted())")
+                    if let window = mainWindow() {
+                        save(window, to: FileManager.default.temporaryDirectory.appending(path: "unopened-\(seed)-\(unopened).png"))
+                    }
+                }
+                if !wrong.contains(";") { continue }
+            }
+            found += 1
+            try? await Task.sleep(for: .seconds(1))
+            say("step \(step), \(did.joined(separator: ", ")): \(wrong)\n   a second later: \(wrongIndents(model) ?? "right again")")
+            if pictures < 3, let window = mainWindow() {
+                pictures += 1
+                save(window, to: FileManager.default.temporaryDirectory.appending(path: "wrong-indent-\(seed)-\(pictures).png"))
+            }
+        }
+        say("\(step) steps, \(unopened) with folders not opened")
+        say("done, seed \(seed): \(found) times wrong")
+        exit(0)
+    }
+
+    /// What's wrong with the sidebar's rows, or nil: a row drawn further in or out than its
+    /// depth says, or left behind; or its rows not being the folders the app has open.
+    @MainActor
+    static func wrongIndents(_ model: AppModel) -> String? {
+        guard let outline = sidebarTable() as? NSOutlineView else { return nil }
+        var rows: [(name: String, depth: Int)] = ["All Logins", "Shared with Me", "To Change", "Recently Deleted", "Archive"]
+            .map { ($0, 0) }
+        func walk(_ nodes: [FolderNode], _ depth: Int) {
+            for node in nodes {
+                rows.append((node.name, depth))
+                if !node.children.isEmpty, model.expandedFolders.contains(node.id) { walk(node.children, depth + 1) }
+            }
+        }
+        if model.showsArchivedFolders {
+            walk(model.archivedFolderRoots.map { FolderNode.subtree($0, in: model.folders) }, 1)
+        }
+        rows += [("Password Health", 0), ("Folders", 0)]
+        walk(FolderNode.tree(model.foldersInUse), 0)
+        rows += [("No Folder", 0), ("New Folder", 0), ("Team", -1), ("People", 0), ("Groups", 0)]
+        var wrong: [String] = []
+        if rows.count != outline.numberOfRows {
+            wrong.append("\(outline.numberOfRows) rows, not \(rows.count)")
+        }
+        let base = outline.frameOfCell(atColumn: 0, row: 0).minX
+        for row in 0..<outline.numberOfRows {
+            guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
+            let drawn = cell.convert(cell.bounds, to: outline).minX
+            let laidOut = outline.frameOfCell(atColumn: 0, row: row).minX
+            // Not a section's heading, which AppKit places its own way.
+            if outline.rowView(atRow: row, makeIfNecessary: false)?.isGroupRowStyle == true { continue }
+            let name = rows.count == outline.numberOfRows ? rows[row].name : "row \(row)"
+            if abs(drawn - laidOut) > 0.5 { wrong.append("\(name) drawn at \(drawn), laid out at \(laidOut)") }
+            if abs(laidOut - base) > 0.5 { wrong.append("\(name) laid out at \(laidOut), not \(base)") }
+        }
+        // Views left behind, for no row.
+        let strays = outline.subviews.compactMap { $0 as? NSTableRowView }.filter { outline.row(for: $0) < 0 && !$0.isHidden }
+        if !strays.isEmpty { wrong.append("\(strays.count) row views left behind") }
+        // Where each row's icon is drawn, from a picture: stepped in by its depth.
+        if rows.count == outline.numberOfRows, let frame = outline.window?.contentView?.superview,
+           let picture = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+            frame.cacheDisplay(in: frame.bounds, to: picture)
+            let scale = CGFloat(picture.pixelsWide) / frame.bounds.width
+            var offsets: [(name: String, offset: Int)] = []
+            for row in 0..<outline.numberOfRows
+            where outline.rowView(atRow: row, makeIfNecessary: false)?.isGroupRowStyle == false && outline.rect(ofRow: row).height < 30 {
+                let rect = outline.convert(outline.rect(ofRow: row), to: frame)
+                guard outline.visibleRect.contains(outline.rect(ofRow: row).insetBy(dx: 0, dy: 1)) else { continue }
+                let left = outline.convert(CGPoint(x: outline.frameOfCell(atColumn: 0, row: row).minX, y: 0), to: frame).x
+                let top = frame.isFlipped ? rect.minY : frame.bounds.height - rect.maxY
+                // Past the triangle, which has 9 points before the icon to itself.
+                let depth = CGFloat(rows[row].depth) * 13 + 9
+                let paper = picture.colorAt(x: Int((left + depth + 0.5) * scale), y: Int((top + 3) * scale))?.redComponent ?? 1
+                let ink = (0..<Int(34 * scale)).first { column in
+                    (Int((top + 6) * scale)..<Int((top + rect.height - 6) * scale)).contains { y in
+                        abs((picture.colorAt(x: Int((left + depth) * scale) + column, y: y)?.redComponent ?? paper) - paper) > 0.12
+                    }
+                }
+                offsets.append((rows.count == outline.numberOfRows ? rows[row].name : "row \(row)", ink ?? -1))
+            }
+            let usual: Int = Dictionary(grouping: offsets.map(\.offset), by: { $0 })
+                .max(by: { $0.value.count < $1.value.count })?.key ?? 0
+            wrong += offsets.filter {
+                // Not New Folder's plus, narrower than the rest.
+                $0.name != "New Folder" && ($0.offset < usual - Int(2 * scale) || $0.offset > usual + Int(5 * scale))
+            }.map { "\($0.name)'s icon drawn \(CGFloat($0.offset - usual) / scale) further in" }
+        }
+        return wrong.isEmpty ? nil : wrong.prefix(8).joined(separator: "; ")
     }
 
     /// The sidebar's table.

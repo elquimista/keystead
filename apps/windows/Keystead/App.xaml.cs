@@ -132,6 +132,24 @@ public partial class App : Application
                 _ = demo.ShowDemoAsync();
                 demo.Updates.ShowDemo();
                 break;
+            case ["--demo", "--shufflefolders", var seed]:
+                DemoLogins.Nested = true;
+                var shuffled = new AppModel();
+                var shuffledWindow = new MainWindow(shuffled, live: false) { Height = 900 };
+                shuffledWindow.Show();
+                Dispatcher.InvokeAsync(async () =>
+                {
+                    try
+                    {
+                        await DebugFolders.RunAsync(shuffled, shuffledWindow, shuffledWindow.SectionList, int.Parse(seed));
+                    }
+                    catch (Exception error)
+                    {
+                        Console.WriteLine($"stopped: {error}");
+                    }
+                    Shutdown(0);
+                });
+                break;
             case ["--demo", "big"]:
             case ["--demo", "big", "--measure"]:
             case ["--demo", "--measure"]:

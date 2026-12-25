@@ -593,11 +593,12 @@ The Rust core's side, opening and listing a vault with that many logins, is
 `cargo run --release -p keystead-client --example vault_bench -- 5000`.
 
 `-demo folders` gives the sidebar more folders than fit, three levels deep, and a folder
-archived as a whole, as a big team's sidebar has. With an archived folder, Archive opens to
-show it, and the sidebar then appears with its groups closed and opens them a level at a
-time, each sliding its rows in; overlapping slides, as on unlocking, can leave a row's view
-drawn over the rows after it, which the sidebar removes once its rows settle
-(`TidiesSidebarRows`). With `-snapshot` it picks a login in a folder far down, locks and
+archived as a whole, as a big team's sidebar has. The sidebar lists folders flat, stepped in
+by depth (`FolderRows`): as disclosure groups in one another, they could leave rows at
+another's indent, drawn twice or closed, and crash in SwiftUI as folders moved.
+`-demo folders -shuffleFolders <seed>` opens, closes and moves folders, scrolls and locks and
+unlocks at random for a minute, and prints any row out of place; add `-smallTree` for a tree
+that fits in view. With `-snapshot` it picks a login in a folder far down, locks and
 unlocks, scrolls the sidebar with the mouse wheel, and reports any row drawn where its row
 isn't (`g…`). In any demo, Lock and Unlock also work by hand, without Touch ID: unlocking
 shows the working screen, comes back where the window was, then syncs, finding nothing

@@ -584,6 +584,11 @@ the window, on the colour Windows puts behind it, with a pop-up or menu that's o
 where it shows, and the title bar's buttons and name; Windows' minimize, maximize and
 close, and Mica, need a screen capture.
 
+`Keystead.exe --demo --shufflefolders <seed>` (Debug builds, on the PC's desktop) opens,
+closes and moves folders and locks and unlocks at random for 40 seconds, and prints any row of
+the navigation pane that shows another folder than it should or has its icon at another
+depth's indent, as the Mac's `-shuffleFolders` does.
+
 `Keystead.exe --editcheck` (Debug builds) goes through To change and Password health
 (Keep it, Ignore, Stop ignoring, and Change password taking a login off), then adds,
 edits (reading a one-time code from a picture of a QR code that macOS drew among it),

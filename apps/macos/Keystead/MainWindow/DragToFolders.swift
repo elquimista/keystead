@@ -124,6 +124,9 @@ struct TakesDrops: ViewModifier {
     let model: AppModel
     let place: AppModel.DropPlace
     var opens = false
+    /// Opens or closes the row's folder, for a click on a top row's triangle, which is on its
+    /// background (see `FolderTriangle`).
+    var triangle: ((_ all: Bool) -> Void)?
     /// A drag this row takes is over it.
     @State private var targeted = false
     @State private var opening: Task<Void, Never>?
@@ -139,7 +142,18 @@ struct TakesDrops: ViewModifier {
                 of: [.keysteadLogins, .keysteadFolder],
                 delegate: SidebarDrop(
                     model: model, place: place, opens: opens, targeted: $targeted, opening: $opening))
-            .listRowBackground(targeted ? DropHighlight() : nil)
+            .listRowBackground(background)
+    }
+}
+
+extension TakesDrops {
+    /// Nil leaves the row its own.
+    private var background: AnyView? {
+        guard targeted || triangle != nil else { return nil }
+        return AnyView(ZStack {
+            if targeted { DropHighlight() }
+            if let triangle { FolderTriangle.Catcher(toggle: triangle) }
+        })
     }
 }
 
@@ -160,21 +174,21 @@ struct FoldersHeading: View {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(targeted ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, -11)
-            // As wide as a row's highlight, 15 points before the row's content and 6 after
-            // it, and centred on the words, as measured in the Mac VM.
+            .padding(.leading, -2)
+            // As wide as a row's highlight, 6 points beyond the row's content at each end, and
+            // centred on the words, as measured in the Mac VM.
             .background {
                 if targeted {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color.accentColor)
-                        .padding(.leading, -15)
+                        .padding(.leading, -6)
                         .padding(.trailing, -6)
                         .padding(.top, -3)
-                        .padding(.bottom, -5)
+                        .padding(.bottom, -3.5)
                 }
             }
-            // The words where a section's heading has them, as measured: 11 points further
-            // out than a row's content, and as low in the row.
+            // The words where a section's heading has them, as measured: 2 points further out
+            // than a row's content, and as low in the row.
             .padding(.bottom, -1.25)
             .frame(height: 24, alignment: .bottom)
             .contentShape(Rectangle())
@@ -210,7 +224,7 @@ private struct SidebarDrop: DropDelegate {
         opening = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
-            model.setFolder(folder, expanded: true)
+            withAnimation(.folders) { model.setFolder(folder, expanded: true) }
         }
     }
 

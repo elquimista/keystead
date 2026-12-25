@@ -1030,6 +1030,16 @@ final class AppModel {
     var demoShowsNotes = false
     /// How many sidebar rows take dropped logins, and whether the last drop was taken, for
     /// snapshots.
+    /// The demo with these folders, all yours, and open.
+    func showDemoFolders(_ names: [String]) {
+        folders = names.sorted()
+        folderIDs = Dictionary(uniqueKeysWithValues: folders.enumerated().map { ($1, "demo-tree-\($0)") })
+        folderRoles = Dictionary(uniqueKeysWithValues: folders.map { ($0, .manage) })
+        items = items.map { var item = $0; if item.folder != nil { item.folder = folders.first }; return item }
+        expandedFolders = Set(folders)
+    }
+    /// Between a demo folder moving and what's open following it.
+    @ObservationIgnored var demoMoveGap: Duration = .zero
     @ObservationIgnored var demoDropTargets = 0
     @ObservationIgnored var demoDropTaken = false
     /// How long the demo's server takes over each login moved, for snapshots of one moving.
@@ -4782,6 +4792,9 @@ final class AppModel {
             if isDemo {
                 await demoLatency()
                 moved = demoMove(folder, to: try demoFolderMove(folder, into: parent).name)
+                // As a real move: the folders come from the core's copy, drawn before what's
+                // open and selected follows.
+                try? await Task.sleep(for: demoMoveGap)
             } else {
                 moved = try await perform { try $0.moveFolder(folder: folder, parent: parent) }
                 await reloadLocal()
@@ -4883,6 +4896,17 @@ final class AppModel {
             expandedFolders.insert(name)
         } else {
             expandedFolders.remove(name)
+        }
+        saveExpandedFolders()
+    }
+
+    /// Opens or closes a folder in the sidebar, or with `all`, it and every one inside it.
+    func open(_ name: String, _ open: Bool, all: Bool) {
+        let inside = all ? Set(folders).union(folderLevels).filter { $0.hasPrefix(name + FolderNode.separator) } : []
+        if open {
+            expandedFolders.formUnion(inside + [name])
+        } else {
+            expandedFolders.subtract(inside + [name])
         }
         saveExpandedFolders()
     }

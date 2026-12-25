@@ -370,77 +370,6 @@ extension VaultView {
     }
 }
 
-/// Removes rows the sidebar's table leaves drawn where they no longer belong. With an
-/// archived folder, Archive opens to show it, and the sidebar then appears with its groups
-/// closed and opens them a level at a time, each sliding its rows in. When those slides
-/// overlap, as on unlocking, the table can lose track of a row's view, which stays drawn
-/// over the rows that came after it (Groups over a folder), and scrolls with them. Once the
-/// rows have stopped changing for half a second, any row view the table has for no row is
-/// one of those, and goes.
-private struct TidiesSidebarRows: NSViewRepresentable {
-    func makeNSView(context: Context) -> Tidier { Tidier() }
-    func updateNSView(_ view: Tidier, context: Context) {}
-
-    final class Tidier: NSView {
-        private static let log = Logger(subsystem: "io.github.elquimista.Keystead", category: "sidebar")
-        private weak var outline: NSOutlineView?
-        private var observer: NSObjectProtocol?
-        private var rows = -1
-        private var tidying: DispatchWorkItem?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else {
-                observer.map(NotificationCenter.default.removeObserver)
-                observer = nil
-                tidying?.cancel()
-                return
-            }
-            // The table usually comes a moment after this.
-            for delay in [0.0, 0.3, 1.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.find() }
-            }
-        }
-
-        override func layout() {
-            super.layout()
-            find()
-        }
-
-        /// The sidebar's table: the window's source list. No other list in it is one.
-        private func find() {
-            guard outline == nil, let root = window?.contentView?.superview else { return }
-            func outlines(in view: NSView) -> [NSOutlineView] {
-                ((view as? NSOutlineView).map { [$0] } ?? []) + view.subviews.flatMap(outlines)
-            }
-            guard let found = outlines(in: root).first(where: { $0.style == .sourceList }) else { return }
-            outline = found
-            found.postsFrameChangedNotifications = true
-            observer = NotificationCenter.default.addObserver(
-                forName: NSView.frameDidChangeNotification, object: found, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.rowsMayHaveChanged() } }
-            rowsMayHaveChanged()
-        }
-
-        private func rowsMayHaveChanged() {
-            guard let outline, outline.numberOfRows != rows else { return }
-            rows = outline.numberOfRows
-            tidying?.cancel()
-            let tidy = DispatchWorkItem { [weak self] in self?.tidy() }
-            tidying = tidy
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: tidy)
-        }
-
-        private func tidy() {
-            guard let outline else { return }
-            let strays = outline.subviews.compactMap { $0 as? NSTableRowView }.filter { outline.row(for: $0) < 0 }
-            guard !strays.isEmpty else { return }
-            strays.forEach { $0.removeFromSuperview() }
-            Self.log.notice("Removed \(strays.count, privacy: .public) sidebar row(s) left drawn out of place")
-        }
-    }
-}
-
 /// A view put behind a SwiftUI list, to reach the AppKit table under it, for what SwiftUI
 /// has no setting for.
 private class BehindList: NSView {
@@ -549,6 +478,12 @@ private struct Sidebar: View {
         }
     }
 
+    /// Room for triangles before the sidebar's rows, as AppKit leaves when one of them holds
+    /// others; none when no folder has any inside.
+    private var room: CGFloat {
+        !model.archivedFolderRoots.isEmpty || model.folders.contains { $0.contains(FolderNode.separator) } ? 9 : 0
+    }
+
     private var list: some View {
         // Several folders can be selected together, with ⌘- or ⇧-click, as Mail's mailboxes
         // can; other rows go alone.
@@ -556,40 +491,38 @@ private struct Sidebar: View {
             // Every row always, empty or not, so none moves and each keeps its place (and
             // its ⌘ number); an empty one says so in its list.
             Label("All Logins", systemImage: "key")
+                .padding(.leading, room)
                 .tag(AppModel.Section.allLogins)
             Label("Shared with Me", systemImage: "shared.with.you")
+                .padding(.leading, room)
                 .tag(AppModel.Section.sharedWithMe)
             Label("To Change", systemImage: "exclamationmark.triangle")
+                .padding(.leading, room)
                 .badge(model.toChangeCount)
                 .tag(AppModel.Section.toChange)
                 .help("Passwords that people who lost access may still know")
             Label("Recently Deleted", systemImage: "trash")
+                .padding(.leading, room)
                 .tag(AppModel.Section.recentlyDeleted)
                 .help("Logins deleted in the last 30 days, which can be brought back")
-            if model.archivedFolderRoots.isEmpty {
-                archiveRow
-            } else {
+            archiveRow
+            if model.showsArchivedFolders {
                 // Folders archived as a whole, under Archive, as Mail nests mailboxes in one.
-                DisclosureGroup(isExpanded: Binding(
-                    get: { model.showsArchivedFolders },
-                    set: { model.showsArchivedFolders = $0 }
-                )) {
-                    FolderTree(
-                        model: model,
-                        nodes: model.archivedFolderRoots.map { FolderNode.subtree($0, in: model.folders) })
-                } label: {
-                    archiveRow
-                }
+                FolderRows(
+                    model: model,
+                    nodes: model.archivedFolderRoots.map { FolderNode.subtree($0, in: model.folders) }, room: room, depth: 1)
             }
             Label("Password Health", systemImage: "heart.text.square")
+                .padding(.leading, room)
                 .badge(model.healthCount)
                 .tag(AppModel.Section.health)
                 .help("Weak, reused and old passwords among the logins you can change")
             // Folders, under their heading, a row of its own (see FoldersHeading), not in a
             // section, which would set it off with a gap that a heading doesn't have.
             FoldersHeading(model: model)
-            FolderTree(model: model, nodes: FolderNode.tree(model.foldersInUse))
+            FolderRows(model: model, nodes: FolderNode.tree(model.foldersInUse), room: room)
             Label("No Folder", systemImage: "tray")
+                .padding(.leading, room)
                 .tag(AppModel.Section.noFolder)
                 .help("Your logins in no folder: yours alone, unless you share one")
                 .modifier(TakesDrops(model: model, place: .noFolder))
@@ -597,6 +530,7 @@ private struct Sidebar: View {
                 model.sheet = .newFolder(inside: nil)
             } label: {
                 Label("New Folder…", systemImage: "plus")
+                    .padding(.leading, room)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -604,17 +538,44 @@ private struct Sidebar: View {
                 // Circled, so both fit the sidebar's icon column: person.2 and person.3 are wider
                 // than it and crowd their text.
                 Label("People", systemImage: "person.circle")
+                    .padding(.leading, room)
                     .badge(model.isOwner ? model.users.filter { !$0.approved }.count : 0)
                     .tag(AppModel.Section.people)
                 Label("Groups", systemImage: "person.2.circle")
+                    .padding(.leading, room)
                     .tag(AppModel.Section.groups)
             }
         }
-        // Made afresh when a folder is archived or comes back: Archive turning into a row that
-        // opens, or back, and a folder moving between it and Folders, otherwise leave rows
-        // behind where they were.
-        .id(model.archivedFolderRoots)
-        .background(TidiesSidebarRows())
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            openWithArrow(right: press.key == .rightArrow, all: press.modifiers.contains(.option)) ? .handled : .ignored
+        }
+    }
+
+    /// Right opens the folder selected, or Archive; Left closes it, or on one that's closed or
+    /// has none inside, goes to the folder it's inside, as in Finder's lists. With ⌥,
+    /// those inside it too. False when there's nothing to do.
+    private func openWithArrow(right: Bool, all: Bool) -> Bool {
+        guard model.sidebarSelection.count == 1, let row = model.sidebarSelection.first else { return false }
+        if row == .archive {
+            guard !model.archivedFolderRoots.isEmpty, model.showsArchivedFolders != right else { return false }
+            withAnimation(.folders) { model.showsArchivedFolders = right }
+            return true
+        }
+        guard let folder = row.folderName else { return false }
+        let holdsFolders = model.folders.contains { $0.hasPrefix(folder + FolderNode.separator) }
+        if holdsFolders, model.expandedFolders.contains(folder) != right {
+            withAnimation(.folders) { model.open(folder, right, all: all) }
+            return true
+        }
+        guard !right else { return false }
+        if model.archivedFolderRoots.contains(folder) {
+            model.selectInSidebar([.archive])
+        } else if let parent = FolderNode.parent(of: folder) {
+            model.selectInSidebar([.folder(parent)])
+        } else {
+            return false
+        }
+        return true
     }
 
     private func folderMoveQuestion(_ list: some View) -> some View {
@@ -634,7 +595,13 @@ private struct Sidebar: View {
     }
 
     private var archiveRow: some View {
-        Label("Archive", systemImage: "archivebox")
+        let holdsFolders = !model.archivedFolderRoots.isEmpty
+        return Label("Archive", systemImage: "archivebox")
+            .modifier(FolderTriangle(holdsFolders ? model.showsArchivedFolders : nil) { _ in
+                model.showsArchivedFolders.toggle()
+            })
+            .padding(.leading, room)
+            .listRowBackground(holdsFolders ? FolderTriangle.Catcher { _ in model.showsArchivedFolders.toggle() } : nil)
             .tag(AppModel.Section.archive)
             .help("Logins whose accounts are no longer in use, and folders archived as a whole, kept as they were")
     }
@@ -749,24 +716,104 @@ struct FolderNode: Identifiable {
     }
 }
 
-/// Folders in the sidebar, nested, collapsed unless opened.
-private struct FolderTree: View {
+/// Folders in the sidebar, each after the one it's inside and stepped in by its depth, those
+/// inside a closed one left out. One flat list, not disclosure groups in one another: as the
+/// sidebar appeared, those opened a level at a time, and the slides overlapping could leave a
+/// row stepped in as another one was, or drawn twice, until something else changed; and
+/// moving a folder could leave one closed that should be open, or crash the app inside
+/// SwiftUI. All reproduced in the Mac VM (`-shuffleFolders`, see DebugSnapshots.swift).
+private struct FolderRows: View {
     let model: AppModel
     let nodes: [FolderNode]
+    let room: CGFloat
+    var depth = 0
+
+    private struct Shown: Identifiable {
+        let node: FolderNode
+        let depth: Int
+        var id: String { node.id }
+    }
+
+    private var shown: [Shown] {
+        var rows: [Shown] = []
+        func add(_ nodes: [FolderNode], _ depth: Int) {
+            for node in nodes {
+                rows.append(Shown(node: node, depth: depth))
+                if model.expandedFolders.contains(node.id) { add(node.children, depth + 1) }
+            }
+        }
+        add(nodes, depth)
+        return rows
+    }
 
     var body: some View {
-        ForEach(nodes) { node in
-            if node.children.isEmpty {
-                FolderRow(model: model, node: node)
-            } else {
-                DisclosureGroup(isExpanded: Binding(
-                    get: { model.expandedFolders.contains(node.id) },
-                    set: { model.setFolder(node.id, expanded: $0) }
-                )) {
-                    FolderTree(model: model, nodes: node.children)
-                } label: {
-                    FolderRow(model: model, node: node)
+        ForEach(shown) { row in
+            FolderRow(model: model, node: row.node, indent: room + CGFloat(row.depth) * 13, atTop: row.depth == 0)
+        }
+    }
+}
+
+extension Animation {
+    /// Folders opening and closing in the sidebar, as long as AppKit's take.
+    static let folders = Animation.easeInOut(duration: 0.2)
+}
+
+/// The triangle beside a sidebar row that holds folders: a click opens or closes it, with
+/// ⌥ those inside it too, as Finder's do. Drawn just before the row's icon, where a
+/// disclosure group has it, which for a row at the top is outside its content: a click there
+/// lands on the row's background (`Catcher`).
+struct FolderTriangle: ViewModifier {
+    /// Whether it's open; nil for a row that holds no folders, which has none.
+    let open: Bool?
+    let toggle: (_ all: Bool) -> Void
+
+    init(_ open: Bool?, toggle: @escaping (_ all: Bool) -> Void) {
+        self.open = open
+        self.toggle = toggle
+    }
+
+    static let width: CGFloat = 16
+
+    @MainActor
+    static func press(_ toggle: (_ all: Bool) -> Void) {
+        withAnimation(.folders) { toggle(NSEvent.modifierFlags.contains(.option)) }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .leading) {
+                if let open {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        // Where AppKit draws one, open and closed, as measured in the Mac VM.
+                        .offset(x: open ? -0.5 : 0.25, y: open ? 0.5 : 0.75)
+                        .frame(width: Self.width, height: 28)
+                        .contentShape(Rectangle())
+                        .onTapGesture { Self.press(toggle) }
+                        .offset(x: 1 - Self.width)
+                        .accessibilityHidden(true)
                 }
+            }
+            .accessibilityValue(open.map { $0 ? "Open" : "Closed" } ?? "")
+            .accessibilityActions {
+                if let open {
+                    Button(open ? "Close" : "Open") { toggle(false) }
+                }
+            }
+    }
+
+    /// Takes the clicks on a top row's triangle, at the left of its background.
+    struct Catcher: View {
+        let toggle: (_ all: Bool) -> Void
+
+        var body: some View {
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: 27)
+                    .contentShape(Rectangle())
+                    .onTapGesture { FolderTriangle.press(toggle) }
+                Spacer(minLength: 0)
             }
         }
     }
@@ -775,13 +822,21 @@ private struct FolderTree: View {
 private struct FolderRow: View {
     let model: AppModel
     let node: FolderNode
+    /// How far it's stepped in: as far as a disclosure group steps in what's inside it.
+    let indent: CGFloat
+    /// Not inside another: its triangle is outside its content (see `FolderTriangle`).
+    let atTop: Bool
 
     var body: some View {
         // A level that isn't a folder, only holds folders (imports before 0.23.0 left these),
         // shows and acts as one: a login or folder put in it, or sharing, renaming or
         // deleting it, makes it a folder of yours first.
         let folder = node.id
+        let holdsFolders = !node.children.isEmpty
+        let toggle: (Bool) -> Void = { model.open(folder, !model.expandedFolders.contains(folder), all: $0) }
         Label(node.name, systemImage: "folder")
+            .modifier(FolderTriangle(holdsFolders ? model.expandedFolders.contains(folder) : nil, toggle: toggle))
+            .padding(.leading, indent)
             .tag(AppModel.Section.folder(folder))
             .contextMenu {
                 // Right-clicking one of several selected folders acts on them all, as
@@ -797,7 +852,8 @@ private struct FolderRow: View {
                 }
             }
             .modifier(DragsFolder(model: model, folder: folder))
-            .modifier(TakesDrops(model: model, place: .folder(folder), opens: !node.children.isEmpty))
+            .modifier(TakesDrops(
+                model: model, place: .folder(folder), opens: holdsFolders, triangle: holdsFolders && atTop ? toggle : nil))
     }
 
     @ViewBuilder
