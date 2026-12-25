@@ -2,6 +2,35 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.55.0
+
+Keystead runs on Windows PCs without a TPM, if the team's owner allows it, and folders can be dragged into one another. Update the server before adding a PC without a TPM; otherwise update the server and the apps in any order. The server upgrades its database as it starts, so take a backup first.
+
+**Mac and Windows apps**
+
+- Drag a folder you manage in the sidebar onto another to put it inside, or onto the Folders heading to take it out to the top. The folders inside it that you manage go with it, and who can open each stays the same. If anyone else can open it, Keystead asks first, as they see it move.
+- The owner decides whether the team takes PCs without a TPM: on the account page under Devices on Windows, and under People on your own page on a Mac. It's off until then. Such a PC is marked in your list of devices, and the owner sees under People who has one.
+
+**Windows app**
+
+- Setting up a PC whose TPM can't be used now says why: none found or turned off, a TPM 1.2, or one Windows can't use at the moment. It says what to look for in the PC's settings, links to Microsoft's guide, and has Check again.
+- Without a TPM, a Keystead password alone protects the PC's keys, and Windows Hello can't unlock Keystead there. It has at least 15 characters and must be hard to guess; Suggest a password picks five random words. It's weaker than a TPM: someone with a copy of the PC's disk can try passwords as long as they like, though each try is slow. Turn on BitLocker or device encryption if the PC has it.
+- An owner left with only their Recovery Kit can recover on such a PC either way.
+
+**Mac app**
+
+- After unlocking, a folder in the sidebar could be drawn at another's indent, or twice. The folders are now drawn as one list, so each stays at its own.
+
+**Command line**
+
+- `keystead folder move <folder> --into <parent>` moves a folder; without `--into`, it goes to the top.
+- `keystead devices without-tpm` shows whether the team takes PCs without a TPM and who has one; the owner changes it with `allow` or `refuse`.
+
+**Server**
+
+- Keeps how each device protects its keys, as the device says, and the owner's setting. A PC without a TPM is refused unless the team takes them.
+- The database gets two new columns as the server starts. Take a backup first: going back to 0.54.0 means restoring it.
+
 ## 0.54.0
 
 Both apps unlock, sync and search faster with a big vault, and the server does less work for each device. Update the server and the apps in any order: each works with the other's older versions. The server upgrades its database as it starts, so take a backup first; the sample nginx configuration changed too.

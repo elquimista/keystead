@@ -500,6 +500,12 @@ logins at once): copy it to nginx again, with your domain, and reload nginx. Wit
 one, apps still work, but a change to very many logins at once saves them one by one.
 `compose.yaml` raises the server's open-file limit, which `docker compose up -d` picks up.
 
+**Updating to 0.55.0.** Windows PCs without a TPM can join, protected by a long Keystead
+password alone, if the team's owner allows it; until then nothing changes. Update the server
+before adding such a PC: with an older one, the app says to update it. Otherwise update the
+server and the apps in any order. The server adds two columns to its database as it starts, so
+take a backup first: going back to 0.54.0 means restoring it.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
