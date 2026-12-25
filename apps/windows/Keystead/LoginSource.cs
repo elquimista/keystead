@@ -166,6 +166,13 @@ internal interface ILoginSource
     FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent);
     /// Renames a folder, and the folders inside it you manage (managers).
     FolderRenamed RenameFolder(string folder, string name);
+    /// Where moving a folder into `parent` (a folder or a level; null: out to the top) would
+    /// put it, and whether anyone else would see it move, fetched fresh. Fails, saying why,
+    /// where it can't go.
+    FolderMove FolderMove(string folder, string? parent);
+    /// Moves a folder into `parent` (null: out to the top), with the folders inside it you
+    /// manage. Who can open each stays the same.
+    FolderRenamed MoveFolder(string folder, string? parent);
     /// What deleting folders would delete, fetched fresh.
     FolderDeletion FolderDeletion(string[] folders);
     /// Deletes folders for everyone, each with the number of its logins agreed to; they go
@@ -341,6 +348,8 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public FolderCreated CreateFolderInside(string parent, string name, bool shareLikeParent) =>
         vault.CreateFolderInside(parent, name, shareLikeParent);
     public FolderRenamed RenameFolder(string folder, string name) => vault.RenameFolder(folder, name);
+    public FolderMove FolderMove(string folder, string? parent) => vault.FolderMove(folder, parent);
+    public FolderRenamed MoveFolder(string folder, string? parent) => vault.MoveFolder(folder, parent);
     public FolderDeletion FolderDeletion(string[] folders) => vault.FolderDeletion(folders);
     public SyncResult DeleteFolders(FolderToDelete[] folders, JobProgress progress) => vault.DeleteFolders(folders, progress);
     public Sharing FolderSharing(string folder) => vault.FolderSharing(folder);

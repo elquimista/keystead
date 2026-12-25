@@ -749,6 +749,19 @@ pub struct FolderRenamed {
     pub problems: Vec<String>,
 }
 
+/// Where a folder would go, to ask about before moving it.
+#[derive(uniffi::Record)]
+pub struct FolderMove {
+    /// Its name there, "Clients / AWS".
+    pub name: String,
+    /// Folders inside it that go with it: those you manage.
+    pub inside: u32,
+    /// Folders inside it that stay where they are: you don't manage them.
+    pub kept: u32,
+    /// Someone else can open it, or a folder going with it, and so sees it move.
+    pub seen_by_others: bool,
+}
+
 /// What bringing back several logins did.
 #[derive(uniffi::Record)]
 pub struct UndeletedLogins {
@@ -2178,6 +2191,42 @@ impl Vault {
             name: renamed.name,
             kept: renamed.kept,
             problems: renamed.problems,
+        })
+    }
+
+    /// Where moving a folder into `parent` (a folder or a level; nil: out to the top) would
+    /// put it, and whether anyone else would see it move, fetched fresh. Fails, saying why,
+    /// where it can't go.
+    pub fn folder_move(
+        &self,
+        folder: String,
+        parent: Option<String>,
+    ) -> Result<FolderMove, CoreError> {
+        let plan = self
+            .synced_vault()?
+            .folder_move(&folder, parent.as_deref())?;
+        Ok(FolderMove {
+            name: plan.name,
+            inside: count(plan.inside),
+            kept: count(plan.kept),
+            seen_by_others: plan.seen_by_others,
+        })
+    }
+
+    /// Moves a folder into `parent` (a folder or a level; nil: out to the top), with the
+    /// folders inside it you manage. Who can open each stays the same.
+    pub fn move_folder(
+        &self,
+        folder: String,
+        parent: Option<String>,
+    ) -> Result<FolderRenamed, CoreError> {
+        let moved = self
+            .synced_vault()?
+            .move_folder(&folder, parent.as_deref())?;
+        Ok(FolderRenamed {
+            name: moved.name,
+            kept: moved.kept,
+            problems: moved.problems,
         })
     }
 

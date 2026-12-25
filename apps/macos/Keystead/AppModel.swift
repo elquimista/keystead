@@ -4624,30 +4624,211 @@ final class AppModel {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let renamed = try await perform { try $0.renameFolder(folder: folder, name: name) }
         await reloadLocal()
+        follow(folder, to: renamed, moved: false)
+    }
+
+    /// After a folder is renamed or moved: it and the folders inside it stay selected and
+    /// open under their new names. Says which ones inside stayed, or couldn't go with it.
+    private func follow(_ folder: String, to renamed: FolderRenamed, moved: Bool) {
         // Where a folder, or a step in the sidebar, went.
-        func moved(_ old: String) -> String? {
+        func went(_ old: String) -> String? {
             if old == folder { return renamed.name }
-            if old.hasPrefix(folder + " / ") { return renamed.name + String(old.dropFirst(folder.count)) }
+            if old.hasPrefix(folder + FolderNode.separator) { return renamed.name + String(old.dropFirst(folder.count)) }
             return nil
         }
         let shown = sidebarSelection.map { row in
-            row.folderName.flatMap(moved).map { Section.folder($0) } ?? row
+            row.folderName.flatMap(went).map { Section.folder($0) } ?? row
         }
         sidebarSelection = Set(shown)
         unselectGoneFolders()
-        expandedFolders = Set(expandedFolders.map { moved($0) ?? $0 })
+        expandedFolders = Set(expandedFolders.map { went($0) ?? $0 })
         var notes: [String] = []
         if !renamed.kept.isEmpty {
             let one = renamed.kept.count == 1
             notes.append(ListFormatter.localizedString(byJoining: renamed.kept.map { "\u{201C}\($0)\u{201D}" })
-                + (one ? " kept its name" : " kept their names")
+                + (moved
+                    ? (one ? " stayed where it was" : " stayed where they were")
+                    : (one ? " kept its name" : " kept their names"))
                 + ": you don't manage \(one ? "it" : "them").")
         }
         if !renamed.problems.isEmpty {
-            notes.append("Couldn't rename " + ListFormatter.localizedString(byJoining: renamed.problems) + ".")
+            notes.append((moved ? "Couldn't move " : "Couldn't rename ")
+                + ListFormatter.localizedString(byJoining: renamed.problems) + ".")
         }
         if !notes.isEmpty { message = notes.joined(separator: " ") }
     }
+
+    // MARK: Dragging onto the sidebar (DragToFolders.swift)
+
+    /// What's being dragged onto the sidebar, from when the drag starts: logins from the
+    /// list, or a folder from the sidebar. The drag carries a token for it, checked when
+    /// it's dropped, so a drag from elsewhere, or one left over, does nothing; a folder's
+    /// carries nothing else, so its name, which is secret, stays in the app.
+    struct SidebarDrag {
+        let token = UUID()
+        let logins: [ItemSummary.ID]
+        /// The folder dragged, by name; nil for logins.
+        let folder: String?
+    }
+
+    /// Where on the sidebar something is dropped: a folder's row, No Folder, or the Folders
+    /// heading, which takes a folder out to the top.
+    enum DropPlace: Equatable {
+        case folder(String)
+        case noFolder
+        case folders
+    }
+
+    @ObservationIgnored private(set) var sidebarDrag: SidebarDrag?
+
+    /// Starts a drag of logins: what it carries.
+    func startDragging(logins ids: [ItemSummary.ID]) -> DraggedLogins {
+        let drag = SidebarDrag(logins: ids, folder: nil)
+        sidebarDrag = drag
+        return DraggedLogins(ids: ids, token: drag.token)
+    }
+
+    /// Starts a drag of a folder: what it carries.
+    func startDragging(folder: String) -> DraggedFolder {
+        let drag = SidebarDrag(logins: [], folder: folder)
+        sidebarDrag = drag
+        return DraggedFolder(token: drag.token)
+    }
+
+    /// Whether a folder can be dragged to move it: one you can rename, not archived.
+    func canDrag(folder: String) -> Bool {
+        manages(folder: folder) && archivedFolder(containing: folder) == nil
+    }
+
+    /// Whether `folder` can go into `parent` (nil: out to the top), as far as the sidebar
+    /// knows: not into itself or a folder inside it, nor where it is already, nor into an
+    /// archived folder. A folder there with its name is found out when it's dropped.
+    func canMove(folder: String, into parent: String?) -> Bool {
+        if let parent {
+            guard parent != folder, !parent.hasPrefix(folder + FolderNode.separator),
+                  archivedFolder(containing: parent) == nil
+            else { return false }
+        }
+        return FolderNode.parent(of: folder) != parent
+    }
+
+    /// Whether a sidebar row takes what's dragged: logins onto a folder some of them can go
+    /// to, or No Folder; a folder into a folder it can go into, or onto the Folders heading.
+    func takes(_ drag: SidebarDrag, on place: DropPlace) -> Bool {
+        switch (drag.folder, place) {
+        case (let folder?, .folder(let parent)): canMove(folder: folder, into: parent)
+        case (let folder?, .folders): canMove(folder: folder, into: nil)
+        case (nil, .folder(let folder)): !movable(drag.logins, to: folder).isEmpty
+        case (nil, .noFolder): !movable(drag.logins, to: nil).isEmpty
+        default: false
+        }
+    }
+
+    /// What's dragged, dropped on a sidebar row, once the drop's token is found to be the
+    /// drag's: logins move, asking first if that changes who has them; a folder moves,
+    /// asking first if anyone else would see it move.
+    func drop(token: UUID, on place: DropPlace) {
+        guard let drag = sidebarDrag, drag.token == token, takes(drag, on: place) else { return }
+        sidebarDrag = nil
+        let folder: String? = if case .folder(let folder) = place { folder } else { nil }
+        if let dragged = drag.folder {
+            Task { await moveOrAsk(folder: dragged, into: folder) }
+        } else {
+            _ = askToMove(drag.logins, to: folder)
+        }
+    }
+
+    /// A folder dropped somewhere anyone else would see it move: asked about first.
+    struct FolderMoveAsked {
+        let folder: String
+        /// Where it goes; nil is out to the top.
+        let parent: String?
+        let plan: FolderMove
+    }
+
+    var askedFolderMove: FolderMoveAsked?
+
+    /// Moves a folder dropped into another, or onto Folders, at once when nobody else can
+    /// open it or the folders going with it; otherwise asks first. Says why if it can't go.
+    private func moveOrAsk(folder: String, into parent: String?) async {
+        do {
+            let plan: FolderMove
+            #if DEBUG
+            if isDemo {
+                await demoLatency()
+                plan = try demoFolderMove(folder, into: parent)
+            } else {
+                plan = try await perform { try $0.folderMove(folder: folder, parent: parent) }
+            }
+            #else
+            plan = try await perform { try $0.folderMove(folder: folder, parent: parent) }
+            #endif
+            if plan.seenByOthers {
+                askedFolderMove = FolderMoveAsked(folder: folder, parent: parent, plan: plan)
+            } else {
+                await move(folder: folder, into: parent)
+            }
+        } catch {
+            message = describe(error)
+        }
+    }
+
+    /// Moves a folder into another, or out to the top, with the folders inside it you
+    /// manage, and shows it there: the folders it's inside open, and selected, it stays so.
+    func move(folder: String, into parent: String?) async {
+        do {
+            let moved: FolderRenamed
+            #if DEBUG
+            if isDemo {
+                await demoLatency()
+                moved = demoMove(folder, to: try demoFolderMove(folder, into: parent).name)
+            } else {
+                moved = try await perform { try $0.moveFolder(folder: folder, parent: parent) }
+                await reloadLocal()
+            }
+            #else
+            moved = try await perform { try $0.moveFolder(folder: folder, parent: parent) }
+            await reloadLocal()
+            #endif
+            follow(folder, to: moved, moved: true)
+            reveal(folder: moved.name)
+        } catch {
+            message = describe(error)
+        }
+    }
+
+    #if DEBUG
+    /// Where the demo's folder would go, as the core says: Production is shared, so a move
+    /// of it, or of Databases with it, is seen by others.
+    private func demoFolderMove(_ folder: String, into parent: String?) throws -> FolderMove {
+        let last = FolderNode.lastPart(of: folder)
+        let name = parent.map { $0 + FolderNode.separator + last } ?? last
+        let shown = Set(folders).union(folderLevels)
+        guard !shown.contains(name) else { throw AppError("There's already a folder named \u{201C}\(name)\u{201D}.") }
+        let moving = folders.filter { $0 == folder || $0.hasPrefix(folder + FolderNode.separator) }
+        // By the name each had at first: it follows the folder, as its ID does.
+        let first = ["demo-folder-0": "Production", "demo-folder-1": "Production / Databases", "demo-folder-2": "Staging"]
+        let others = moving.contains {
+            let sharing = Self.demoSharing(folderIDs[$0].flatMap { first[$0] } ?? $0)
+            return !sharing.groups.isEmpty || sharing.people.contains { !$0.isMe }
+        }
+        return FolderMove(name: name, inside: UInt32(max(moving.count - 1, 0)), kept: 0, seenByOthers: others)
+    }
+
+    /// Moves the demo's folder, and those inside it, on screen.
+    private func demoMove(_ folder: String, to name: String) -> FolderRenamed {
+        func went(_ old: String) -> String {
+            if old == folder { return name }
+            if old.hasPrefix(folder + FolderNode.separator) { return name + String(old.dropFirst(folder.count)) }
+            return old
+        }
+        folders = folders.map(went).sorted()
+        folderIDs = Dictionary(uniqueKeysWithValues: folderIDs.map { (went($0.key), $0.value) })
+        folderRoles = Dictionary(uniqueKeysWithValues: folderRoles.map { (went($0.key), $0.value) })
+        items = items.map { var item = $0; item.folder = item.folder.map(went); return item }
+        return FolderRenamed(name: name, kept: [], problems: [])
+    }
+    #endif
 
     /// What deleting a folder would delete, fetched fresh.
     func deletion(of chosen: [String]) async throws -> FolderDeletion {

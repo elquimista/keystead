@@ -677,6 +677,28 @@ enum DebugSnapshots {
                     }
                 }),
                 ("x2-new-login-saved", { pressReturn() }),
+                // Folders dragged in the sidebar, as AppKit hands a drag over. Databases, yours
+                // alone, over the Folders heading, then dropped there: out to the top, unasked;
+                // then back into Production. Production doesn't go into Databases, inside it.
+                // Production, shared with Mo and Engineering, onto Staging, which you only
+                // view: asked first, then Cancel; again, then Move, and Staging opens to show
+                // it. Then out onto the heading, asked again.
+                ("df0-all-logins", { model.selectInSidebar([.allLogins]) }),
+                ("df1-databases-over-heading", { dragFolder("Production / Databases", over: .heading, model) }),
+                ("df2-databases-out", { dragFolder("Production / Databases", over: .heading, model, drop: true) }),
+                ("df3-databases-back", { dragFolder("Databases", over: .production, model, drop: true) }),
+                ("df4-production-not-into-databases", {
+                    dragFolder("Production", over: .databases, model, drop: true)
+                }),
+                ("df5-production-onto-staging", { dragFolder("Production", over: .folder("Staging"), model, drop: true) }),
+                ("df6-cancelled", { pressInSheet("Cancel") }),
+                ("df7-asked-again", { dragFolder("Production", over: .folder("Staging"), model, drop: true) }),
+                ("df8-moved", { pressInSheet("Move") }),
+                ("df9-out-again", { dragFolder("Staging / Production", over: .heading, model, drop: true) }),
+                ("dfa-moved-out", { pressInSheet("Move") }),
+                // Closed, Production opens under a drag held over it.
+                ("dfb-production-closed", { model.setFolder("Production", expanded: false) }),
+                ("dfc-held-over-production", { dragFolder("Staging", over: .production, model) }),
             ]
         }
         // Its own list: one literal with all of them is more than the type checker takes.
@@ -1266,6 +1288,11 @@ enum DebugSnapshots {
                 let ignored = model.health?.logins.filter { !$0.ignored.isEmpty }.map(\.name) ?? []
                 report += "  health count \(model.healthCount), ignored \(ignored)"
                     + ", only here \(model.health?.ignoredOnlyHere ?? false)\n"
+            }
+            if name.hasPrefix("df") {
+                report += "  folders \(model.folders), open \(model.expandedFolders.sorted())"
+                    + ", asked: \(model.askedFolderMove.map { "\($0.title) \($0.consequence)" } ?? "nothing")"
+                    + ", message: \(model.message ?? "none")\n"
             }
             if name.hasPrefix("d") {
                 let place = { (id: String) in model.items.first { $0.id == id }.map { $0.folder ?? "no folder" } ?? "gone" }
@@ -2161,7 +2188,12 @@ enum DebugSnapshots {
     }
 
     /// The sidebar rows that take dropped logins, top to bottom in the demo.
-    enum DropRow: Int { case production, databases, noFolder }
+    /// A sidebar row that takes drops: the Folders heading, a folder's row, or No Folder.
+    enum DropRow {
+        case heading, folder(String), noFolder
+        static let production = DropRow.folder("Production")
+        static let databases = DropRow.folder("Production / Databases")
+    }
 
     /// Drags logins over a sidebar row that takes them, as AppKit hands a drag to it, and lets
     /// go if `drop`.
@@ -2169,24 +2201,60 @@ enum DebugSnapshots {
     private static func drag(
         _ ids: [String], over row: DropRow, _ model: AppModel, drop: Bool = false
     ) {
+        let dragged = model.startDragging(logins: ids)
+        fakeDrag((try? JSONEncoder().encode(dragged)) ?? Data(), as: .keysteadLogins, over: row, model, drop: drop)
+    }
+
+    /// Drags a folder over a sidebar row, as AppKit hands a drag to it, and lets go if `drop`.
+    @MainActor
+    private static func dragFolder(
+        _ folder: String, over row: DropRow, _ model: AppModel, drop: Bool = false
+    ) {
+        let dragged = model.startDragging(folder: folder)
+        fakeDrag((try? JSONEncoder().encode(dragged)) ?? Data(), as: .keysteadFolder, over: row, model, drop: drop)
+    }
+
+    @MainActor
+    private static func fakeDrag(
+        _ data: Data, as kind: UTType, over row: DropRow, _ model: AppModel, drop: Bool
+    ) {
         func targets(in view: NSView) -> [NSView] {
-            let takes = view.registeredDraggedTypes.contains(.init("public.data"))
+            let registered = view.registeredDraggedTypes
+            let takes = (registered.contains(.init("public.data"))
+                || registered.contains(.init(UTType.keysteadLogins.identifier))
+                || registered.contains(.init(UTType.keysteadFolder.identifier)))
                 && String(describing: type(of: view)).contains("DraggingDestination")
             return (takes ? [view] : []) + view.subviews.flatMap(targets)
+        }
+        // The rows that take drops, top to bottom: the heading, the folders shown, No Folder.
+        var rows: [String] = ["heading"]
+        func walk(_ nodes: [FolderNode]) {
+            for node in nodes {
+                rows.append(node.id)
+                if !node.children.isEmpty && model.expandedFolders.contains(node.id) { walk(node.children) }
+            }
+        }
+        walk(FolderNode.tree(model.foldersInUse))
+        rows.append("no folder")
+        let wanted: String = switch row {
+        case .heading: "heading"
+        case .folder(let name): name
+        case .noFolder: "no folder"
         }
         guard let window = mainWindow(), let frame = window.contentView?.superview else { return }
         let found = targets(in: frame)
             .filter { $0.convert($0.bounds, to: nil).minX < 200 }
             .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
         model.demoDropTargets = found.count
-        guard row.rawValue < found.count else { return }
-        let target = found[row.rawValue]
+        guard let index = rows.firstIndex(of: wanted), index < found.count else { return }
+        let target = found[index]
         let rect = target.convert(target.bounds, to: nil)
         // Near its right end, where only a whole-row target takes it.
-        let info = FakeDrag(ids: ids, at: NSPoint(x: rect.maxX - 4, y: rect.midY), in: window)
+        let info = FakeDrag(data: data, as: kind, at: NSPoint(x: rect.maxX - 4, y: rect.midY), in: window)
         guard let destination = target as NSDraggingDestination? else { return }
         _ = destination.draggingEntered?(info)
         _ = destination.draggingUpdated?(info)
+        model.demoDropTaken = false
         if drop {
             if destination.prepareForDragOperation?(info) ?? true {
                 model.demoDropTaken = destination.performDragOperation?(info) ?? false
@@ -2195,18 +2263,16 @@ enum DebugSnapshots {
         }
     }
 
-    /// A drag of logins from the list, as AppKit describes one to where it's dropped.
+    /// A drag from the list or the sidebar, as AppKit describes one to where it's dropped.
     private final class FakeDrag: NSObject, NSDraggingInfo {
         let draggingPasteboard: NSPasteboard
         let draggingLocation: NSPoint
         let draggingDestinationWindow: NSWindow?
 
-        init(ids: [String], at point: NSPoint, in window: NSWindow) {
+        init(data: Data, as type: UTType, at point: NSPoint, in window: NSWindow) {
             draggingPasteboard = NSPasteboard(name: .init("io.github.elquimista.Keystead.snapshot-drag"))
             draggingPasteboard.clearContents()
-            if let data = try? JSONEncoder().encode(DraggedLogins(ids: ids)) {
-                draggingPasteboard.setData(data, forType: .init(UTType.keysteadLogins.identifier))
-            }
+            draggingPasteboard.setData(data, forType: .init(type.identifier))
             draggingLocation = point
             draggingDestinationWindow = window
         }

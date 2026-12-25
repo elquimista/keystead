@@ -21,6 +21,8 @@
             <EventSetter Event="DragOver" Handler="NavDragOver" />
             <EventSetter Event="DragLeave" Handler="NavDragLeave" />
             <EventSetter Event="Drop" Handler="NavDrop" />
+            <!-- A folder you manage drags onto another, or onto the Folders heading. -->
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="NavDragPressed" />
             <!-- A folder's menu, made when it opens (see MainWindow.Folders.cs). -->
             <Setter Property="ContextMenu">
                 <Setter.Value>
@@ -36,7 +38,14 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ListViewItem">
-                                <ContentPresenter Margin="{TemplateBinding Padding}" />
+                                <Grid>
+                                    <!-- Filled while a folder dragged over the Folders heading
+                                         would go out to the top (MainWindow.Dragging.cs): its
+                                         line, centred on the words, which sit 10 down, and as
+                                         wide as a row's highlight, as measured. -->
+                                    <Border x:Name="DropFill" CornerRadius="4" Margin="1,6,0,-2" />
+                                    <ContentPresenter Margin="{TemplateBinding Padding}" />
+                                </Grid>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
@@ -1226,6 +1235,7 @@
                          KeyboardNavigation.TabIndex="0"
                          SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
                          SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
+                         PreviewMouseMove="NavDragMoved" PreviewMouseLeftButtonUp="NavDragReleased"
                          VirtualizingPanel.IsVirtualizing="True"
                          VirtualizingPanel.VirtualizationMode="Recycling"
                          Background="Transparent" BorderThickness="0"

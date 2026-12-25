@@ -511,6 +511,14 @@ internal static class SignInCheck
                     var inAcme = source.AddLogin(acme.Name, TestLogin(password) with { Name = "Windows check in Acme" });
                     var renamedFolder = source.RenameFolder(clients, "Windows check customers");
                     var folderNames = source.FolderSummaries().Select(folder => folder.Name).ToList();
+                    // Acme, shared with them, dragged out to the top and back in, as the
+                    // navigation pane moves it: asked about first, as they see it move.
+                    var acmeIn = $"{renamedFolder.Name} / Acme";
+                    var acmePlan = source.FolderMove(acmeIn, null);
+                    var acmeOut = source.MoveFolder(acmeIn, null).Name;
+                    var acmeBack = source.MoveFolder(acmeOut, renamedFolder.Name).Name;
+                    guest.Sync();
+                    var theySeeItMoved = guest.Folders().Contains(acmeIn);
                     source.SetFolderRole(renamedFolder.Name, guestInFolder, Role.Edit);
                     var folderRole = source.FolderSharing(renamedFolder.Name).People.FirstOrDefault(person => person.UserId == joined.UserId)?.Role;
                     guest.Sync();
@@ -525,16 +533,20 @@ internal static class SignInCheck
                     var loginDeleted = (source.DeletedLogins() ?? []).Any(login => login.ItemId == inAcme);
                     if (folderSharedWith != joined.Name || !acme.SharedWith.Contains(joined.Name) || renamedFolder.Name != "Windows check customers"
                         || !folderNames.Contains("Windows check customers / Acme") || folderRole != Role.Edit || !theySee || !theyLeft
+                        || acmePlan is not { Name: "Acme", SeenByOthers: true, Inside: 0 } || acmeOut != "Acme" || acmeBack != acmeIn
+                        || !theySeeItMoved
                         || plan.Inside.Length != 1 || plan.Inside[0].Logins != 1 || folderHeard == 0 || !foldersGone || !loginDeleted)
                     {
                         report($"FAILED {step}: shared with “{folderSharedWith}”, inside shared alike [{string.Join(", ", acme.SharedWith)}], "
-                            + $"renamed “{renamedFolder.Name}”, folders [{string.Join(", ", folderNames)}], their role {folderRole}, they see it "
+                            + $"renamed “{renamedFolder.Name}”, folders [{string.Join(", ", folderNames)}], moved out to “{acmeOut}” "
+                            + $"(asked {acmePlan.SeenByOthers}) and back to “{acmeBack}”, they see it there {theySeeItMoved}, their role {folderRole}, they see it "
                             + $"{theySee}, left {theyLeft}, {plan.Inside.Length} inside with {plan.Inside.FirstOrDefault()?.Logins} logins, "
                             + $"{folderHeard} reports, gone {foldersGone}, its login in Recently deleted {loginDeleted}");
                         return false;
                     }
-                    report($"Made a folder and shared it with {joined.Name}, made one inside it shared alike, renamed both at once and "
-                        + "made them an editor; they left it, then both were deleted and the login inside went to Recently deleted");
+                    report($"Made a folder and shared it with {joined.Name}, made one inside it shared alike, renamed both at once, "
+                        + "moved the one inside out to the top and back, asked first as they see it, and made them an editor; they left "
+                        + "it, then both were deleted and the login inside went to Recently deleted");
 
                     step = "archiving a folder as a whole as its menu does";
                     const string shelf = "Windows check shelf";

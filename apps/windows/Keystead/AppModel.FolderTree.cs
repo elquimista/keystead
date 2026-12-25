@@ -309,6 +309,26 @@ internal sealed partial class AppModel
             _ => false,
         };
 
+    // MARK: Dragging folders
+
+    /// Whether a folder's row drags, to move it: one you manage, or a level, which becomes
+    /// yours, as on the Mac; not one in Archive.
+    public bool CanDragFolder(NavEntry entry) =>
+        entry is { Kind: NavKind.Folder, Archived: false, Folder: { } folder } && (entry.IsLevel || ManagesFolder(folder));
+
+    /// Whether a pane entry takes a folder dropped on it: a folder or level to go inside, not
+    /// the folder itself or one inside it, nor the one it's in already, nor one in Archive;
+    /// or the Folders heading, to go out to the top. A folder there with its name is found
+    /// out when it's dropped.
+    public bool TakesFolder(NavEntry entry, string folder) => entry switch
+    {
+        { Kind: NavKind.Folder, Archived: false, Folder: { } parent } =>
+            parent != folder && !parent.StartsWith(folder + FolderSeparator, StringComparison.Ordinal)
+            && ParentFolder(folder) != parent,
+        { HasAdd: true } => ParentFolder(folder) is not null,
+        _ => false,
+    };
+
     /// Forgotten on locking, and read again after unlocking: names are known only then.
     private void ForgetFolderTree()
     {

@@ -3,7 +3,8 @@
 <!-- Keys Xcode can't make from build settings; it adds the rest (see Base.xcconfig). -->
 <plist version="1.0">
 <dict>
-	<!-- Logins dragged from the list onto a folder in the sidebar: their ids, nothing more. -->
+	<!-- Logins dragged from the list onto a folder in the sidebar: their ids, nothing more. A
+	     folder dragged onto another: a token for it, never its name. -->
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -11,6 +12,16 @@
 			<string>io.github.elquimista.keystead.logins</string>
 			<key>UTTypeDescription</key>
 			<string>Keystead logins</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.elquimista.keystead.folder</string>
+			<key>UTTypeDescription</key>
+			<string>Keystead folder</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

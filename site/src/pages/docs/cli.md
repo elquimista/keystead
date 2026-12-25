@@ -102,7 +102,7 @@ keystead show "AWS root"             # the password; --notes or --description fo
 | `invite <name>`, `invites` | Invite someone (owner), list or revoke unused invites |
 | `users`, `approve <id> --fingerprint <fp>` | Everyone on the team; approve someone after comparing fingerprints (owner) |
 | `remove-user <id>` | Remove someone from the team (owner, asks first) |
-| `folder list`, `create`, `share`, `members`, `role`, `group-role`, `remove`, `leave`, `rename`, `archive`, `unarchive`, `delete` | Folders and who's in them |
+| `folder list`, `create`, `share`, `members`, `role`, `group-role`, `remove`, `leave`, `rename`, `move`, `archive`, `unarchive`, `delete` | Folders and who's in them |
 | `share <name> <id>`, `unshare <name> <id>` | Share a single login, or take it back; `--group`, `--role`, `--also` |
 | `group create`, `list`, `add`, `remove`, `manager`, `rename`, `leave`, `delete` | Groups |
 | `recovery start <id>`, `status`, `approve <id> --fingerprint <fp>`, `cancel` | Help someone who lost everything recover (owner), or cancel one |

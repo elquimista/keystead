@@ -12,11 +12,21 @@ namespace Keystead;
 /// opens after a moment, as File Explorer's do. When the move changes who has them besides
 /// you, a drop asks first, as Move to folder… does; otherwise they just move. Logins you
 /// can't move don't drag, and folders you can only view, and levels, don't take them. The
-/// drag carries their IDs, never their names or passwords. And the folders' chevrons and
-/// keys: Right opens a folder, Left closes it or goes to the one it's inside.
+/// drag carries their IDs, never their names or passwords. A folder you manage drags too,
+/// as the Mac's do: onto another to go inside it, or onto the Folders heading to go out to the
+/// top, asking first when anyone else can open it, as they see it move; its drag carries a
+/// token, never its name. And the folders' chevrons and keys: Right opens a folder, Left
+/// closes it or goes to the one it's inside.
 public partial class MainWindow
 {
     private const string LoginsFormat = "Keystead.Logins";
+    private const string FolderFormat = "Keystead.Folder";
+
+    /// Where a press on a folder's row began, for a drag once the pointer moves far enough.
+    private Point? navDragStart;
+    private NavEntry? navDragEntry;
+    /// The folder being dragged, while it is, with the token its drag carries.
+    private (string Folder, string Token)? activeDragFolder;
 
     /// Where a press on a login's row began, for a drag once the pointer moves far enough.
     private Point? dragStart;
@@ -91,6 +101,55 @@ public partial class MainWindow
         dragRow = null;
     }
 
+    /// A press on a folder's row that can drag: not on its chevron, nor with a key held,
+    /// which selects folders together.
+    private void NavDragPressed(object sender, MouseButtonEventArgs e)
+    {
+        navDragStart = null;
+        navDragEntry = null;
+        if (sender is ListViewItem { DataContext: NavEntry entry } && model.CanDragFolder(entry) && model.Editor is null
+            && Keyboard.Modifiers == ModifierKeys.None
+            && !(e.OriginalSource is DependencyObject pressed && FindParent<Button>(pressed) is not null))
+        {
+            navDragStart = e.GetPosition(SectionList);
+            navDragEntry = entry;
+        }
+    }
+
+    private void NavDragMoved(object sender, MouseEventArgs e)
+    {
+        if (navDragStart is not { } start || navDragEntry is not { Folder: { } folder } || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+        var now = e.GetPosition(SectionList);
+        if (Math.Abs(now.X - start.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(now.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+        navDragStart = null;
+        navDragEntry = null;
+        var token = Guid.NewGuid().ToString("N");
+        activeDragFolder = (folder, token);
+        try
+        {
+            DragDrop.DoDragDrop(SectionList, new DataObject(FolderFormat, token), DragDropEffects.Move);
+        }
+        finally
+        {
+            activeDragFolder = null;
+            ShowDropOn(null);
+            StopOpeningUnderDrag();
+        }
+    }
+
+    private void NavDragReleased(object sender, MouseButtonEventArgs e)
+    {
+        navDragStart = null;
+        navDragEntry = null;
+    }
+
     private static IReadOnlyList<string>? DroppedLogins(IDataObject data) =>
         data.GetDataPresent(LoginsFormat) && data.GetData(LoginsFormat) is string ids
             ? ids.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -105,7 +164,11 @@ public partial class MainWindow
             return;
         }
         bool takes;
-        if (activeDragLogins is { } dragging)
+        if (activeDragFolder is { Folder: var dragged })
+        {
+            takes = model.TakesFolder(entry, dragged);
+        }
+        else if (activeDragLogins is { } dragging)
         {
             takes = model.TakesMovableLogins(entry, dragging);
         }
@@ -119,8 +182,11 @@ public partial class MainWindow
         }
         e.Effects = takes ? DragDropEffects.Move : DragDropEffects.None;
         ShowDropOn(takes ? item : null);
-        // A closed folder opens after a moment under the drag.
-        if (entry is { Fold.Expanded: false, Folder: { } folder })
+        // A closed folder opens after a moment under the drag; not the folder dragged, whose
+        // own folders it can't go into.
+        if (entry is { Fold.Expanded: false, Folder: { } folder }
+            && !(activeDragFolder is { Folder: var moving }
+                && (folder == moving || folder.StartsWith(moving + AppModel.FolderSeparator, StringComparison.Ordinal))))
         {
             if (openingUnderDrag != folder)
             {
@@ -148,13 +214,53 @@ public partial class MainWindow
     {
         ShowDropOn(null);
         StopOpeningUnderDrag();
-        if (sender is not ListViewItem { DataContext: NavEntry entry } || DroppedLogins(e.Data) is not { } ids
-            || !model.TakesLogins(entry, ids))
+        if (sender is not ListViewItem { DataContext: NavEntry entry })
+        {
+            return;
+        }
+        // A folder from this window's drag: its token says so.
+        if (activeDragFolder is { } dragged)
+        {
+            if (e.Data.GetData(FolderFormat) is string token && token == dragged.Token && model.TakesFolder(entry, dragged.Folder))
+            {
+                e.Handled = true;
+                await DropFolderAsync(dragged.Folder, entry.HasAdd ? null : entry.Folder);
+            }
+            return;
+        }
+        if (DroppedLogins(e.Data) is not { } ids || !model.TakesLogins(entry, ids))
         {
             return;
         }
         e.Handled = true;
         await DropLoginsAsync(ids, entry.Kind == NavKind.NoFolder ? null : entry.Folder);
+    }
+
+    /// Moves a folder dropped into another, or onto the Folders heading, asking first when
+    /// anyone else can open it or a folder going with it. Says why if it can't go there.
+    private async Task DropFolderAsync(string folder, string? parent)
+    {
+        var (plan, problem) = await model.FolderMoveAsync(folder, parent);
+        if (plan is null)
+        {
+            if (problem is not null)
+            {
+                model.Message = problem;
+            }
+            return;
+        }
+        if (plan.SeenByOthers)
+        {
+            var (title, text) = AppModel.FolderMoveWords(folder, parent, plan);
+            if (await AskAsync(title, text, ["Move", "Cancel"]) != 0)
+            {
+                return;
+            }
+        }
+        if (await model.MoveFolderAsync(folder, parent) is { } why)
+        {
+            model.Message = why;
+        }
     }
 
     /// Moves what was dropped, as Move to folder… does: asked first when that changes who
@@ -186,23 +292,44 @@ public partial class MainWindow
         }
     }
 
-    /// The row under a drag that takes it: filled, as a selected row is.
+    /// The row under a drag that takes it: filled, as a selected row is; the Folders
+    /// heading's line, by its own fill.
     private void ShowDropOn(ListViewItem? item)
     {
         if (ReferenceEquals(item, dropTarget))
         {
             return;
         }
-        dropTarget?.ClearValue(BackgroundProperty);
+        if (dropTarget is not null)
+        {
+            if (HeadingFill(dropTarget) is { } fill)
+            {
+                fill.ClearValue(Border.BackgroundProperty);
+            }
+            else
+            {
+                dropTarget.ClearValue(BackgroundProperty);
+            }
+        }
         dropTarget = item;
         if (item is not null)
         {
             var accent = TryFindResource("SystemAccentColor") is Color color ? color : Color.FromRgb(0, 120, 212);
             var brush = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B));
             brush.Freeze();
-            item.Background = brush;
+            if (HeadingFill(item) is { } fill)
+            {
+                fill.Background = brush;
+            }
+            else
+            {
+                item.Background = brush;
+            }
         }
     }
+
+    private static Border? HeadingFill(ListViewItem item) =>
+        item.DataContext is NavEntry { IsHeader: true } ? item.Template?.FindName("DropFill", item) as Border : null;
 
     private void OpenUnderDrag(object? sender, EventArgs e)
     {
@@ -294,11 +421,18 @@ public partial class MainWindow
     }
 
 #if DEBUG
-    /// For snapshots: `dropon=<folder>` (or `none` for No folder) shows a drag over one;
-    /// `askarchive=<folder>` asks to archive one.
+    /// For snapshots: `dropon=<folder>` (or `none` for No folder, `heading` for the Folders
+    /// heading) shows a drag over one; `askarchive=<folder>` asks to archive one;
+    /// `movefolder=<folder>|<parent>` drops a folder into another (nothing after the bar: out
+    /// to the top), asking first if anyone else can open it.
     internal void ShowDemoFolderTree(string[] options)
     {
         UpdateLayout();
+        if (options.FirstOrDefault(option => option.StartsWith("movefolder=", StringComparison.Ordinal)) is { } moved)
+        {
+            var parts = moved["movefolder=".Length..].Split('|', 2);
+            _ = DropFolderAsync(parts[0], parts.Length < 2 || parts[1].Length == 0 ? null : parts[1]);
+        }
         if (options.FirstOrDefault(option => option.StartsWith("askarchive=", StringComparison.Ordinal)) is { } asked)
         {
             _ = ArchiveFolderAsync(asked["askarchive=".Length..]);
@@ -306,7 +440,8 @@ public partial class MainWindow
         if (options.FirstOrDefault(option => option.StartsWith("dropon=", StringComparison.Ordinal)) is { } dropOn)
         {
             var folder = dropOn["dropon=".Length..];
-            var entry = model.Sections.FirstOrDefault(each => each.Folder == folder || (each.Kind == NavKind.NoFolder && folder == "none"));
+            var entry = model.Sections.FirstOrDefault(each => each.Folder == folder || (each.Kind == NavKind.NoFolder && folder == "none")
+                || (each.HasAdd && folder == "heading"));
             if (entry is not null && SectionList.ItemContainerGenerator.ContainerFromItem(entry) is ListViewItem item)
             {
                 ShowDropOn(item);

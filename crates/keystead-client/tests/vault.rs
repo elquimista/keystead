@@ -3165,6 +3165,126 @@ fn renaming_a_folder_renames_the_folders_inside_it_for_everyone() {
 }
 
 #[test]
+fn a_folder_moves_with_the_folders_inside_it_and_keeps_who_can_open_it() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice, mut bob, ..
+    } = team(&fixture);
+    let alice_id = alice.whoami().user_id;
+    let bob_id = bob.whoami().user_id;
+
+    // Work / AWS with Work / AWS / Prod inside, Alice's alone; Clients, shared with Bob.
+    alice.create_folder("Work").unwrap();
+    alice.create_folder_inside("Work", "AWS", false).unwrap();
+    alice
+        .create_folder_inside("Work / AWS", "Prod", false)
+        .unwrap();
+    let (overview, details) = login("Console", "aws-pw");
+    alice
+        .add(Some("Work / AWS / Prod"), overview, details)
+        .unwrap();
+    alice.create_folder("Clients").unwrap();
+    alice.share_folder("Clients", bob_id, Role::Edit).unwrap();
+
+    let plan = alice.folder_move("Work / AWS", Some("Clients")).unwrap();
+    assert_eq!(plan.name, "Clients / AWS");
+    assert_eq!((plan.inside, plan.kept), (1, 0));
+    assert!(!plan.seen_by_others, "nobody else can open AWS or Prod");
+
+    // Not into itself or a folder inside it, nor where it is, nor anywhere unknown.
+    for (folder, parent) in [
+        ("Work / AWS", Some("Work / AWS")),
+        ("Work / AWS", Some("Work / AWS / Prod")),
+        ("Work / AWS", Some("Work")),
+        ("Work / AWS", Some("Nowhere")),
+        ("Nowhere", None),
+    ] {
+        assert!(
+            alice.folder_move(folder, parent).is_err(),
+            "{folder} into {parent:?}"
+        );
+        assert!(
+            alice.move_folder(folder, parent).is_err(),
+            "{folder} into {parent:?}"
+        );
+    }
+
+    let moved = alice.move_folder("Work / AWS", Some("Clients")).unwrap();
+    assert_eq!(moved.name, "Clients / AWS");
+    assert!(moved.kept.is_empty() && moved.problems.is_empty());
+    assert_eq!(
+        alice.folders().unwrap(),
+        ["Clients", "Clients / AWS", "Clients / AWS / Prod", "Work"]
+    );
+    let console = alice.find_item("Console", None).unwrap();
+    assert_eq!(alice.open_item(console).unwrap().1.password, "aws-pw");
+    // Bob, in Clients, doesn't get it.
+    bob.sync().unwrap();
+    assert_eq!(bob.folders().unwrap(), ["Clients"]);
+
+    // Shared with Bob, who views it, it moves where he sees it; he can't move it himself.
+    alice
+        .share_folder("Clients / AWS", bob_id, Role::View)
+        .unwrap();
+    bob.sync().unwrap();
+    assert!(
+        bob.move_folder("Clients / AWS", None).is_err(),
+        "Bob only views it"
+    );
+    // Bob's own folder inside it, which Alice only views, stays where it is.
+    bob.create_folder_inside("Clients / AWS", "Bob's", false)
+        .unwrap();
+    bob.share_folder("Clients / AWS / Bob's", alice_id, Role::View)
+        .unwrap();
+    alice.sync().unwrap();
+    let plan = alice.folder_move("Clients / AWS", None).unwrap();
+    assert_eq!(plan.name, "AWS");
+    assert_eq!((plan.inside, plan.kept), (1, 1));
+    assert!(plan.seen_by_others);
+    let moved = alice.move_folder("Clients / AWS", None).unwrap();
+    assert_eq!(moved.kept, ["Clients / AWS / Bob's"]);
+    let expected = [
+        "AWS",
+        "AWS / Prod",
+        "Clients",
+        "Clients / AWS / Bob's",
+        "Work",
+    ];
+    assert_eq!(alice.folders().unwrap(), expected);
+    bob.sync().unwrap();
+    assert_eq!(
+        bob.folders().unwrap(),
+        ["AWS", "Clients", "Clients / AWS / Bob's"]
+    );
+
+    // Not beside a folder, or a level, with its name: Clients / AWS is a level now.
+    alice.create_folder_inside("Work", "AWS", false).unwrap();
+    assert!(alice.folder_move("Work / AWS", None).is_err());
+    assert!(alice.folder_move("Work / AWS", Some("Clients")).is_err());
+
+    // A level moves as a folder of yours, made first, with the folders inside it.
+    alice.create_folder("Old / Thing").unwrap();
+    let moved = alice.move_folder("Old", Some("Work")).unwrap();
+    assert_eq!(moved.name, "Work / Old");
+    let folders = alice.folders().unwrap();
+    assert!(
+        folders.contains(&"Work / Old".to_owned())
+            && folders.contains(&"Work / Old / Thing".to_owned())
+    );
+    assert!(!folders.iter().any(|folder| folder.starts_with("Old")));
+
+    // Nothing goes into or comes out of an archived folder.
+    let (overview, details) = login("Legacy", "old-pw");
+    alice
+        .add(Some("Work / Old / Thing"), overview, details)
+        .unwrap();
+    alice.archive_folder("Work / Old", "Gone").unwrap();
+    assert!(alice.folder_move("Work / Old", None).is_err());
+    assert!(alice.folder_move("Work / Old / Thing", None).is_err());
+    assert!(alice.folder_move("AWS", Some("Work / Old")).is_err());
+}
+
+#[test]
 fn a_folder_and_the_ones_inside_it_are_deleted_deepest_first() {
     let fixture = Fixture::start();
     let Team {

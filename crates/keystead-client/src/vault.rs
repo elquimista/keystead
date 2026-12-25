@@ -880,6 +880,19 @@ pub struct RenamedFolder {
     pub problems: Vec<String>,
 }
 
+/// Where a folder would go, to ask about before moving it.
+#[derive(Debug)]
+pub struct FolderMove {
+    /// Its name there, "Clients / AWS".
+    pub name: String,
+    /// Folders inside it that go with it: those this account manages.
+    pub inside: usize,
+    /// Folders inside it that stay where they are: this account doesn't manage them.
+    pub kept: usize,
+    /// Someone else can open it, or a folder going with it, and so sees it move.
+    pub seen_by_others: bool,
+}
+
 /// What deleting folders deletes, to ask about first.
 #[derive(Debug)]
 pub struct FolderDeletion {
@@ -3290,6 +3303,111 @@ impl Vault {
         }
         renamed.kept.sort();
         Ok(renamed)
+    }
+
+    /// Where moving a folder would put it, and whether anyone else would see it move, to
+    /// ask about first: into `parent`, a folder or a level the apps show, or with `None` out
+    /// to the top. Fetched fresh. Fails, saying why, where it can't go (see
+    /// [`move_folder`](Self::move_folder)).
+    pub fn folder_move(&mut self, folder: &str, parent: Option<&str>) -> Result<FolderMove> {
+        self.sync_first()?;
+        let names = self.folders()?;
+        let name = self.moved_folder_name(&names, folder, parent)?;
+        let mut moving = vec![folder];
+        let mut kept = 0;
+        for other in names
+            .iter()
+            .filter(|other| *other != folder && in_folder(other, folder))
+        {
+            if self.profile.folder_role(self.find_folder_cached(other)?) == Role::Manage {
+                moving.push(other);
+            } else {
+                kept += 1;
+            }
+        }
+        let mut seen_by_others = false;
+        // A level isn't a folder yet: it becomes one of yours alone.
+        for each in moving
+            .iter()
+            .filter(|each| names.iter().any(|name| name == *each))
+        {
+            let (members, groups) = self.folder_sharing(each)?;
+            if !groups.is_empty() || members.iter().any(|member| !member.me) {
+                seen_by_others = true;
+                break;
+            }
+        }
+        Ok(FolderMove {
+            name,
+            inside: moving.len() - 1,
+            kept,
+            seen_by_others,
+        })
+    }
+
+    /// Moves a folder into another, a folder or a level the apps show, or with `None` out to
+    /// the top: renames it "Parent / Name", with the folders inside it this account manages,
+    /// as [`rename_folder`](Self::rename_folder) does, so everyone who can open them sees
+    /// them there. Who can open each stays the same. A level that isn't a folder becomes one
+    /// of yours first. Managers only; not into itself or a folder inside it, where it is
+    /// already, beside a folder or level with its name, or into or out of an archived folder.
+    pub fn move_folder(&mut self, folder: &str, parent: Option<&str>) -> Result<RenamedFolder> {
+        self.sync_first()?;
+        let names = self.folders()?;
+        let name = self.moved_folder_name(&names, folder, parent)?;
+        self.folder_or_level(folder)?;
+        self.rename_folder(folder, &name)
+    }
+
+    /// The name `folder` would have in `parent` (or at the top), if it can go there.
+    fn moved_folder_name(
+        &self,
+        names: &[String],
+        folder: &str,
+        parent: Option<&str>,
+    ) -> Result<String> {
+        // A folder, or a level: one with folders inside it.
+        let shown = |name: &str| names.iter().any(|other| in_folder(other, name));
+        if !shown(folder) {
+            bail!("there's no folder named {folder:?}");
+        }
+        if names.iter().any(|name| name == folder)
+            && self.profile.folder_role(self.find_folder_cached(folder)?) != Role::Manage
+        {
+            bail!("you need manage access to move {folder:?}");
+        }
+        let (current, last) = match folder.rsplit_once(FOLDER_SEPARATOR) {
+            Some((above, last)) => (Some(above), last),
+            None => (None, folder),
+        };
+        if let Some(parent) = parent {
+            if in_folder(parent, folder) {
+                bail!("{folder:?} can't go inside itself");
+            }
+            if !shown(parent) {
+                bail!("there's no folder named {parent:?}");
+            }
+        }
+        if current == parent {
+            bail!("{folder:?} is there already");
+        }
+        let archived = self.archived_folders()?;
+        if archived.iter().any(|root| in_folder(folder, root)) {
+            bail!("{folder:?} is archived: unarchive it first");
+        }
+        if let Some(parent) = parent
+            && archived.iter().any(|root| in_folder(parent, root))
+        {
+            bail!("{parent:?} is archived, and nothing new goes in an archived folder");
+        }
+        let name = match parent {
+            Some(parent) => format!("{parent}{FOLDER_SEPARATOR}{last}"),
+            None => last.to_owned(),
+        };
+        if shown(&name) {
+            bail!("there's already a folder named {name:?}");
+        }
+        Ok(name)
     }
 
     /// What deleting folders would delete, fetched fresh, to ask about first: each one's

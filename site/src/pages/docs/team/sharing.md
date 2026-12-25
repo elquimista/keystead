@@ -1,7 +1,7 @@
 ---
 title: Folders, sharing and groups
 nav: Folders, sharing and groups
-description: Share whole folders or single logins in Keystead, with people or groups, as view, edit or manage; nest folders; move logins between them; and let groups carry access to people who join later.
+description: Share whole folders or single logins in Keystead, with people or groups, as view, edit or manage; nest folders; move logins and folders; and let groups carry access to people who join later.
 ---
 
 # Folders, sharing and groups
@@ -75,11 +75,18 @@ The **owner** makes groups; a group's **managers** add and remove people, rename
 
 Taking someone out gives the group, and the folders shared with it, new keys, in the background. Deleting a group takes away what only the group gave its members.
 
-## Moving logins
+## Moving logins and folders
 
 **Move To…** (the toolbar's folder button, or the right-click menu), or drag logins onto a folder in the sidebar, as messages onto a mailbox in Mail. A move asks first when it changes who has the logins besides you, saying who gains and who loses them.
 
 Whoever had a login only through its old folder loses it, and its password goes on their [To Change](/docs/team/leaving/#to-change) list. People and groups it's shared with directly keep it.
+
+A folder you **manage** moves the same way: drag it onto another folder to put it inside, or onto the **Folders** heading to take it out to the top. The folders inside it that you manage go with it. Who can open each folder stays the same: moving one into a shared folder doesn't share it. Everyone who can open it sees it move, so the app asks first when that's anyone besides you. Archived folders stay where they are.
+
+```sh
+keystead folder move "Work / AWS" --into Clients
+keystead folder move "Clients / AWS"              # out to the top
+```
 
 ## Archiving
 

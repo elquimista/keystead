@@ -541,7 +541,7 @@ private struct Sidebar: View {
         // sets off its navigator's filter bar. The list ends above it, so folders that don't
         // all fit scroll there rather than under you.
         VStack(spacing: 0) {
-            list
+            folderMoveQuestion(list)
             if let identity = model.identity {
                 Divider()
                 footer(identity)
@@ -585,20 +585,21 @@ private struct Sidebar: View {
                 .badge(model.healthCount)
                 .tag(AppModel.Section.health)
                 .help("Weak, reused and old passwords among the logins you can change")
-            Section("Folders") {
-                FolderTree(model: model, nodes: FolderNode.tree(model.foldersInUse))
-                Label("No Folder", systemImage: "tray")
-                    .tag(AppModel.Section.noFolder)
-                    .help("Your logins in no folder: yours alone, unless you share one")
-                    .modifier(TakesDroppedLogins(model: model, folder: nil))
-                Button {
-                    model.sheet = .newFolder(inside: nil)
-                } label: {
-                    Label("New Folder…", systemImage: "plus")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+            // Folders, under their heading, a row of its own (see FoldersHeading), not in a
+            // section, which would set it off with a gap that a heading doesn't have.
+            FoldersHeading(model: model)
+            FolderTree(model: model, nodes: FolderNode.tree(model.foldersInUse))
+            Label("No Folder", systemImage: "tray")
+                .tag(AppModel.Section.noFolder)
+                .help("Your logins in no folder: yours alone, unless you share one")
+                .modifier(TakesDrops(model: model, place: .noFolder))
+            Button {
+                model.sheet = .newFolder(inside: nil)
+            } label: {
+                Label("New Folder…", systemImage: "plus")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
             Section("Team") {
                 // Circled, so both fit the sidebar's icon column: person.2 and person.3 are wider
                 // than it and crowd their text.
@@ -614,6 +615,22 @@ private struct Sidebar: View {
         // behind where they were.
         .id(model.archivedFolderRoots)
         .background(TidiesSidebarRows())
+    }
+
+    private func folderMoveQuestion(_ list: some View) -> some View {
+        // A folder dropped where anyone else would see it move: asked first. Here rather
+        // than with the logins' question, as one view shows one alert.
+        list.alert(
+            model.askedFolderMove?.title ?? "",
+            isPresented: Binding(
+                get: { model.askedFolderMove != nil }, set: { if !$0 { model.askedFolderMove = nil } }),
+            presenting: model.askedFolderMove
+        ) { asked in
+            Button("Move") { Task { await model.move(folder: asked.folder, into: asked.parent) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { asked in
+            Text(asked.consequence)
+        }
     }
 
     private var archiveRow: some View {
@@ -692,6 +709,12 @@ struct FolderNode: Identifiable {
     /// The last part of a folder's name, "Databases" for "Engineering / Databases".
     static func lastPart(of name: String) -> String {
         name.components(separatedBy: separator).last ?? name
+    }
+
+    /// The folder or level a folder is inside, "Engineering" for "Engineering / Databases";
+    /// nil at the top.
+    static func parent(of name: String) -> String? {
+        name.range(of: separator, options: .backwards).map { String(name[..<$0.lowerBound]) }
     }
 
     static func tree(_ folders: [String]) -> [FolderNode] {
@@ -773,7 +796,8 @@ private struct FolderRow: View {
                     menu(for: folder)
                 }
             }
-            .modifier(TakesDroppedLogins(model: model, folder: folder))
+            .modifier(DragsFolder(model: model, folder: folder))
+            .modifier(TakesDrops(model: model, place: .folder(folder), opens: !node.children.isEmpty))
     }
 
     @ViewBuilder

@@ -124,28 +124,129 @@ internal sealed partial class AppModel
                 return null;
             }
             await ReloadAsync();
-            if (shown == folder || shown?.StartsWith(folder + " / ", StringComparison.Ordinal) == true)
+            Follow(folder, shown, renamed, moved: false);
+            return null;
+        }
+        catch (Exception error)
+        {
+            return Describe(error);
+        }
+    }
+
+    /// After a folder is renamed or moved: the folder shown, if it or one inside it, is shown
+    /// under its new name. Says which ones inside stayed, or couldn't go with it.
+    private void Follow(string folder, string? shown, FolderRenamed renamed, bool moved)
+    {
+        // Those open stay open under their new names, as on the Mac.
+        var opened = expandedFolders.Where(name => name == folder || name.StartsWith(folder + " / ", StringComparison.Ordinal)).ToList();
+        foreach (var name in opened)
+        {
+            expandedFolders.Remove(name);
+            expandedFolders.Add(renamed.Name + name[folder.Length..]);
+        }
+        if (opened.Count > 0)
+        {
+            SaveExpanded();
+            BuildSections();
+        }
+        if (shown == folder || shown?.StartsWith(folder + " / ", StringComparison.Ordinal) == true)
+        {
+            ShowFolder(renamed.Name + shown[folder.Length..]);
+        }
+        var notes = new List<string>();
+        if (renamed.Kept.Length > 0)
+        {
+            var one = renamed.Kept.Length == 1;
+            var stayed = moved ? (one ? "stayed where it was" : "stayed where they were") : (one ? "kept its name" : "kept their names");
+            notes.Add($"{Joined([.. renamed.Kept.Select(kept => $"“{kept}”")])} {stayed}: you don't manage {(one ? "it" : "them")}.");
+        }
+        if (renamed.Problems.Length > 0)
+        {
+            notes.Add($"Couldn't {(moved ? "move" : "rename")} {Joined(renamed.Problems)}.");
+        }
+        if (notes.Count > 0)
+        {
+            Message = string.Join(" ", notes);
+        }
+        else
+        {
+            Noted(moved ? $"Moved “{folder}” to “{renamed.Name}”." : $"Renamed “{folder}” to “{renamed.Name}”.", secret: false);
+        }
+    }
+
+    /// The question before moving a folder anyone else can open, as the Mac asks it: that
+    /// they see it move, and who that is stays the same.
+    public static (string Title, string Text) FolderMoveWords(string folder, string? parent, FolderMove plan)
+    {
+        var name = $"“{LastPart(folder)}”";
+        var title = parent is null ? $"Move {name} out of “{ParentFolder(folder)}”?" : $"Move {name} into “{parent}”?";
+        List<string> lines =
+        [
+            "Everyone who can open it will see it there.",
+            parent is null
+                ? "Who can open it stays the same."
+                : $"Who can open it stays the same: moving it doesn't share it with the people in “{parent}”.",
+        ];
+        if (plan.Inside == 1)
+        {
+            lines.Add("The folder inside it goes with it.");
+        }
+        else if (plan.Inside > 1)
+        {
+            lines.Add($"The {plan.Inside} folders inside it go with it.");
+        }
+        if (plan.Kept == 1)
+        {
+            lines.Add("One folder inside it stays where it is, as you don't manage it.");
+        }
+        else if (plan.Kept > 1)
+        {
+            lines.Add($"{plan.Kept} folders inside it stay where they are, as you don't manage them.");
+        }
+        return (title, string.Join(" ", lines));
+    }
+
+    /// Where moving a folder into `parent` (null: out to the top) would put it, and whether
+    /// anyone else would see it move, fetched fresh; or why it can't go there.
+    public async Task<(FolderMove? Plan, string? Problem)> FolderMoveAsync(string folder, string? parent)
+    {
+        if (source is not { } from)
+        {
+            return (null, null);
+        }
+        try
+        {
+            var plan = await Task.Run(() => from.FolderMove(folder, parent));
+            return source == from ? (plan, null) : (null, null);
+        }
+        catch (Exception error)
+        {
+            return (null, Describe(error));
+        }
+    }
+
+    /// Moves a folder into another, or out to the top, with the folders inside it you
+    /// manage, and shows it there: the folders it's inside open, and shown, it stays so.
+    /// Returns why it couldn't be moved, or null.
+    public async Task<string?> MoveFolderAsync(string folder, string? parent)
+    {
+        if (source is not { } from)
+        {
+            return null;
+        }
+        var shown = ShownFolder;
+        try
+        {
+            var moved = await Task.Run(() => from.MoveFolder(folder, parent));
+            if (source != from)
             {
-                ShowFolder(renamed.Name + shown[folder.Length..]);
+                return null;
             }
-            var notes = new List<string>();
-            if (renamed.Kept.Length > 0)
+            await ReloadAsync();
+            Follow(folder, shown, moved, moved: true);
+            if (Reveal(moved.Name))
             {
-                var one = renamed.Kept.Length == 1;
-                notes.Add($"{Joined([.. renamed.Kept.Select(kept => $"“{kept}”")])} {(one ? "kept its name" : "kept their names")}: "
-                    + $"you don't manage {(one ? "it" : "them")}.");
-            }
-            if (renamed.Problems.Length > 0)
-            {
-                notes.Add($"Couldn't rename {Joined(renamed.Problems)}.");
-            }
-            if (notes.Count > 0)
-            {
-                Message = string.Join(" ", notes);
-            }
-            else
-            {
-                Noted($"Renamed “{folder}” to “{renamed.Name}”.", secret: false);
+                BuildSections();
             }
             return null;
         }

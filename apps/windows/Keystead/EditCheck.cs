@@ -804,6 +804,46 @@ internal static class EditCheck
         tree.SelectRows([gitHubRow, tree.Rows.First(row => row.Name == "Cloudflare"), tree.Rows.First(row => row.Name == "Analytics")]);
         Check(tree.DraggedLogins(gitHubRow.Id).Count == 2, "a selected login brings the others selected that can move");
 
+        // Dragging folders: one you manage drags, and a level; it goes into another folder or
+        // level, or onto the Folders heading out to the top, but not into itself or one
+        // inside it, nor where it is. Replicas, yours alone, moves unasked; Production, shared
+        // with Mo, asks first, says the folder inside goes with it, and opens Finance to show
+        // it. Not beside a folder with its name.
+        var heading = tree.Sections.First(entry => entry.HasAdd);
+        Check(tree.CanDragFolder(TreeEntry("Production")) && tree.CanDragFolder(TreeEntry("Clients"))
+            && !tree.CanDragFolder(TreeEntry("Databases")) && !tree.CanDragFolder(TreeEntry("Clients / Acme")),
+            "a folder you manage drags, and a level; one you only edit or view doesn't");
+        Check(tree.TakesFolder(TreeEntry("Finance"), "Databases / Replicas") && tree.TakesFolder(heading, "Databases / Replicas")
+            && tree.TakesFolder(TreeEntry("Clients / Acme"), "Databases / Replicas")
+            && !tree.TakesFolder(TreeEntry("Databases"), "Databases / Replicas")
+            && !tree.TakesFolder(TreeEntry("Production / Staging"), "Production") && !tree.TakesFolder(TreeEntry("Production"), "Production")
+            && !tree.TakesFolder(heading, "Production") && !tree.TakesFolder(tree.Sections.First(), "Production"),
+            "a folder goes into another, or out onto the heading; not into itself or one inside it, nor where it is");
+        var (replicasPlan, _) = await tree.FolderMoveAsync("Databases / Replicas", null);
+        Check(replicasPlan is { Name: "Replicas", SeenByOthers: false, Inside: 0 }
+            && await tree.MoveFolderAsync("Databases / Replicas", null) is null && Tree().Contains("Replicas")
+            && !tree.FolderNames.Contains("Databases / Replicas") && tree.Notice == "Moved “Databases / Replicas” to “Replicas”.",
+            "a folder only you can open moves out to the top unasked");
+        var (productionPlan, _) = await tree.FolderMoveAsync("Production", "Finance");
+        var productionWords = productionPlan is null ? default : AppModel.FolderMoveWords("Production", "Finance", productionPlan);
+        Check(productionPlan is { Name: "Finance / Production", SeenByOthers: true, Inside: 1 }
+            && productionWords.Title == "Move “Production” into “Finance”?"
+            && productionWords.Text == "Everyone who can open it will see it there. Who can open it stays the same: moving it doesn't "
+                + "share it with the people in “Finance”. The folder inside it goes with it.",
+            "moving a folder Mo can open asks first, saying the folder inside goes with it");
+        Check(await tree.MoveFolderAsync("Production", "Finance") is null
+            && tree.FolderNames.Contains("Finance / Production / Staging") && TreeEntry("Finance").Fold!.Expanded
+            && TreeEntry("Finance / Production").Fold!.Expanded,
+            "it moves with the folder inside it, opening Finance to show it, and stays open");
+        Check(await tree.MoveFolderAsync("Finance / Production", null) is null && TreeEntry("Production").Fold!.Expanded
+            && tree.FolderNames.Contains("Production / Staging"), "and back out to the top");
+        await tree.CreateFolderAsync("Staging", null, shareLikeParent: false);
+        var (clash, clashProblem) = await tree.FolderMoveAsync("Production / Staging", null);
+        Check(clash is null && clashProblem?.Contains("already a folder", StringComparison.Ordinal) == true,
+            "not beside a folder with its name");
+        await tree.DeleteFolderAsync("Staging", (await tree.FolderDeletionAsync("Staging"))!, withInside: false);
+        await tree.MoveFolderAsync("Replicas", "Databases");
+
         // Archiving a folder as a whole: under Archive with the folder inside it, its logins
         // listed there, Archive itself keeping only those archived on their own, and back.
         var (archiveText, takesReason, archives) = tree.ArchiveFolderText("Production");

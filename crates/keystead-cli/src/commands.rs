@@ -414,6 +414,10 @@ pub fn rename_folder(home: &Path, folder: &str, name: &str) -> Result<RenamedFol
     open(home)?.rename_folder(folder, name)
 }
 
+pub fn move_folder(home: &Path, folder: &str, into: Option<&str>) -> Result<RenamedFolder> {
+    open(home)?.move_folder(folder, into)
+}
+
 /// What deleting a folder would delete, fetched fresh.
 pub fn folder_deletion(home: &Path, folders: &[String]) -> Result<FolderDeletion> {
     open(home)?.folder_deletion(folders)

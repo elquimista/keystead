@@ -2,23 +2,43 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // Logins dragged from the list onto a folder in the sidebar, as messages onto a mailbox in
-// Mail. When that changes who has them besides you, a drop asks first, saying who gains and
-// loses them as Move To… does, as Finder asks for a shared folder; otherwise they just
-// move. The list stays where it was.
+// Mail, and folders dragged onto another to go inside it, or onto the Folders heading to go
+// out to the top, as mailboxes are. When that changes who has the logins besides you, a drop
+// asks first, saying who gains and loses them as Move To… does, as Finder asks for a shared
+// folder; a folder's drop asks first when anyone else can open it, as they see it move.
+// Otherwise they just move. The list stays where it was. A closed folder opens after a
+// moment under a drag, as Finder's spring-loaded folders do.
 
 extension UTType {
     /// Logins being dragged within Keystead: their ids, never their names or passwords.
     /// Declared in Config/Info.plist.
     static let keysteadLogins = UTType(exportedAs: "io.github.elquimista.keystead.logins")
+    /// A folder being dragged within Keystead: a token for it, never its name.
+    static let keysteadFolder = UTType(exportedAs: "io.github.elquimista.keystead.folder")
 }
 
-/// The logins a drag carries, by id.
+/// The logins a drag carries, by id, with the drag's token (`AppModel.SidebarDrag`).
 struct DraggedLogins: Codable, Transferable {
     let ids: [ItemSummary.ID]
+    let token: UUID
 
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: .keysteadLogins)
     }
+}
+
+/// A folder's drag: only its token, which the app knows the folder by.
+struct DraggedFolder: Codable, Transferable {
+    let token: UUID
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .keysteadFolder)
+    }
+}
+
+/// What a drop is checked by: either drag's token.
+struct DropToken: Decodable {
+    let token: UUID
 }
 
 /// Lets a login's row be dragged onto a folder: with the rest of the selection when it's
@@ -35,7 +55,7 @@ struct DragsToFolders: ViewModifier {
         if enabled && model.canMove(item) {
             // The logins are worked out as the drag starts; the preview's view is made now
             // but works them out in its own body, drawn only for a drag.
-            content.draggable(DraggedLogins(ids: Self.dragged(item, in: model).map(\.id))) {
+            content.draggable(model.startDragging(logins: Self.dragged(item, in: model).map(\.id))) {
                 DragPreview(model: model, item: item)
             }
         } else {
@@ -76,29 +96,149 @@ private struct DragPreview: View {
     }
 }
 
-/// Lets a sidebar row take logins dropped on it, to move to `folder` (nil: no folder) once
-/// asked. Not a folder you can only view.
-struct TakesDroppedLogins: ViewModifier {
+/// Lets a folder's row in the sidebar be dragged onto another, or onto the Folders heading:
+/// one you can rename, not archived. It goes alone, as a mailbox does in Mail.
+struct DragsFolder: ViewModifier {
     let model: AppModel
-    let folder: String?
-    /// A drag is over the row.
-    @State private var targeted = false
+    let folder: String
 
     func body(content: Content) -> some View {
-        if folder.map({ model.folderRoles[$0] != .view }) ?? true {
-            // The whole row, as a sidebar row takes a drop in Finder and Mail, not only its
-            // name and icon; highlighted while a drag is over it, as AppKit's sidebars are.
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .modifier(WhiteWhen(on: targeted))
-                .dropDestination(for: DraggedLogins.self) { dropped, _ in
-                    model.askToMove(dropped.flatMap(\.ids), to: folder)
-                } isTargeted: { targeted = $0 }
-                .listRowBackground(targeted ? DropHighlight() : nil)
+        if model.canDrag(folder: folder) {
+            content.draggable(model.startDragging(folder: folder)) {
+                Label(FolderNode.lastPart(of: folder), systemImage: "folder")
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
         } else {
             content
         }
+    }
+}
+
+/// Lets a sidebar row take what's dropped on it: logins onto a folder or No Folder, a folder
+/// into a folder or onto the Folders heading, as `AppModel.takes` says. Highlighted while a
+/// drag it takes is over it. A closed folder with folders inside (`opens`) opens after a
+/// moment under one.
+struct TakesDrops: ViewModifier {
+    let model: AppModel
+    let place: AppModel.DropPlace
+    var opens = false
+    /// A drag this row takes is over it.
+    @State private var targeted = false
+    @State private var opening: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        // The whole row, as a sidebar row takes a drop in Finder and Mail, not only its name
+        // and icon; highlighted while a drag is over it, as AppKit's sidebars are.
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .modifier(WhiteWhen(on: targeted))
+            .onDrop(
+                of: [.keysteadLogins, .keysteadFolder],
+                delegate: SidebarDrop(
+                    model: model, place: place, opens: opens, targeted: $targeted, opening: $opening))
+            .listRowBackground(targeted ? DropHighlight() : nil)
+    }
+}
+
+/// The Folders heading: drawn as the sidebar draws a section's heading, as Team's is, but a
+/// row of its own, which takes a folder dropped on it to go out to the top, as a mailbox
+/// dropped on its account's heading does in Mail; highlighted while one it takes is over it.
+/// Not a section's heading: once a drag had been over a drop target in one, AppKit's outline
+/// view held on to that heading's row, which SwiftUI then freed, and the next change to the
+/// folders crashed the app. Reproduced in the Mac VM with real drags, with an AppKit drop
+/// target too; drags over the folders' rows, or over a heading that takes nothing, were fine.
+struct FoldersHeading: View {
+    let model: AppModel
+    @State private var targeted = false
+    @State private var opening: Task<Void, Never>?
+
+    var body: some View {
+        Text("Folders")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(targeted ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, -11)
+            // As wide as a row's highlight, 15 points before the row's content and 6 after
+            // it, and centred on the words, as measured in the Mac VM.
+            .background {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.accentColor)
+                        .padding(.leading, -15)
+                        .padding(.trailing, -6)
+                        .padding(.top, -3)
+                        .padding(.bottom, -5)
+                }
+            }
+            // The words where a section's heading has them, as measured: 11 points further
+            // out than a row's content, and as low in the row.
+            .padding(.bottom, -1.25)
+            .frame(height: 24, alignment: .bottom)
+            .contentShape(Rectangle())
+            .onDrop(
+                of: [.keysteadFolder],
+                delegate: SidebarDrop(
+                    model: model, place: .folders, opens: false, targeted: $targeted, opening: $opening))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarDrop: DropDelegate {
+    let model: AppModel
+    let place: AppModel.DropPlace
+    let opens: Bool
+    @Binding var targeted: Bool
+    @Binding var opening: Task<Void, Never>?
+
+    /// What's dragged, if this row takes it.
+    private var taken: AppModel.SidebarDrag? {
+        model.sidebarDrag.flatMap { model.takes($0, on: place) ? $0 : nil }
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        taken != nil
+    }
+
+    func dropEntered(info: DropInfo) {
+        targeted = taken != nil
+        // A closed folder opens after a moment, as Finder's spring-loaded folders do.
+        guard opens, case .folder(let folder) = place, !model.expandedFolders.contains(folder) else { return }
+        opening?.cancel()
+        opening = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            model.setFolder(folder, expanded: true)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: taken != nil ? .move : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) {
+        targeted = false
+        opening?.cancel()
+        opening = nil
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dropExited(info: info)
+        guard let drag = taken else { return false }
+        let type: UTType = drag.folder == nil ? .keysteadLogins : .keysteadFolder
+        guard let provider = info.itemProviders(for: [type]).first else { return false }
+        // Taken now, so the drag doesn't go back; it moves once its token is read and found
+        // to be this drag's.
+        let model = model
+        let place = place
+        _ = provider.loadDataRepresentation(for: type) { data, _ in
+            guard let token = data.flatMap({ try? JSONDecoder().decode(DropToken.self, from: $0) })?.token
+            else { return }
+            Task { @MainActor in model.drop(token: token, on: place) }
+        }
+        return true
     }
 }
 
@@ -150,6 +290,38 @@ extension AppModel.LoginMove {
         } else {
             lines.append("Then only you have \(it), and the people and groups "
                 + (one ? "it's" : "they're") + " shared with directly.")
+        }
+        return lines.joined(separator: " ")
+    }
+}
+
+extension AppModel.FolderMoveAsked {
+    var title: String {
+        let name = "\u{201C}\(FolderNode.lastPart(of: folder))\u{201D}"
+        if let parent {
+            return "Move \(name) into \u{201C}\(parent)\u{201D}?"
+        }
+        return "Move \(name) out of \u{201C}\(FolderNode.parent(of: folder) ?? "")\u{201D}?"
+    }
+
+    /// That everyone who can open it sees it move, and who that is stays the same.
+    var consequence: String {
+        var lines = ["Everyone who can open it will see it there."]
+        if let parent {
+            lines.append("Who can open it stays the same: moving it doesn't share it with the people "
+                + "in \u{201C}\(parent)\u{201D}.")
+        } else {
+            lines.append("Who can open it stays the same.")
+        }
+        switch plan.inside {
+        case 0: break
+        case 1: lines.append("The folder inside it goes with it.")
+        default: lines.append("The \(plan.inside) folders inside it go with it.")
+        }
+        switch plan.kept {
+        case 0: break
+        case 1: lines.append("One folder inside it stays where it is, as you don't manage it.")
+        default: lines.append("\(plan.kept) folders inside it stay where they are, as you don't manage them.")
         }
         return lines.joined(separator: " ")
     }

@@ -773,6 +773,47 @@ internal sealed class DemoLogins : ILoginSource
         }
     }
 
+    public FolderMove FolderMove(string folder, string? parent)
+    {
+        lock (gate)
+        {
+            bool Inside(string name, string of) => name == of || name.StartsWith(of + " / ", StringComparison.Ordinal);
+            if (parent is not null && Inside(parent, folder))
+            {
+                throw new InvalidOperationException($"“{folder}” can't go inside itself.");
+            }
+            if (AppModel.ParentFolder(folder) == parent)
+            {
+                throw new InvalidOperationException($"“{folder}” is there already.");
+            }
+            var name = parent is null ? AppModel.LastPart(folder) : $"{parent} / {AppModel.LastPart(folder)}";
+            if (folders.Any(each => Inside(each.Name, name)))
+            {
+                throw new InvalidOperationException($"There's already a folder called “{name}”.");
+            }
+            var moving = folders.Where(each => Inside(each.Name, folder)).Select(each => each.Name).ToList();
+            var others = moving.Any(each => folderShares.TryGetValue(each, out var shares)
+                && (shares.Groups.Count > 0 || shares.People.Any(person => !person.IsMe)));
+            return new FolderMove(name, (uint)moving.Count(each => each != folder), 0, others);
+        }
+    }
+
+    public FolderRenamed MoveFolder(string folder, string? parent)
+    {
+        var name = FolderMove(folder, parent).Name;
+        // A level becomes a folder of yours first.
+        bool level;
+        lock (gate)
+        {
+            level = !folders.Any(each => each.Name == folder);
+        }
+        if (level)
+        {
+            CreateFolder(folder);
+        }
+        return RenameFolder(folder, name);
+    }
+
     public FolderDeletion FolderDeletion(string[] asked)
     {
         lock (gate)

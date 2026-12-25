@@ -20,9 +20,9 @@ pub use export::{MIN_EXPORT_PASSPHRASE, PreparedKdbx};
 pub use import::{ImportedLogin, WrongPassphrase, read_kdbx};
 pub use vault::{
     ApprovedRecovery, ArchivedMany, ChangeWait, DeletedMany, DeletedRow, DeviceRow,
-    DeviceSetupLine, EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, GroupMemberRow,
-    GroupRow, GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder, ImportPlan,
-    ImportSummary, InviteInfo, ItemRow, JoiningDevice, KdbxExport, KitChangeStarted,
+    DeviceSetupLine, EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, FolderMove,
+    GroupMemberRow, GroupRow, GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder,
+    ImportPlan, ImportSummary, InviteInfo, ItemRow, JoiningDevice, KdbxExport, KitChangeStarted,
     KitChangeState, LocalAbilities, LoginPlace, MAX_ACCOUNT_NAME, MemberRow, MovedMany, NewAccount,
     NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
     PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink,

@@ -630,7 +630,8 @@ public partial class App : Application
             model.KitWordsShown = options.Contains("words");
         }
 #if DEBUG
-        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("askarchive=", StringComparison.Ordinal)))
+        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("askarchive=", StringComparison.Ordinal)
+            || option.StartsWith("movefolder=", StringComparison.Ordinal)))
         {
             window.ShowDemoFolderTree(options);
         }

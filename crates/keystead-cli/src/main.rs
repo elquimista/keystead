@@ -577,6 +577,14 @@ enum FolderCommand {
     Leave { folder: String },
     /// Rename a folder, and the folders inside it you manage (managers)
     Rename { folder: String, name: String },
+    /// Move a folder into another, or out to the top, with the folders inside it you manage;
+    /// who can open each stays the same (managers)
+    Move {
+        folder: String,
+        /// The folder it goes into; without it, out to the top
+        #[arg(long)]
+        into: Option<String>,
+    },
     /// Archive a folder as a whole, with its logins and the folders inside it: kept as it is
     /// for everyone who has it, in Archive in the apps (managers; needs a 0.27.0 server)
     Archive {
@@ -1289,6 +1297,16 @@ fn run(cli: Cli) -> Result<()> {
             }
             for problem in &renamed.problems {
                 eprintln!("warning: couldn't rename {problem}");
+            }
+        }
+        Command::Folder(FolderCommand::Move { folder, into }) => {
+            let moved = commands::move_folder(&home, &folder, into.as_deref())?;
+            println!("Moved {folder} to {}.", moved.name);
+            for kept in &moved.kept {
+                println!("{kept} stayed where it is: you don't manage it.");
+            }
+            for problem in &moved.problems {
+                eprintln!("warning: couldn't move {problem}");
             }
         }
         Command::Folder(FolderCommand::Delete {

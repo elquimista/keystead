@@ -560,7 +560,9 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `panel` draws quick search or the notification icon's panel instead of the window, with
 `query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
-`none`) shows a drag over one; `archivefolder=<folder>` archives one first, and
+`none`, or `heading` for the Folders heading) shows a drag over one;
+`movefolder=<folder>|<parent>` drops a folder into another (nothing after the bar: out to
+the top), asking first if anyone else can open it; `archivefolder=<folder>` archives one first, and
 `askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `picture`
 sets a made-up picture of yours (with `locked`, the lock screen shows it), `lockedme`
 shows the lock screen with your initials, and `picturemenu` opens Change picture's menu.
