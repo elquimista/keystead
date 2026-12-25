@@ -126,6 +126,18 @@ internal sealed partial class AppModel
             secret = RandomNumberGenerator.GetBytes(32);
             var next = secret;
             var updated = device;
+            if (device.WithoutTpm)
+            {
+                // The password opens this PC's keys, so it's you; then they're sealed again
+                // with the new secret beside the account's.
+                var (typed, sealedAgain) = await AskPasswordAsync("change your Recovery Kit", offerHello: false,
+                    password => SealAgainAsync(device, password, password, next));
+                if (!typed)
+                {
+                    return;
+                }
+                updated = updated with { SoftwareKeys = sealedAgain };
+            }
             if (device.HasPassword)
             {
                 // The password's key opens the account's secret, so it's you; then wraps the new one.
@@ -291,7 +303,11 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
-            if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
+            if (device.SoftwareKeys is { } keys)
+            {
+                store.Save(device with { SoftwareKeys = AfterKitChange(keys, done: true) });
+            }
+            else if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
             {
                 store.Save(device with
                 {
@@ -315,7 +331,11 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
-            if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
+            if (device.SoftwareKeys is { } keys)
+            {
+                store.Save(device with { SoftwareKeys = AfterKitChange(keys, done: false) });
+            }
+            else if (device.NewAccountSecret is not null || device.NewPasswordSecret is not null)
             {
                 store.Save(device with { NewAccountSecret = null, NewPasswordSecret = null });
             }

@@ -49,6 +49,15 @@ namespace Keystead;
 ///   Keystead.exe --nohello                       runs as on a PC without Windows Hello,
 ///                                                to try the Keystead password alone
 ///                                                (Debug builds only)
+///   Keystead.exe --notpm [tooold|notready]       runs as on a PC without a TPM, or with one
+///                                                Keystead can't use, to try setting up and
+///                                                unlocking without it (Debug builds only)
+///   Keystead.exe --notpmcheck <server> <setup code>
+///                                                with a throwaway server whose owner's change
+///                                                waits a few seconds: sets up, unlocks, changes
+///                                                the password and the Recovery Kit, joins and
+///                                                signs out as on PCs without a TPM (Debug
+///                                                builds only; NoTpmCheck)
 ///   Keystead.exe --demo                          opens the window on made-up logins,
 ///                                                without a server or Windows Hello (Debug
 ///                                                builds only)
@@ -76,6 +85,15 @@ public partial class App : Application
 {
     /// The icon by the clock and quick search, beside the window.
     private NotificationArea? notificationArea;
+
+#if DEBUG
+    private static TpmState PretendedTpm(string? state) => state switch
+    {
+        "tooold" => TpmState.TooOld,
+        "notready" => TpmState.NotReady,
+        _ => TpmState.Missing,
+    };
+#endif
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -210,6 +228,24 @@ public partial class App : Application
                     }
                     Shutdown(lines.Any(line => line.StartsWith("FAILED")) ? 1 : 0);
                 });
+                break;
+            case ["--notpm", .. var state]:
+                // As on a PC without a TPM. For trying it with a throwaway server.
+                if (!SingleInstance.Claim())
+                {
+                    Shutdown();
+                    return;
+                }
+                TpmStatus.Pretended = PretendedTpm(state.FirstOrDefault());
+                var withoutTpm = new AppModel();
+                var withoutTpmWindow = new MainWindow(withoutTpm);
+                withoutTpmWindow.Show();
+                StartNotificationArea(withoutTpm, withoutTpmWindow);
+                SingleInstance.Listen(() => notificationArea?.ShowWindow(), withoutTpmWindow.Quit);
+                break;
+            case ["--notpmcheck", var checkServer, var checkCode]:
+                Dispatcher.InvokeAsync(async () =>
+                    Shutdown(await NoTpmCheck.RunAsync(checkServer, checkCode, Console.WriteLine) ? 0 : 1));
                 break;
             case ["--nohello"]:
                 // As on a PC without Windows Hello: setting up offers the Keystead password
@@ -386,6 +422,23 @@ public partial class App : Application
         }
 #endif
 #if DEBUG
+        // tpm=<missing, tooold or notready>, with say=<taken, nottaken, owneronly,
+        // serverold or unknown>: the choice page as on a PC without a TPM. notpm: this PC was set up so.
+        if (Option("tpm") is { } tpmState)
+        {
+            model.ShowDemoTpm(PretendedTpm(tpmState), Option("say") switch
+            {
+                "nottaken" => AppModel.WithoutTpmSay.NotTaken,
+                "serverold" => AppModel.WithoutTpmSay.ServerTooOld,
+                "owneronly" => AppModel.WithoutTpmSay.OwnerOnly,
+                "unknown" => AppModel.WithoutTpmSay.Unknown,
+                _ => AppModel.WithoutTpmSay.Taken,
+            });
+        }
+        if (options.Contains("notpm"))
+        {
+            model.ShowDemoWithoutTpm();
+        }
         if (page == Phase.ChooseUnlock)
         {
             model.ShowDemoUnlockAction("Join");
@@ -465,6 +518,11 @@ public partial class App : Application
         {
             await model.CheckHealthAsync(quietly: true);
             model.ShowsIgnoredHealth = options.Contains("ignoredopen");
+        }
+        if (Option("person") is { } person)
+        {
+            await model.ReloadPeopleAsync();
+            model.SelectedPerson = model.PeopleRows.First(row => row.Name == person);
         }
         if (Option("search") is { } search)
         {

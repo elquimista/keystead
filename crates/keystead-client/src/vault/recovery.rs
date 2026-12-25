@@ -126,6 +126,7 @@ pub(super) struct RecoveryDuties {
 /// Nothing changes until the owner approves; sending again from the same device is fine.
 pub fn claim_recovery(line: &RecoveryLine, account: &NewAccount<'_>) -> Result<RecoveryClaim> {
     check_server_address(account.server)?;
+    super::check_key_storage(account, false)?;
     let keys = AccountKeys::derive(account.secret);
     let request = ClaimRecoveryRequest {
         token: line.token.trim().to_owned(),
@@ -133,6 +134,7 @@ pub fn claim_recovery(line: &RecoveryLine, account: &NewAccount<'_>) -> Result<R
         device_id: account.device_id,
         device_key: account.signer.public_key(),
         device_name: account.device_name.to_owned(),
+        key_storage: account.signer.key_storage(),
     };
     let claimed: RecoveryClaimed =
         match Client::new(account.server).post("/v1/recovery/claim", &request) {

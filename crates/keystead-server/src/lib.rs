@@ -495,6 +495,10 @@ const MIGRATIONS: &[&str] = &[
              sig_digest = NULL
          WHERE group_id = NEW.group_id AND revision = NEW.revision;
      END;",
+    // 30 (0.55.0): how each device keeps its keys, as its app says, so the owner knows of
+    // those protected by a password alone; also for one waiting on a recovery.
+    "ALTER TABLE devices ADD COLUMN key_storage TEXT;
+     ALTER TABLE recoveries ADD COLUMN key_storage TEXT;",
 ];
 
 /// Pre-serialized JSON payload with its weak ETag (`W/"<raw_tag>"`) and bare `raw_tag`.
@@ -988,6 +992,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/recover/challenge", post(accounts::recovery_challenge))
         .route("/v1/recover", post(accounts::recover))
         .route("/v1/devices", get(accounts::devices))
+        .route(
+            "/v1/software-devices",
+            get(accounts::software_devices).put(accounts::put_software_devices),
+        )
         .route("/v1/devices/key", put(accounts::replace_device_key))
         .route("/v1/devices/watch", put(accounts::put_watch_token))
         .route("/v1/devices/kit", get(accounts::kit_devices_watched))
@@ -1142,8 +1150,11 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn health() -> Json<Health> {
-    Json(Health {
+async fn health(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> Result<Json<Health>, ApiError> {
+    let mut conn = state.readers.acquire().await?;
+    Ok(Json(Health {
         status: "ok".into(),
         version: keystead_core::VERSION.into(),
         item_format: keystead_core::items::ITEM_FORMAT,
@@ -1154,7 +1165,8 @@ async fn health() -> Json<Health> {
         avatars: true,
         key_changes: true,
         device_names: true,
-    })
+        software_devices: Some(accounts::takes_software_devices(&mut conn).await?),
+    }))
 }
 
 /// How long the owner's change of their Recovery Kit waits before it takes effect: long

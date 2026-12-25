@@ -90,6 +90,11 @@ pub struct Health {
     /// 0.46.0 and later).
     #[serde(default)]
     pub device_names: bool,
+    /// Whether the team takes devices that keep their keys protected by a password alone
+    /// ([`KeyStorage::Password`]), as its owner decides; absent before 0.55.0, whose servers
+    /// don't know them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software_devices: Option<bool>,
 }
 
 fn item_format_1() -> u8 {
@@ -107,6 +112,9 @@ pub struct SetupRequest {
     /// A name to tell the device apart, like "Ana's MacBook Pro". Optional.
     #[serde(default)]
     pub device_name: String,
+    /// How the device keeps its keys, as its app says (0.55.0 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_storage: Option<KeyStorage>,
     /// The owner's own directory entry signature (the entry gets user id 1).
     pub approval: Bytes,
 }
@@ -199,6 +207,9 @@ pub struct AcceptInviteRequest {
     pub device_key: DevicePublicKey,
     #[serde(default)]
     pub device_name: String,
+    /// How the device keeps its keys, as its app says (0.55.0 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_storage: Option<KeyStorage>,
     /// With an invite whose line carries a key (0.18.0 and later): the key's proof of
     /// `keys`, 32 bytes, which the server lists with the new account until the owner
     /// approves it.
@@ -232,6 +243,9 @@ pub struct RecoverRequest {
     pub device_key: DevicePublicKey,
     #[serde(default)]
     pub device_name: String,
+    /// How the device keeps its keys, as its app says (0.55.0 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_storage: Option<KeyStorage>,
     pub signature: Bytes,
     /// For a device added from another one: the token of the transfer it got the account
     /// secret through (0.38.0 and later). Without one whose secret was claimed, the
@@ -259,6 +273,37 @@ pub enum AddedWith {
     Other,
 }
 
+/// How a device keeps its sign-in key and account secret, as its app says when it's added
+/// (0.55.0 and later). Nothing proves it: it tells a team's owner about devices whose apps
+/// are honest, which is all a server could know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyStorage {
+    /// In the device's security chip: a Secure Enclave or a TPM.
+    Hardware,
+    /// In software, protected by a password alone (see `software_keys`): a PC without a TPM.
+    Password,
+    /// A way a newer app knows.
+    #[serde(other)]
+    Other,
+}
+
+/// `GET /v1/software-devices` (owner, 0.55.0 and later): whether the team takes devices
+/// that keep their keys protected by a password alone, and who has one.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SoftwareDevices {
+    pub allowed: bool,
+    /// Everyone with such a device, in order, once each.
+    pub people: Vec<UserId>,
+}
+
+/// `PUT /v1/software-devices` (owner, 0.55.0 and later): takes such devices from now on, or
+/// no longer. Those added already stay.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct SoftwareDevicesRequest {
+    pub allowed: bool,
+}
+
 /// One of the signed-in user's devices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
@@ -272,6 +317,10 @@ pub struct DeviceInfo {
     /// How it was added; absent for devices added before servers kept it (0.38.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_with: Option<AddedWith>,
+    /// How it keeps its keys, as its app said; absent for the CLI and for devices added
+    /// before servers kept it (0.55.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_storage: Option<KeyStorage>,
 }
 
 /// `PUT /v1/devices/{id}/name` (0.46.0 and later): a new name for one of the signed-in
@@ -485,6 +534,9 @@ pub struct ClaimRecoveryRequest {
     pub device_key: DevicePublicKey,
     #[serde(default)]
     pub device_name: String,
+    /// How the device keeps its keys, as its app says (0.55.0 and later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_storage: Option<KeyStorage>,
 }
 
 /// Whose account a recovery token is for.

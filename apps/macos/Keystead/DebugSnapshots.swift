@@ -48,10 +48,18 @@ enum DebugSnapshots {
                     model.selectedUserID = nil
                     model.selectedInviteID = 7
                 }),
-                ("4-person-approved", { model.selectedUserID = 2 }),
+                ("4-person-approved", {
+                    model.section = .people
+                    model.selectedUserID = 2
+                }),
                 // Pat was removed and could see two of Olivia's logins.
                 ("4a-person-removed", { model.selectedUserID = 4 }),
-                ("5-person-you", { model.selectedUserID = 1 }),
+                ("5-person-you", {
+                    model.section = .people
+                    model.selectedUserID = 1
+                }),
+                // Its foot: the devices, and the owner's say about PCs without a security chip.
+                ("5-person-you-devices", { scrollDetailToEnd() }),
                 ("5a-recovery-kit", { model.sheet = .recoveryKit(afterSetup: false) }),
                 ("5b-kit-closed", { model.sheet = nil }),
                 ("5c-sign-out", { model.sheet = .signOut }),
@@ -2580,6 +2588,20 @@ enum DebugSnapshots {
         let clip = outline.enclosingScrollView?.contentView.bounds ?? .zero
         return "  sidebar: \(outline.numberOfRows) rows, \(rowViews.count) row views, top at \(Int(clip.minY))"
             + (problems.isEmpty ? ", all in place\n" : "\n" + problems.map { "    \($0)\n" }.joined())
+    }
+
+    /// Scrolls the detail column's form to its foot.
+    @MainActor
+    private static func scrollDetailToEnd() {
+        func all(in view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all)
+        }
+        guard let content = mainWindow()?.contentView,
+              let scroll = all(in: content).max(by: {
+                  $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
+              }), let document = scroll.documentView
+        else { return }
+        document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY : 0))
     }
 
     /// Scrolls the middle list so `row` is its first below the toolbar, as a person might.

@@ -15,11 +15,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use keystead_core::api::{
     AcceptInviteRequest, AddedWith, ApprovalRequest, ApproveRecoveryRequest, Challenge,
     ChallengeRequest, ClaimRecoveryRequest, DeviceInfo, DeviceList, DeviceNameRequest, Directory,
-    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KitDevices, ManagerlessFolder,
-    PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RecoveryClaimed,
-    RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest, Removal,
-    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session, SetupRequest, SignInRequest,
-    SignedRemoval, VERSION_HEADER, WATCH_HEADER, WatchTokenRequest, clean_device_name,
+    Enrolled, EscrowRequest, Invite, InviteRequest, Invites, KeyStorage, KitDevices,
+    ManagerlessFolder, PendingInvite, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest,
+    RecoveryClaimed, RecoveryInProgress, RecoveryStarted, RecoveryState, RecoveryTokenRequest,
+    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, Session, SetupRequest,
+    SignInRequest, SignedRemoval, SoftwareDevices, SoftwareDevicesRequest, VERSION_HEADER,
+    WATCH_HEADER, WatchTokenRequest, clean_device_name,
 };
 use keystead_core::directory::{
     DirectoryEntry, OwnerKeys, SignedBefore, verify_escrow_consent, verify_removal,
@@ -423,11 +424,16 @@ pub(crate) async fn setup(
         &request.device_key,
         &request.device_name,
         AddedWith::Setup,
+        request.key_storage,
     )
     .await?;
     sqlx::query("DELETE FROM settings WHERE name IN ('setup_code', 'setup_code_expires')")
         .execute(&mut *tx)
         .await?;
+    // An owner whose own PC has no security chip has decided that the team takes such.
+    if request.key_storage == Some(KeyStorage::Password) {
+        take_software_devices(&mut tx, true).await?;
+    }
     tx.commit().await?;
     state.caches.invalidate_directory();
     Ok(Json(Enrolled { user_id: owner }))
@@ -718,6 +724,7 @@ pub(crate) async fn accept_invite(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(gone)?;
+    check_key_storage(&mut tx, request.key_storage).await?;
     sqlx::query("UPDATE invites SET used = 1 WHERE token_hash = ?")
         .bind(&hash(&token)[..])
         .execute(&mut *tx)
@@ -743,6 +750,7 @@ pub(crate) async fn accept_invite(
         &request.device_key,
         &request.device_name,
         AddedWith::Invite,
+        request.key_storage,
     )
     .await?;
     tx.commit().await?;
@@ -870,6 +878,10 @@ pub(crate) async fn recover(
     if crate::kit_changes::kit_being_replaced(&mut tx, user).await? {
         return Err(crate::kit_changes::kit_replaced());
     }
+    // The owner always: with every other device lost, nobody could allow it for them.
+    if user != UserId(1) {
+        check_key_storage(&mut tx, request.key_storage).await?;
+    }
     let removed = make_room_for_device(&mut tx, user).await?;
     // From another device only with the token of a transfer of this account whose secret
     // was claimed just now, once; otherwise the secret came from the kit, as far as anyone
@@ -908,6 +920,7 @@ pub(crate) async fn recover(
         &request.device_key,
         &request.device_name,
         added_with,
+        request.key_storage,
     )
     .await?;
     tx.commit().await?;
@@ -974,7 +987,7 @@ pub(crate) async fn devices(
     auth: Auth,
 ) -> Result<Json<DeviceList>, ApiError> {
     let rows: Vec<DeviceRow> = sqlx::query_as(
-        "SELECT id, name, added_at, added_with FROM devices WHERE user_id = ?
+        "SELECT id, name, added_at, added_with, key_storage FROM devices WHERE user_id = ?
          ORDER BY COALESCE(added_at, 0), rowid",
     )
     .bind(auth.user_id.0)
@@ -987,11 +1000,12 @@ pub(crate) async fn devices(
     Ok(Json(DeviceList { devices }))
 }
 
-/// A device as `devices` stores it: id, name, when and how it was added.
-pub(crate) type DeviceRow = (String, String, Option<i64>, Option<String>);
+/// A device as `devices` stores it: id, name, when and how it was added, and how it keeps
+/// its keys.
+pub(crate) type DeviceRow = (String, String, Option<i64>, Option<String>, Option<String>);
 
 pub(crate) fn device_info(
-    (id, name, added_at, added_with): DeviceRow,
+    (id, name, added_at, added_with, key_storage): DeviceRow,
     current: DeviceId,
 ) -> Result<DeviceInfo, ApiError> {
     let device_id: DeviceId = id
@@ -1003,6 +1017,7 @@ pub(crate) fn device_info(
         name,
         added_at,
         added_with: added_with.as_deref().map(added_with_from),
+        key_storage: key_storage.as_deref().map(key_storage_from),
     })
 }
 
@@ -1656,7 +1671,7 @@ pub(crate) async fn start_recovery(
          ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
              expires_at = excluded.expires_at, approved = 0, encryption_key = NULL,
              signing_key = NULL, device_id = NULL, device_key = NULL, device_name = NULL,
-             kit_change = 0, started_at = NULL"
+             key_storage = NULL, kit_change = 0, started_at = NULL"
     )))
     .bind(user.0)
     .bind(&hash(&token)[..])
@@ -1907,6 +1922,7 @@ pub(crate) async fn claim_recovery(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(gone)?;
+    check_key_storage(&mut tx, request.key_storage).await?;
     match device_id {
         Some(device_id) => {
             if device_id != request.device_id.to_string()
@@ -1930,7 +1946,7 @@ pub(crate) async fn claim_recovery(
             }
             sqlx::query(
                 "UPDATE recoveries SET encryption_key = ?, signing_key = ?, device_id = ?,
-                     device_key = ?, device_name = ?
+                     device_key = ?, device_name = ?, key_storage = ?
                  WHERE user_id = ?",
             )
             .bind(&request.keys.encryption.0[..])
@@ -1938,6 +1954,7 @@ pub(crate) async fn claim_recovery(
             .bind(request.device_id.to_string())
             .bind(serde_json::to_string(&request.device_key)?)
             .bind(&device_name)
+            .bind(request.key_storage.and_then(key_storage_name))
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
@@ -1998,10 +2015,12 @@ pub(crate) async fn approve_recovery(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
         bool,
     );
     let claim: Option<Claim> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT encryption_key, signing_key, device_id, device_key, device_name, kit_change
+        "SELECT encryption_key, signing_key, device_id, device_key, device_name, key_storage,
+                kit_change
          FROM recoveries WHERE user_id = ? AND NOT approved AND expires_at > {NOW}"
     )))
     .bind(user.0)
@@ -2013,6 +2032,7 @@ pub(crate) async fn approve_recovery(
         Some(device_id),
         Some(device_key),
         device_name,
+        key_storage,
         kit_change,
     ) = claim.ok_or(ApiError::NotFound)?
     else {
@@ -2127,6 +2147,7 @@ pub(crate) async fn approve_recovery(
             &serde_json::from_str(&device_key)?,
             device_name.as_deref().unwrap_or_default(),
             AddedWith::Help,
+            key_storage.as_deref().map(key_storage_from),
         )
         .await?;
     }
@@ -2284,6 +2305,94 @@ pub(crate) async fn require_owner(
     user_entry(conn, user).await?.ok_or(ApiError::NotFound)
 }
 
+/// How `devices` stores how a device keeps its keys; nothing for a way this server doesn't
+/// know.
+fn key_storage_name(key_storage: KeyStorage) -> Option<&'static str> {
+    match key_storage {
+        KeyStorage::Hardware => Some("hardware"),
+        KeyStorage::Password => Some("password"),
+        KeyStorage::Other => None,
+    }
+}
+
+fn key_storage_from(name: &str) -> KeyStorage {
+    match name {
+        "hardware" => KeyStorage::Hardware,
+        "password" => KeyStorage::Password,
+        _ => KeyStorage::Other,
+    }
+}
+
+/// Whether the team takes devices that keep their keys protected by a password alone. No,
+/// until its owner says so.
+pub(crate) async fn takes_software_devices(conn: &mut SqliteConnection) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM settings WHERE name = 'software_devices')",
+        )
+        .fetch_one(conn)
+        .await?,
+    )
+}
+
+async fn take_software_devices(conn: &mut SqliteConnection, allowed: bool) -> Result<(), ApiError> {
+    sqlx::query(if allowed {
+        "INSERT OR IGNORE INTO settings (name, value) VALUES ('software_devices', '1')"
+    } else {
+        "DELETE FROM settings WHERE name = 'software_devices'"
+    })
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Refuses a device that says a password alone protects its keys, unless the team takes such.
+async fn check_key_storage(
+    conn: &mut SqliteConnection,
+    key_storage: Option<KeyStorage>,
+) -> Result<(), ApiError> {
+    if key_storage == Some(KeyStorage::Password) && !takes_software_devices(conn).await? {
+        return Err(ApiError::Forbidden(
+            "this team doesn't take computers without a security chip (TPM). Its owner can \
+             allow them"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `GET /v1/software-devices`: whether the team takes such devices, and who has one. Owner
+/// only.
+pub(crate) async fn software_devices(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> Result<Json<SoftwareDevices>, ApiError> {
+    let mut conn = state.readers.acquire().await?;
+    require_owner(&mut conn, auth.user_id).await?;
+    let people: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM devices WHERE key_storage = 'password' ORDER BY user_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(Json(SoftwareDevices {
+        allowed: takes_software_devices(&mut conn).await?,
+        people: people.into_iter().map(UserId).collect(),
+    }))
+}
+
+/// `PUT /v1/software-devices`: takes such devices from now on, or no longer. Owner only.
+pub(crate) async fn put_software_devices(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(request): Json<SoftwareDevicesRequest>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.writer.begin().await?;
+    require_owner(&mut tx, auth.user_id).await?;
+    take_software_devices(&mut tx, request.allowed).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn add_device(
     conn: &mut SqliteConnection,
     device_id: DeviceId,
@@ -2291,6 +2400,7 @@ async fn add_device(
     key: &DevicePublicKey,
     name: &str,
     added_with: AddedWith,
+    key_storage: Option<KeyStorage>,
 ) -> Result<(), ApiError> {
     let name = clean_device_name(name);
     check_device_name_length(&name)?;
@@ -2302,14 +2412,15 @@ async fn add_device(
         return Err(ApiError::Conflict("device id already registered".into()));
     }
     sqlx::query(
-        "INSERT INTO devices (id, user_id, public_key, name, added_at, added_with)
-         VALUES (?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), ?)",
+        "INSERT INTO devices (id, user_id, public_key, name, added_at, added_with, key_storage)
+         VALUES (?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), ?, ?)",
     )
     .bind(device_id.to_string())
     .bind(user.0)
     .bind(serde_json::to_string(key)?)
     .bind(&name)
     .bind(added_with_name(added_with))
+    .bind(key_storage.and_then(key_storage_name))
     .execute(conn)
     .await?;
     Ok(())
@@ -2347,7 +2458,7 @@ pub(crate) async fn kit_devices(
     device: DeviceId,
 ) -> Result<Vec<DeviceInfo>, ApiError> {
     let rows: Vec<DeviceRow> = sqlx::query_as(
-        "SELECT id, name, added_at, added_with FROM devices
+        "SELECT id, name, added_at, added_with, key_storage FROM devices
          WHERE user_id = ?1 AND added_with = 'kit'
            AND (COALESCE(added_at, 0), rowid) >
                (SELECT COALESCE(added_at, 0), rowid FROM devices WHERE id = ?2)

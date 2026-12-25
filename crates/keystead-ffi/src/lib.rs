@@ -16,16 +16,18 @@ use keystead_client::SettingsSaved as CoreSettingsSaved;
 use keystead_client::{
     EditOutcome, GroupShareRow, InviteInfo, MemberRow, NewAccount, ShareWith, SyncSummary,
 };
-use keystead_core::api::Role as CoreRole;
+use keystead_core::api::{KeyStorage, Role as CoreRole};
 use keystead_core::encoding::Bytes;
 use keystead_core::ids::{DeviceId, ItemId, UserId};
 use keystead_core::items::{
     CustomField, Details, Overview, Related, ShownField, SignIn, fields_in_order, split_fields,
 };
 use keystead_core::keys::{
-    AccountSecret, DeviceKeyScheme, DevicePublicKey, WindowsHello, WindowsPassword, WrappedKey,
+    AccountSecret, DeviceKeyScheme, DevicePublicKey, SoftwareDeviceKey, WindowsHello,
+    WindowsPassword, WrappedKey,
 };
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
+use keystead_core::software_keys::{SoftwareKeys, SoftwareKeysError};
 
 uniffi::setup_scaffolding!();
 
@@ -69,13 +71,146 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for CoreError {
 }
 
 /// The device's sign-in key. The Mac app implements it with a Secure Enclave key, the
-/// Windows app with a key in the TPM.
+/// Windows app with a key in the TPM or, on a PC without one, with a `SoftwareSigner`.
 #[uniffi::export(with_foreign)]
 pub trait DeviceSigner: Send + Sync {
-    /// The public key, SEC1-encoded (65 bytes, uncompressed).
+    /// The public key: P-256, SEC1-encoded (65 bytes, uncompressed), for a key in a security
+    /// chip; or a `SoftwareSigner`'s, Ed25519 (32 bytes).
     fn public_key(&self) -> Vec<u8>;
-    /// An ECDSA P-256 signature with SHA-256 over `message`, as raw r‖s (64 bytes).
+    /// An ECDSA P-256 signature with SHA-256 over `message`, as raw r‖s (64 bytes); or a
+    /// `SoftwareSigner`'s, Ed25519 (64 bytes).
     fn sign(&self, message: Vec<u8>) -> Result<Vec<u8>, CoreError>;
+}
+
+/// An Ed25519 public key's length, in bytes.
+const SOFTWARE_KEY_LENGTH: usize = 32;
+
+/// The sign-in key of a device without a security chip: made and used here, and kept only
+/// sealed for its password (`seal_software_keys`). The app's `DeviceSigner` passes it on.
+#[derive(uniffi::Object)]
+pub struct SoftwareSigner(SoftwareDeviceKey);
+
+#[uniffi::export]
+impl SoftwareSigner {
+    /// A new key.
+    #[uniffi::constructor]
+    pub fn generate() -> Self {
+        Self(SoftwareDeviceKey::generate())
+    }
+
+    pub fn public_key(&self) -> Vec<u8> {
+        self.0.public().key.0
+    }
+
+    pub fn sign(&self, message: Vec<u8>) -> Vec<u8> {
+        self.0.sign(&message).0
+    }
+}
+
+/// A device's keys, opened with its password (`open_software_keys`).
+#[derive(uniffi::Record)]
+pub struct OpenedSoftwareKeys {
+    pub signer: Arc<SoftwareSigner>,
+    pub account_secret: Vec<u8>,
+    /// While a change of the Recovery Kit started on this device waits: its new secret.
+    pub new_account_secret: Option<Vec<u8>>,
+}
+
+/// What's wrong with `password` for protecting a device's keys on its own, in words for
+/// under its field; nil if nothing is.
+#[uniffi::export]
+pub fn device_password_problem(password: String) -> Option<String> {
+    keystead_client::device_password_problem(&password)
+}
+
+/// A password for a device's keys on their own, easy to type: five unrelated words.
+#[uniffi::export]
+pub fn suggest_device_password() -> String {
+    keystead_core::software_keys::suggest_password().to_string()
+}
+
+/// Seals a device's keys for `password`, on one without a security chip, as JSON for the app
+/// to keep (docs/format.md, "Keys without a security chip"). Takes about a second.
+#[uniffi::export]
+pub fn seal_software_keys(
+    password: String,
+    signer: Arc<SoftwareSigner>,
+    account_secret: Vec<u8>,
+    new_account_secret: Option<Vec<u8>>,
+) -> Result<String, CoreError> {
+    if let Some(problem) = device_password_problem(password.clone()) {
+        return Err(CoreError::InvalidInput { message: problem });
+    }
+    let secret = account_secret_from(account_secret)?;
+    let new_secret = new_account_secret.map(account_secret_from).transpose()?;
+    let sealed = SoftwareKeys::seal(&password, &signer.0, &secret, new_secret.as_ref())
+        .map_err(|error| invalid(&error.to_string()))?;
+    serde_json::to_string(&sealed).map_err(|error| CoreError::Failed {
+        message: error.to_string(),
+    })
+}
+
+/// Opens a device's keys sealed by `seal_software_keys`; `WrongPassphrase` if the password
+/// isn't the one. Takes about a second, as every guess would.
+#[uniffi::export]
+pub fn open_software_keys(
+    sealed: String,
+    password: String,
+) -> Result<OpenedSoftwareKeys, CoreError> {
+    let sealed: SoftwareKeys = serde_json::from_str(&sealed).map_err(|_| CoreError::Failed {
+        message: SoftwareKeysError::Unreadable.to_string(),
+    })?;
+    let opened = sealed.open(&password).map_err(|error| match error {
+        SoftwareKeysError::WrongPassword => CoreError::WrongPassphrase {
+            message: error.to_string(),
+        },
+        _ => CoreError::Failed {
+            message: error.to_string(),
+        },
+    })?;
+    Ok(OpenedSoftwareKeys {
+        signer: Arc::new(SoftwareSigner(opened.sign_in_key)),
+        account_secret: opened.account_secret.as_bytes().to_vec(),
+        new_account_secret: opened
+            .new_account_secret
+            .map(|secret| secret.as_bytes().to_vec()),
+    })
+}
+
+/// A change of the Recovery Kit started on this device is over: `sealed` with the new
+/// account secret as the account's if it's `done`, otherwise without it. Needs no password.
+#[uniffi::export]
+pub fn software_keys_after_kit_change(sealed: String, done: bool) -> Result<String, CoreError> {
+    let failed = |message: String| CoreError::Failed { message };
+    let sealed: SoftwareKeys = serde_json::from_str(&sealed)
+        .map_err(|_| failed(SoftwareKeysError::Unreadable.to_string()))?;
+    serde_json::to_string(&sealed.after_kit_change(done)).map_err(|error| failed(error.to_string()))
+}
+
+/// The server an invite, a recovery line or another device's setup line names; nil if
+/// `text` is none of them.
+#[uniffi::export]
+pub fn server_in_line(text: String) -> Option<String> {
+    InviteInfo::parse(&text)
+        .map(|invite| invite.server)
+        .or_else(|_| keystead_client::DeviceSetupLine::parse(&text).map(|line| line.server))
+        .ok()
+        .or_else(|| recovery_line(&text).ok().map(|line| line.server))
+}
+
+/// Whether the team on `server` takes devices without a security chip (0.55.0 and later),
+/// asked before anything is set up; nil if its server is older and doesn't know them.
+#[uniffi::export]
+pub fn takes_software_devices(server: String) -> Result<Option<bool>, CoreError> {
+    Ok(keystead_client::takes_software_devices(&server)?)
+}
+
+/// Whether the team takes devices without a security chip, and who has one: for its owner.
+#[derive(uniffi::Record)]
+pub struct SoftwareDevices {
+    pub allowed: bool,
+    /// Everyone with such a device, by id.
+    pub people: Vec<i64>,
 }
 
 /// Presents a Swift signer to the client library.
@@ -83,10 +218,24 @@ struct SignerAdapter(Arc<dyn DeviceSigner>);
 
 impl keystead_client::DeviceSigner for SignerAdapter {
     fn public_key(&self) -> DevicePublicKey {
+        let key = self.0.public_key();
         DevicePublicKey {
-            scheme: DeviceKeyScheme::EcdsaP256Sha256,
-            key: Bytes(self.0.public_key()),
+            scheme: if key.len() == SOFTWARE_KEY_LENGTH {
+                DeviceKeyScheme::Ed25519
+            } else {
+                DeviceKeyScheme::EcdsaP256Sha256
+            },
+            key: Bytes(key),
         }
+    }
+
+    /// Only a `SoftwareSigner` has an Ed25519 key: security chips make P-256 ones.
+    fn key_storage(&self) -> Option<KeyStorage> {
+        Some(if self.0.public_key().len() == SOFTWARE_KEY_LENGTH {
+            KeyStorage::Password
+        } else {
+            KeyStorage::Hardware
+        })
     }
 
     fn sign(&self, message: &[u8]) -> anyhow::Result<Bytes> {
@@ -318,6 +467,8 @@ pub struct AccountDevice {
     /// `device` (from another of the account's devices) or `help` (recovering with the
     /// owner's help); empty when the server didn't keep it (before 0.38.0).
     pub added_with: String,
+    /// Its keys are protected by a password alone: it has no security chip.
+    pub password_only: bool,
 }
 
 impl From<keystead_client::DeviceRow> for AccountDevice {
@@ -337,6 +488,7 @@ impl From<keystead_client::DeviceRow> for AccountDevice {
                 Some(AddedWith::Other) | None => "",
             }
             .to_owned(),
+            password_only: device.password_only,
         }
     }
 }
@@ -1516,6 +1668,23 @@ impl Vault {
         Ok(self
             .vault()?
             .rename_device(device_id_from(&device_id)?, &name)?)
+    }
+
+    /// Whether the team takes devices without a security chip, and who has one (owner
+    /// only); nil if the server is older than 0.55.0.
+    pub fn software_devices(&self) -> Result<Option<SoftwareDevices>, CoreError> {
+        Ok(self
+            .vault()?
+            .software_devices()?
+            .map(|devices| SoftwareDevices {
+                allowed: devices.allowed,
+                people: devices.people.into_iter().map(|user| user.0).collect(),
+            }))
+    }
+
+    /// Takes such devices from now on, or no longer (owner only). Those added already stay.
+    pub fn take_software_devices(&self, allowed: bool) -> Result<(), CoreError> {
+        Ok(self.vault()?.take_software_devices(allowed)?)
     }
 
     /// Starts adding another device to this account; returns the setup line to copy to it.

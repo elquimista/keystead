@@ -114,6 +114,11 @@ internal interface ILoginSource
     /// The invites nobody has used yet (owner only), oldest first; null if the server is
     /// older than 0.16.0 and doesn't list them.
     PendingInvitation[]? PendingInvites();
+    /// Whether the team takes devices without a security chip, and who has one (owner only);
+    /// null if the server is older than 0.55.0.
+    SoftwareDevices? SoftwareDevices();
+    /// Takes such devices from now on, or no longer (owner only).
+    void TakeSoftwareDevices(bool allowed);
     /// A single-use invite (owner only); `name` is how the new person appears.
     Invitation Invite(string name);
     /// Stops an invite nobody has used working (owner only).
@@ -308,6 +313,8 @@ internal sealed class VaultSource(Vault vault) : ILoginSource
     public void SetAvatar(byte[] png) => vault.SetAvatar(png);
     public void RemoveAvatar() => vault.RemoveAvatar();
     public PendingInvitation[]? PendingInvites() => vault.PendingInvites();
+    public SoftwareDevices? SoftwareDevices() => vault.SoftwareDevices();
+    public void TakeSoftwareDevices(bool allowed) => vault.TakeSoftwareDevices(allowed);
     public Invitation Invite(string name) => vault.Invite(name);
     public void RevokeInvite(long id) => vault.RevokeInvite(id);
     public string Approve(long userId, string fingerprint) => vault.Approve(userId, fingerprint);

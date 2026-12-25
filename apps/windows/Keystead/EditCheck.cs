@@ -975,12 +975,12 @@ internal static class EditCheck
             setting.Message = "Couldn't reach the server.";
             return Task.CompletedTask;
         }
-        await setting.ChooseUnlockAsync("Set up", StopsSettingUp);
+        await setting.ChooseUnlockAsync("Set up", StopsSettingUp, null);
         Check(setting.Phase == Phase.ChooseUnlock && setting.UnlockActionName == "Set up" && setUp == 0,
             "a setup form goes on to choosing how to unlock, whose button says what the form does");
         setting.LeaveUnlockChoice();
         Check(setting.Phase == Phase.NewServer && setUp == 0, "Back goes from the choice to the form, setting up nothing");
-        await setting.ChooseUnlockAsync("Set up", StopsSettingUp);
+        await setting.ChooseUnlockAsync("Set up", StopsSettingUp, null);
         await setting.FinishChoosingUnlockAsync("a Keystead password");
         Check(setUp == 1 && setting.Phase == Phase.NewServer && setting.Message == "Couldn't reach the server.",
             "setting up that stops goes back to the form it came from, which says why");

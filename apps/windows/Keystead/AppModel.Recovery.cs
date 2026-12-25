@@ -31,7 +31,7 @@ internal sealed partial class AppModel
     /// they've approved, until finishing works (Windows Hello cancelled, say), so the owner
     /// needn't start over.
     private sealed record NewKeys(
-        string Line, byte[] Secret, string DeviceId, string KeyName, TpmSigner Signer, string? Password);
+        string Line, byte[] Secret, string DeviceId, string KeyName, SignInKey Signer, string? Password);
 
     private NewKeys? waitingKeys;
     private bool ownerApproved;
@@ -93,13 +93,13 @@ internal sealed partial class AppModel
         var secret = RandomNumberGenerator.GetBytes(32);
         var deviceId = KeysteadFfiMethods.NewDeviceId();
         var keyName = AppIdentity.SignInKeyName(deviceId);
-        TpmSigner? signer = null;
+        SignInKey? signer = null;
         var wait = new CancellationTokenSource();
         ownerWait = wait;
         try
         {
             Show("Sending your new keys…");
-            signer = TpmSigner.Create(keyName);
+            signer = MakeSignInKey(keyName);
             var publicSigner = signer;
             // Claiming takes only the sign-in key's public half: no Windows Hello yet.
             Claim = await Task.Run(() => KeysteadFfiMethods.ClaimRecovery(
@@ -146,11 +146,11 @@ internal sealed partial class AppModel
         ownerWait?.Cancel();
     }
 
-    private void ForgetNewKeys(byte[] secret, string keyName, TpmSigner? signer)
+    private void ForgetNewKeys(byte[] secret, string keyName, SignInKey? signer)
     {
         CryptographicOperations.ZeroMemory(secret);
         signer?.Dispose();
-        TpmSigner.Delete(keyName);
+        DeleteSignInKey(keyName);
         waitingKeys = null;
         ownerApproved = false;
         Claim = null;
@@ -207,7 +207,7 @@ internal sealed partial class AppModel
             {
                 Show("Making your Keystead password's key…");
             }
-            var made = await MakeUnlockKeysAsync(keys.DeviceId, keys.KeyName, keys.Secret, keys.Password);
+            var made = await MakeUnlockKeysAsync(keys.DeviceId, keys.KeyName, keys.Secret, keys.Password, keys.Signer);
             Show("Recovering your account…");
             store.Save(made);
             Vault opened;
@@ -431,6 +431,11 @@ internal sealed partial class AppModel
                 new("d1", Environment.MachineName, "This PC", true, Environment.MachineName),
                 new("d2", "Sam's MacBook Air", "Added 3/14/2025", false, "Sam's MacBook Air"),
             ];
+            if (WithoutTpm)
+            {
+                Devices = [Devices[0] with { Detail = "This PC · No TPM" }, .. Devices.Skip(1)];
+            }
+            ShowSoftwareDevices(IsOwner ? source?.SoftwareDevices() : null);
             return;
         }
 #endif
@@ -447,14 +452,19 @@ internal sealed partial class AppModel
                 .Select(device => new DeviceRow(
                     device.DeviceId,
                     device.Name.Length > 0 ? device.Name : "A device without a name",
-                    device.Current ? "This PC"
+                    device.Current ? device.PasswordOnly ? "This PC · No TPM" : "This PC"
                         : device.AddedAt is { } at
                             ? $"Added {DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime:d}"
                                 + (device.AddedWith == "kit" ? " with the Recovery Kit" : "")
-                        : "",
+                                + (device.PasswordOnly ? " · No TPM" : "")
+                        : device.PasswordOnly ? "No TPM" : "",
                     device.Current,
                     device.Name))
                 .ToList();
+            if (IsOwner && source is { } from)
+            {
+                ShowSoftwareDevices(await Task.Run(from.SoftwareDevices));
+            }
         }
         catch (Exception error)
         {
@@ -637,7 +647,7 @@ internal sealed partial class AppModel
     public void ShowDemoKitDevice()
     {
         var at = DateTime.Today.AddHours(14).AddMinutes(2);
-        KitDevices = [new AccountDevice("d3", "MacBook Pro", new DateTimeOffset(at).ToUnixTimeSeconds(), false, "kit")];
+        KitDevices = [new AccountDevice("d3", "MacBook Pro", new DateTimeOffset(at).ToUnixTimeSeconds(), false, "kit", false)];
     }
 #endif
 

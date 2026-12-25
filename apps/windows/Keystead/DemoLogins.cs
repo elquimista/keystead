@@ -381,6 +381,24 @@ internal sealed class DemoLogins : ILoginSource
         }
     }
 
+    private bool takesSoftwareDevices = true;
+
+    public SoftwareDevices? SoftwareDevices()
+    {
+        lock (gate)
+        {
+            return new(takesSoftwareDevices, [3]);
+        }
+    }
+
+    public void TakeSoftwareDevices(bool allowed)
+    {
+        lock (gate)
+        {
+            takesSoftwareDevices = allowed;
+        }
+    }
+
     public Invitation Invite(string name)
     {
         lock (gate)

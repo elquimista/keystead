@@ -23,7 +23,12 @@ internal static class AppIdentity
 
     /// Where this build keeps its files: `%LOCALAPPDATA%\Keystead`, or `Keystead Dev`.
     /// Only the Windows user can read their local app data folder.
+#if DEBUG
+    /// `--notpmcheck` uses one of its own.
+    public static string Folder { get; internal set; } = Path.Combine(
+#else
     public static string Folder { get; } = Path.Combine(
+#endif
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
 
     /// This build's key in Windows Hello, one per Windows user.

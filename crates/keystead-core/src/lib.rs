@@ -17,6 +17,7 @@ pub mod keys;
 pub mod otp;
 pub mod settings;
 pub mod shares;
+pub mod software_keys;
 
 use std::fmt;
 

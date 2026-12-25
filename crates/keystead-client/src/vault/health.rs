@@ -8,6 +8,7 @@ use anyhow::Result;
 use keystead_core::api::{PasswordAges, Role};
 use keystead_core::ids::ItemId;
 use keystead_core::settings::HealthProblem;
+use keystead_core::software_keys::MIN_PASSWORD;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 use zxcvbn::{Score, zxcvbn};
@@ -178,6 +179,18 @@ fn weak(password: &str, inputs: &[String; 3]) -> bool {
         zxcvbn(password, &inputs).score(),
         Score::Three | Score::Four
     )
+}
+
+/// What's wrong with `password` for protecting a device's keys on its own, on one without a
+/// security chip, or None: too short, or one zxcvbn estimates falls within 10^10 guesses.
+/// Someone with a copy of the disk can guess as long as they like.
+pub fn device_password_problem(password: &str) -> Option<String> {
+    if password.chars().count() < MIN_PASSWORD {
+        return Some(format!("Use at least {MIN_PASSWORD} characters."));
+    }
+    (zxcvbn(password, &["keystead"]).score() != Score::Four).then(|| {
+        "That's too easy to guess. Add a few unrelated words, or let Keystead make one.".to_owned()
+    })
 }
 
 /// How each of `members`, logins with the same password, is named to the others: by its

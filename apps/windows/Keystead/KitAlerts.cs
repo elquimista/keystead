@@ -203,6 +203,6 @@ internal sealed class KitAlerts
     /// `--kitalerttest` (Debug builds): shows a made-up notification right away, to see it.
     public void ShowTest() => Show(new AccountDevice(
         "00000000-0000-4000-8000-0000000000d3", "MacBook Pro",
-        new DateTimeOffset(DateTime.Today.AddHours(14).AddMinutes(2)).ToUnixTimeSeconds(), false, "kit"));
+        new DateTimeOffset(DateTime.Today.AddHours(14).AddMinutes(2)).ToUnixTimeSeconds(), false, "kit", false));
 #endif
 }

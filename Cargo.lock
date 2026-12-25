@@ -1780,6 +1780,7 @@ dependencies = [
  "hpke",
  "p256",
  "rand 0.8.8",
+ "rust-argon2",
  "serde",
  "serde_json",
  "sha2 0.10.9",

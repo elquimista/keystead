@@ -325,6 +325,17 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   each. Forgot it? Windows Hello still unlocks, and the Recovery Kit brings the account
   back. `--check` makes such a key, has a wrong password refused and opens the vault with
   the right one.
+- **PCs without a TPM** (0.55.0 and later). Choose how to unlock looks for the TPM first
+  (`TpmStatus`: Windows' TPM service, then whether it keeps keys in it) and says whether
+  there's none, it's a TPM 1.2, or Windows can't use it now, with how to turn one on and
+  Check again. If the team takes such PCs (`software_devices` in `/v1/health`, the owner's
+  setting on the account page under Devices; a new team always does, and an owner can always
+  recover on one), the PC can go on with a Keystead password alone: at least 15 characters
+  and hard to guess, or five random words from Suggest a password. The sign-in key is then an
+  Ed25519 one kept in the Rust core (`SoftwareSignInKey`), sealed with the account secret for
+  that password in `device.json`'s `software_keys` (docs/format.md, Keys without a security
+  chip). Windows Hello isn't offered there. Such devices say No TPM in the device list, and
+  the owner sees under People who has one. An older server says to update it.
 - **Updates**, as on the Mac (`Updates`): 10 seconds after opening, then whenever a day has
   passed (asked hourly, and when you come back to the window), the app asks GitHub for this
   repository's latest release, sending only its name and version as the user agent
@@ -405,7 +416,8 @@ the device's sign-in key:
   key, and the PC is added to the account again.
 - **The sign-in key**, `TpmSigner`, is an ECDSA P-256 key in the TPM, through Windows'
   Platform Crypto Provider, which can't be exported. The server takes it as it takes the
-  Mac's Secure Enclave key.
+  Mac's Secure Enclave key. On a PC without a TPM it's a `SoftwareSignInKey` instead (see PCs
+  without a TPM above).
 
 Everything else stays in `%LOCALAPPDATA%\Keystead`: the core's `profile.json` and the app's
 `device.json` (`DeviceStore`). Debug builds are "Keystead Dev", with their own folder
@@ -429,7 +441,8 @@ Snapdragon (Settings › System › About says which a PC has), two ways:
 Either way .NET is inside, so nothing else needs installing, and when a newer version is out,
 Keystead says so (in versions after 0.36.0).
 It needs Windows 10 version 2004 or later, or Windows 11, with
-Windows Hello (a PIN is enough) and a TPM, which every Windows 11 PC has.
+Windows Hello (a PIN is enough) and a TPM 2.0, which every Windows 11 PC has; without a TPM,
+see PCs without a TPM above.
 
 It isn't signed yet, so the first time each version's setup or portable exe opens, Windows
 says it protected your PC: choose **More info**, then **Run anyway**. The portable exe's first
@@ -607,7 +620,12 @@ with its window's settings, so try them there. `--demo
 --autolocktest` writes the time since the window was last used to stderr every second and
 locks after 5 seconds of it, as the Mac's `-autoLockTest` does. `--nohello` runs the app as
 on a PC without Windows Hello, so setting up with a throwaway server offers the Keystead
-password alone, and nothing shows Windows Hello's prompts. `--passwordtest` makes a
+password alone, and nothing shows Windows Hello's prompts. `--notpm` runs it as on a PC
+without a TPM (`--notpm tooold` with a TPM 1.2, `--notpm notready` with one Windows can't
+use). `--notpmcheck <server> <setup code>` goes through setting up, unlocking, changing the
+password and the Recovery Kit, joining, signing out and recovering as on such PCs, and prints
+each step: start its throwaway server with `KEYSTEAD_OWNER_CHANGE_WAIT=4`, so the kit's
+change is done in seconds. `--passwordtest` makes a
 Keystead password's TPM key, signs with the right password and a wrong one, and deletes it.
 
 To see how the window copes with a big team, as the Mac's `-demo big -measure` does,

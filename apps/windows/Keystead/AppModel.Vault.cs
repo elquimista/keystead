@@ -1247,7 +1247,7 @@ internal sealed partial class AppModel
 #if DEBUG
     /// Opens the window on a vault `--synctest` made, as unlocking does, saving no settings.
     /// It closes the vault and the key with it.
-    internal Task OpenForCheckAsync(Vault opened, TpmSigner keySigner)
+    internal Task OpenForCheckAsync(Vault opened, SignInKey keySigner)
     {
         Settings.Saves = false;
         return OpenedAsync(opened, keySigner);

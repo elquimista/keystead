@@ -139,6 +139,50 @@ change of the Recovery Kit started on that PC waits, its new secret is wrapped b
 too. `keystead-core` has a known answer for it
 (`windows_password_wrapping_matches_its_known_answer`).
 
+### Keys without a security chip
+
+(0.55.0 and later; `software_devices` in `GET /v1/health`.) A PC without a TPM that can make
+the keys above keeps the account secret and its sign-in key, an Ed25519 one, sealed for a
+Keystead password alone. Nothing stops someone with a copy of the PC's disk from trying
+passwords: that's what a TPM is for. So the password is longer, each try is made costly, and
+the team's owner decides whether such devices may join at all.
+
+- **The password** has at least 15 characters (NIST SP 800-63B-4's minimum for a password on
+  its own), counted as Unicode characters, and zxcvbn scores it 4 of 4. Apps suggest one of
+  five words picked at random from BIP 39's list, joined with hyphens (55 bits). Windows Hello
+  isn't offered: without a TPM its PIN could be guessed the same way, and it's short.
+- **The scheme**, `argon2id-hkdf-sha256-xchacha20poly1305`: Argon2id (RFC 9106, version 1.3)
+  turns the password, as UTF-8, and a random 32-byte salt into 32 bytes. HKDF-SHA256 with
+  those as input, the same salt and `info` = the part's context makes a key for each part,
+  sealed with it in XChaCha20-Poly1305 with a random nonce and associated data = the same
+  context, `transcript("keystead/software-keys/v1", part, memory in KiB, passes, lanes, salt)`,
+  the three numbers as 4 bytes each, big endian. The parts are `sign-in-key`,
+  `account-secret` and `new-account-secret`, 32 bytes each. No part opens as another, or with
+  another cost than it was sealed with.
+- **The cost** is kept beside them: 256 MiB, 3 passes and 4 lanes. Readers take 64 MiB to
+  2 GiB, 1 to 32 passes and 1 to 16 lanes, and refuse anything else before starting.
+- **On disk** it's one JSON object: `{"scheme", "cost": {"memory_kib", "passes", "lanes"},
+  "salt", "sign_in_key", "account_secret", "new_account_secret"}`, each part
+  `{"nonce", "ciphertext"}`. `new_account_secret` is there while a change of the Recovery Kit
+  started on that device waits. Once it's done, `account_secret` is left out and the new one
+  is the account's, as that happens without the password being asked; the next time the
+  password seals them, it's `account_secret` again. If the change ends undone, the new one goes.
+- **Changing the password** opens them with the old one and seals them again with a new salt.
+
+`keystead-core` has a known answer for it (`sealed_keys_match_their_known_answer`).
+
+**What the server knows.** A device being added says where its keys are kept in
+`key_storage`: `hardware` (a Secure Enclave or TPM) or `password` (as here); the command line
+and older apps leave it out. It's in `SetupRequest`, `AcceptInviteRequest`, `RecoverRequest`
+and `ClaimRecoveryRequest`, and `DeviceInfo` lists it. The server answers 403 for a
+`password` device unless the team takes them: off at first, on when the team is set up from
+such a device, and the owner's to change with `PUT /v1/software-devices`. The owner's own
+account can always be recovered on one, as nobody else could allow it for them. Turning it
+off keeps devices added already. It's a rule for honest apps: the server can't check where a key
+is kept, so a changed app could claim otherwise. `Health.software_devices` says whether the
+team takes them, before anything is set up; older servers leave it out, and apps then ask for
+the server to be updated rather than adding a device it wouldn't know to mark.
+
 ### Recovery kit
 
 The recovery kit is the account secret written as words, so a user can bring their account
@@ -160,7 +204,7 @@ A device registers a public key with one of these schemes:
 
 | Scheme | Key encoding | Signature encoding | Used by |
 | --- | --- | --- | --- |
-| `ed25519` | 32 bytes | 64 bytes | CLI |
+| `ed25519` | 32 bytes | 64 bytes | CLI; Windows without a TPM (see Keys without a security chip) |
 | `ecdsa-p256-sha256` | SEC1 (65-byte uncompressed) | raw r ‖ s, 64 bytes | macOS Secure Enclave; Windows TPM (Platform Crypto Provider) |
 
 To sign in, the device asks for a random challenge and signs
@@ -1131,6 +1175,8 @@ send the list.
 | `POST /v1/recover/challenge` | `RecoveryChallengeRequest` | `RecoveryChallenge` | A device with the account secret |
 | `POST /v1/recover` | `RecoverRequest` | `Enrolled` | A device with the account secret |
 | `GET /v1/devices` | | `DeviceList` | Members |
+| `GET /v1/software-devices` | | `SoftwareDevices` | Owner (0.55.0 and later) |
+| `PUT /v1/software-devices` | `SoftwareDevicesRequest` | 204 | Owner (0.55.0 and later) |
 | `PUT /v1/devices/watch` | `WatchTokenRequest` | 204 | The device signed in, for itself (0.39.0 and later) |
 | `GET /v1/devices/kit` | | `KitDevices` | A device's check token, in `Keystead-Watch` (0.39.0 and later) |
 | `DELETE /v1/devices/{id}` | | 204 | The device's own account, from another device |
@@ -1214,7 +1260,8 @@ and with website icons (0.27.0 and later) 8.
 Later
 servers add `membership` (see Signed members, Signed roles and Signed roles on items
 shared directly), `escrow` (see Escrow), `invite_keys` (see Approving with an invite's
-key) and `settings` (see Personal settings); a field left out means the server doesn't do
+key), `settings` (see Personal settings) and `software_devices` (see Keys without a security
+chip); a field left out means the server doesn't do
 that.
 
 **Setup.** The setup code works once, and (0.16.0 and later) for a day from the server's

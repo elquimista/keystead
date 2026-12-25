@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Keystead.Core;
@@ -15,6 +16,15 @@ internal sealed partial class AppModel
 {
     /// The shortest Keystead password, as the Mac's.
     public const int MinimumPassword = 8;
+    /// Without a TPM to stop guessing, as the core asks (`MIN_PASSWORD`).
+    public const int MinimumPasswordAlone = 15;
+
+    /// Why `password` won't do, for under its field, or null if it will. Without a TPM it has
+    /// to hold on its own, however long someone with a copy of the disk guesses.
+    public static string? PasswordTooWeak(string password, bool withoutTpm) =>
+        withoutTpm ? KeysteadFfiMethods.DevicePasswordProblem(password)
+        : password.Length < MinimumPassword ? $"Use at least {MinimumPassword} characters."
+        : null;
 
     // MARK: How this PC unlocks
 
@@ -62,8 +72,9 @@ internal sealed partial class AppModel
             if (store.IsEnrolled)
             {
                 var device = store.Load();
-                UnlocksWithPassword = device.HasPassword;
+                UnlocksWithPassword = device.HasPassword || device.WithoutTpm;
                 UnlocksWithHello = device.HasHello;
+                WithoutTpm = device.WithoutTpm;
             }
         }
         catch (Exception)
@@ -134,20 +145,25 @@ internal sealed partial class AppModel
     /// Goes on from a setup form to choosing how this PC will unlock, as every page that sets
     /// up a Mac continues to Choose How to Unlock: Windows Hello, or a Keystead password with
     /// it, or alone where Windows Hello isn't set up. `action` does what the form does, once
-    /// the choice is made.
-    public async Task ChooseUnlockAsync(string actionName, Func<Task> action)
+    /// the choice is made. On a PC without a TPM, the page says so and what to do, and whether
+    /// the team on `server` takes such PCs; the owner of a new one decides by going on, and
+    /// one `recovering` their account can always.
+    public async Task ChooseUnlockAsync(string actionName, Func<Task> action, string? server, bool newTeam = false,
+        bool recovering = false)
     {
         Message = null;
-        if (!TpmSigner.IsAvailable())
-        {
-            Message = "This PC has no TPM that Windows can keep keys in, which Keystead needs.";
-            return;
-        }
         await CheckHelloAsync();
         unlockForm = Phase;
         unlockAction = action;
         UnlockActionName = actionName;
-        Phase = Phase.ChooseUnlock;
+        unlockServer = server;
+        unlockNewTeam = newTeam;
+        unlockRecovering = recovering;
+        await CheckTpmAsync();
+        if (Phase == unlockForm)
+        {
+            Phase = Phase.ChooseUnlock;
+        }
     }
 
     /// Sets up as chosen: `password` null for Windows Hello alone. If setting up stops, the
@@ -158,11 +174,13 @@ internal sealed partial class AppModel
         {
             return;
         }
-        if (password is null && !HelloAvailable)
+        var withoutTpm = Tpm != TpmState.Ready;
+        if (withoutTpm ? password is null || !CanGoWithoutTpm : password is null && !HelloAvailable)
         {
             return;
         }
         setupPassword = password;
+        settingUpWithoutTpm = withoutTpm;
         try
         {
             await action();
@@ -170,6 +188,8 @@ internal sealed partial class AppModel
         finally
         {
             setupPassword = null;
+            // Recovering with help makes this PC's keys later, once the owner approves.
+            settingUpWithoutTpm = waitingKeys?.Signer is SoftwareSignInKey;
             if (Phase == Phase.ChooseUnlock)
             {
                 Phase = unlockForm;
@@ -191,8 +211,15 @@ internal sealed partial class AppModel
     /// and the Keystead password's, if `password` is given. Returns what `device.json` keeps.
     /// If one can't be made, neither is kept.
     private async Task<DeviceStore.Device> MakeUnlockKeysAsync(
-        string deviceId, string signInKey, byte[] secret, string? password)
+        string deviceId, string signInKey, byte[] secret, string? password, SignInKey signer)
     {
+        if (signer is SoftwareSignInKey software)
+        {
+            var withoutTpm = password ?? throw new InvalidOperationException("Choose a Keystead password first.");
+            return new DeviceStore.Device(deviceId, "", null, RandomNumberGenerator.GetBytes(32), null, null,
+                SoftwareKeys: await Task.Run(() => Wrapped(
+                    KeysteadFfiMethods.SealSoftwareKeys(withoutTpm, software.Signer, secret, null))));
+        }
         var device = new DeviceStore.Device(deviceId, signInKey, null, RandomNumberGenerator.GetBytes(32), null, null);
         if (password is null || HelloAvailable)
         {
@@ -280,6 +307,210 @@ internal sealed partial class AppModel
         }
     }
 
+    // MARK: Without a TPM
+
+    private bool withoutTpm;
+    /// This PC was set up without a TPM: the Keystead password alone protects its keys.
+    public bool WithoutTpm
+    {
+        get => withoutTpm;
+        private set => Set(ref withoutTpm, value);
+    }
+
+    /// What the team says about PCs without a TPM.
+    public enum WithoutTpmSay
+    {
+        /// Not asked, or the server couldn't be: `WithoutTpmProblem` says why.
+        Unknown,
+        Taken,
+        NotTaken,
+        /// Not taken, but recovering an account: the owner's is always.
+        OwnerOnly,
+        /// A server older than 0.55.0, which doesn't know them.
+        ServerTooOld,
+    }
+
+    private TpmState tpm;
+    /// The TPM, as the choice page last found it.
+    public TpmState Tpm
+    {
+        get => tpm;
+        private set => Set(ref tpm, value);
+    }
+
+    private WithoutTpmSay withoutTpmAnswer;
+    public WithoutTpmSay WithoutTpmAnswer
+    {
+        get => withoutTpmAnswer;
+        private set => Set(ref withoutTpmAnswer, value);
+    }
+
+    public bool CanGoWithoutTpm => WithoutTpmAnswer is WithoutTpmSay.Taken or WithoutTpmSay.OwnerOnly;
+
+    public string? WithoutTpmProblem { get; private set; }
+
+    private string? unlockServer;
+    private bool unlockNewTeam;
+    private bool unlockRecovering;
+    public bool SettingUpNewTeam => unlockNewTeam;
+    /// Setting up now without a TPM, as chosen.
+    private bool settingUpWithoutTpm;
+
+    /// Microsoft's page about checking for a TPM and turning it on.
+    public void OpenTpmHelp()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(TpmStatus.HelpPage) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception error)
+        {
+            Message = $"Couldn't open the page ({Describe(error)}).";
+        }
+    }
+
+    /// Looks for the TPM again, and if there's none to use, asks the team's server whether it
+    /// takes PCs without one.
+    public async Task CheckTpmAsync()
+    {
+        WithoutTpmProblem = null;
+        var say = WithoutTpmSay.Unknown;
+        var found = await Task.Run(TpmStatus.Now);
+        if (found != TpmState.Ready && unlockServer is { Length: > 0 } server)
+        {
+            try
+            {
+                say = await Task.Run(() => KeysteadFfiMethods.TakesSoftwareDevices(server)) switch
+                {
+                    null => WithoutTpmSay.ServerTooOld,
+                    false when unlockRecovering => WithoutTpmSay.OwnerOnly,
+                    false when !unlockNewTeam => WithoutTpmSay.NotTaken,
+                    _ => WithoutTpmSay.Taken,
+                };
+            }
+            catch (Exception error)
+            {
+                WithoutTpmProblem = Describe(error);
+            }
+        }
+        Tpm = found;
+        WithoutTpmAnswer = say;
+        Notify(nameof(WithoutTpmProblem));
+    }
+
+#if DEBUG
+    /// For snapshots: the choice page as on a PC without a TPM.
+    public void ShowDemoTpm(TpmState state, WithoutTpmSay say)
+    {
+        Tpm = state;
+        WithoutTpmAnswer = say;
+    }
+
+    /// For snapshots: a PC set up without a TPM.
+    public void ShowDemoWithoutTpm()
+    {
+        ShowDemoUnlockWays(password: true, hello: false, problem: null, asking: null);
+        WithoutTpm = true;
+    }
+#endif
+
+    private bool? takesSoftwareDevices;
+    /// Whether the team takes devices without a security chip, for its owner to decide; null
+    /// for anyone else, and on a server older than 0.55.0.
+    public bool? TakesSoftwareDevices
+    {
+        get => takesSoftwareDevices;
+        private set => Set(ref takesSoftwareDevices, value);
+    }
+
+    /// Everyone with such a device, by id, for the owner.
+    private HashSet<long> peopleWithSoftwareDevices = [];
+    public bool HasSoftwareDevice(long userId) => peopleWithSoftwareDevices.Contains(userId);
+
+    /// What the owner's account page and People show of it, as the server last said.
+    private void ShowSoftwareDevices(SoftwareDevices? devices)
+    {
+        peopleWithSoftwareDevices = [.. devices?.People ?? []];
+        TakesSoftwareDevices = devices?.Allowed;
+    }
+
+    /// Lets the team use devices without a security chip from now on, or no longer (owner
+    /// only). Those added already stay.
+    public async Task TakeSoftwareDevicesAsync(bool allowed)
+    {
+        if (source is not { } from)
+        {
+            return;
+        }
+        Message = null;
+        try
+        {
+            await Task.Run(() => from.TakeSoftwareDevices(allowed));
+            TakesSoftwareDevices = allowed;
+        }
+        catch (Exception error)
+        {
+            Message = Describe(error);
+            Notify(nameof(TakesSoftwareDevices));
+        }
+    }
+
+    /// This PC's sign-in key: in the TPM under `name`, or in software without one.
+    private SignInKey MakeSignInKey(string name) =>
+        settingUpWithoutTpm ? SoftwareSignInKey.Create() : TpmSigner.Create(name);
+
+    /// Deletes a sign-in key from the TPM, if one's there: a PC without one has none.
+    private static void DeleteSignInKey(string name)
+    {
+        if (name.Length > 0 && TpmStatus.Now() == TpmState.Ready)
+        {
+            TpmSigner.Delete(name);
+        }
+    }
+
+    /// This PC's keys, opened with the Keystead password alone. Each try takes about a
+    /// second, as every guess would, and waits longer after too many wrong ones, as with a
+    /// TPM. Throws `TpmPasswordKey.Refused`, with what to say under the field.
+    private Task<(byte[] Secret, byte[]? NewSecret, SignInKey Signer)> OpenWithoutTpmAsync(
+        DeviceStore.Device device, string password) =>
+        TryPasswordAsync(device, () =>
+        {
+            try
+            {
+                var opened = KeysteadFfiMethods.OpenSoftwareKeys(device.SoftwareKeys!.ToJsonString(), password);
+                return (opened.AccountSecret, opened.NewAccountSecret, (SignInKey)new SoftwareSignInKey(opened.Signer));
+            }
+            catch (CoreException.WrongPassphrase)
+            {
+                throw new TpmPasswordKey.WrongPassword();
+            }
+        });
+
+    /// This PC's keys, opened with `password` and sealed again for `newPassword`, with
+    /// `newSecret` in place of any new account secret there.
+    private async Task<JsonObject> SealAgainAsync(
+        DeviceStore.Device device, string password, string newPassword, byte[]? newSecret)
+    {
+        var (secret, waiting, key) = await OpenWithoutTpmAsync(device, password);
+        try
+        {
+            using (key)
+            {
+                var signer = ((SoftwareSignInKey)key).Signer;
+                return await Task.Run(() => Wrapped(
+                    KeysteadFfiMethods.SealSoftwareKeys(newPassword, signer, secret, newSecret ?? waiting)));
+            }
+        }
+        finally
+        {
+            Zero(secret);
+            Zero(waiting);
+        }
+    }
+
+    private static JsonObject AfterKitChange(JsonObject keys, bool done) =>
+        Wrapped(KeysteadFfiMethods.SoftwareKeysAfterKitChange(keys.ToJsonString(), done));
+
     private static JsonObject Wrapped(string json) => JsonNode.Parse(json)!.AsObject();
 
     /// Deletes this PC's unlocking keys: Windows Hello's and the Keystead password's.
@@ -306,8 +537,15 @@ internal sealed partial class AppModel
     /// The account secret, and its new one while a change of the Recovery Kit waits, from
     /// the Keystead password, which the TPM checks. Throws `TpmPasswordKey.Refused`, with what
     /// to say under the field, if it isn't the one or tries must wait.
-    private Task<(byte[] Secret, byte[]? NewSecret)> OpenWithPasswordAsync(DeviceStore.Device device, string password) =>
-        WithPasswordSignatureAsync(device, password, (signature, publicKey) =>
+    private async Task<(byte[] Secret, byte[]? NewSecret)> OpenWithPasswordAsync(DeviceStore.Device device, string password)
+    {
+        if (device.WithoutTpm)
+        {
+            var (opened, waitingSecret, signInKey) = await OpenWithoutTpmAsync(device, password);
+            signInKey.Dispose();
+            return (opened, waitingSecret);
+        }
+        return await WithPasswordSignatureAsync(device, password, (signature, publicKey) =>
         {
             var secret = KeysteadFfiMethods.UnwrapForWindowsPassword(
                 device.PasswordSecret!.ToJsonString(), signature, device.Challenge, publicKey);
@@ -316,6 +554,7 @@ internal sealed partial class AppModel
                 : null;
             return (secret, next);
         });
+    }
 
     /// The Keystead password key's signature over the challenge, which the TPM gives only for
     /// `password`, given to `use` with the key's public key, then forgotten. Throws
@@ -328,14 +567,7 @@ internal sealed partial class AppModel
         {
             throw new InvalidOperationException("This PC doesn't unlock with a Keystead password.");
         }
-        var wait = passwordWaitUntil - DateTime.UtcNow;
-        if (wait > TimeSpan.Zero)
-        {
-            throw new TpmPasswordKey.Refused(TooManyMisses(wait, device.HasHello));
-        }
-        try
-        {
-            var result = await Task.Run(() =>
+        return await TryPasswordAsync(device, () =>
             {
                 if (!TpmPasswordKey.Exists(name))
                 {
@@ -360,6 +592,20 @@ internal sealed partial class AppModel
                     CryptographicOperations.ZeroMemory(signature);
                 }
             });
+    }
+
+    /// Tries a password with `attempt`, unless tries must wait: from the fifth wrong one in a
+    /// row, each waits longer than the last.
+    private async Task<T> TryPasswordAsync<T>(DeviceStore.Device device, Func<T> attempt)
+    {
+        var wait = passwordWaitUntil - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero)
+        {
+            throw new TpmPasswordKey.Refused(TooManyMisses(wait, device.HasHello));
+        }
+        try
+        {
+            var result = await Task.Run(attempt);
             passwordMisses = 0;
             passwordWaitUntil = default;
             return result;
@@ -497,7 +743,7 @@ internal sealed partial class AppModel
     /// old key goes once the new one is saved. True once done; a message says why not.
     public async Task<bool> SetPasswordAsync(string password)
     {
-        if (Phase != Phase.Unlocked || password.Length < MinimumPassword)
+        if (Phase != Phase.Unlocked || PasswordTooWeak(password, WithoutTpm) is not null)
         {
             return false;
         }
@@ -516,6 +762,17 @@ internal sealed partial class AppModel
         try
         {
             var device = store.Load();
+            if (device.WithoutTpm)
+            {
+                var (typed, sealedAgain) = await AskPasswordAsync("change it", offerHello: false,
+                    current => SealAgainAsync(device, current, password, null));
+                if (typed)
+                {
+                    store.Save(device with { SoftwareKeys = sealedAgain });
+                    Noted("Changed your Keystead password.", secret: false);
+                }
+                return typed;
+            }
             var changing = device.HasPassword;
             if (await OpenSecretsAsync(device, changing ? "change your Keystead password" : "unlock with a Keystead password")
                 is not { } secrets)

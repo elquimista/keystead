@@ -28,10 +28,12 @@ pub use vault::{
     PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink,
     RenamedFolder, SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow,
     UndeletedMany, UserRow, Vault, WAIT_SECONDS, Waited, WebsiteIconJob, Whoami, archived_folders,
-    claim_recovery, finish_recovery, generate_password, generate_password_with, in_folder, join,
-    kit_devices_while_locked, recover, recovery_approved, recovery_progress, setup, tile_image_id,
+    claim_recovery, device_password_problem, finish_recovery, generate_password,
+    generate_password_with, in_folder, join, kit_devices_while_locked, recover, recovery_approved,
+    recovery_progress, setup, takes_software_devices, tile_image_id,
 };
 
+use keystead_core::api::KeyStorage;
 use keystead_core::encoding::Bytes;
 use keystead_core::keys::{DevicePublicKey, SoftwareDeviceKey};
 
@@ -39,6 +41,12 @@ use keystead_core::keys::{DevicePublicKey, SoftwareDeviceKey};
 pub trait DeviceSigner: Send + Sync {
     fn public_key(&self) -> DevicePublicKey;
     fn sign(&self, message: &[u8]) -> anyhow::Result<Bytes>;
+    /// How the device keeps this key and the account secret, for the server's device list
+    /// and the owner's say over devices without a security chip. None says nothing about it,
+    /// as the CLI does.
+    fn key_storage(&self) -> Option<KeyStorage> {
+        None
+    }
 }
 
 impl DeviceSigner for SoftwareDeviceKey {

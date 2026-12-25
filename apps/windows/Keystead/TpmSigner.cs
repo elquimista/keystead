@@ -7,7 +7,7 @@ namespace Keystead;
 /// Provider, so it can't be copied off the PC. It signs without asking; unlocking, with
 /// Windows Hello, is what stands before the core using it. The Mac app's counterpart is its
 /// Secure Enclave key.
-internal sealed class TpmSigner : DeviceSigner, IDisposable
+internal sealed class TpmSigner : SignInKey
 {
     private const string ProviderName = "Microsoft Platform Crypto Provider";
     private static readonly CngProvider Provider = new(ProviderName);
@@ -67,10 +67,10 @@ internal sealed class TpmSigner : DeviceSigner, IDisposable
     /// Whether the private key stays in the TPM: Windows refuses to export it.
     public bool IsNotExportable => key.ExportPolicy == CngExportPolicies.None;
 
-    public byte[] PublicKey() => (byte[])publicKey.Clone();
+    public override byte[] PublicKey() => (byte[])publicKey.Clone();
 
     /// Signs with SHA-256; .NET's ECDSA signatures are already raw r‖s, 64 bytes.
-    public byte[] Sign(byte[] message)
+    public override byte[] Sign(byte[] message)
     {
         try
         {
@@ -82,7 +82,7 @@ internal sealed class TpmSigner : DeviceSigner, IDisposable
         }
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         ecdsa.Dispose();
         key.Dispose();

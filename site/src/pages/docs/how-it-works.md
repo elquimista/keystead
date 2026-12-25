@@ -19,6 +19,7 @@ The secret never reaches the server. On each device it's kept wrapped by that de
 | --- | --- | --- |
 | Mac | Wrapped for a key in the Mac's Secure Enclave, which never leaves it | Touch ID or the Mac's password, or a Keystead password you choose |
 | Windows PC | Wrapped with a key from a Windows Hello signature; the PC's sign-in key is in its TPM | Windows Hello (PIN, face or fingerprint), or a Keystead password the TPM checks |
+| Windows PC without a TPM | Sealed for a long Keystead password with Argon2id, and the sign-in key with it. Only on teams whose owner allows it | That password alone |
 | Command line | On a Mac, in your login Keychain; elsewhere in a file only you can read, not encrypted | Your Mac login, or your user account |
 
 A second device gets the secret from one you already have, sealed so only the new device can open it, or from your [Recovery Kit](/docs/account/recovery-kit/): the same secret written as 24 words.
@@ -51,7 +52,7 @@ A server that can't read anything could still lie about whose key is whose. Keys
 
 ## Signing in
 
-Each device has its own sign-in key: in the Secure Enclave on a Mac, in the TPM on a Windows PC. To sign in it signs a random challenge from the server and gets a session that lasts 15 minutes, which it renews without its key for up to 24 hours. After that it signs in with its key again; on a Mac, Keystead locks and asks you to unlock rather than macOS asking out of the blue.
+Each device has its own sign-in key: in the Secure Enclave on a Mac, in the TPM on a Windows PC (or, on a PC without one, sealed for its Keystead password). To sign in it signs a random challenge from the server and gets a session that lasts 15 minutes, which it renews without its key for up to 24 hours. After that it signs in with its key again; on a Mac, Keystead locks and asks you to unlock rather than macOS asking out of the blue.
 
 ## What the server and Cloudflare can see
 

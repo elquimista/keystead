@@ -10,10 +10,10 @@ use keystead_client::http::Client;
 use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
     RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join,
-    kit_devices_while_locked, recover, setup,
+    kit_devices_while_locked, recover, setup, takes_software_devices,
 };
 use keystead_core::api::{
-    AddedWith, ApprovalRequest, EscrowRequest, PutItemRequest, Role, RoleRequest,
+    AddedWith, ApprovalRequest, EscrowRequest, KeyStorage, PutItemRequest, Role, RoleRequest,
 };
 use keystead_core::directory::{DirectoryEntry, escrow_consent};
 use keystead_core::encoding::Bytes;
@@ -669,6 +669,135 @@ fn team(fixture: &Fixture) -> Team {
         bob_secret,
         bob_signer,
     }
+}
+
+/// A device that says a password alone protects its keys, as a PC without a TPM does.
+struct PasswordOnly(SoftwareDeviceKey);
+
+impl DeviceSigner for PasswordOnly {
+    fn public_key(&self) -> DevicePublicKey {
+        self.0.public()
+    }
+
+    fn sign(&self, message: &[u8]) -> anyhow::Result<Bytes> {
+        Ok(self.0.sign(message))
+    }
+
+    fn key_storage(&self) -> Option<KeyStorage> {
+        Some(KeyStorage::Password)
+    }
+}
+
+#[test]
+fn a_device_without_a_security_chip_joins_only_where_the_owner_takes_them() {
+    let fixture = Fixture::start();
+    let Team { mut alice, .. } = team(&fixture);
+    let secret = AccountSecret::generate();
+    let signer: Arc<dyn DeviceSigner> = Arc::new(PasswordOnly(SoftwareDeviceKey::generate()));
+    let invite = alice.invite("Dana").unwrap();
+    let join_at = |server: &str| {
+        join(
+            &fixture.profile("Dana"),
+            NewAccount {
+                server,
+                secret: &secret,
+                device_id: DeviceId::random(),
+                device_name: "Dana's old PC",
+                signer: signer.clone(),
+            },
+            &invite.token,
+            &invite.owner_fingerprint,
+            None,
+        )
+    };
+    let refused = |server: &str| format!("{:#}", join_at(server).err().unwrap());
+    assert_eq!(takes_software_devices(&fixture.url).unwrap(), Some(false));
+    assert!(refused(&fixture.url).contains("owner can allow them"));
+
+    // An older server doesn't know them, and would add one without anyone knowing.
+    let older = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", older.local_addr().unwrap());
+    let answering = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = older.accept().unwrap();
+            let mut asked = [0u8; 2048];
+            let read = std::io::Read::read(&mut stream, &mut asked).unwrap();
+            assert!(asked[..read].starts_with(b"GET /v1/health "));
+            let body = r#"{"status":"ok","version":"0.54.0"}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            std::io::Write::write_all(&mut stream, answer.as_bytes()).unwrap();
+        }
+    });
+    assert_eq!(takes_software_devices(&address).unwrap(), None);
+    assert!(refused(&address).contains("update it to 0.55.0"));
+    answering.join().unwrap();
+
+    alice.take_software_devices(true).unwrap();
+    let mut dana = join_at(&fixture.url).unwrap();
+    let dana_id = dana.whoami().user_id;
+    let devices = alice.software_devices().unwrap().unwrap();
+    assert!(devices.allowed);
+    assert_eq!(devices.people, [dana_id]);
+    assert!(dana.devices().unwrap()[0].password_only);
+    assert!(!alice.devices().unwrap()[0].password_only);
+    assert!(dana.software_devices().is_err(), "only the owner sees who");
+    assert!(dana.take_software_devices(false).is_err());
+}
+
+/// With only a Recovery Kit and a PC without a security chip left, the owner still gets back
+/// in, as nobody else could allow it; anyone else needs the owner's say.
+#[test]
+fn the_owner_recovers_on_a_device_without_a_security_chip_either_way() {
+    let fixture = Fixture::start();
+    let secret = AccountSecret::generate();
+    let alice_signer: Arc<dyn DeviceSigner> = Arc::new(SoftwareDeviceKey::generate());
+    let account = |secret, signer: Arc<dyn DeviceSigner>, device_name| NewAccount {
+        server: &fixture.url,
+        secret,
+        device_id: DeviceId::random(),
+        device_name,
+        signer,
+    };
+    let mut alice = setup(
+        &fixture.profile("Alice"),
+        account(&secret, alice_signer, "Alice's Mac"),
+        &fixture.setup_code,
+        "Alice",
+    )
+    .unwrap();
+    let invite = alice.invite("Bob").unwrap();
+    let bobs = AccountSecret::generate();
+    join(
+        &fixture.profile("Bob"),
+        account(&bobs, Arc::new(SoftwareDeviceKey::generate()), "Bob's Mac"),
+        &invite.token,
+        &invite.owner_fingerprint,
+        None,
+    )
+    .unwrap();
+
+    let without_chip =
+        || -> Arc<dyn DeviceSigner> { Arc::new(PasswordOnly(SoftwareDeviceKey::generate())) };
+    let refused = recover(
+        &fixture.profile("Bob again"),
+        account(&bobs, without_chip(), "Bob's old PC"),
+        Some(&invite.owner_fingerprint),
+    );
+    assert!(format!("{:#}", refused.err().unwrap()).contains("owner can allow them"));
+
+    let mut back = recover(
+        &fixture.profile("Alice again"),
+        account(&secret, without_chip(), "Alice's old PC"),
+        None,
+    )
+    .unwrap();
+    let software = back.software_devices().unwrap().unwrap();
+    assert!(!software.allowed, "the team's setting stays as it was");
+    assert_eq!(software.people, [back.whoami().user_id]);
 }
 
 #[test]

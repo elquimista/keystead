@@ -361,6 +361,27 @@ pub fn remove_device(home: &Path, device: DeviceId) -> Result<()> {
     open(home)?.remove_device(device)
 }
 
+/// Whether the team takes devices without a security chip, after deciding it if asked to,
+/// and the names of those who have one (owner only).
+pub fn software_devices(home: &Path, allow: Option<bool>) -> Result<(bool, Vec<String>)> {
+    let mut vault = open(home)?;
+    if let Some(allow) = allow {
+        vault.take_software_devices(allow)?;
+    }
+    let devices = vault.software_devices()?.context(
+        "the server is older than Keystead 0.55.0 and doesn't know computers without a \
+         security chip (TPM); update it to 0.55.0 or later",
+    )?;
+    let users = vault.users()?;
+    let name = |id: &UserId| {
+        users
+            .iter()
+            .find(|user| user.user_id == *id)
+            .map_or_else(|| format!("user {id}"), |user| user.name.clone())
+    };
+    Ok((devices.allowed, devices.people.iter().map(name).collect()))
+}
+
 /// Renames one of the account's devices; returns the name as the server keeps it.
 pub fn rename_device(home: &Path, device: DeviceId, name: &str) -> Result<String> {
     open(home)?.rename_device(device, name)

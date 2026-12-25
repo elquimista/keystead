@@ -485,6 +485,12 @@ enum InvitesCommand {
     Revoke { id: i64 },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Decision {
+    Allow,
+    Refuse,
+}
+
 #[derive(Subcommand)]
 enum DevicesCommand {
     /// Add another device to your account: shows a line for it, then asks for the code it
@@ -494,6 +500,10 @@ enum DevicesCommand {
     Remove { device_id: String },
     /// Rename one of your devices, this one or another
     Rename { device_id: String, name: String },
+    /// Whether the team takes computers without a security chip (TPM), whose keys a
+    /// password alone protects, and who has one; `allow` or `refuse` them (owner only;
+    /// needs a 0.55.0 server)
+    WithoutTpm { decision: Option<Decision> },
     /// Say you added a device with your Recovery Kit yourself, so it's not warned about
     WasMe { device_id: String },
 }
@@ -1002,6 +1012,9 @@ fn run(cli: Cli) -> Result<()> {
                     if device.current {
                         name.push_str(" (this device)");
                     }
+                    if device.password_only {
+                        name.push_str(" (no security chip)");
+                    }
                     let added = device.added_at.map(date).unwrap_or_default();
                     let with = match device.added_with {
                         Some(AddedWith::Setup) => "setting up the server",
@@ -1044,6 +1057,32 @@ fn run(cli: Cli) -> Result<()> {
                 },
             )?;
             println!("Sent. {name} now finishes adding itself.");
+        }
+        Command::Devices {
+            action: Some(DevicesCommand::WithoutTpm { decision }),
+        } => {
+            let (allowed, people) =
+                commands::software_devices(&home, decision.map(|to| to == Decision::Allow))?;
+            println!(
+                "{}",
+                if allowed {
+                    "The team takes computers without a security chip (TPM)."
+                } else {
+                    "The team doesn't take computers without a security chip (TPM)."
+                }
+            );
+            if !people.is_empty() {
+                println!(
+                    "{} with one: {}{}",
+                    if people.len() == 1 {
+                        "Person"
+                    } else {
+                        "People"
+                    },
+                    people.join(", "),
+                    if allowed { "" } else { " (theirs stay)" }
+                );
+            }
         }
         Command::Devices {
             action: Some(DevicesCommand::Remove { device_id }),

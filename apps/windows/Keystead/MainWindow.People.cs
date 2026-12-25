@@ -223,6 +223,12 @@ public partial class MainWindow
             return;
         }
         AddToChangeCard(user);
+        if (model.HasSoftwareDevice(user.UserId))
+        {
+            cards.Add(Card(ActionRow("Uses a device without a TPM",
+                "Only a Keystead password protects the keys on it. Your account page says whether your team can add more.",
+                "Open…", () => { model.ShowAccount(); ScrollAccountPageToDevices(); return Task.CompletedTask; })));
+        }
         if (model.IsOwner && !user.IsOwner)
         {
             cards.Add(Heading(user.KitChange ? $"{user.Name} is changing their Recovery Kit" : $"If {user.Name} loses everything"));

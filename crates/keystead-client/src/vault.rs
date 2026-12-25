@@ -15,12 +15,13 @@ use keystead_core::api::{
     DeviceNameRequest, DeviceTransfer, DeviceTransferState, Directory, Enrolled, Exposure,
     Exposures, GroupFolderKey, GroupInfo, GroupMemberKey, GroupRekeyRequest, GroupShare, Groups,
     Health, Invite, InviteRequest, Invites, ItemEntryRequest, ItemHistory,
-    JoinDeviceTransferRequest, KeyLink, KitDevices, Member, MemberKey, Members, OwnerChain,
-    PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest, PutItemsRequest,
-    RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, Removal,
-    RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
-    SendAccountSecretRequest, SetupRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest,
-    WATCH_HEADER, WaitAnswer, WatchTokenRequest, clean_device_name,
+    JoinDeviceTransferRequest, KeyLink, KeyStorage, KitDevices, Member, MemberKey, Members,
+    OwnerChain, PendingInvite, PersonalSettings, PurgeItemsRequest, PutItemRequest,
+    PutItemsRequest, RecoverRequest, RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest,
+    Removal, RemoveUserRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, SavedItems, SeenCopies,
+    SendAccountSecretRequest, SetupRequest, SignedRemoval, SoftwareDevices, SoftwareDevicesRequest,
+    SyncEntry, SyncPage, UpdateGroupRequest, WATCH_HEADER, WaitAnswer, WatchTokenRequest,
+    clean_device_name,
 };
 use keystead_core::avatars::Avatar;
 use keystead_core::directory::{
@@ -68,7 +69,9 @@ mod tiles;
 pub use archive::{ArchivedMany, LoginPlace, archived_folders, in_folder};
 pub use share_many::{ShareWith, SharedMany};
 
-pub use health::{HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth};
+pub use health::{
+    HealthCheck, HealthRow, OLD_AFTER_SECONDS, PasswordHealth, device_password_problem,
+};
 pub use kit_change::{KitChangeStarted, KitChangeState};
 use recovery::RecoveryDuties;
 pub use recovery::{
@@ -136,6 +139,12 @@ const NEEDS_0_7: &str = "the server is older than Keystead 0.7.0 and keeps no hi
 /// Adding a device from another came with 0.8.0.
 const NEEDS_0_8: &str = "the server is older than Keystead 0.8.0 and can't add a device from \
                          another; update it, or use your Recovery Kit on the new device";
+/// Devices that keep their keys protected by a password alone came with 0.55.0; an older
+/// server would add one without the owner's say, or anyone knowing.
+const NEEDS_0_55: &str = "the server is older than Keystead 0.55.0 and doesn't know computers \
+                          without a security chip (TPM); update it to 0.55.0 or later";
+const NOT_TAKEN: &str = "this team doesn't take computers without a security chip (TPM). Its \
+                         owner can allow them";
 /// Moving logins came with 0.12.0; an older server refuses any change of folder or owner.
 const NEEDS_0_12: &str = "the server is older than Keystead 0.12.0 and can't move logins; \
                           update it to 0.12.0 or later";
@@ -681,6 +690,9 @@ pub struct DeviceRow {
     pub current: bool,
     /// How it was added, when the server kept it (0.38.0 and later).
     pub added_with: Option<AddedWith>,
+    /// Its keys are protected by a password alone, as it has no security chip (0.55.0 and
+    /// later).
+    pub password_only: bool,
 }
 
 impl From<DeviceInfo> for DeviceRow {
@@ -692,6 +704,7 @@ impl From<DeviceInfo> for DeviceRow {
             added_at: device.added_at,
             current: device.current,
             added_with: device.added_with,
+            password_only: device.key_storage == Some(KeyStorage::Password),
         }
     }
 }
@@ -1064,9 +1077,34 @@ pub struct NewAccount<'a> {
     pub signer: Arc<dyn DeviceSigner>,
 }
 
+/// Whether the team on `server` takes devices that keep their keys protected by a password
+/// alone, such as PCs without a TPM (0.55.0 and later), before anything is set up. None if
+/// its server is older, and doesn't know them.
+pub fn takes_software_devices(server: &str) -> Result<Option<bool>> {
+    check_server_address(server)?;
+    let health: Health = Client::new(server).get("/v1/health", &[])?;
+    Ok(health.software_devices)
+}
+
+/// Refuses early, before anything reaches the server, a device whose keys a password alone
+/// protects, where the team doesn't take them: an older server would add it without anyone
+/// knowing. With `may_be_owner`, the server decides: a new team's owner does by setting it
+/// up, and recovering an account, the owner's is always taken.
+fn check_key_storage(account: &NewAccount<'_>, may_be_owner: bool) -> Result<()> {
+    if account.signer.key_storage() != Some(KeyStorage::Password) {
+        return Ok(());
+    }
+    match takes_software_devices(account.server)? {
+        None => bail!(NEEDS_0_55),
+        Some(false) if !may_be_owner => bail!(NOT_TAKEN),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Claims a new server with its setup code. The caller becomes user 1, the owner.
 pub fn setup(path: &Path, account: NewAccount<'_>, setup_code: &str, name: &str) -> Result<Vault> {
     check_server_address(account.server)?;
+    check_key_storage(&account, true)?;
     let keys = AccountKeys::derive(account.secret);
     let mut entry = DirectoryEntry::new(OWNER, name, keys.public());
     entry.approve(&keys);
@@ -1079,6 +1117,7 @@ pub fn setup(path: &Path, account: NewAccount<'_>, setup_code: &str, name: &str)
             device_id: account.device_id,
             device_key: account.signer.public_key(),
             device_name: account.device_name.to_owned(),
+            key_storage: account.signer.key_storage(),
             approval: entry.approval.clone().expect("just approved"),
         },
     )?;
@@ -1105,6 +1144,7 @@ pub fn join(
     key: Option<&str>,
 ) -> Result<Vault> {
     check_server_address(account.server)?;
+    check_key_storage(&account, false)?;
     let keys = AccountKeys::derive(account.secret);
     // Before anything reaches the server, so a mistyped key leaves no trace.
     let proof = key
@@ -1120,6 +1160,7 @@ pub fn join(
             device_id: account.device_id,
             device_key: account.signer.public_key(),
             device_name: account.device_name.to_owned(),
+            key_storage: account.signer.key_storage(),
             proof,
         },
     )?;
@@ -1179,6 +1220,7 @@ fn recover_with(
     };
     const ADVICE: &str = "check the owner's fingerprint on your recovery kit";
     check_server_address(account.server)?;
+    check_key_storage(&account, transfer.is_none())?;
     let keys = AccountKeys::derive(account.secret);
     let public = keys.public();
     let expected = match owner_fingerprint
@@ -1214,6 +1256,7 @@ fn recover_with(
             device_id: account.device_id,
             device_key,
             device_name: account.device_name.to_owned(),
+            key_storage: account.signer.key_storage(),
             signature,
             transfer,
         },
@@ -5049,6 +5092,28 @@ impl Vault {
                     HealthCache::Unreachable(Instant::now(), message.clone());
                 Err(Failure::Transport(message).into())
             }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Whether the team takes devices that keep their keys protected by a password alone,
+    /// and who has one: for its owner. None if the server is older than 0.55.0.
+    pub fn software_devices(&mut self) -> Result<Option<SoftwareDevices>> {
+        match self.call(|client| client.get("/v1/software-devices", &[]))? {
+            Ok(devices) => Ok(Some(devices)),
+            Err(Failure::Status { code: 404, .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Takes such devices from now on, or no longer (owner only). Those added already stay.
+    pub fn take_software_devices(&mut self, allowed: bool) -> Result<()> {
+        let request = SoftwareDevicesRequest { allowed };
+        match self.call(|client| client.put::<_, ()>("/v1/software-devices", &request))? {
+            Ok(()) => Ok(()),
+            Err(Failure::Status {
+                code: 404 | 405, ..
+            }) => bail!(NEEDS_0_55),
             Err(error) => Err(error.into()),
         }
     }

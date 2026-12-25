@@ -21,6 +21,7 @@ Forgot your Keystead password? Touch ID still unlocks; without it, your [Recover
 
 - **Windows Hello**: your PIN, face or fingerprint. Keystead waits for you to choose **Unlock with Windows Hello**, a click or <kbd>Enter</kbd>, rather than asking as soon as it opens.
 - **A Keystead password**, for Remote Desktop, where Windows Hello can't be used, and for PCs without Windows Hello. It's checked by the PC's TPM, whose protection against guessing stops repeated tries: after the fifth wrong one in a row, each try waits longer, up to 15 minutes. Set it, change it or go back to Windows Hello alone in the account page's **Security** section.
+- **A Keystead password alone**, on a [PC without a TPM](/docs/apps/windows/#without-a-tpm). There it has to be a long one, at least 15 characters, and Windows Hello can't take its place.
 
 !shot win-chooseunlock | Choose how to unlock Keystead on Windows: Windows Hello, or Windows Hello or a Keystead password | Setting up a PC asks how you'll unlock Keystead.
 

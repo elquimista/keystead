@@ -128,7 +128,8 @@ final class KitAlerts: NSObject, UNUserNotificationCenterDelegate {
         let today = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: .now) ?? .now
         post(AccountDevice(
             deviceId: "00000000-0000-4000-8000-0000000000d3", name: "MacBook Pro",
-            addedAt: Int64(today.timeIntervalSince1970), current: false, addedWith: "kit"))
+            addedAt: Int64(today.timeIntervalSince1970), current: false, addedWith: "kit",
+            passwordOnly: false))
     }
     #endif
 }

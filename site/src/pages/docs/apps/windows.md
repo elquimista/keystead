@@ -6,7 +6,7 @@ description: Install Keystead on a Windows PC - the installer or the portable zi
 
 # Keystead for Windows
 
-A native Windows 11-style app, with the same features as the Mac's and a search panel by the clock. It runs on **Windows 10 version 2004 or later, or Windows 11**, on x64 PCs and on PCs with an ARM processor, and keeps this PC's keys in its TPM.
+A native Windows 11-style app, with the same features as the Mac's and a search panel by the clock. It runs on **Windows 10 version 2004 or later, or Windows 11**, on x64 PCs and on PCs with an ARM processor, and keeps this PC's keys in its TPM, or behind a long password [on a PC without one](#without-a-tpm).
 
 !shot win-main | Keystead's main window on Windows: the navigation pane with All logins, folders and Team, the list of logins, and GitHub's details with its password hidden | Made-up demo data.
 
@@ -50,7 +50,7 @@ gh attestation verify Keystead-{{version}}-windows-x64-setup.exe --repo elquimis
 
 ## What it needs
 
-- **A TPM**, which every Windows 11 PC has: Keystead keeps the PC's sign-in key there, where it can't be copied.
+- **A TPM 2.0**, a security chip Windows 11 asks for and most PCs made since 2016 have: Keystead keeps the PC's sign-in key there, where it can't be copied. If yours is missing or turned off, see [PCs without a TPM](#without-a-tpm).
 - **Windows Hello** (a PIN is enough) to unlock, or a **Keystead password** of your own: for Remote Desktop, where Windows Hello can't be used, and for PCs without it.
 
 ## Getting in
@@ -58,6 +58,23 @@ gh attestation verify Keystead-{{version}}-windows-x64-setup.exe --repo elquimis
 The first time Keystead opens, its welcome page offers **Join a team**, **Set up a new team**, **Add this PC** and **Recover your account**, as on the Mac. Each then asks how you'll unlock Keystead: Windows Hello, or Windows Hello or a Keystead password; where Windows Hello isn't set up or can't be used, the password alone. See [Invite and join](/docs/team/invite/#joining) and [Unlocking](/docs/account/unlocking/).
 
 !shot win-welcome | Keystead's welcome page on Windows, offering Join a team, Set up a new team, Add this PC and Recover your account | The welcome page: four ways in.
+
+## PCs without a TPM {#without-a-tpm}
+
+If Keystead says this PC's security chip isn't available, it may only be turned off. To check, press <kbd>Windows</kbd><kbd>R</kbd>, type `tpm.msc` and press <kbd>Enter</kbd>: it says whether Windows finds a TPM, and its version.
+
+- **Turned off:** in the PC's UEFI (BIOS) settings, often under Security, turn on what's called **TPM**, **Security Device**, **Intel PTT** or **AMD fTPM**. Microsoft's [guide to turning on TPM 2.0](https://support.microsoft.com/windows/enable-tpm-2-0-on-your-pc-1fd5a332-360d-4f46-a1e7-ae6b0c90645c) shows how to get there.
+- **TPM 1.2:** too old to make the keys Keystead uses. Some PCs can switch theirs to 2.0 in the same settings, or with an update from their maker.
+
+If the PC really has none, a **Keystead password** can protect its keys instead, from 0.55.0 on (server and app). It takes the owner's say, because it's weaker:
+
+- **Someone with a copy of the PC's disk can try passwords as long as they like.** A TPM stops them after a few; nothing here does. Each try is made slow (Argon2id with 256 MB of memory), and the password has to be long: at least 15 characters and hard to guess. **Suggest a password** picks five random words.
+- **Windows Hello can't unlock Keystead there**, as its PIN is short and could be guessed the same way.
+- **Turn on BitLocker or device encryption** if the PC has it, so its disk is no use to someone who takes it.
+
+**The owner allows it** on their account page, under Devices, on Windows; under **People › You** on a Mac; or with `keystead devices without-tpm allow`. It's off until then, except on a team set up from such a PC. Those devices say **No TPM** in the device list, and the owner sees who has one under People. Turning it off again keeps the PCs already added: remove those yourself. An owner left with only their [Recovery Kit](/docs/account/recovery-kit/) can recover on such a PC either way. The server goes by what each app says about itself, as it can't look inside a PC.
+
+Later, if the PC gets a TPM, sign out of Keystead on it and add it again.
 
 ## Your account stays put
 

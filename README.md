@@ -313,6 +313,8 @@ keystead recover http://127.0.0.1:8080  # the owner can leave out --owner
 keystead devices                     # list this account's devices
 keystead devices remove <device id>  # lock out a lost one
 keystead devices rename <device id> <name>  # rename one, this machine or another (0.46.0 server)
+keystead devices without-tpm         # the owner: whether the team takes PCs without a TPM (0.55.0 server)
+keystead devices without-tpm allow   # take them; refuse stops it, keeping those already added
 keystead sign-out                    # this machine forgets the account (asks first)
 ```
 

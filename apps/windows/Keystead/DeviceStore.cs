@@ -16,7 +16,8 @@ namespace Keystead;
 /// None of it opens on its own: the secret opens only with Windows Hello's signature,
 /// which it gives after the person's PIN, face or fingerprint, or with the signature of a
 /// TPM key the TPM uses only with the Keystead password; and the sign-in key never leaves
-/// the TPM.
+/// the TPM. On a PC without a TPM, both open with the Keystead password alone, a longer one,
+/// which someone with a copy of these files could guess at: `software_keys`.
 internal sealed class DeviceStore
 {
     /// What `device.json` holds. A PC set up without Windows Hello (0.44.0 and later) has
@@ -38,13 +39,20 @@ internal sealed class DeviceStore
         string? PasswordKey = null,
         byte[]? PasswordPublicKey = null,
         JsonObject? PasswordSecret = null,
-        JsonObject? NewPasswordSecret = null)
+        JsonObject? NewPasswordSecret = null,
+        // On a PC without a TPM (0.55.0 and later), in place of all of the above but the
+        // device's id: the sign-in key and the account secret, with the new one while a
+        // change of the Recovery Kit waits, sealed for the Keystead password alone.
+        JsonObject? SoftwareKeys = null)
     {
         /// Windows Hello unlocks.
         public bool HasHello => HelloKey is not null && HelloPublicKey is not null && AccountSecret is not null;
 
         /// A Keystead password unlocks.
         public bool HasPassword => PasswordKey is not null && PasswordPublicKey is not null && PasswordSecret is not null;
+
+        /// No TPM: the Keystead password alone protects this PC's keys, the sign-in key too.
+        public bool WithoutTpm => SoftwareKeys is not null;
 
         /// Without the Keystead password's fields.
         public Device WithoutPassword() => this with
@@ -62,14 +70,15 @@ internal sealed class DeviceStore
         WriteIndented = true,
     };
 
-    public string ProfilePath { get; } = Path.Combine(AppIdentity.Folder, "profile.json");
-    private string DevicePath { get; } = Path.Combine(AppIdentity.Folder, "device.json");
+    private readonly string folder = AppIdentity.Folder;
+    public string ProfilePath => Path.Combine(folder, "profile.json");
+    private string DevicePath => Path.Combine(folder, "device.json");
 
     public bool IsEnrolled => File.Exists(ProfilePath) && File.Exists(DevicePath);
 
     public void Save(Device device)
     {
-        Directory.CreateDirectory(AppIdentity.Folder);
+        Directory.CreateDirectory(folder);
         var temporary = DevicePath + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(device, Json));
         File.Move(temporary, DevicePath, overwrite: true);
@@ -83,7 +92,7 @@ internal sealed class DeviceStore
     /// separately (see `AppModel.SignOutAsync`).
     public void ForgetAccount()
     {
-        if (Directory.Exists(AppIdentity.Folder))
+        if (Directory.Exists(folder))
         {
             File.Delete(ProfilePath);
             File.Delete(DevicePath);

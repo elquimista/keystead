@@ -13,7 +13,7 @@ public partial class MainWindow
     private void StartPasswordPieces()
     {
         LockUnlock.Model = model;
-        foreach (var box in new[] { ChoicePassword, ChoiceAgain, NewPassword, NewPasswordAgain })
+        foreach (var box in new[] { ChoicePassword, ChoiceAgain, AlonePassword, AloneAgain, NewPassword, NewPasswordAgain })
         {
             DependencyPropertyDescriptor.FromProperty(SecretBox.ValueProperty, typeof(SecretBox))
                 .AddValueChanged(box, (_, _) => ShowPasswordForms());
@@ -27,7 +27,7 @@ public partial class MainWindow
     private void ShowPassword()
     {
         LockUnlock.Refresh();
-        UnlockChoicePage.Visibility = Visible(model.Phase == Phase.ChooseUnlock);
+        UnlockChoiceScroll.Visibility = UnlockChoicePage.Visibility = Visible(model.Phase == Phase.ChooseUnlock);
         UnlockChoiceButton.Content = model.UnlockActionName;
 
         // The dialog asking for the password, while something waits on it.
@@ -65,7 +65,10 @@ public partial class MainWindow
         UnlockWaysTitle.Text = $"Unlock with {Lowered(model.UnlockWays)}";
         // Windows Hello's face, or a key for the password alone, as Settings' sign-in options.
         UnlockWaysGlyph.Text = model.UnlocksWithHello ? "" : "";
-        UnlockWaysText.Text = (model.UnlocksWithHello, model.UnlocksWithPassword) switch
+        UnlockWaysText.Text = model.WithoutTpm
+            ? "This PC was set up without a TPM, so only this password protects its keys, and Windows Hello can't unlock "
+                + "Keystead. To use a TPM instead, sign out here and add this PC again once it has one."
+            : (model.UnlocksWithHello, model.UnlocksWithPassword) switch
         {
             (true, true) => "Windows Hello unlocks Keystead at the PC, and your Keystead password where Windows Hello "
                 + "can't be used, as over Remote Desktop. Exporting, showing your Recovery Kit and the other approvals "
@@ -78,7 +81,7 @@ public partial class MainWindow
         UsePasswordButton.Visibility = Visible(!model.UnlocksWithPassword);
         ChangePasswordButton.Visibility = Visible(model.UnlocksWithPassword);
         HelloOnlyButton.Visibility = Visible(model.UnlocksWithPassword && model.UnlocksWithHello);
-        AddHelloButton.Visibility = Visible(model.UnlocksWithPassword && !model.UnlocksWithHello);
+        AddHelloButton.Visibility = Visible(model.UnlocksWithPassword && !model.UnlocksWithHello && !model.WithoutTpm);
         if (model.Phase != Phase.Unlocked && SetPasswordOverlay.Visibility == Visibility.Visible)
         {
             CloseSetPassword();
@@ -90,9 +93,18 @@ public partial class MainWindow
 
     // MARK: Choosing how to unlock while setting up
 
-    /// The choice page as it opens: Windows Hello, unless it isn't set up here.
+    /// The choice page as it opens: Windows Hello, unless it isn't set up here; or on a PC
+    /// without a TPM, what to do about it.
     private void OpenUnlockChoice()
     {
+        ShowTpm();
+        AlonePassword.Value = AloneAgain.Value = "";
+        AlonePassword.Shown = AloneAgain.Shown = false;
+        if (model.Tpm != TpmState.Ready)
+        {
+            ShowPasswordForms();
+            return;
+        }
         var hello = model.HelloAvailable;
         ChooseHello.Visibility = Visible(hello);
         ChoosePassword.Content = hello ? "Windows Hello or a Keystead password" : "A Keystead password";
@@ -106,6 +118,77 @@ public partial class MainWindow
             : "Windows Hello isn't set up for you on this PC, or can't be used here, as over Remote Desktop, so a "
                 + "Keystead password unlocks Keystead. Its key stays in this PC's TPM, which checks the password.";
         ShowPasswordForms();
+    }
+
+    /// The choice page's pieces for a PC with a TPM, or for one without.
+    private void ShowTpm()
+    {
+        var ready = model.Tpm == TpmState.Ready;
+        UnlockChoiceTitle.Text = ready ? "Choose how to unlock Keystead" : TpmStatus.Title(model.Tpm);
+        NoTpmPanel.Visibility = CheckTpmButton.Visibility = Visible(!ready);
+        UnlockChoiceCard.Visibility = Visible(ready);
+        UnlockChoicePage.Width = ready ? 460 : 540;
+        if (ready)
+        {
+            UnlockChoiceButton.Visibility = UnlockChoiceFoot.Visibility = Visibility.Visible;
+            return;
+        }
+        UnlockChoiceNote.Text = TpmStatus.Help(model.Tpm);
+        var taken = model.CanGoWithoutTpm;
+        WithoutTpmTitle.Text = taken ? "Or go on without it" : "Without a TPM";
+        WithoutTpmText.Text = model.WithoutTpmAnswer switch
+        {
+            AppModel.WithoutTpmSay.Taken => "A Keystead password alone then protects this PC's keys, without Windows "
+                + "Hello. Someone who copies this PC's disk could try passwords for as long as they like, so choose a "
+                + "long one."
+                + (model.SettingUpNewTeam ? " Your team can then use other PCs without a TPM too, until you say "
+                    + "otherwise on your account page." : ""),
+            AppModel.WithoutTpmSay.OwnerOnly => "Your team doesn't take PCs without a TPM, but if you're its owner, you "
+                + "can recover here with a Keystead password alone. Someone who copies this PC's disk could try "
+                + "passwords for as long as they like, so choose a long one. Anyone else needs the owner to allow it.",
+            AppModel.WithoutTpmSay.NotTaken => "Your team doesn't take PCs without a TPM. Its owner can allow them: "
+                + "on a PC on their account page, under Devices, and on a Mac on their own page in People. Then choose "
+                + "Check again.",
+            AppModel.WithoutTpmSay.ServerTooOld => "Your team's server doesn't know PCs without a TPM yet. Whoever runs "
+                + "it can update it to Keystead 0.55.0 or later. Then choose Check again.",
+            _ => "Keystead couldn't ask the server whether your team takes PCs without one"
+                + (model.WithoutTpmProblem is { } problem ? $" ({problem})" : "") + ". Choose Check again to try once more.",
+        };
+        WithoutTpmFields.Visibility = Visible(taken);
+        UnlockChoiceButton.Visibility = UnlockChoiceFoot.Visibility = Visible(taken);
+    }
+
+    private async void CheckTpmClicked(object sender, RoutedEventArgs e)
+    {
+        CheckTpmButton.IsEnabled = false;
+        CheckTpmRing.Visibility = Visibility.Visible;
+        await model.CheckTpmAsync();
+        CheckTpmRing.Visibility = Visibility.Collapsed;
+        CheckTpmButton.IsEnabled = true;
+        if (model.Phase != Phase.ChooseUnlock)
+        {
+            return;
+        }
+        if (model.Tpm == TpmState.Ready)
+        {
+            OpenUnlockChoice();
+            return;
+        }
+        ShowTpm();
+        ShowPasswordForms();
+    }
+
+    private void TpmHelpClicked(object sender, RoutedEventArgs e) => model.OpenTpmHelp();
+
+    private void SuggestAloneClicked(object sender, RoutedEventArgs e) => Suggest(AlonePassword, AloneAgain);
+
+    private void SuggestPasswordClicked(object sender, RoutedEventArgs e) => Suggest(NewPassword, NewPasswordAgain);
+
+    /// Fills in five random words, shown, since they have to be remembered.
+    private static void Suggest(SecretBox password, SecretBox again)
+    {
+        password.Value = again.Value = Core.KeysteadFfiMethods.SuggestDevicePassword();
+        password.Shown = again.Shown = true;
     }
 
     private void UnlockChoiceChanged(object sender, RoutedEventArgs e)
@@ -125,10 +208,12 @@ public partial class MainWindow
         {
             return;
         }
-        var password = ChoosePassword.IsChecked == true;
+        var alone = model.Tpm != TpmState.Ready;
+        var password = alone || ChoosePassword.IsChecked == true;
         ChoicePasswordFields.Visibility = Visible(password);
-        var (choiceOk, choiceFoot, choiceWarns) = PasswordCheck(
-            ChoicePassword.Value, ChoiceAgain.Value, model.HelloAvailable);
+        var (choiceOk, choiceFoot, choiceWarns) = alone
+            ? PasswordCheck(AlonePassword.Value, AloneAgain.Value, hello: false, alone: true)
+            : PasswordCheck(ChoicePassword.Value, ChoiceAgain.Value, model.HelloAvailable, alone: false);
         UnlockChoiceButton.IsEnabled = !password || choiceOk;
         UnlockChoiceFoot.Text = password
             ? choiceFoot
@@ -137,7 +222,8 @@ public partial class MainWindow
         UnlockChoiceFoot.SetResourceReference(ForegroundProperty,
             choiceWarns ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
 
-        var (setOk, setFoot, setWarns) = PasswordCheck(NewPassword.Value, NewPasswordAgain.Value, model.UnlocksWithHello);
+        var (setOk, setFoot, setWarns) = PasswordCheck(
+            NewPassword.Value, NewPasswordAgain.Value, model.UnlocksWithHello, model.WithoutTpm);
         SetPasswordButton.IsEnabled = setOk && SetPasswordBar.Visibility != Visibility.Visible;
         SetPasswordFoot.Text = setFoot;
         SetPasswordFoot.SetResourceReference(ForegroundProperty,
@@ -145,13 +231,19 @@ public partial class MainWindow
     }
 
     /// Whether a new password and its repeat will do, and what to say under them.
-    private static (bool Ok, string Foot, bool Warns) PasswordCheck(string password, string again, bool hello)
+    private static (bool Ok, string Foot, bool Warns) PasswordCheck(string password, string again, bool hello, bool alone)
     {
+        // Without a TPM the password has to be a strong one: why it isn't, once it's typed.
+        var weak = AppModel.PasswordTooWeak(password, alone);
+        if (alone && weak is not null && (password.Length >= AppModel.MinimumPasswordAlone || again.Length > 0))
+        {
+            return (false, weak, true);
+        }
         if (again.Length > 0 && password != again)
         {
             return (false, "The passwords don't match.", true);
         }
-        var ok = password.Length >= AppModel.MinimumPassword && password == again;
+        var ok = weak is null && password == again;
         return (ok, hello
             ? "Windows Hello unlocks Keystead at the PC, and this password where Windows Hello can't be used, as over "
                 + "Remote Desktop. Forgot it? Windows Hello still unlocks Keystead, and your Recovery Kit brings your "
@@ -162,7 +254,7 @@ public partial class MainWindow
 
     private void UnlockChoiceBackClicked(object sender, RoutedEventArgs e)
     {
-        ChoicePassword.Value = ChoiceAgain.Value = "";
+        ForgetChoicePasswords();
         model.LeaveUnlockChoice();
     }
 
@@ -172,10 +264,14 @@ public partial class MainWindow
         {
             return;
         }
-        var password = ChoosePassword.IsChecked == true ? ChoicePassword.Value : null;
-        ChoicePassword.Value = ChoiceAgain.Value = "";
+        var password = model.Tpm != TpmState.Ready ? AlonePassword.Value
+            : ChoosePassword.IsChecked == true ? ChoicePassword.Value : null;
+        ForgetChoicePasswords();
         await model.FinishChoosingUnlockAsync(password);
     }
+
+    private void ForgetChoicePasswords() =>
+        ChoicePassword.Value = ChoiceAgain.Value = AlonePassword.Value = AloneAgain.Value = "";
 
     // MARK: The dialog asking for the password
 
@@ -202,6 +298,11 @@ public partial class MainWindow
     /// The choice page with the password chosen and typed, for snapshots.
     internal void ChoosePasswordForSnapshot()
     {
+        if (model.Tpm != TpmState.Ready)
+        {
+            AlonePassword.Value = AloneAgain.Value = "a made-up password that is long";
+            return;
+        }
         ChoosePassword.IsChecked = true;
         ChoicePassword.Value = ChoiceAgain.Value = "a made-up password";
     }
@@ -218,6 +319,8 @@ public partial class MainWindow
             : "Keystead asks for it where Windows Hello can't be used, as over Remote Desktop. Windows Hello still "
                 + "unlocks it at the PC.";
         SetPasswordButton.Content = changing ? "Change password" : "Use password";
+        NewPassword.Placeholder = $"Password, at least {(model.WithoutTpm ? AppModel.MinimumPasswordAlone : AppModel.MinimumPassword)} characters";
+        SuggestPasswordButton.Visibility = Visible(model.WithoutTpm);
         NewPassword.Value = NewPasswordAgain.Value = "";
         NewPassword.Shown = NewPasswordAgain.Shown = false;
         SetPasswordBar.Visibility = Visibility.Collapsed;

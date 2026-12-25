@@ -221,6 +221,9 @@ public partial class MainWindow : Window
         // The owner's own key has no one else to be kept by.
         EscrowCard.Visibility = Visible(model.Me is { IsOwner: false });
         EscrowBox.IsChecked = model.Me?.Escrow == true;
+        // The owner's, on a server that knows such devices.
+        SoftwareDevicesCard.Visibility = Visible(model.TakesSoftwareDevices is not null);
+        SoftwareDevicesBox.IsChecked = model.TakesSoftwareDevices == true;
         ShowUpdates();
         ShowKit();
         ShowAddDevice();
@@ -399,7 +402,7 @@ public partial class MainWindow : Window
         AccountPage.ScrollToEnd();
     }
 
-    /// The account page scrolled to its devices, for `--snapshot` with `devices`.
+    /// Scrolls the account page to its devices, and to whether the team takes some without a TPM.
     internal void ScrollAccountPageToDevices()
     {
         UpdateLayout();
@@ -702,7 +705,7 @@ public partial class MainWindow : Window
     private async void AddThisPcClicked(object sender, RoutedEventArgs e)
     {
         var line = SetupLine.Text;
-        await model.ChooseUnlockAsync("Continue", () => model.AddThisPcAsync(line));
+        await model.ChooseUnlockAsync("Continue", () => model.AddThisPcAsync(line), KeysteadFfiMethods.ServerInLine(line));
     }
 
     private async void AddDeviceClicked(object sender, RoutedEventArgs e) => await model.StartAddingDeviceAsync();
@@ -797,7 +800,7 @@ public partial class MainWindow : Window
                     ? $"Joined. Read your fingerprint to the team's owner, who approves you: {me.Fingerprint}"
                     : "Joined. Your team owner's Keystead approves you on its own.");
             }
-        });
+        }, chosen.Server);
     }
 
     /// Set up needs the server, its setup code and your name, as the Mac's does.
@@ -808,7 +811,7 @@ public partial class MainWindow : Window
     private async void SetUpClicked(object sender, RoutedEventArgs e)
     {
         var (server, code, name) = (ServerAddress.Text.Trim(), SetupCode.Text.Trim(), OwnerName.Text.Trim());
-        await model.ChooseUnlockAsync("Set up", () => model.SetUpAsync(server, code, name));
+        await model.ChooseUnlockAsync("Set up", () => model.SetUpAsync(server, code, name), server, newTeam: true);
     }
 
     // MARK: Locked and unlocked
@@ -875,7 +878,8 @@ public partial class MainWindow : Window
         }
         // The words stay in their boxes until it's done (`Update`), read only then.
         await model.ChooseUnlockAsync("Recover",
-            () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words));
+            () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words), RecoverServer.Text.Trim(),
+            recovering: true);
     }
 
     private void RecoveryLineChanged(object sender, TextChangedEventArgs e) =>
@@ -884,7 +888,7 @@ public partial class MainWindow : Window
     private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e)
     {
         var line = RecoveryLine.Text;
-        await model.ChooseUnlockAsync("Continue", () => model.RecoverWithHelpAsync(line));
+        await model.ChooseUnlockAsync("Continue", () => model.RecoverWithHelpAsync(line), KeysteadFfiMethods.ServerInLine(line));
     }
 
     private void CancelWaitingClicked(object sender, RoutedEventArgs e)
@@ -933,6 +937,9 @@ public partial class MainWindow : Window
 
     private async void EscrowClicked(object sender, RoutedEventArgs e) =>
         await model.SetEscrowAsync(EscrowBox.IsChecked == true);
+
+    private async void SoftwareDevicesClicked(object sender, RoutedEventArgs e) =>
+        await model.TakeSoftwareDevicesAsync(SoftwareDevicesBox.IsChecked == true);
 
     private async void CancelOwnRecoveryClicked(object sender, RoutedEventArgs e) =>
         await model.CancelOwnRecoveryAsync();
@@ -1137,7 +1144,7 @@ public partial class MainWindow : Window
             Phase.Recover => RecoverServer,
             Phase.RecoverWithHelp => RecoveryLine,
             Phase.Locked => LockUnlock.AsksPassword ? null : LockUnlock.Button,
-            Phase.ChooseUnlock => model.HelloAvailable ? ChooseHello : ChoicePassword.Box,
+            Phase.ChooseUnlock => model.Tpm != TpmState.Ready ? CheckTpmButton : model.HelloAvailable ? ChooseHello : ChoicePassword.Box,
             Phase.Unlocked => SearchBox,
             _ => null,
         };

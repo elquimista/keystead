@@ -603,6 +603,9 @@ final class AppModel {
     private(set) var invites: [PendingInvitation] = []
     /// This account's devices, this Mac included.
     private(set) var devices: [AccountDevice] = []
+    /// Whether the team takes devices without a security chip (0.55.0 and later), and who
+    /// has one, for the owner; nil for anyone else and with an older server.
+    private(set) var softwareDevices: SoftwareDevices?
     /// Why the device list couldn't be loaded, such as a server older than 0.2.0.
     private(set) var devicesProblem: String?
     /// A short note: why the last action failed, or what sync skipped.
@@ -2871,6 +2874,7 @@ final class AppModel {
         recentlyDeleted = []
         invites = []
         devices = []
+        softwareDevices = nil
         devicesProblem = nil
         hasSynced = false
         search = ""
@@ -3405,6 +3409,31 @@ final class AppModel {
             devices = []
             devicesProblem = describe(error)
         }
+    }
+
+    /// Asks the server, as the owner, about devices without a security chip: what's shown
+    /// stays if it can't be asked.
+    func reloadSoftwareDevices() async {
+        #if DEBUG
+        if isDemo { return }
+        #endif
+        guard isOwner else { return }
+        do {
+            update(\.softwareDevices, to: try await perform { try $0.softwareDevices() })
+        } catch {}
+    }
+
+    /// Lets the team use such devices from now on, or no longer (owner only). Those added
+    /// already stay.
+    func takeSoftwareDevices(_ allowed: Bool) async throws {
+        #if DEBUG
+        if isDemo {
+            softwareDevices?.allowed = allowed
+            return
+        }
+        #endif
+        try await perform { try $0.takeSoftwareDevices(allowed: allowed) }
+        softwareDevices?.allowed = allowed
     }
 
     func password(of item: ItemSummary) async throws -> String {
@@ -5714,14 +5743,19 @@ extension AppModel {
         model.devices = [
             AccountDevice(
                 deviceId: "00000000-0000-4000-8000-0000000000d1", name: "Olivia's MacBook Air",
-                addedAt: 1_760_000_000, current: false, addedWith: "device"),
+                addedAt: 1_760_000_000, current: false, addedWith: "device", passwordOnly: false),
             AccountDevice(
                 deviceId: "00000000-0000-4000-8000-0000000000d2", name: "Olivia's MacBook Pro",
-                addedAt: 1_795_000_000, current: true, addedWith: "setup"),
+                addedAt: 1_795_000_000, current: true, addedWith: "setup", passwordOnly: false),
         ]
+        model.softwareDevices = SoftwareDevices(allowed: !alone, people: alone ? [] : [1, 2])
         if alone {
             // A new owner's only device, as right after setup.
             model.devices.removeFirst()
+        } else {
+            model.devices.append(AccountDevice(
+                deviceId: "00000000-0000-4000-8000-0000000000d4", name: "Olivia's old PC",
+                addedAt: 1_796_000_000, current: false, addedWith: "device", passwordOnly: true))
         }
         if !alone {
             model.users += [
@@ -6100,7 +6134,7 @@ extension AppModel {
         let today = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: .now) ?? .now
         let device = AccountDevice(
             deviceId: id, name: "MacBook Pro", addedAt: Int64(today.timeIntervalSince1970),
-            current: false, addedWith: "kit")
+            current: false, addedWith: "kit", passwordOnly: false)
         devices.append(device)
         kitDevices = [device]
     }
@@ -6137,6 +6171,7 @@ extension AppModel {
         let (items, folders, folderRoles, folderIDs) = (items, folders, folderRoles, folderIDs)
         let (expanded, users, groups, toChange, health) = (expandedFolders, users, groups, toChange, health)
         let (deleted, invites, devices, identity) = (recentlyDeleted, invites, devices, identity)
+        let softwareDevices = softwareDevices
         demoUnlock = { [self] in
             self.items = items
             self.folders = folders
@@ -6150,6 +6185,7 @@ extension AppModel {
             self.recentlyDeleted = deleted
             self.invites = invites
             self.devices = devices
+            self.softwareDevices = softwareDevices
             self.identity = identity
         }
     }

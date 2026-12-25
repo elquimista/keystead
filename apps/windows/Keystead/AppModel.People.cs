@@ -105,13 +105,15 @@ internal sealed partial class AppModel
         try
         {
             var owner = IsOwner;
-            var (fetched, open) = await Task.Run(() => (from.Users(), owner ? from.PendingInvites() ?? [] : []));
+            var (fetched, open, software) = await Task.Run(() => (from.Users(),
+                owner ? from.PendingInvites() ?? [] : [], owner ? from.SoftwareDevices() : null));
             if (source != from)
             {
                 return;
             }
             users = fetched;
             invites = open;
+            ShowSoftwareDevices(software);
             peopleProblem = "";
             peopleCount.Value = owner ? fetched.Count(user => !user.Approved && !user.Removed) : 0;
         }
@@ -393,6 +395,7 @@ internal sealed partial class AppModel
         SelectedGroup = null;
         PeopleRows = [];
         GroupRows = [];
+        ShowSoftwareDevices(null);
     }
 
     /// "Owner", "Removed", "Changing Recovery Kit", "Recovering", "Approved" or "Waiting for

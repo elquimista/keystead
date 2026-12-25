@@ -40,7 +40,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
 {
     private readonly DeviceStore store = new();
     private Vault? vault;
-    private TpmSigner? signer;
+    private SignInKey? signer;
 
     /// Whether a newer Keystead is out, apart from any account: it checks while locked too.
     public Updates Updates { get; } = new();
@@ -202,12 +202,17 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     }
 
     /// Why this PC can't hold an account as chosen, or null if it can: Keystead needs a TPM,
-    /// and Windows Hello unless a Keystead password was chosen.
+    /// and Windows Hello unless a Keystead password was chosen; or, where the team takes PCs
+    /// without one, that password alone.
     private async Task<string?> MissingAsync()
     {
-        if (!TpmSigner.IsAvailable())
+        if (settingUpWithoutTpm)
         {
-            return "This PC has no TPM that Windows can keep keys in, which Keystead needs.";
+            return setupPassword is null ? "Choose a Keystead password first." : null;
+        }
+        if (TpmStatus.Now() is not TpmState.Ready and var state)
+        {
+            return $"{TpmStatus.Title(state)}. {TpmStatus.Help(state)}";
         }
         await CheckHelloAsync();
         if (setupPassword is null && !HelloAvailable)
@@ -223,7 +228,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     /// behind, here or on the server; then a sign-in key in the TPM, and `enroll`, which
     /// saves the profile. True once the account is on this PC.
     private async Task<bool> EnrollAsync(
-        string doing, Func<byte[], string, TpmSigner, Vault> enroll, byte[]? givenSecret = null, bool showKit = false)
+        string doing, Func<byte[], string, SignInKey, Vault> enroll, byte[]? givenSecret = null, bool showKit = false)
     {
         Message = null;
         if (await MissingAsync() is { } missing)
@@ -235,7 +240,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         var deviceId = KeysteadFfiMethods.NewDeviceId();
         var signInKey = AppIdentity.SignInKeyName(deviceId);
         var secret = givenSecret ?? RandomNumberGenerator.GetBytes(32);
-        TpmSigner? newSigner = null;
+        SignInKey? newSigner = null;
         DeviceStore.Device? made = null;
         var saved = false;
         try
@@ -245,10 +250,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             {
                 Show("Making your Keystead password's key…");
             }
-            made = await MakeUnlockKeysAsync(deviceId, signInKey, secret, password);
+            newSigner = MakeSignInKey(signInKey);
+            made = await MakeUnlockKeysAsync(deviceId, signInKey, secret, password, newSigner);
 
             Show(doing);
-            newSigner = TpmSigner.Create(signInKey);
             var keySigner = newSigner;
             var opened = await Task.Run(() => enroll(secret, deviceId, keySigner));
             store.Save(made);
@@ -275,7 +280,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             Message = error is WindowsHello.Refused { Cancelled: true } ? null : Describe(error);
             Phase = before;
             newSigner?.Dispose();
-            TpmSigner.Delete(signInKey);
+            DeleteSignInKey(signInKey);
             store.ForgetAccount();
             if (made is not null)
             {
@@ -304,6 +309,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         PasswordProblem = null;
         byte[]? secret = null;
         byte[]? newSecret = null;
+        SignInKey? softwareKey = null;
         unlocking = true;
         awayWhileUnlocking = false;
         try
@@ -314,7 +320,14 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 CheckingPassword = true;
                 try
                 {
-                    (secret, newSecret) = await OpenWithPasswordAsync(device, password);
+                    if (device.WithoutTpm)
+                    {
+                        (secret, newSecret, softwareKey) = await OpenWithoutTpmAsync(device, password);
+                    }
+                    else
+                    {
+                        (secret, newSecret) = await OpenWithPasswordAsync(device, password);
+                    }
                 }
                 catch (TpmPasswordKey.Refused refused)
                 {
@@ -335,9 +348,18 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 return;
             }
             Show("Unlocking…");
-            var keySigner = TpmSigner.Open(device.SignInKey);
+            var keySigner = softwareKey ?? TpmSigner.Open(device.SignInKey);
             var key = secret;
-            var opened = await Task.Run(() => Vault.Open(store.ProfilePath, key, keySigner));
+            Vault opened;
+            try
+            {
+                opened = await Task.Run(() => Vault.Open(store.ProfilePath, key, keySigner));
+            }
+            catch (Exception)
+            {
+                keySigner.Dispose();
+                throw;
+            }
             // A change of the Recovery Kit started here waits: the vault holds the new keys
             // too, for a sync to finish it with.
             if (newSecret is { } next)
@@ -393,7 +415,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     /// Hello too where it unlocks; otherwise from Windows Hello. Null if cancelled.
     private async Task<(byte[] Secret, byte[]? NewSecret)?> OpenSecretsAsync(DeviceStore.Device device, string reason)
     {
-        if (device.HasPassword)
+        if (device.HasPassword || device.WithoutTpm)
         {
             var useHello = false;
             var (typed, secrets) = await AskPasswordAsync(
@@ -533,7 +555,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Me = null;
     }
 
-    private async Task OpenedAsync(Vault opened, TpmSigner keySigner)
+    private async Task OpenedAsync(Vault opened, SignInKey keySigner)
     {
         vault = opened;
         signer = keySigner;
@@ -679,7 +701,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         open.Dispose();
         signer?.Dispose();
         signer = null;
-        TpmSigner.Delete(device.SignInKey);
+        DeleteSignInKey(device.SignInKey);
         await DeleteUnlockKeysAsync(device);
         store.ForgetAccount();
         Me = null;

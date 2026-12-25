@@ -4452,6 +4452,23 @@ private struct PersonDetail: View {
             })
     }
 
+    /// Whether the owner's team takes devices without a security chip, saying why if it can't
+    /// be changed.
+    private func takesSoftwareDevices(_ allowed: Bool) -> Binding<Bool> {
+        Binding(
+            get: { allowed },
+            set: { on in
+                Task {
+                    do {
+                        try await model.takeSoftwareDevices(on)
+                        problem = nil
+                    } catch {
+                        problem = describe(error)
+                    }
+                }
+            })
+    }
+
     private var header: some View {
         PageHeader(title: user.name, subtitle: isMe ? "You · \(status(of: user))" : status(of: user)) {
             // Yours opens the picture popover, to change it.
@@ -4555,6 +4572,25 @@ private struct PersonDetail: View {
                 }
                 // Fetched here, where they're shown, rather than on every sync.
                 .task { await model.reloadDevices() }
+                if let software = model.softwareDevices {
+                    Section {
+                        Toggle("Let your team use PCs without a security chip (TPM)",
+                               isOn: takesSoftwareDevices(software.allowed))
+                        if let problem {
+                            Text(problem)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } footer: {
+                        Text("Only a long Keystead password protects the keys on such a PC, and "
+                            + "someone with a copy of its disk could try passwords as long as they "
+                            + "like. Turning it off keeps the PCs already added.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
             } else if !user.approved {
                 Section {
                     if model.isOwner && user.inviteMismatch {
@@ -4602,6 +4638,18 @@ private struct PersonDetail: View {
                     header
                 }
                 PasswordsToChange(model: model, user: user)
+                if model.softwareDevices?.people.contains(user.userId) == true {
+                    Section {
+                        Label("Uses a PC without a security chip (TPM)", systemImage: "cpu")
+                    } footer: {
+                        Text("Only a Keystead password protects the keys on it. Your own page here "
+                            + "says whether your team can add more.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
                 if model.isOwner && !user.isOwner {
                     Section {
                         if user.recovering && user.kitChange {
@@ -4637,6 +4685,7 @@ private struct PersonDetail: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: user.userId) { await model.reloadSoftwareDevices() }
         .toolbar { PersonActions(model: model, user: user) }
     }
 }
@@ -4953,7 +5002,7 @@ private struct DeviceRow: View {
                 .formatted(date: .abbreviated, time: .omitted)
                 + (device.addedWith == "kit" ? " with the Recovery Kit" : "")
         }
-        return [device.current ? "This Mac" : nil, added]
+        return [device.current ? "This Mac" : nil, added, device.passwordOnly ? "No security chip" : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
     }

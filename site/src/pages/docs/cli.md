@@ -72,6 +72,7 @@ keystead show "AWS root"             # the password; --notes or --description fo
 | `recovery-kit` | Show your Recovery Kit; `--change` gives the account new words, `--cancel` stops a change |
 | `recover <server> --owner <fp>` | Bring your account back on this machine with your Recovery Kit |
 | `devices`, `devices add`, `rename`, `remove`, `was-me` | List, add, rename or lock out your devices; say a device the kit added was you |
+| `devices without-tpm [allow\|refuse]` | The owner's: whether the team takes [PCs without a TPM](/docs/apps/windows/#without-a-tpm), and who has one |
 | `add-device <server> <token> --owner <fp>` | Add this machine from a device that already has your account |
 | `escrow on`, `escrow off` | Whether the owner can recover your own logins and folders |
 | `sign-out` | This machine forgets your account |

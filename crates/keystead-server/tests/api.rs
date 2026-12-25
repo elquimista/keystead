@@ -10,11 +10,12 @@ use keystead_core::api::{
     AcceptInviteRequest, AddFolderGroupRequest, AddGroupMemberRequest, AddMemberRequest, AddedWith,
     ApprovalRequest, Challenge, ChallengeRequest, Conflict, CreateFolderRequest,
     CreateGroupRequest, DeviceList, Directory, Enrolled, FolderRole, GroupFolderKey,
-    GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Invite, InviteRequest, ItemRole,
-    KitDevices, Member, MemberKey, Members, PutItemRequest, RecoverRequest, RecoveryChallenge,
-    RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role, RoleRequest, Session,
-    SetupRequest, SignInRequest, SignedRemoval, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup,
-    WaitAnswer, WatchTokenRequest,
+    GroupMemberKey, GroupRekeyRequest, GroupShare, Groups, Health, Invite, InviteRequest, ItemRole,
+    KeyStorage, KitDevices, Member, MemberKey, Members, PutItemRequest, RecoverRequest,
+    RecoveryChallenge, RecoveryChallengeRequest, RekeyRequest, ReplaceDeviceKeyRequest, Role,
+    RoleRequest, Session, SetupRequest, SignInRequest, SignedRemoval, SoftwareDevices,
+    SoftwareDevicesRequest, SyncEntry, SyncPage, UpdateGroupRequest, ViaGroup, WaitAnswer,
+    WatchTokenRequest,
 };
 use keystead_core::api::{Avatars, DeviceNameRequest, PutAvatarRequest};
 use keystead_core::api::{
@@ -22,7 +23,7 @@ use keystead_core::api::{
     SendAccountSecretRequest,
 };
 use keystead_core::api::{
-    DeletedItems, FolderEntryRequest, Health, Invites, PersonalSettings, PurgeItemsRequest,
+    DeletedItems, FolderEntryRequest, Invites, PersonalSettings, PurgeItemsRequest,
     PutItemsRequest, PutSettingsRequest, Removal, RemoveUserRequest, SavedItems,
 };
 use keystead_core::api::{
@@ -331,6 +332,7 @@ async fn set_up(server: &Server, mut alice: Person) -> Person {
         device_id: alice.device_id,
         device_key: alice.device.public(),
         device_name: "Alice's Mac".into(),
+        key_storage: None,
         approval: entry.approval.unwrap(),
     };
     let (status, body) = server
@@ -367,6 +369,7 @@ async fn invite(server: &Server, owner: &Person, name: &str) -> Person {
                 device_id: person.device_id,
                 device_key: person.device.public(),
                 device_name: format!("{name}'s Mac"),
+                key_storage: None,
                 proof: None,
             }),
         )
@@ -655,6 +658,7 @@ async fn access_rules_are_enforced() {
         device_id: mallory.device_id,
         device_key: mallory.device.public(),
         device_name: String::new(),
+        key_storage: None,
         approval: entry.approval.unwrap(),
     };
     let (status, _) = server
@@ -1166,6 +1170,7 @@ async fn recover_naming(
                 device_id: person.device_id,
                 device_key,
                 device_name: "Alice's new Mac".into(),
+                key_storage: None,
                 signature,
                 transfer,
             }),
@@ -1463,6 +1468,133 @@ async fn recovery_adds_a_device_and_the_lost_one_can_be_removed() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// Accepts a new invite of `owner`'s on a device that says how it keeps its keys.
+async fn join_with(
+    server: &Server,
+    owner: &Person,
+    name: &str,
+    key_storage: Option<KeyStorage>,
+) -> (StatusCode, Value, Person, String) {
+    let request = json(&InviteRequest {
+        name: name.into(),
+        nonce: None,
+    });
+    let (_, body) = owner
+        .call(server, Method::POST, "/v1/invites", request)
+        .await;
+    let token = decode::<Invite>(body).token;
+    let person = Person::new(name);
+    let (status, body) = accept(server, &token, &person, key_storage).await;
+    (status, body, person, token)
+}
+
+async fn accept(
+    server: &Server,
+    token: &str,
+    person: &Person,
+    key_storage: Option<KeyStorage>,
+) -> (StatusCode, Value) {
+    let request = json(&AcceptInviteRequest {
+        token: token.into(),
+        keys: person.keys.public(),
+        device_id: person.device_id,
+        device_key: person.device.public(),
+        device_name: format!("{}'s PC", person.name),
+        key_storage,
+        proof: None,
+    });
+    server
+        .call(Method::POST, "/v1/invites/accept", None, request)
+        .await
+}
+
+#[tokio::test]
+async fn devices_with_a_password_alone_are_taken_once_the_owner_says_so() {
+    let server = Server::new().await;
+    let alice = set_up_owner(&server).await;
+    let takes = async || -> Option<bool> {
+        let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
+        decode::<Health>(body).software_devices
+    };
+    let listed = async || -> SoftwareDevices {
+        let (status, body) = alice
+            .call(&server, Method::GET, "/v1/software-devices", None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        decode(body)
+    };
+    assert_eq!(takes().await, Some(false));
+
+    // Refused, and the invite still works, as it does for the same person once allowed.
+    let password = Some(KeyStorage::Password);
+    let (status, body, bob, token) = join_with(&server, &alice, "Bob", password).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // One with a security chip, or that says nothing, joins as ever.
+    let (status, ..) = join_with(&server, &alice, "Carol", Some(KeyStorage::Hardware)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, mut dan, _) = join_with(&server, &alice, "Dan", None).await;
+    assert_eq!(status, StatusCode::OK);
+    dan.sign_in(&server).await;
+
+    // Only the owner decides, and sees who has one.
+    let allow = |allowed| json(&SoftwareDevicesRequest { allowed });
+    for (method, body) in [(Method::GET, None), (Method::PUT, allow(true))] {
+        let (status, _) = dan
+            .call(&server, method, "/v1/software-devices", body)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let uri = "/v1/software-devices";
+    let (status, body) = alice.call(&server, Method::PUT, uri, allow(true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(takes().await, Some(true));
+    assert!(listed().await.people.is_empty());
+    let (status, body) = accept(&server, &token, &bob, password).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bob_id = decode::<Enrolled>(body).user_id;
+    let bob = {
+        let mut bob = bob;
+        bob.sign_in(&server).await;
+        bob
+    };
+    assert_eq!(listed().await.people, [bob_id]);
+    let device = |body| decode::<DeviceList>(body).devices.remove(0).key_storage;
+    assert_eq!(device(devices(&server, &bob).await.1), password);
+    assert_eq!(device(devices(&server, &dan).await.1), None);
+
+    // No longer taken: those there stay, and still sign in; new ones are refused, also
+    // with a Recovery Kit.
+    alice.call(&server, Method::PUT, uri, allow(false)).await;
+    assert_eq!(takes().await, Some(false));
+    assert_eq!(devices(&server, &bob).await.0, StatusCode::OK);
+    assert_eq!(listed().await.people, [bob_id]);
+    let (status, ..) = join_with(&server, &alice, "Eve", password).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_owner_without_a_security_chip_sets_up_a_team_that_takes_them() {
+    let server = Server::new().await;
+    let mut alice = Person::new("Alice");
+    alice.user_id = UserId(1);
+    let mut entry = alice.entry();
+    entry.approve(&alice.keys);
+    let request = json(&SetupRequest {
+        setup_code: server.setup_code.clone(),
+        name: alice.name.clone(),
+        keys: alice.keys.public(),
+        device_id: alice.device_id,
+        device_key: alice.device.public(),
+        device_name: "Alice's PC".into(),
+        key_storage: Some(KeyStorage::Password),
+        approval: entry.approval.unwrap(),
+    });
+    let (status, body) = server.call(Method::POST, "/v1/setup", None, request).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = server.call(Method::GET, "/v1/health", None, None).await;
+    assert_eq!(decode::<Health>(body).software_devices, Some(true));
+}
+
 #[tokio::test]
 async fn a_recovery_challenge_works_once() {
     let server = Server::new().await;
@@ -1484,6 +1616,7 @@ async fn a_recovery_challenge_works_once() {
         device_id: new_mac.device_id,
         device_key,
         device_name: String::new(),
+        key_storage: None,
         transfer: None,
     };
     let (status, _) = server
@@ -1574,7 +1707,7 @@ async fn a_database_from_0_1_0_is_upgraded() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -2639,6 +2772,7 @@ async fn a_recovery_challenge_from_before_a_removal_adds_no_device() {
                 device_id: bob.device_id,
                 device_key: bob.device.public(),
                 device_name: "Bob's Mac".into(),
+                key_storage: None,
                 proof: None,
             }),
         )
@@ -2686,6 +2820,7 @@ async fn a_recovery_challenge_from_before_a_removal_adds_no_device() {
                     device_id: spare.device_id,
                     device_key,
                     device_name: "after removal".into(),
+                    key_storage: None,
                     signature,
                     transfer: None,
                 }),
@@ -3084,6 +3219,7 @@ async fn invites_run_out_and_can_be_taken_back() {
             device_id: person.device_id,
             device_key: person.device.public(),
             device_name: "Their Mac".into(),
+            key_storage: None,
             proof: None,
         });
         let server = &server;
@@ -3244,6 +3380,7 @@ async fn a_device_keeps_only_its_newest_sessions_and_challenges() {
             device_id: new_device.device_id,
             device_key,
             device_name: "Alice's new Mac".into(),
+            key_storage: None,
             signature,
             transfer: None,
         };
@@ -3273,6 +3410,7 @@ async fn the_setup_code_runs_out_and_a_restart_makes_a_new_one() {
             device_id: alice.device_id,
             device_key: alice.device.public(),
             device_name: "Alice's Mac".into(),
+            key_storage: None,
             approval: entry.approval.clone().unwrap(),
         })
     };
@@ -4055,6 +4193,7 @@ async fn invites_keep_their_nonce_and_the_proof_until_the_owner_approves() {
             device_id: sam.device_id,
             device_key: sam.device.public(),
             device_name: "Sam's Mac".into(),
+            key_storage: None,
             proof: Some(Bytes(vec![1; proof])),
         });
         let server = &server;
