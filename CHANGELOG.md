@@ -2,6 +2,17 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.55.1
+
+Fixes a crash in the Windows app when something was copied while another app was using the clipboard. The Mac app and the server work as in 0.55.0, so updating them is optional.
+
+**Windows app**
+
+- Copying while another app, such as a clipboard manager or Remote Desktop, had the clipboard open froze Keystead for a few seconds, then closed it. That could happen with Copy beside the code shown when adding a PC, and wherever else Keystead copies. It now waits up to 3 seconds without freezing, then says which app is using the clipboard, if Windows tells it, so you can try again.
+- Clearing a copied password when Keystead locks, when it quits or after 30 seconds could fail the same way, and so could pasting a picture. Locking now always finishes, and the password is cleared as soon as the other app is done.
+- Cut in a password field removes the text only once it's copied.
+- On a PC without a TPM, Keystead closed if there wasn't enough free memory to use its password, which takes 256 MB for a moment. It now says so.
+
 ## 0.55.0
 
 Keystead runs on Windows PCs without a TPM, if the team's owner allows it, and folders can be dragged into one another. Update the server before adding a PC without a TPM; otherwise update the server and the apps in any order. The server upgrades its database as it starts, so take a backup first.
