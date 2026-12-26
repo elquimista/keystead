@@ -656,11 +656,16 @@ public partial class MainWindow
         }
     }
 
-    private void HelpCopyClicked(object sender, RoutedEventArgs e)
+    private async void HelpCopyClicked(object sender, RoutedEventArgs e)
     {
-        if (HelpLine.Text.Length > 0)
+        var line = HelpLine.Text;
+        if (line.Length > 0)
         {
-            model.CopyLine(HelpLine.Text, helpWhat);
+            var problem = await model.CopyLineAsync(line, helpWhat);
+            if (HelpLine.Text == line)
+            {
+                ShowHelpProblem(string.IsNullOrEmpty(problem) ? null : problem);
+            }
         }
     }
 

@@ -936,55 +936,46 @@ internal sealed partial class AppModel
             Message = text;
             return text;
         }
+        // Copies it, then says so; or returns what kept it from being copied.
+        async Task<string?> PutAsync(string text, string what, bool secret, string the = "the ")
+        {
+            if (source != from)
+            {
+                // Keystead locked while it was being decrypted.
+                return "";
+            }
+            if (await (secret ? clipboard.CopyAsync(text) : clipboard.CopyPlainAsync(text)) is { } problem)
+            {
+                return Problem(problem);
+            }
+            Noted($"Copied {the}{what} for {item.Name}.", secret);
+            Copied(item, what, secret);
+            return null;
+        }
         try
         {
             switch (kind)
             {
                 case DetailKind.Password when item.SignIn.Length > 0:
                 case DetailKind.Username:
-                    if (item.Username.Length == 0)
-                    {
-                        return Problem($"{item.Name} has no username.");
-                    }
-                    clipboard.CopyPlain(item.Username);
-                    Noted($"Copied the username for {item.Name}.", secret: false);
-                    Copied(item, "username", secret: false);
-                    break;
+                    return item.Username.Length == 0
+                        ? Problem($"{item.Name} has no username.")
+                        : await PutAsync(item.Username, "username", secret: false);
                 case DetailKind.Password:
-                    clipboard.Copy(await Task.Run(() => from.Password(item.Id)));
-                    Noted($"Copied the {PasswordWord(item)} for {item.Name}.", secret: true);
-                    Copied(item, PasswordWord(item), secret: true);
-                    break;
+                    return await PutAsync(await Task.Run(() => from.Password(item.Id)), PasswordWord(item), secret: true);
                 case DetailKind.OneTimeCode:
-                    var code = await Task.Run(() => from.OneTimeCode(item.Id));
-                    if (code is null)
-                    {
-                        return Problem($"{item.Name} has no one-time codes.");
-                    }
-                    clipboard.Copy(code.Code);
-                    Noted($"Copied the one-time code for {item.Name}.", secret: true);
-                    Copied(item, "one-time code", secret: true);
-                    break;
+                    return await Task.Run(() => from.OneTimeCode(item.Id)) is { } code
+                        ? await PutAsync(code.Code, "one-time code", secret: true)
+                        : Problem($"{item.Name} has no one-time codes.");
                 case DetailKind.Website:
-                    if (item.Url.Length == 0)
-                    {
-                        return Problem($"{item.Name} has no website.");
-                    }
-                    clipboard.CopyPlain(item.Url);
-                    Noted($"Copied the website for {item.Name}.", secret: false);
-                    Copied(item, "website", secret: false);
-                    break;
+                    return item.Url.Length == 0
+                        ? Problem($"{item.Name} has no website.")
+                        : await PutAsync(item.Url, "website", secret: false);
                 case DetailKind.Field when field is not null && item.ShownField(field) is { } shown:
                     // Not secret: it stays, as a username does.
-                    clipboard.CopyPlain(shown);
-                    Noted($"Copied {field} for {item.Name}.", secret: false);
-                    Copied(item, field, secret: false);
-                    break;
+                    return await PutAsync(shown, field, secret: false, the: "");
                 case DetailKind.Field when field is not null:
-                    clipboard.Copy(await Task.Run(() => from.FieldValue(item.Id, field)));
-                    Noted($"Copied {field} for {item.Name}.", secret: true);
-                    Copied(item, field, secret: true);
-                    break;
+                    return await PutAsync(await Task.Run(() => from.FieldValue(item.Id, field)), field, secret: true, the: "");
             }
             return null;
         }
@@ -1110,6 +1101,7 @@ internal sealed partial class AppModel
         // The words don't stay on screen once Keystead locks.
         Kit = null;
         KitCopied = false;
+        KitCopyProblem = null;
         ForgetAddingDevice();
         ForgetDeleted();
         ForgetHealth();
@@ -1123,7 +1115,7 @@ internal sealed partial class AppModel
     }
 
     /// Quitting ends the timer that clears a copied password, so it's cleared now.
-    public void ClearClipboardBeforeQuitting() => clipboard.ClearNow();
+    public void ClearClipboardBeforeQuitting() => clipboard.ClearBeforeQuitting();
 
     /// Syncs when the window comes back to the front, if it's been a minute.
     public async Task SyncIfStaleAsync()

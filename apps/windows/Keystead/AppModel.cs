@@ -733,7 +733,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         CoreException.WrongPassphrase wrong => wrong.message,
         // CLIPBRD_E_CANT_OPEN to CLIPBRD_E_CANT_CLOSE, after every retry: in words.
         System.Runtime.InteropServices.COMException { HResult: >= unchecked((int)0x800401D0) and <= unchecked((int)0x800401D4) } =>
-            "Another app is using the clipboard. Try copying again.",
+            "Another app is using the clipboard. Try again in a moment.",
         _ => error.Message,
     };
 

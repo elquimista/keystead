@@ -436,8 +436,8 @@ internal sealed class SecretBox : DockPanel
         System.Windows.Automation.AutomationProperties.SetName(target, name);
 
     /// Copies a secret as the login's page does, kept out of Windows' clipboard history and
-    /// cleared after 30 seconds; set by the window.
-    public static Action<string>? CopySecret { get; set; }
+    /// cleared after 30 seconds; set by the window. False if it couldn't be.
+    public static Func<string, Task<bool>>? CopySecret { get; set; }
 
     /// Copying or cutting from a shown secret goes the same way: a hidden box doesn't copy
     /// at all, as PasswordBox never does.
@@ -454,14 +454,16 @@ internal sealed class SecretBox : DockPanel
             }
             e.Handled = true;
         }));
-        box.CommandBindings.Add(new CommandBinding(ApplicationCommands.Cut, (_, e) =>
+        box.CommandBindings.Add(new CommandBinding(ApplicationCommands.Cut, async (_, e) =>
         {
-            if (box.SelectionLength > 0)
+            e.Handled = true;
+            var (all, start, length) = (box.Text, box.SelectionStart, box.SelectionLength);
+            // Only once it's on the clipboard, and if nothing was typed while it waited for it.
+            if (length > 0 && CopySecret is { } copy && await copy(box.SelectedText) && box.Text == all)
             {
-                CopySecret?.Invoke(box.SelectedText);
+                box.Select(start, length);
                 box.SelectedText = "";
             }
-            e.Handled = true;
         }));
     }
 }

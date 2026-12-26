@@ -46,6 +46,8 @@ pub enum SoftwareKeysError {
     WrongPassword,
     TooShort,
     Unreadable,
+    /// Argon2id's memory can't be had now.
+    NotEnoughMemory,
 }
 
 impl std::fmt::Display for SoftwareKeysError {
@@ -59,6 +61,12 @@ impl std::fmt::Display for SoftwareKeysError {
             Self::Unreadable => {
                 f.write_str("this device's keys were kept by a newer app, or their file is damaged")
             }
+            Self::NotEnoughMemory => write!(
+                f,
+                "There isn't enough free memory: using the password takes {} MB for a moment. \
+                 Close some other apps, then try again.",
+                Argon2Cost::DEFAULT.memory_kib / 1024
+            ),
         }
     }
 }
@@ -148,6 +156,16 @@ impl Part {
     }
 }
 
+/// Whether `bytes` of memory can be had now. Windows refuses what it can't back, and the
+/// Argon2 library would end the whole app then, as Rust does when memory runs out.
+fn can_have_memory(bytes: usize) -> bool {
+    let mut asked: Vec<u8> = Vec::new();
+    let had = asked.try_reserve_exact(bytes).is_ok();
+    // Kept from being optimized away, unused as it is.
+    std::hint::black_box(asked.as_mut_ptr());
+    had
+}
+
 /// The key Argon2id makes of a password, and what it was made with.
 struct Opener<'a> {
     stretched: Zeroizing<Vec<u8>>,
@@ -159,6 +177,10 @@ impl<'a> Opener<'a> {
     fn new(password: &str, cost: Argon2Cost, salt: &'a [u8]) -> Result<Self, SoftwareKeysError> {
         if !cost.acceptable() || salt.len() != 32 {
             return Err(SoftwareKeysError::Unreadable);
+        }
+        // With a little over, for its threads and whatever else runs meanwhile.
+        if !can_have_memory((cost.memory_kib as usize + 16 * 1024) * 1024) {
+            return Err(SoftwareKeysError::NotEnoughMemory);
         }
         let config = Config {
             variant: Variant::Argon2id,
@@ -397,6 +419,17 @@ mod tests {
                 Some(SoftwareKeysError::WrongPassword)
             );
         }
+    }
+
+    #[test]
+    fn too_little_memory_is_an_error_not_a_crash() {
+        assert!(can_have_memory(1024 * 1024));
+        assert!(!can_have_memory(isize::MAX as usize));
+        assert_eq!(
+            SoftwareKeysError::NotEnoughMemory.to_string(),
+            "There isn't enough free memory: using the password takes 256 MB for a moment. \
+             Close some other apps, then try again."
+        );
     }
 
     #[test]

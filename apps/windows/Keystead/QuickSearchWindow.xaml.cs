@@ -269,7 +269,11 @@ internal partial class QuickSearchWindow : Window
             return;
         }
         Dismiss(giveBack: true);
-        await QuickCopies.CopyAsync(model, row, what);
+        if (await QuickCopies.CopyAsync(model, row, what) is { Length: > 0 })
+        {
+            // Nothing to paste: the window says why, but it may not be showing.
+            SystemSounds.Beep.Play();
+        }
     }
 }
 

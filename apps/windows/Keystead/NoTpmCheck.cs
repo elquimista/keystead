@@ -147,6 +147,30 @@ internal static class NoTpmCheck
                 $"the owner recovers with their kit{(again.Phase == Phase.Unlocked ? "" : $" ({again.Message})")}");
             await again.LoadDevicesAsync();
             Check(again.TakesSoftwareDevices == false && again.Devices.Count == 2, "and the team's setting stays off");
+
+            // Another such PC, added from this one: its line pasted there, and the code typed here.
+            await again.TakeSoftwareDevicesAsync(true);
+            var joins = again.StartAddingDeviceAsync();
+            await WaitAsync(() => again.AddDeviceLine is not null);
+            var line = again.AddDeviceLine ?? throw new InvalidOperationException(again.AddDeviceError);
+            var third = On("alice-third");
+            third.ShowForSnapshot(Phase.AddThisPc);
+            await third.ChooseUnlockAsync("Continue", () => third.AddThisPcAsync(line), KeysteadFfiMethods.ServerInLine(line));
+            var adding = third.FinishChoosingUnlockAsync(second);
+            await WaitAsync(() => third.JoiningCode is not null);
+            var code = third.JoiningCode ?? throw new InvalidOperationException(third.Message);
+            Check(third.Phase == Phase.AddingThisPc, "a PC being added shows its code and waits");
+            await joins;
+            var sending = again.SendAccountAsync(code);
+            await AnswerAsync(again, first);
+            await sending;
+            await adding;
+            Check(third is { Phase: Phase.Unlocked, WithoutTpm: true, Me.IsOwner: true },
+                $"and has the account once it's typed{(third.Message is { } unadded ? $" ({unadded})" : "")}");
+            third.Lock();
+            await third.UnlockAsync(second);
+            Check(third.Phase == Phase.Unlocked, "unlocking with its own password");
+            third.Lock();
             again.Lock();
             alice.Lock();
         }

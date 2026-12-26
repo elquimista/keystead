@@ -1,4 +1,7 @@
 #if DEBUG
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Threading;
 using Keystead.Core;
 
@@ -1000,9 +1003,111 @@ internal static class EditCheck
         Check(!unlocking.UnlocksWithPassword && unlocking.UnlockWays == "Windows Hello",
             "Use Windows Hello only goes back to Windows Hello alone");
 
+        await CheckClipboardAsync(Check);
+
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
     }
+
+    /// Copying and clearing while another app has the clipboard open, which once closed Keystead.
+    private static async Task CheckClipboardAsync(Action<bool, string> check)
+    {
+        var usual = SecureClipboard.Patience;
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        var gitHub = model.QuickSearch("github")[0];
+        var username = gitHub.Username;
+        try
+        {
+            check(await model.CopyAsync(gitHub, DetailKind.Password) is null && Clipboard.GetText() is { Length: > 0 } password
+                && password != username && Clipboard.GetDataObject()?.GetData("CanIncludeInClipboardHistory") is MemoryStream { Length: 4 },
+                "a copied password is on the clipboard, kept out of Windows' history");
+
+            var ticks = 0;
+            var ticking = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Normal, (_, _) => ticks++, Dispatcher.CurrentDispatcher);
+            var held = HoldClipboardAsync(800);
+            check(await model.CopyAsync(gitHub, DetailKind.Username) is null && held.IsCompleted && Clipboard.GetText() == username
+                && ticks > 10, $"a copy waits for another app to be done with the clipboard, the window answering ({ticks} ticks)");
+            ticking.Stop();
+
+            SecureClipboard.Patience = TimeSpan.FromMilliseconds(200);
+            held = HoldClipboardAsync(4000);
+            var said = await model.CopyAsync(gitHub, DetailKind.Password);
+            check(said == "Another app is using the clipboard, so nothing was copied. Try again in a moment." && model.Message == said
+                && model.CopiedText(gitHub) == "Username copied", "if that takes too long, it says so, and that nothing was copied");
+            check(!await model.CopyTypedSecretAsync("typed") && model.Message == said, "so does copying from a secret's field");
+            check(await model.CopyFromHistoryAsync("old", "the password", gitHub, secret: true) == said
+                && await model.CopyLineAsync("line", "the invite") == said, "an earlier version, and an invite");
+            await model.ShowRecoveryKitAsync();
+            await model.CopyKitWordsAsync();
+            check(model.Kit is not null && model.KitCopyProblem == said && !model.KitCopied, "the Recovery Kit's words");
+            model.CloseKit();
+            model.ShowDemoAddDevice(joined: false);
+            await model.CopyAddDeviceLineAsync();
+            check(model.AddDeviceError == said, "and the line for a new device");
+            model.CancelAddingDevice();
+            var joining = new AppModel();
+            joining.ShowDemoJoining();
+            check(!await joining.CopyJoiningCodeAsync() && joining.Message == said, "and the code a new PC shows");
+            check(!held.IsCompleted, "all while the other app had it");
+            await held;
+            check(await joining.CopyJoiningCodeAsync() && joining.Message is null && Clipboard.GetText() == joining.JoiningCode,
+                "the code copies once it's free");
+            SecureClipboard.Patience = usual;
+
+            // Locking, with a password on the clipboard that can't be cleared yet, and another waiting.
+            await model.CopyAsync(gitHub, DetailKind.Password);
+            var secret = Clipboard.GetText();
+            held = HoldClipboardAsync(700);
+            var waiting = model.CopyAsync(gitHub, DetailKind.Username);
+            await Task.Delay(100);
+            model.Lock();
+            check(await waiting == "" && !held.IsCompleted && string.IsNullOrEmpty(model.Message),
+                "locking stops a copy still waiting, whatever has the clipboard");
+            await held;
+            await Task.Delay(600);
+            check(secret.Length > 0 && !Clipboard.ContainsText(), "and clears a copied password as soon as the other app is done");
+
+            await model.ShowDemoAsync();
+            await model.CopyAsync(gitHub, DetailKind.Password);
+            held = HoldClipboardAsync(400);
+            model.ClearClipboardBeforeQuitting();
+            check(!Clipboard.ContainsText(), "quitting waits to clear it");
+            await model.CopyAsync(gitHub, DetailKind.Password);
+            Clipboard.SetText("someone else's");
+            model.ClearClipboardBeforeQuitting();
+            check(Clipboard.GetText() == "someone else's", "and leaves what was copied since");
+        }
+        finally
+        {
+            SecureClipboard.Patience = usual;
+        }
+    }
+
+    /// Has the clipboard open for so long, on a thread of its own, as another app would. Returns
+    /// once it has it.
+    private static Task HoldClipboardAsync(int milliseconds)
+    {
+        using var open = new ManualResetEventSlim();
+        var done = Task.Factory.StartNew(() =>
+        {
+            while (!OpenClipboard(0))
+            {
+                Thread.Sleep(5);
+            }
+            open.Set();
+            Thread.Sleep(milliseconds);
+            CloseClipboard();
+        }, TaskCreationOptions.LongRunning);
+        open.Wait();
+        return done;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool OpenClipboard(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern bool CloseClipboard();
 
     /// A one-time code's QR code, as macOS's encoder draws it, two pixels to a square: a PNG of
     /// otpauth://totp/Example:sam?secret=JBSWY3DPEHPK3PXP&issuer=Example, made up.

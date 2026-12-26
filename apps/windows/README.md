@@ -49,6 +49,10 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - Passwords, one-time codes and custom fields copy to this PC's clipboard only: marked so
   Windows leaves them out of its clipboard history (Win+V) and doesn't sync them to your
   other devices, and cleared after 30 seconds if they're still there (`SecureClipboard`).
+  If another app has the clipboard open, as clipboard managers and Remote Desktop can,
+  copying waits up to 3 seconds without holding up the window, then says who has it; locking
+  clears our copy as soon as it can. `--editcheck` tries both. Copy only through
+  `SecureClipboard`: WPF's own `Clipboard` freezes the window meanwhile, then throws.
   Usernames, websites and custom fields shown rather than hidden copy as they are.
 - Passwords, hidden custom fields and notes are decrypted only when shown or copied, and
   forgotten when you leave the login or Keystead locks. A custom field whose value isn't

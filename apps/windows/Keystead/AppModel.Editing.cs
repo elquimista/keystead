@@ -527,10 +527,16 @@ internal sealed partial class AppModel
 
     /// Copies part of a secret typed or shown in the editor, as the login's page copies
     /// one: out of Windows' clipboard history, cleared after 30 seconds.
-    public void CopyTypedSecret(string text)
+    /// False, saying why, if it couldn't be.
+    public async Task<bool> CopyTypedSecretAsync(string text)
     {
-        clipboard.Copy(text);
+        if (await clipboard.CopyAsync(text) is { } problem)
+        {
+            Message = problem;
+            return false;
+        }
         Noted("Copied.", secret: true);
+        return true;
     }
 
     // MARK: Signing in, icons

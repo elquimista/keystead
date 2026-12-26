@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -69,7 +70,7 @@ public partial class MainWindow
             menu.Items.Add(item);
         }
         Add("Browse files…", MenuIcons.Browse, ChoosePictureClicked);
-        Add("Paste a picture", MenuIcons.Paste, PastePictureClicked, Clipboard.ContainsImage() || Clipboard.ContainsFileDropList());
+        Add("Paste a picture", MenuIcons.Paste, PastePictureClicked, SecureClipboard.HasPicture || SecureClipboard.HasFiles);
         if (hasWindowsPicture.Value)
         {
             Add("Use your Windows picture", MenuIcons.Username, UseWindowsPictureClicked);
@@ -96,8 +97,21 @@ public partial class MainWindow
         }
     }
 
-    private async void PastePictureClicked(object sender, RoutedEventArgs e) =>
-        await UsePictureAsync(PictureFrom(Clipboard.GetDataObject()), "There's no picture on the clipboard: copy one first.");
+    private async void PastePictureClicked(object sender, RoutedEventArgs e)
+    {
+        byte[]? picture = null;
+        var none = "There's no picture on the clipboard: copy one first.";
+        try
+        {
+            picture = PictureFrom(Clipboard.GetDataObject());
+        }
+        catch (COMException error)
+        {
+            // Another app keeps the clipboard.
+            none = AppModel.Describe(error);
+        }
+        await UsePictureAsync(picture, none);
+    }
 
     private async void UseWindowsPictureClicked(object sender, RoutedEventArgs e) =>
         await UsePictureAsync(AccountPicture.Read(), "Keystead couldn't read your Windows account picture.");

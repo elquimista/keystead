@@ -365,7 +365,11 @@ internal partial class PanelWindow : Window
             return;
         }
         Close(giveBack: true);
-        await QuickCopies.CopyAsync(model, row, what, field);
+        if (await QuickCopies.CopyAsync(model, row, what, field) is { Length: > 0 })
+        {
+            // Nothing to paste: the window says why, but it may not be showing.
+            SystemSounds.Beep.Play();
+        }
     }
 
 

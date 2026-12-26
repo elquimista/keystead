@@ -1089,11 +1089,13 @@ public partial class MainWindow
             e.Handled = true;
         }
         else if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && !EmojiBox.IsKeyboardFocused
-            && model.Editor is { Abilities.WebsiteIcons: true } editing && Clipboard.ContainsImage()
-            && Clipboard.GetImage() is { } picture)
+            && model.Editor is { Abilities.WebsiteIcons: true } editing && SecureClipboard.HasPicture)
         {
             e.Handled = true;
-            await UsePictureAsync(editing, () => AppModel.TilePictureAsync(picture));
+            // Reading it fails if another app keeps the clipboard; that shows under the choices.
+            await UsePictureAsync(editing, () => Clipboard.GetImage() is { } picture
+                ? AppModel.TilePictureAsync(picture)
+                : throw new InvalidOperationException("the clipboard's picture can't be read"));
         }
     }
 

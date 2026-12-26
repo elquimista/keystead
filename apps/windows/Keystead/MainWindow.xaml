@@ -2745,8 +2745,7 @@
                                     </StackPanel>
                                 </Button>
                                 <TextBlock x:Name="KitCopied" Margin="12,0,0,0" FontSize="12" VerticalAlignment="Center"
-                                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Text="Copied to this PC only. The clipboard clears in 30 seconds." />
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </DockPanel>
                             <Grid Margin="0,14,0,0">
                                 <Grid.ColumnDefinitions>

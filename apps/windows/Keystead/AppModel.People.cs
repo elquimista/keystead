@@ -174,11 +174,16 @@ internal sealed partial class AppModel
     }
 
     /// Copies an invite's or a recovery's line, out of Windows' clipboard history and
-    /// cleared after 30 seconds: whoever has it can use it.
-    public void CopyLine(string line, string what)
+    /// cleared after 30 seconds: whoever has it can use it. Returns what went wrong, if
+    /// something did.
+    public async Task<string?> CopyLineAsync(string line, string what)
     {
-        clipboard.Copy(line);
-        Noted($"Copied {what}.", secret: true);
+        var problem = await clipboard.CopyAsync(line);
+        if (problem is null)
+        {
+            Noted($"Copied {what}.", secret: true);
+        }
+        return problem;
     }
 
     /// Stops an invite working; a problem, or null.

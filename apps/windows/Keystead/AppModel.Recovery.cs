@@ -284,6 +284,14 @@ internal sealed partial class AppModel
         private set => Set(ref kitCopied, value);
     }
 
+    private string? kitCopyProblem;
+    /// Why the kit's words couldn't be copied, for beside the button.
+    public string? KitCopyProblem
+    {
+        get => kitCopyProblem;
+        private set => Set(ref kitCopyProblem, value);
+    }
+
     private void ShowKit(string words, bool afterSetup, bool newKit = false)
     {
         if (Me is not { } me)
@@ -294,6 +302,7 @@ internal sealed partial class AppModel
         KitIsNew = newKit;
         KitWordsShown = false;
         KitCopied = false;
+        KitCopyProblem = null;
         Kit = new(words.Split(' ', StringSplitOptions.RemoveEmptyEntries), me.Name, me.Server, me.Fingerprint, me.OwnerFingerprint);
     }
 
@@ -327,16 +336,26 @@ internal sealed partial class AppModel
     {
         Kit = null;
         KitCopied = false;
+        KitCopyProblem = null;
     }
 
     /// Copies the kit's 24 words, and nothing else, the way passwords are copied.
-    public void CopyKitWords()
+    public async Task CopyKitWordsAsync()
     {
-        if (Kit is { } shown)
+        if (Kit is not { } shown)
         {
-            clipboard.Copy(string.Join(' ', shown.Words));
+            return;
+        }
+        var problem = await clipboard.CopyAsync(string.Join(' ', shown.Words));
+        if (Kit != shown)
+        {
+            return;
+        }
+        KitCopyProblem = problem;
+        KitCopied = problem is null;
+        if (problem is null)
+        {
             Noted("Copied your Recovery Kit's 24 words.", secret: true);
-            KitCopied = true;
         }
     }
 

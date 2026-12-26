@@ -250,7 +250,18 @@ public partial class MainWindow
 
     private async Task PasteImageOnSeveralAsync()
     {
-        if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } picture)
+        System.Windows.Media.Imaging.BitmapSource? picture = null;
+        try
+        {
+            picture = SecureClipboard.HasPicture ? Clipboard.GetImage() : null;
+        }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            // Another app keeps the clipboard.
+            model.Message = AppModel.Describe(error);
+            return;
+        }
+        if (picture is not null)
         {
             await model.PutPictureAsync(picture);
         }

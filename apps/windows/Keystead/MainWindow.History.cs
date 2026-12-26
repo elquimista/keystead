@@ -315,11 +315,16 @@ public partial class MainWindow
         }
     }
 
-    private void HistoryCopyClicked(object sender, RoutedEventArgs e)
+    private async void HistoryCopyClicked(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is HistoryField { CopyWhat: { } what } field && historyItem is { } item)
         {
-            model.CopyFromHistory(field.Value, what, item, field.IsSecret);
+            var problem = await model.CopyFromHistoryAsync(field.Value, what, item, field.IsSecret);
+            if (historyItem == item && !historyRestoring)
+            {
+                HistoryProblem.Text = problem ?? "";
+                HistoryProblem.Visibility = Visible(!string.IsNullOrEmpty(problem));
+            }
         }
     }
 

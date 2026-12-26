@@ -296,22 +296,38 @@ internal sealed partial class AppModel
 
     /// Copies the code this PC shows while it waits, to paste on the other device. It isn't
     /// secret, only checks which device the account goes to, so it's copied as it is, and a
-    /// shared clipboard may carry it to the other device.
-    public void CopyJoiningCode()
+    /// shared clipboard may carry it to the other device. False, saying why, if it couldn't be.
+    public async Task<bool> CopyJoiningCodeAsync()
     {
-        if (JoiningCode is { } code)
+        if (JoiningCode is not { } code)
         {
-            clipboard.CopyPlain(code);
+            return false;
         }
+        Message = null;
+        var problem = await clipboard.CopyPlainAsync(code);
+        if (JoiningCode == code)
+        {
+            Message = problem;
+        }
+        return problem is null;
     }
 
     /// Copies the line, the way secrets are copied: to this PC only, and cleared after 30
-    /// seconds.
-    public void CopyAddDeviceLine()
+    /// seconds. The dialog says so if it couldn't be.
+    public async Task CopyAddDeviceLineAsync()
     {
-        if (AddDeviceLine is { } line)
+        if (AddDeviceLine is not { } line)
         {
-            clipboard.Copy(line);
+            return;
+        }
+        var problem = await clipboard.CopyAsync(line);
+        if (AddDeviceLine != line)
+        {
+            return;
+        }
+        AddDeviceError = problem;
+        if (problem is null)
+        {
             Noted("Copied the line for your new device.", secret: true);
         }
     }

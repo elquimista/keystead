@@ -47,7 +47,7 @@ public partial class MainWindow : Window
         SizeChanged += WindowResized;
         Closing += WindowClosing;
         // What's copied from a secret being edited goes as the login's page copies one.
-        SecretBox.CopySecret = model.CopyTypedSecret;
+        SecretBox.CopySecret = model.CopyTypedSecretAsync;
         SecretBox.KeepSecret(NotesBox);
         if (live)
         {
@@ -425,7 +425,7 @@ public partial class MainWindow : Window
             return;
         }
         AddDeviceError.Text = model.AddDeviceError ?? "";
-        AddDeviceError.Visibility = Visible(model.AddDeviceError is not null);
+        AddDeviceError.Visibility = Visible(!string.IsNullOrEmpty(model.AddDeviceError));
         AddDeviceMaking.Visibility = Visible(model.AddDeviceLine is null && model.AddDeviceError is null);
         AddDeviceSteps.Visibility = Visible(model.AddDeviceLine is not null);
         AddDeviceLine.Text = model.AddDeviceLine ?? "";
@@ -473,7 +473,9 @@ public partial class MainWindow : Window
             .ToList();
         KitWords.SetResourceReference(
             ForegroundProperty, model.KitWordsShown ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-        KitCopied.Visibility = Visible(model.KitCopied);
+        var copyProblem = string.IsNullOrEmpty(model.KitCopyProblem) ? null : model.KitCopyProblem;
+        KitCopied.Text = copyProblem ?? "Copied to this PC only. The clipboard clears in 30 seconds.";
+        KitCopied.Visibility = Visible(model.KitCopied || copyProblem is not null);
         KitShowGlyph.Text = model.KitWordsShown ? "\uED1A" : "\uE890";
         KitShowText.Text = model.KitWordsShown ? "Hide words" : "Show words";
         KitServer.Text = kit.Server;
@@ -712,7 +714,7 @@ public partial class MainWindow : Window
 
     private void AddDeviceCancelClicked(object sender, RoutedEventArgs e) => model.CancelAddingDevice();
 
-    private void CopyLineClicked(object sender, RoutedEventArgs e) => model.CopyAddDeviceLine();
+    private async void CopyLineClicked(object sender, RoutedEventArgs e) => await model.CopyAddDeviceLineAsync();
 
     private int codeCopies;
 
@@ -720,7 +722,10 @@ public partial class MainWindow : Window
     /// Mac's does.
     private async void CopyJoiningCodeClicked(object sender, RoutedEventArgs e)
     {
-        model.CopyJoiningCode();
+        if (!await model.CopyJoiningCodeAsync())
+        {
+            return;
+        }
         var copy = ++codeCopies;
         CopyCodeGlyph.Text = "\uE73E";
         CopyCodeText.Text = "Copied";
@@ -923,7 +928,7 @@ public partial class MainWindow : Window
 
     private void KitShowWordsClicked(object sender, RoutedEventArgs e) => model.KitWordsShown = !model.KitWordsShown;
 
-    private void KitCopyClicked(object sender, RoutedEventArgs e) => model.CopyKitWords();
+    private async void KitCopyClicked(object sender, RoutedEventArgs e) => await model.CopyKitWordsAsync();
 
     private void KitPrintClicked(object sender, RoutedEventArgs e)
     {

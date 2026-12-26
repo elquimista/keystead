@@ -26,17 +26,15 @@ internal sealed partial class AppModel
 
     /// Copies a value from an earlier version as the login's page copies its own: a secret
     /// out of Windows' clipboard history and cleared after 30 seconds, a username as it is.
-    public void CopyFromHistory(string value, string what, ItemSummary item, bool secret)
+    /// Returns what went wrong, if something did.
+    public async Task<string?> CopyFromHistoryAsync(string value, string what, ItemSummary item, bool secret)
     {
-        if (secret)
+        var problem = await (secret ? clipboard.CopyAsync(value) : clipboard.CopyPlainAsync(value));
+        if (problem is null)
         {
-            clipboard.Copy(value);
+            Noted($"Copied {what} for {item.Name}.", secret);
         }
-        else
-        {
-            clipboard.CopyPlain(value);
-        }
-        Noted($"Copied {what} for {item.Name}.", secret);
+        return problem;
     }
 
     /// Brings back an earlier version as a new one, then shows the login as it is now.
