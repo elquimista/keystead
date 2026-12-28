@@ -1908,6 +1908,24 @@ final class AppModel {
         selectInList([id])
     }
 
+    /// Goes to the folder a login is in, opened in the sidebar, with the login still selected
+    /// there: an archived one under the folder's Archived heading, opened. A search ends, as
+    /// it does with Finder's Show in Enclosing Folder, so all the folder has is listed.
+    func showFolder(of id: ItemSummary.ID) {
+        guard let folder = item(id: id)?.folder else { return }
+        reveal(folder: folder)
+        if archivedFolder(containing: folder) != nil { showsArchivedFolders = true }
+        if archivedLogins(in: .folder(folder)).contains(where: { $0.id == id }) {
+            showsArchivedInFolders = true
+        }
+        selectInSidebar([.folder(folder)])
+        selectInList([id])
+        searchesEnded += 1
+    }
+
+    /// Goes up when the main window's search is to end (see `SearchSession`).
+    private(set) var searchesEnded = 0
+
     // MARK: - Back and Forward
 
     /// A login shown on its own, and the list it was shown in: a step of the main window's

@@ -282,6 +282,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
 
     public DetailKind Kind { get; } = kind;
     public string Label { get; } = label;
+    /// A symbol that stands for the label, such as a folder's.
+    public string LabelGlyph { get; init; } = "";
     public bool IsSecret { get; } = secret;
     /// A custom field's name, for decrypting it.
     public string? FieldName { get; init; }
@@ -294,6 +296,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public bool IsMultiline { get; init; }
     /// The login a row links to, which its button shows.
     public string? LinkedLogin { get; init; }
+    /// It's the folder the login is in, which a click goes to.
+    public bool GoesToFolder { get; init; }
     /// For values in a typewriter font, to tell l from 1: passwords and codes.
     public bool IsMono { get; init; }
 
@@ -338,6 +342,9 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public Visibility OpenVisibility => CanOpen ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ShowLoginVisibility => LinkedLogin is null ? Visibility.Collapsed : Visibility.Visible;
     public string ShowLoginTip => $"Show “{Value}”";
+    public string SpokenText => ToString();
+    public Visibility LabelVisibility => LabelGlyph.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility LabelGlyphVisibility => LabelGlyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoteVisibility => Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string RevealGlyph => Shown ? "\uED1A" : "\uE890";
     public string RevealTip => Shown ? $"Hide {Label.ToLowerInvariant()}" : $"Show {Label.ToLowerInvariant()}";
@@ -371,6 +378,17 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// Which template a row of the details has: the folder a login is in is a button across the
+/// card, as a related login is; the others have buttons of their own.
+internal sealed class DetailRowTemplates : DataTemplateSelector
+{
+    public DataTemplate? Row { get; set; }
+    public DataTemplate? Folder { get; set; }
+
+    public override DataTemplate? SelectTemplate(object item, DependencyObject container) =>
+        item is DetailRow { GoesToFolder: true } ? Folder : Row;
 }
 
 /// A login the selected one goes with, or one of yours that links to it, with its label and

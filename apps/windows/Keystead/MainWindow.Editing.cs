@@ -761,6 +761,14 @@ public partial class MainWindow
         }
     }
 
+    private void FolderRowClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Selected is { } login)
+        {
+            model.ShowFolderOf(login.Id);
+        }
+    }
+
     private void RelatedClicked(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is RelatedRow { CanShow: true } row)

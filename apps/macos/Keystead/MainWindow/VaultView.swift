@@ -1248,17 +1248,22 @@ private struct SearchSession: View {
 
     var body: some View {
         EscapeCancelsSearch(
-            active: (isSearching || !text.isEmpty) && model.editingItemID == nil,
-            cancel: {
-                text = ""
-                dismissSearch()
-                startedOrEnded(false)
-            },
+            active: isOn && model.editingItemID == nil,
+            cancel: cancel,
             // The field clears itself; SwiftUI doesn't always say its search is over.
             cancelledInField: {
                 if model.editingItemID == nil { startedOrEnded(false) }
             })
             .onChange(of: isSearching) { _, searching in startedOrEnded(searching) }
+            .onChange(of: model.searchesEnded) { if isOn { cancel() } }
+    }
+
+    private var isOn: Bool { isSearching || !text.isEmpty }
+
+    private func cancel() {
+        text = ""
+        dismissSearch()
+        startedOrEnded(false)
     }
 }
 
@@ -1810,7 +1815,7 @@ private struct LoginDetail: View {
                 .frame(minHeight: loginRowHeight)
             }
             RelatedSection(model: model, item: item)
-            LoginPlace(item: item)
+            LoginPlace(item: item) { model.showFolder(of: item.id) }
             if let error {
                 Text(error)
                     .foregroundStyle(.red)
@@ -2703,13 +2708,15 @@ private struct RelatedEditorRow: View {
 /// Where a login lives and who has it, under its fields, while viewing or editing it.
 private struct LoginPlace: View {
     let item: ItemSummary
+    /// Goes to its folder; nil while editing, when a click would leave what's typed.
+    var showFolder: (() -> Void)?
 
     var body: some View {
         Section {
             Group {
                 // A login shared with you may sit in a folder of theirs you can't see.
                 if item.folder != nil || !item.sharedWithMe {
-                    LabeledContent("Folder", value: item.folder ?? "None")
+                    LoginFolderRow(folder: item.folder, show: showFolder)
                 }
                 if let owner = item.owner {
                     LabeledContent("Shared by", value: owner)
@@ -2733,6 +2740,45 @@ private struct LoginPlace: View {
     private var sharedWith: String {
         ListFormatter.localizedString(
             byJoining: item.sharedWith + item.sharedWithGroups.map { "\($0) (group)" })
+    }
+}
+
+/// The folder a login is in, or None, its icon standing for the word. A click goes there, as
+/// one on a related login shows it.
+private struct LoginFolderRow: View {
+    let folder: String?
+    let show: (() -> Void)?
+
+    var body: some View {
+        if let folder, let show {
+            Button(action: show) {
+                HStack(spacing: 10) {
+                    icon
+                    Spacer(minLength: 0)
+                    Text(folder)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show \u{201C}\(folder)\u{201D}")
+        } else {
+            LabeledContent {
+                Text(folder ?? "None")
+            } label: {
+                icon
+            }
+        }
+    }
+
+    private var icon: some View {
+        Image(systemName: "folder")
+            .foregroundStyle(.tint)
+            .accessibilityLabel("Folder")
     }
 }
 

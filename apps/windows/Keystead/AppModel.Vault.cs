@@ -810,7 +810,11 @@ internal sealed partial class AppModel
         // folder of theirs you can't see.
         if (item.Folder is not null || !item.SharedWithMe)
         {
-            Add(Sharing, new(DetailKind.Folder, "Folder", item.Folder ?? "None"));
+            Add(Sharing, new(DetailKind.Folder, "Folder", item.Folder ?? "None")
+            {
+                LabelGlyph = "\uE8B7",
+                GoesToFolder = item.Folder is not null,
+            });
         }
         if (item.Owner is { } owner)
         {

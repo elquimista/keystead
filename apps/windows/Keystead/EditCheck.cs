@@ -368,6 +368,23 @@ internal static class EditCheck
         await Settled();
         Check(model.CanGoBack, "and come back once it's done");
 
+        // A click on the folder in its page goes there, found by a search or not, with the
+        // login still selected.
+        model.Section = model.Sections.First();
+        model.Search = "office";
+        await Settled();
+        model.Selected = Row("Office router");
+        await Settled();
+        Check(model.Sharing[0] is { GoesToFolder: true, Value: "Finance", LabelGlyph.Length: > 0 },
+            "a login's page has its folder, with the folder's symbol, to click");
+        model.ShowFolderOf(model.Selected!.Id);
+        await Settled();
+        Check(model.Section?.Folder == "Finance" && model.Search.Length == 0 && model.Rows.Count > 1
+            && model.Selected?.Name == "Office router", "a click goes to the folder, with the login still selected and the search over");
+        model.Section = model.Sections.First();
+        model.Selected = model.Rows.First(row => row.Item.Folder is null && !row.Item.SharedWithMe);
+        Check(model.Sharing[0] is { GoesToFolder: false, Value: "None" }, "one in no folder has none to go to");
+
         // Shown from a list it isn't in, as a related login is followed, a login opens where it
         // lives, as on the Mac: its folder, or No folder for one of yours outside folders.
         var elsewhere = model.Rows.First(row => row.Item is { Folder: not null and not "Finance", ArchivedAt: null }).Item;

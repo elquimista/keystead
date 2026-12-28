@@ -257,7 +257,9 @@ account back on a new Mac with a Recovery Kit.
   login in the list shown if it's there, otherwise where it lives, as Finder's Show in
   Enclosing Folder does: its folder, opened in the sidebar; No Folder for one of yours
   outside folders, Shared with Me for one shared with you directly; Archive for an
-  archived one, or its folder under Archive if the whole folder is archived.
+  archived one, or its folder under Archive if the whole folder is archived. A click on the
+  login's folder, shown by its icon, goes to that folder the same way, ending a search, with
+  the login still selected; not while it's edited.
 - **Back and Forward:** View › Back (⌘[) and Forward (⌘]), the arrows before the list's
   title, as Finder has them, and a mouse's back and forward buttons, anywhere in the
   window, go through the logins shown, each in the list it was

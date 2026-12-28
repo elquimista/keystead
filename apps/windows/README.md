@@ -76,6 +76,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   every minute while the owner has invites out. Also when the window comes back to the
   front after a minute or more; Sync now and F5 sync at once. A sync asked for while one
   runs waits for it and then runs once.
+- The folder on a login's page, with the folder's symbol for its label, is a button that goes
+  there (`AppModel.ShowFolderOf`), as on the Mac: opened in the pane, the search cleared, the
+  login still selected. While editing it only says which.
 - **Back and forward**, as the Mac's View › Back and Forward (`AppModel.Visits`): ← and →
   beside the navigation pane's button in the title bar, Alt+Left and Alt+Right, a keyboard's Back and
   Forward keys or a mouse's side buttons, as File Explorer goes back, go through the

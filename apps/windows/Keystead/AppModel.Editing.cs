@@ -811,15 +811,44 @@ internal sealed partial class AppModel
             Several = [];
             if (!ShowsLogins || !rows.Any(row => row.Id == id))
             {
-                ForgetSeveralFolders();
-                section = HomeOf(item) ?? Sections.FirstOrDefault(entry => entry.Kind == NavKind.AllLogins) ?? Sections.FirstOrDefault();
-                search = "";
-                Notify(nameof(Search));
-                Notify(nameof(Section));
-                Notify(nameof(IsAccountPage));
+                GoTo(HomeOf(item));
             }
             selectAfterReload = id;
             Refilter();
+        });
+    }
+
+    /// Changes to a place in the pane alone, or All logins, with nothing searched for; the
+    /// list is then filtered for it.
+    private void GoTo(NavEntry? place)
+    {
+        ForgetSeveralFolders();
+        section = place ?? Sections.FirstOrDefault(entry => entry.Kind == NavKind.AllLogins) ?? Sections.FirstOrDefault();
+        search = "";
+        Notify(nameof(Search));
+        Notify(nameof(Section));
+        Notify(nameof(IsAccountPage));
+    }
+
+    /// Goes to the folder a login is in, opened in the pane, with the login still selected
+    /// there, unless it's archived and its folder isn't: that one is only in the Archive.
+    public void ShowFolderOf(string id)
+    {
+        if (Find(id) is not { Folder: { } folder })
+        {
+            return;
+        }
+        AfterEditing(() =>
+        {
+            Several = [];
+            if (Reveal(folder))
+            {
+                BuildSections();
+            }
+            GoTo(Sections.FirstOrDefault(entry => entry.Kind == NavKind.Folder && entry.Folder == folder));
+            selectAfterReload = id;
+            Refilter();
+            NoteVisitSoon();
         });
     }
 
