@@ -425,69 +425,41 @@ internal sealed partial class AppModel
 
     private void BuildSections()
     {
-        var entries = new List<NavEntry> { new(NavKind.AllLogins, "All logins", "\uE8FD") };
-        var hasSharedWithMe = false;
-        var hasOwnUnfiled = false;
-        var hasArchived = false;
-        foreach (var item in items)
-        {
-            if (item.ArchivedAt is not null)
-            {
-                hasArchived = true;
-            }
-            else if (item.Folder is null)
-            {
-                if (item.SharedWithMe)
-                {
-                    hasSharedWithMe = true;
-                }
-                else
-                {
-                    hasOwnUnfiled = true;
-                }
-            }
-            if (hasSharedWithMe && hasOwnUnfiled && hasArchived)
-            {
-                break;
-            }
-        }
-        if (hasSharedWithMe)
-        {
-            entries.Add(new(NavKind.SharedWithMe, "Shared with me", "\uE716"));
-        }
-        // Always there, as on the Mac, with how many logins need something done.
-        entries.Add(new(NavKind.ToChange, "To change", "\uE7BA", Count: toChangeCount));
-        entries.Add(new(NavKind.Health, "Password health", "\uE95E", Count: healthCount));
-        // Always there, with New folder under them, as Microsoft To Do has New list.
-        entries.Add(new(NavKind.Header, "Folders", ""));
-        // The folder shown stays shown, opening those it's inside if need be.
+        // The folder shown stays shown, opening those it's inside if need be. The folders come
+        // first here: listing them reads which were kept open, archived ones too.
         if (section is { Kind: NavKind.Folder, Folder: { } shownFolder })
         {
             Reveal(shownFolder);
         }
-        entries.AddRange(FolderEntries());
-        if (folderList.Length > 0 && hasOwnUnfiled)
+        var folderEntries = FolderEntries();
+        // The Mac's rows, in its order: always all of them, empty or not, so none moves; an
+        // empty one says so in its list.
+        var entries = new List<NavEntry>
         {
-            entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
-        }
-        if (hasArchived)
+            new(NavKind.AllLogins, "All logins", "\uE8FD"),
+            new(NavKind.SharedWithMe, "Shared with me", "\uE716"),
+            // With how many logins need something done.
+            new(NavKind.ToChange, "To change", "\uE7BA", Count: toChangeCount),
+            new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"),
+        };
+        // With the archived folders under it, as Mail nests mailboxes.
+        var archivedEntries = ArchivedEntries();
+        NavFold? archiveFold = null;
+        if (archivedEntries.Count > 0)
         {
-            // With the archived folders under it, as Mail nests mailboxes.
-            var archivedEntries = ArchivedEntries();
-            NavFold? archiveFold = null;
-            if (archivedEntries.Count > 0)
-            {
-                archiveFold = Fold(ArchiveFoldKey);
-                archiveFold.Expanded = Settings.ShowsArchivedFolders;
-            }
-            entries.Add(new(NavKind.Archive, "Archive", "\uE7B8", Fold: archiveFold));
-            if (archiveFold is { Expanded: true })
-            {
-                entries.AddRange(archivedEntries);
-            }
+            archiveFold = Fold(ArchiveFoldKey);
+            archiveFold.Expanded = Settings.ShowsArchivedFolders;
         }
-        // Always there, as on the Mac: what's in it is known only once it's fetched.
-        entries.Add(new(NavKind.RecentlyDeleted, "Recently deleted", "\uE74D"));
+        entries.Add(new(NavKind.Archive, "Archive", "\uE7B8", Fold: archiveFold));
+        if (archiveFold is { Expanded: true })
+        {
+            entries.AddRange(archivedEntries);
+        }
+        entries.Add(new(NavKind.Health, "Password health", "\uE95E", Count: healthCount));
+        // With New folder's + beside it.
+        entries.Add(new(NavKind.Header, "Folders", ""));
+        entries.AddRange(folderEntries);
+        entries.Add(new(NavKind.NoFolder, "No folder", "\uE8B7"));
         // The team, under its heading, as the Mac's sidebar ends.
         entries.Add(new(NavKind.Header, "Team", ""));
         entries.Add(new(NavKind.People, "People", "\uE716", Count: peopleCount));
@@ -595,6 +567,10 @@ internal sealed partial class AppModel
             ? ("\uE721", "Check the spelling, or try fewer letters.", EmptyActions.ClearSearch)
             : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
             : empty.Length > 0 ? (kind == NavKind.Health && health is null ? "\uE7BA" : "\uE73E", "", EmptyActions.None)
+            : kind == NavKind.SharedWithMe ? ("\uE716", "Logins people share with you one by one show up here.", EmptyActions.None)
+            // With no logins at all, how to add the first says more.
+            : kind == NavKind.NoFolder && items.Length > 0
+                ? ("\uE8B7", "Logins you add outside folders show up here, yours alone until you share one.", EmptyActions.NewLogin)
             : kind == NavKind.Folder ? ("\uE8B7", addsHere ? "Add a login here, or drag logins onto the folder." : "", addsHere ? EmptyActions.NewLogin : EmptyActions.None)
             : ("\uE8D7", addsHere ? "Add your first, or import them from a KeePass file on your account page." : "",
                 addsHere ? EmptyActions.NewLogin : EmptyActions.None);

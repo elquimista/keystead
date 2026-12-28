@@ -17,8 +17,8 @@ logins, People, Groups, Recently deleted, your account) rise in. Motion follows 
 "Animation effects" setting.
 
 Unlocked, it shows your logins the way Windows 11's own apps lay things out, not the way
-the Mac app does: a navigation pane (all logins, shared with you, your folders, the
-archive; your account at its foot, with Sync now and Lock beside your name as the Mac's
+the Mac app does: a navigation pane (the Mac's rows in its order, always all of them, empty
+or not, so none moves; your account at its foot, with Sync now and Lock beside your name as the Mac's
 sidebar ends, Lock its own row only when the pane is folded to icons), whose edge drags it
 wider or narrower, as File Explorer's does, which collapses to icons in a narrow
 window; the list, each login's username and, outside a folder's own list,
@@ -240,7 +240,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   and the page say so. `--check` lists a login on To change once its guest loses it and
   takes it off with Keep it, and has Password health find three logins sharing a password.
 - **Recently deleted**, as on the Mac (`AppModel.Deleted.cs`, `MainWindow.Deleted.cs`):
-  always last in the navigation pane, it lists the logins deleted in the last 30 days that
+  above Archive in the navigation pane, it lists the logins deleted in the last 30 days that
   you could edit, with who deleted each and when, fetched from the server when it's shown
   and after each sync while it is. It searches its own list (Ctrl+F there). Recover brings
   the selected login back for everyone who had it, as it was, and shows it in All logins

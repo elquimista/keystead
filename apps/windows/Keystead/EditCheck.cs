@@ -508,6 +508,9 @@ internal static class EditCheck
         NavEntry Folder(string name) => model.Sections.First(entry => entry.Folder == name);
         Check(model.Sections.Any(entry => entry.HasAdd) && model.Sections.All(entry => entry.Kind != NavKind.NewFolder),
             "New folder is a + by the Folders heading, not a row of its own");
+        Check(model.Sections.Where(entry => entry.Kind != NavKind.Folder).Select(entry => entry.Title).SequenceEqual(
+            ["All logins", "Shared with me", "To change", "Recently deleted", "Archive", "Password health", "Folders", "No folder",
+                "Team", "People", "Groups"]), "the pane's rows are the Mac's, in its order");
         Check(await model.CreateFolderAsync("Clients", null, shareLikeParent: false) is null && model.ShownFolder == "Clients"
             && model.ManagesFolder("Clients"), "New folder makes one of yours, and shows it");
         var folderTargets = (await model.FolderSharingAsync("Clients"))!.Targets;
@@ -978,6 +981,12 @@ internal static class EditCheck
         Check(tree.ListIsEmpty && tree.EmptyAction == EmptyActions.ClearSearch && tree.EmptyGlyph == "\uE721"
             && tree.EmptyHint.Length > 0, "a search that finds nothing offers to clear it");
         tree.Search = "";
+        tree.Section = tree.Sections.First(entry => entry.Kind == NavKind.NoFolder);
+        tree.SelectRows([.. tree.Rows]);
+        await tree.MoveSeveralAsync("Databases");
+        Check(tree.Section?.Kind == NavKind.NoFolder && tree.ListIsEmpty && tree.EmptyAction == EmptyActions.NewLogin
+            && tree.EmptyHint.StartsWith("Logins you add outside folders", StringComparison.Ordinal),
+            "No folder stays once its last login leaves, saying what goes there");
         tree.Section = Live("Finance");
         tree.SelectRows([tree.Rows.First(row => row.Name == "Payroll")]);
         tree.Lock();
