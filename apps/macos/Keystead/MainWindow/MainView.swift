@@ -1048,7 +1048,10 @@ private struct LockBackdrop: ViewModifier {
                         .ignoresSafeArea()
                 }
             }
-            .background(SeeThroughTitleBar(on: on))
+            // SwiftUI makes the title bar opaque again each time it updates the window, such as
+            // when the window becomes active, unless it's told.
+            .toolbarBackground(on ? .hidden : .automatic, for: .windowToolbar)
+            .background(TitleHidden(on: on))
     }
 }
 
@@ -1066,10 +1069,9 @@ private struct DesktopBlur: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-/// Lets the content show through the title bar while `on`, title and line hidden, as the
-/// lock screen needs: its backdrop runs to the window's top edge. Puts the title and line
-/// back when it's off.
-private struct SeeThroughTitleBar: NSViewRepresentable {
+/// Hides the window's title and the line under it while `on`, and runs the content to its top
+/// edge, as the lock screen's backdrop needs. Puts the title and line back when it's off.
+private struct TitleHidden: NSViewRepresentable {
     let on: Bool
 
     final class Coordinator {
@@ -1088,23 +1090,19 @@ private struct SeeThroughTitleBar: NSViewRepresentable {
 
         private func enforce() {
             guard let window else { return }
-            if on, restore != nil, window.titleVisibility != .hidden || !window.titlebarAppearsTransparent {
+            if on, restore != nil, window.titleVisibility != .hidden {
                 // SwiftUI put the title back: hide it again, keeping what to restore.
                 window.styleMask.insert(.fullSizeContentView)
-                window.titlebarAppearsTransparent = true
                 window.titleVisibility = .hidden
                 window.titlebarSeparatorStyle = .none
             } else if on, restore == nil {
-                let transparent = window.titlebarAppearsTransparent
                 let visibility = window.titleVisibility
                 let separator = window.titlebarSeparatorStyle
                 // The full-size content view stays: the unlocked window's toolbar has it too.
                 window.styleMask.insert(.fullSizeContentView)
-                window.titlebarAppearsTransparent = true
                 window.titleVisibility = .hidden
                 window.titlebarSeparatorStyle = .none
                 restore = { [weak window] in
-                    window?.titlebarAppearsTransparent = transparent
                     window?.titleVisibility = visibility
                     window?.titlebarSeparatorStyle = separator
                 }
