@@ -2,6 +2,27 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.57.0
+
+Connecting no longer waits on a server address that doesn't answer, setting up a Windows PC shows it's working until the next page comes, and lists let go of what's selected with a click below them. The server works as in 0.56.0, so updating it is optional.
+
+**Mac and Windows apps**
+
+- When a server has several addresses and one doesn't answer, as IPv6 ones don't on some networks, every new connection could wait 5 seconds or more for it. The addresses are now tried side by side and the first to answer is used. The command line does the same.
+- A click in the empty space below a list's last row deselects, in the lists of logins, Recently Deleted, People and Groups. If you're editing a login with unsaved changes, Keystead asks first.
+- Right-click Recently Deleted in the sidebar, or the empty space below its list, for Delete All…. It shows what would go, then asks.
+
+**Mac app**
+
+- A login's notes are above its related logins, on its page and while editing.
+
+**Windows app**
+
+- Recovering an account could sit with nothing happening after its spinner had stopped, for as long as the check of the Recovery Kit itself took, on a PC without a TPM. The next page now comes as soon as the kit is checked, and every setup page shows a spinner until then.
+- The list no longer selects its first login after a sync if you had deselected on purpose.
+- With several deleted logins selected, Recover in the right-click menu did nothing. It now recovers them all.
+- While editing a login, its notes are above its related logins, as on its page.
+
 ## 0.56.0
 
 A Recovery Kit that doesn't work now says why, an owner can no longer be locked out by an unfinished change of theirs, and both apps get a round of fixes. Update the server and the apps in any order: each works with the other's older versions. The exact reasons, and the change that lapses, need the server updated.
