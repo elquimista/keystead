@@ -2,6 +2,20 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.58.0
+
+Folders are quicker to get around: double-click one to open or close it, and click the folder on a login's page to go there. The Windows app's sidebar now has the same rows as the Mac's, in the same order. The server works as in 0.57.0, so updating it is optional.
+
+**Mac and Windows apps**
+
+- Double-click a folder in the sidebar that has others inside it to open or close it, as its arrow does. Archive does the same when it holds archived folders. On the Mac, hold Option to open or close the folders inside it too.
+- A login's page shows its folder with a folder icon, and a click there goes to that folder, with the login still selected. If you were searching, the search ends, so the whole folder is listed. While you edit a login, it only says which folder it's in.
+
+**Windows app**
+
+- The sidebar's rows are in the Mac app's order: Recently deleted and Archive are now above your folders, with Password health below them.
+- Shared with me, Archive and No folder always show, even when they're empty, so the other rows no longer move as your logins change. An empty one says what goes there.
+
 ## 0.57.0
 
 Connecting no longer waits on a server address that doesn't answer, setting up a Windows PC shows it's working until the next page comes, and lists let go of what's selected with a click below them. The server works as in 0.56.0, so updating it is optional.
