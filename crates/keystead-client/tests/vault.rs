@@ -2520,7 +2520,7 @@ fn a_change_of_a_kit_whose_start_went_unanswered_is_settled_by_the_next_sync() {
     let bob_id = bob.whoami().user_id;
     let reopen = |new: &AccountSecret| {
         let mut bob =
-            Vault::open(&fixture.profile("bob"), &bob_secret, bob_signer.clone()).unwrap();
+            Vault::open(&fixture.profile("Bob"), &bob_secret, bob_signer.clone()).unwrap();
         bob.resume_kit_change(new);
         bob
     };
