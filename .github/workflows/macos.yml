@@ -32,7 +32,10 @@ permissions:
 
 jobs:
   macos-app:
-    runs-on: macos-15
+    # GitHub's runner, unless the repository variable MACOS_RUNNER has the label of another:
+    # see Building the Mac app on your own Mac in README.md. Pull requests always get
+    # GitHub's: anyone can open one, and it runs their code.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 60
     # The signing certificate is kept in the `release` environment, which only version
     # tags may use, so no workflow on another branch can read it. Other builds are signed
@@ -46,9 +49,20 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Not for a release: the app that's signed and published is built from the tagged
-      # commit alone, not from anything an earlier run left in the cache.
+      # commit alone, not from anything an earlier run left in the cache. Nor on a Mac of
+      # one's own, whose ~/.cargo it would clean up.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: ${{ !inputs.publish }}
+        if: ${{ !inputs.publish && runner.environment == 'github-hosted' }}
+      # Homebrew's rustup, as a Mac of one's own may have, isn't on the PATH by itself.
+      - name: Find Rust, and say what the app is built with
+        run: |
+          if ! command -v rustup > /dev/null; then
+            export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+            echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
+          fi
+          sw_vers -productVersion
+          xcodebuild -version
+          rustc --version
       - name: Add the Intel target for a universal build
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build the Rust core
@@ -111,9 +125,13 @@ jobs:
           fi
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
-          SEARCH=$(security list-keychains -d user | tr -d '"')
+          # One path a line, in quotes; put back as they were, spaces and all.
+          SEARCH=()
+          while IFS= read -r line; do
+            SEARCH+=("$(sed -E 's/^ *"(.*)"$/\1/' <<< "$line")")
+          done < <(security list-keychains -d user)
           finish() {
-            security list-keychains -d user -s $SEARCH
+            security list-keychains -d user -s "${SEARCH[@]}"
             security delete-keychain "$KEYCHAIN" 2>/dev/null || true
             rm -f "$RUNNER_TEMP/certificate.p12"
           }
@@ -142,7 +160,7 @@ jobs:
           # Lets codesign use the key without asking.
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
             -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security list-keychains -d user -s "$KEYCHAIN" $SEARCH
+          security list-keychains -d user -s "$KEYCHAIN" "${SEARCH[@]}"
           IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN" \
             | awk '/Apple Development/ { print $2; exit }')
           if [ -z "$IDENTITY" ]; then

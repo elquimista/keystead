@@ -451,7 +451,8 @@ Each zip's and installer's build provenance is recorded, so `gh attestation veri
 elquimista/keystead` shows this workflow built it from the tag.
 
 The image doesn't wait for the apps, and the apps don't wait for each other: GitHub's macOS
-runners can queue for a long time. If an app's job fails or never gets a runner, use
+runners can queue for a long time (you can use [your own Mac](#building-the-mac-app-on-your-own-mac)
+instead). If an app's job fails or never gets a runner, use
 **Re-run failed jobs** on the run; the image and the other app are unaffected, and the app
 is attached when it succeeds. Each app's updates offer a release only once its feed is
 there; apps before 0.52.0, which only point at the release's page, once its zip is.
@@ -546,6 +547,42 @@ testers, not for rolling out to a team: notarizing needs a Developer ID certific
 paid Apple Developer Program), then the same secrets for it plus notarization credentials,
 for the macOS workflow to sign, notarize and staple with (see
 [apps/macos/README.md](apps/macos/README.md)).
+
+### Building the Mac app on your own Mac
+
+GitHub's macOS runners can queue for a long time. The repository variable `MACOS_RUNNER`
+picks what builds the Mac app instead, on releases and when the macOS workflow is run by
+hand:
+
+- **To use your own**, in the repository's **Settings** › **Secrets and variables** ›
+  **Actions** › **Variables**, add `MACOS_RUNNER` with the label of your runner, such as
+  `keystead-mac`. It has to be a repository variable: one in the `release` environment is
+  read too late to choose the runner.
+- **To go back to GitHub's**, delete it.
+
+Set it before you tag: GitHub doesn't say whether running a job again reads it afresh. If
+no runner with that label is online, the job waits for one, for up to 24 hours. Pull requests
+are always built on GitHub's runner.
+
+The Mac needs Xcode and Rust (rustup's or Homebrew's `rustup`). Use the Xcode the app should
+be released with: GitHub's `macos-15` runner builds with 16.4 unless told otherwise, and on
+macOS 26 an app built with Xcode 26 takes on that system's new look. The job's log says
+which it used. To add the Mac, open **Settings** › **Actions** › **Runners** › **New
+self-hosted runner** and follow the steps there, with `--labels keystead-mac --ephemeral`
+after `./config.sh …`: it then takes one job and is removed.
+
+**This repository is public, so take care.** GitHub advises against runners of your own on
+public repositories: a pull request can change the workflow to ask for yours by its label,
+and then runs its code on that Mac. So:
+
+- under **Settings** › **Actions** › **General**, choose **Require approval for all external
+  contributors**, and read what a pull request changes in `.github` before approving it;
+- have the runner online only while a release needs it;
+- best, run it in a virtual machine made for it, with none of your own files or accounts. The
+  signing certificate and the update key are there while a release is signed.
+
+The build provenance of a release says which workflow and tag the app came from, not whose
+Mac built it.
 
 ### Publishing the Windows app
 
