@@ -298,13 +298,31 @@ pub fn change_kit(home: &Path) -> Result<KitChangeShown> {
     let new = AccountSecret::generate();
     device.set_new_secret(Some(&new));
     device.save(home)?;
-    if let Err(error) = vault.start_kit_change(&new) {
-        device.set_new_secret(None);
-        device.save(home)?;
-        return Err(error);
+    let started = match vault.start_kit_change(&new) {
+        Ok(started) => started,
+        Err(error) => {
+            device.set_new_secret(None);
+            device.save(home)?;
+            return Err(error);
+        }
+    };
+    let synced = vault.sync();
+    if let Some(why) = started.unanswered {
+        // It may have started all the same: the sync says, or a later one.
+        let Ok(summary) = &synced else {
+            bail!(
+                "{why}. The change of your Recovery Kit may have started all the same. Once the \
+                 server answers again, run this again: it shows your new kit if it did, or \
+                 starts the change"
+            );
+        };
+        if summary.kit_change_ended {
+            after_sync(home, summary)?;
+            vault.dismiss_kit_change_ended()?;
+            bail!("the change of your Recovery Kit didn't start: {why}. Try again");
+        }
     }
-    let summary = vault.sync()?;
-    after_sync(home, &summary)?;
+    after_sync(home, &synced?)?;
     Ok(KitChangeShown {
         words: Some(new.recovery_words().to_string()),
         state: vault.kit_change(),
@@ -328,6 +346,11 @@ pub fn kit_change_ended_text(ended: &KitChangeEnded) -> String {
         format!("\u{201c}{}\u{201d}", ended.device_name)
     };
     let how = match ended.why {
+        KitChangeEnd::NotStarted => {
+            return "The change of your Recovery Kit you asked for on this machine didn't start: \
+                    the server didn't get it. Your kit works as it did."
+                .into();
+        }
         KitChangeEnd::Cancelled => format!("started on {device} was cancelled"),
         KitChangeEnd::DeviceGone => format!(
             "ended without being done: {device}, where it was started, was signed out or removed"

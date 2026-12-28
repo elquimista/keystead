@@ -67,6 +67,7 @@ struct RecoveryKitSheet: View {
         }
         .padding(20)
         .frame(width: 540)
+        .keepsToSheetHeight()
         // Wherever the sheet was opened (Settings keeps its own sheets, which locking
         // doesn't close), the words don't stay on screen once Keystead locks.
         .onChange(of: model.phase) {
@@ -107,6 +108,9 @@ struct RecoveryKitShown<Note: View>: View {
     @State private var revealed = false
     /// When the words were last copied, while the clipboard still holds them.
     @State private var copiedAt: Date?
+    /// How tall what scrolls is, and the room it has: less in a low window.
+    @State private var contentHeight: CGFloat = 0
+    @State private var roomHeight: CGFloat = 0
 
     init(
         model: AppModel, kit: RecoveryKit, title: String, intro: String,
@@ -121,6 +125,30 @@ struct RecoveryKitShown<Note: View>: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Where the window is too low for all of it, this scrolls and the buttons stay.
+            ScrollView {
+                kitPage
+                    .padding(.horizontal, 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { roomHeight = $0 }
+            .overlay(alignment: .bottom) {
+                if contentHeight > roomHeight + 1 { Divider() }
+            }
+            .padding(.horizontal, -20)
+            HStack {
+                Spacer()
+                Button("Print…") { printRecoveryKit(kit) }
+                Button("Done") { done() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var kitPage: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title)
                 .font(.title3.weight(.semibold))
@@ -176,12 +204,8 @@ struct RecoveryKitShown<Note: View>: View {
                 }
             }
             .sheetForm()
-            HStack {
-                Spacer()
-                Button("Print…") { printRecoveryKit(kit) }
-                Button("Done") { done() }
-                    .keyboardShortcut(.defaultAction)
-            }
+            // Inside a scroll view a form draws a background of its own, unlike in the sheet.
+            .scrollContentBackground(.hidden)
         }
     }
 }
@@ -249,6 +273,7 @@ struct ChangeKitSheet: View {
         }
         .padding(20)
         .frame(width: 540)
+        .keepsToSheetHeight()
         .onChange(of: model.phase) {
             if model.phase != .unlocked {
                 kit = nil

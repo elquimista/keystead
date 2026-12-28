@@ -440,8 +440,14 @@ account back on a new Mac with a Recovery Kit.
   changed their kit, with the new fingerprint, and invites the owner's change stopped are
   listed. Only the Mac that started a change can finish it: signing out of it, or removing
   it from another device, says first that this cancels the change, and a bar on the
-  account's devices says when one ended without being done, and why. The new kit carries
-  its own keys' fingerprint, on screen and printed. Snapshots 5n to 5w show each.
+  account's devices says when one ended without being done, and why. If the server's answer
+  to starting one never comes, the Mac keeps the new kit until a sync says whether it
+  started, and starts no other meanwhile. The new kit carries its own keys' fingerprint, on
+  screen and printed. Snapshots 5n to 5w show each; `-demo -demoKitChange` (Debug) lets the
+  demo go through it.
+- **Sheets are no taller than their window**: macOS holds a sheet to its window's height
+  less 40 points and cuts off what's below, buttons first. The Recovery Kit's sheets, which
+  can need more than that, scroll what's above their buttons (`keepsToSheetHeight()`).
 - **Devices added with the Recovery Kit** (0.38.0 servers and later): the words alone add
   a device, with no other device asked, so whoever has them may have. A bar over the
   window says so on the account's other devices, with the device's name and when, until

@@ -104,6 +104,11 @@ internal sealed partial class AppModel
             {
                 return "";
             }
+            if (ended.Why == KitChangeEnd.NotStarted)
+            {
+                return "The change of your Recovery Kit you asked for on this PC didn't start: the server didn't get "
+                    + "it. Your kit works as it did.";
+            }
             var device = ended.Here ? "this PC" : ended.DeviceName.Length > 0 ? $"“{ended.DeviceName}”" : "another device";
             var how = ended.Why switch
             {
@@ -174,6 +179,23 @@ internal sealed partial class AppModel
         var kept = false;
         try
         {
+            if (KeepsNewSecret(store.Load()))
+            {
+                // From a start that went unanswered. Never replaced until it's known not to count.
+                await SyncAsync();
+                if (KitChange is { Here: true })
+                {
+                    // It did start: its kit is the one to save.
+                    await ShowNewKitAsync();
+                    return;
+                }
+                if (KeepsNewSecret(store.Load()))
+                {
+                    Message = "It isn't known yet whether the change you started before went through, as the server "
+                        + "can't be reached. Try again once it can.";
+                    return;
+                }
+            }
             var device = store.Load();
             secret = RandomNumberGenerator.GetBytes(32);
             var next = secret;
@@ -224,8 +246,26 @@ internal sealed partial class AppModel
             store.Save(updated);
             kept = true;
             var bytes = secret;
-            await Task.Run(() => open.StartKitChange(bytes));
+            var started = await Task.Run(() => open.StartKitChange(bytes));
+            // From now on only a sync says whether the new secret goes.
+            kept = false;
             await SyncAsync();
+            if (started.Unanswered is { } why)
+            {
+                if (KitChangeEnded is { Why: KitChangeEnd.NotStarted })
+                {
+                    await DismissKitChangeEndedAsync();
+                    Message = $"The change of your Recovery Kit didn't start ({why}). Your kit works as before. Try again.";
+                    return;
+                }
+                // Waiting here now, or done already.
+                if (KitChange is not { Here: true } && !KitChanged)
+                {
+                    Message = $"The server didn't answer ({why}), so the change of your Recovery Kit may have started or "
+                        + $"not. {AppIdentity.Name} finds out at its next sync, and if it did, offers you the new kit to save.";
+                    return;
+                }
+            }
             ShowKit(secret, afterSetup: false, newKit: true);
         }
         catch (Exception error)
@@ -363,6 +403,13 @@ internal sealed partial class AppModel
             RevokedInvites = result.RevokedInvites;
         }
     }
+
+    /// Whether this PC keeps the secret of a new kit: of a change started here that waits, or
+    /// that may, as the server's answer to starting it never came. Sealed for a password
+    /// alone, one that took the account's place stays where it was, with no other beside it.
+    private static bool KeepsNewSecret(DeviceStore.Device device) =>
+        device.NewAccountSecret is not null || device.NewPasswordSecret is not null
+            || (device.SoftwareKeys?["account_secret"] is not null && device.SoftwareKeys["new_account_secret"] is not null);
 
     /// The change is done: the new secret is the account's from now on, the old forgotten.
     private void KeepNewSecret()

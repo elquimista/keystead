@@ -5142,6 +5142,11 @@ private struct KitChangeEndedNotice: View {
             "started on \(device) lapsed: it wasn\u{2019}t finished \(ended.here ? "here" : "there") "
                 + "in the week after it was due"
         case .lapsed: "started on \(device) ended: \(owner) didn\u{2019}t approve it in time"
+        case .notStarted: ""
+        }
+        if ended.why == .notStarted {
+            return "The change of your Recovery Kit you asked for on this Mac didn\u{2019}t start: the "
+                + "server didn\u{2019}t get it. Your kit works as it did."
         }
         return "The change of your Recovery Kit \(how). The new kit from it opens nothing; your kit "
             + "from before works as it did."

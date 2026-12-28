@@ -131,6 +131,20 @@ pub struct KitChangeStarted {
     pub fingerprint: String,
     /// The owner's change: it takes effect on its own after the wait.
     pub owner: bool,
+    /// Why it isn't known whether it started: the server's answer never came, though it may
+    /// have had the request. The platform keeps the new secret, the only one there is if it
+    /// did, and the next sync says: it waits ([`Vault::kit_change`]), or it ended
+    /// ([`SyncSummary::kit_change_ended`], [`KitChangeEnd::NotStarted`]).
+    pub unanswered: Option<String>,
+}
+
+/// Whether the server may have done what it was asked though this is how that ended: no
+/// answer came, or one from it, or a proxy in front of it, about its own trouble.
+fn may_be_done(failure: &Failure) -> bool {
+    matches!(
+        failure,
+        Failure::Transport(_) | Failure::Status { code: 500.., .. }
+    )
 }
 
 impl Vault {
@@ -154,19 +168,32 @@ impl Vault {
             .checked_add(1)
             .context("this account's keys can't change again")?;
         let owner = me == OWNER;
+        // Kept before asking, in case this run ends before the answer comes.
+        self.set_unanswered(true);
+        self.save()?;
         let answer = if owner {
             let request = OwnerKeyChangeRequest {
                 handover: OwnerHandover::sign(revision, &self.keys, &new),
             };
-            self.call(|client| client.post::<_, ()>("/v1/owner/key-change", &request))?
+            self.call(|client| client.post::<_, ()>("/v1/owner/key-change", &request))
         } else {
             let request = KeyChangeRequest {
                 change: KeyChange::sign(me, revision, &self.keys, &new),
             };
-            self.call(|client| client.post::<_, ()>("/v1/key-change", &request))?
+            self.call(|client| client.post::<_, ()>("/v1/key-change", &request))
         };
-        match answer {
+        let unanswered = match &answer {
+            Ok(Err(failure)) if may_be_done(failure) => Some(failure.to_string()),
+            _ => {
+                self.set_unanswered(false);
+                // The next sync saves it if this can't.
+                let _ = self.save();
+                None
+            }
+        };
+        match answer? {
             Ok(()) => {}
+            Err(_) if unanswered.is_some() => {}
             Err(Failure::Status {
                 code: 404 | 405, ..
             }) => bail!(NEEDS_0_40),
@@ -176,7 +203,17 @@ impl Vault {
         self.kit.new_keys = Some(new);
         self.kit.since = Some(Instant::now());
         self.prepare_kit_restores();
-        Ok(KitChangeStarted { fingerprint, owner })
+        Ok(KitChangeStarted {
+            fingerprint,
+            owner,
+            unanswered,
+        })
+    }
+
+    /// Whether the server's answer to starting a change here is still to come.
+    fn set_unanswered(&mut self, unanswered: bool) {
+        self.profile
+            .replace(|profile| &mut profile.kit_change_unanswered, unanswered);
     }
 
     /// The new secret again, after unlocking, while a change started on this device waits:
@@ -238,6 +275,7 @@ impl Vault {
     fn forget_waiting_change(&mut self) {
         self.kit.member = None;
         self.kit.owner = None;
+        self.set_unanswered(false);
         self.profile
             .replace(|profile| &mut profile.kit_change_waiting, None);
     }
@@ -292,6 +330,7 @@ impl Vault {
                 .replace(|profile| &mut profile.kit_change_waiting, Some(waiting));
             self.profile
                 .replace(|profile| &mut profile.kit_change_ended, None);
+            self.set_unanswered(false);
             return;
         }
         if self.kit.new_keys.is_some() {
@@ -324,15 +363,25 @@ impl Vault {
                     },
                 })
             }
-            // Started here and cancelled elsewhere before a sync here saw it wait.
+            // Started here and cancelled elsewhere before a sync here saw it wait, or asked
+            // for here, and the server never had it.
             None if summary.kit_change_ended => Some(KitChangeEnded {
                 device_name: String::new(),
                 here: true,
                 owner: self.profile.user_id == OWNER,
-                why: KitChangeEnd::Cancelled,
+                why: if self.profile.kit_change_unanswered {
+                    KitChangeEnd::NotStarted
+                } else {
+                    KitChangeEnd::Cancelled
+                },
             }),
-            None => return,
+            None => {
+                // Done since, if one was asked for here.
+                self.set_unanswered(false);
+                return;
+            }
         };
+        self.set_unanswered(false);
         self.profile
             .replace(|profile| &mut profile.kit_change_waiting, None);
         if ended.is_some() {

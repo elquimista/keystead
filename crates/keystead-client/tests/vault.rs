@@ -78,7 +78,8 @@ struct Fixture {
 
 type LostAnswers = Arc<std::sync::Mutex<Vec<(String, u32)>>>;
 
-/// Does the request, then loses its answer, once for each path asked.
+/// Does the request, then loses its answer, once for each path asked; one asked for as
+/// "!path" never gets to the server.
 async fn losing_answers(
     axum::extract::State(lost): axum::extract::State<LostAnswers>,
     request: axum::extract::Request,
@@ -86,6 +87,14 @@ async fn losing_answers(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let path = request.uri().path().to_owned();
+    {
+        let mut lost = lost.lock().unwrap();
+        let never = format!("!{path}");
+        if let Some(at) = lost.iter().position(|(kept, _)| *kept == never) {
+            lost.remove(at);
+            return axum::http::StatusCode::BAD_GATEWAY.into_response();
+        }
+    }
     let response = next.run(request).await;
     let mut lost = lost.lock().unwrap();
     if let Some(at) = lost.iter().position(|(kept, _)| *kept == path) {
@@ -270,6 +279,11 @@ impl Fixture {
     /// Loses the answer to the next request to `path`, after the server has done it.
     fn lose_answer(&self, path: &str) {
         self.lose_answer_after(path, 0);
+    }
+
+    /// Loses the next request to `path` before the server gets it.
+    fn lose_request(&self, path: &str) {
+        self.lose_answer(&format!("!{path}"));
     }
 
     /// Loses the answer to a request to `path` after `passed` more have gone through.
@@ -2487,6 +2501,81 @@ fn a_change_of_a_kit_whose_device_goes_is_told_to_the_others() {
     alice.start_kit_change(&AccountSecret::generate()).unwrap();
     tablet.sync().unwrap();
     assert!(tablet.kit_change().is_some() && tablet.kit_change_ended().is_none());
+}
+
+/// When the server's answer to starting a change is lost, the change may wait there or not:
+/// this device keeps the new kit, the only copy if it does, and the next sync says which,
+/// also after a restart.
+#[test]
+fn a_change_of_a_kit_whose_start_went_unanswered_is_settled_by_the_next_sync() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        alice_secret,
+        bob_secret,
+        bob_signer,
+        ..
+    } = team(&fixture);
+    let bob_id = bob.whoami().user_id;
+    let reopen = |new: &AccountSecret| {
+        let mut bob =
+            Vault::open(&fixture.profile("bob"), &bob_secret, bob_signer.clone()).unwrap();
+        bob.resume_kit_change(new);
+        bob
+    };
+
+    // The server has it: it waits, and goes on as any change does.
+    for restart in [false, true] {
+        let new_secret = AccountSecret::generate();
+        fixture.lose_answer("/v1/key-change");
+        let started = bob.start_kit_change(&new_secret).unwrap();
+        assert!(started.unanswered.unwrap().contains("504"));
+        assert!(bob.kit_change().is_none() && bob.kit_change_ended().is_none());
+        if restart {
+            drop(bob);
+            bob = reopen(&new_secret);
+        }
+        assert!(!bob.sync().unwrap().kit_change_ended);
+        let waiting = bob.kit_change().unwrap();
+        assert!(waiting.here && waiting.fingerprint == started.fingerprint);
+        assert!(bob.kit_change_ended().is_none());
+        if restart {
+            alice
+                .approve_recovery(bob_id, &started.fingerprint)
+                .unwrap();
+            assert!(bob.sync().unwrap().kit_changed);
+            assert_eq!(bob.whoami().fingerprint, started.fingerprint);
+        } else {
+            bob.cancel_kit_change().unwrap();
+        }
+    }
+
+    // The server never had it: said so here, and the kit from before is Alice's still.
+    let fingerprint = alice.whoami().fingerprint;
+    fixture.lose_request("/v1/owner/key-change");
+    let started = alice.start_kit_change(&AccountSecret::generate()).unwrap();
+    assert!(started.unanswered.unwrap().contains("502"));
+    let summary = alice.sync().unwrap();
+    assert!(summary.kit_change_ended && !summary.kit_changed && summary.changed);
+    let ended = alice.kit_change_ended().unwrap();
+    assert!(ended.here && ended.owner && ended.why == KitChangeEnd::NotStarted);
+    assert_eq!(alice.whoami().fingerprint, fingerprint);
+    // Another start works, and a cancelled one is said to be cancelled again.
+    let mut desktop = from_kit(&fixture, "Desktop", &alice_secret, None).unwrap();
+    assert!(
+        alice
+            .start_kit_change(&AccountSecret::generate())
+            .unwrap()
+            .unanswered
+            .is_none()
+    );
+    desktop.cancel_kit_change().unwrap();
+    assert!(alice.sync().unwrap().kit_change_ended);
+    assert_eq!(
+        alice.kit_change_ended().unwrap().why,
+        KitChangeEnd::Cancelled
+    );
 }
 
 /// The owner's change lapses if the device it was started on isn't there to finish it: that

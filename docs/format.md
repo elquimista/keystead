@@ -594,6 +594,13 @@ cancelled. The new kit from it, which the person
 may have saved, opens nothing, and the one from before works again. A new kit carries the
 fingerprint of its own keys, not the account's at the time.
 
+If the server's answer to starting a change never comes (the connection failed, or a 5xx),
+the change may have started all the same, and then the device holds the only copy of the new
+secret. So it notes that before asking (`kit_change_unanswered` in the profile), keeps the
+secret, and starts no other change until a sync settles it: either the change waits, as if
+the answer had come, or it doesn't, and then the device drops the secret and says that the
+change didn't start.
+
 **The owner's change.** Nobody can vouch for the owner's new keys, so the old keys hand
 over to them: `POST /v1/owner/key-change`, `{"handover": {"revision", "from", "to",
 "by_old", "by_new"}}`, both signatures over

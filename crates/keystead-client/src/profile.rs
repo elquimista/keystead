@@ -301,6 +301,10 @@ pub struct Profile {
     /// another change waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit_change_ended: Option<KitChangeEnded>,
+    /// This device asked for such a change, and the server's answer never came: the next
+    /// sync says whether it waits, and if it doesn't, that it never started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kit_change_unanswered: bool,
     /// While a change of this account's Recovery Kit started here waits, and until the
     /// server takes them: the account's folder keys and group secrets, wrapped for the new
     /// keys, for this device to give them to the new keys itself once the change is done,
@@ -555,6 +559,9 @@ pub enum KitChangeEnd {
     /// The owner didn't approve a member's in time, or the device the owner's was started
     /// on didn't finish it in time.
     Lapsed,
+    /// It never started: the server's answer to asking for it didn't come, and it turned
+    /// out not to have it. Only the device that asked says so.
+    NotStarted,
 }
 
 /// The newest this device has seen of what it no longer holds: a login it lost, a folder
@@ -627,6 +634,7 @@ impl Profile {
             owner_change_notice: None,
             kit_change_waiting: None,
             kit_change_ended: None,
+            kit_change_unanswered: false,
             kit_restores: Vec::new(),
             kit_avatar: None,
             cursor: 0,

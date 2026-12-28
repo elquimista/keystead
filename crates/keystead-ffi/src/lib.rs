@@ -425,6 +425,15 @@ pub struct KitChange {
     pub owner: bool,
 }
 
+/// What starting a change of the kit gives (`Vault::start_kit_change`).
+#[derive(uniffi::Record)]
+pub struct KitChangeStarted {
+    /// The new keys' fingerprint.
+    pub fingerprint: String,
+    /// Why it isn't known whether it started, if the server's answer never came.
+    pub unanswered: Option<String>,
+}
+
 /// A change of this account's Recovery Kit that ended without being done: say so until
 /// it's dismissed, on whichever device. The new kit from it opens nothing; the one from
 /// before still works.
@@ -449,6 +458,9 @@ pub enum KitChangeEnd {
     /// The owner didn't approve a member's in time, or the device the owner's was started
     /// on wasn't there to finish it.
     Lapsed,
+    /// It never started: the server didn't answer when this device asked for it, and it
+    /// turned out not to have it.
+    NotStarted,
 }
 
 /// The team's owner changed their Recovery Kit (0.40.0 and later): say so once, with
@@ -1640,10 +1652,16 @@ impl Vault {
     /// app makes and keeps as it keeps the account secret, until a sync says
     /// `kit_changed` (keep it instead of the old) or `kit_change_ended` (drop it). From now
     /// on the old kit adds no device. Returns the new keys' fingerprint: a member reads it
-    /// to the owner, who approves it; the owner's change takes effect after a wait.
-    pub fn start_kit_change(&self, new_secret: Vec<u8>) -> Result<String, CoreError> {
+    /// to the owner, who approves it; the owner's change takes effect after a wait. If the
+    /// server's answer never came, it isn't known whether it started, and the next sync
+    /// says: keep the secret all the same, as it's the only one there is if it did.
+    pub fn start_kit_change(&self, new_secret: Vec<u8>) -> Result<KitChangeStarted, CoreError> {
         let secret = account_secret_from(new_secret)?;
-        Ok(self.vault()?.start_kit_change(&secret)?.fingerprint)
+        let started = self.vault()?.start_kit_change(&secret)?;
+        Ok(KitChangeStarted {
+            fingerprint: started.fingerprint,
+            unanswered: started.unanswered,
+        })
     }
 
     /// The new secret again after unlocking, while a change started on this device waits,
@@ -3785,6 +3803,7 @@ fn kit_change_ended_from(ended: &keystead_client::profile::KitChangeEnded) -> Ki
             End::Cancelled => KitChangeEnd::Cancelled,
             End::DeviceGone => KitChangeEnd::DeviceGone,
             End::Lapsed => KitChangeEnd::Lapsed,
+            End::NotStarted => KitChangeEnd::NotStarted,
         },
     }
 }

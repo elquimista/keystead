@@ -808,7 +808,7 @@ internal static class SignInCheck
                 watch.Restart();
                 helped.Sync();
                 var changeSecret = RandomNumberGenerator.GetBytes(32);
-                var changeFingerprint = helped.StartKitChange(changeSecret);
+                var changeFingerprint = helped.StartKitChange(changeSecret).Fingerprint;
                 CryptographicOperations.ZeroMemory(changeSecret);
                 // As the app does: a sync after starting shows it waiting.
                 helped.Sync();

@@ -382,7 +382,9 @@ Recovering works as on the Mac:
   every page say what's next, that a change was started elsewhere (to cancel it), that it's
   done or ended without being done, that the owner changed theirs, and which invites that
   stopped. Signing out of the PC that started a change, or removing it from another device,
-  says first that this cancels the change. The new kit carries its own keys' fingerprint.
+  says first that this cancels the change. If the server's answer to starting one never
+  comes, the PC keeps the new kit until a sync says whether it started, and starts no other
+  meanwhile. The new kit carries its own keys' fingerprint.
 - **Recover your account** on the welcome page takes the kit's words in 24 numbered
   boxes laid out like the kit, as on the Mac, hidden as passwords are until shown. Continue
   checks the kit with the server before asking how to unlock, so an old kit, or a new one

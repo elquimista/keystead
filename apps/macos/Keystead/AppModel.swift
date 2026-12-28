@@ -5339,25 +5339,76 @@ final class AppModel {
     /// this Mac wrapped as the account's is before the server hears of it, until the change
     /// is done or ends. Returns the new kit, to save now. From now on the old kit adds no
     /// device; a member's change waits for the owner to approve it, the owner's for 72 hours.
+    ///
+    /// If the server's answer never comes, the change may have started all the same, and then
+    /// this Mac has the only copy of the new kit: it's kept until a sync says.
     func startKitChange() async throws -> RecoveryKit {
         guard let identity else { throw AppError("Unlock \(appName) first.") }
         #if DEBUG
-        if isDemo { throw AppError("The demo can't change its Recovery Kit.") }
+        if isDemo {
+            // For trying the sheet, as it goes from the question to the new kit.
+            guard CommandLine.arguments.contains("-demoKitChange") else {
+                throw AppError("The demo can't change its Recovery Kit.")
+            }
+            let kit = try await recoveryKit()
+            try? await Task.sleep(for: .milliseconds(400))
+            showDemoKitChange(here: true, owner: !CommandLine.arguments.contains("member"))
+            return kit
+        }
         #endif
+        if try keepsNewSecret() {
+            // From a start that went unanswered. Never replaced until it's known not to count.
+            await syncThrough()
+            // It did start: its kit is the one to save.
+            if kitChange?.here == true { return try await newRecoveryKit() }
+            if try keepsNewSecret() {
+                throw AppError("It isn't known yet whether the change you started before went through, "
+                    + "as the server can't be reached. Try again once it can.")
+            }
+        }
         let approval = try await approve(reason: "change your Recovery Kit")
         let secret = SymmetricKey(size: .bits256)
         var device = try store.load()
         try wrapNewSecret(secret, into: &device, context: approval.context)
         try store.save(device)
         let bytes = secret.withUnsafeBytes { Data($0) }
+        let started: KitChangeStarted
         do {
-            _ = try await perform { try $0.startKitChange(newSecret: bytes) }
+            started = try await perform { try $0.startKitChange(newSecret: bytes) }
         } catch {
             dropNewSecret()
             throw error
         }
-        await refresh()
+        if let why = started.unanswered {
+            await syncThrough()
+            if kitChangeEnded?.why == .notStarted {
+                await dismissKitChangeEnded()
+                throw AppError("The change didn't start (\(why)). Your kit works as before. Try again.")
+            }
+            // Waiting here now, or done already.
+            guard kitChange?.here == true || kitChanged else {
+                throw AppError("The server didn't answer (\(why)), so the change may have started or not. "
+                    + "\(appName) finds out at its next sync, and if it did, offers you the new kit to save.")
+            }
+        } else {
+            await refresh()
+        }
         return try RecoveryKit(secret: bytes, identity: identity)
+    }
+
+    /// Whether this Mac keeps the secret of a new kit: of a change started here that waits,
+    /// or that may.
+    private func keepsNewSecret() throws -> Bool {
+        let device = try store.load()
+        return device.newAccountSecret != nil || device.passwordUnlock?.newPasswordSecret != nil
+    }
+
+    /// Syncs, and waits for it, also when one that began earlier is still running.
+    private func syncThrough() async {
+        await refresh()
+        while isSyncing {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// The new kit of the change started on this Mac, again, after Touch ID.

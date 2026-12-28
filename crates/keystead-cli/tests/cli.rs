@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use keystead_cli::commands::{self, EditOutcome, Role};
 use keystead_client::profile;
@@ -14,6 +15,44 @@ struct Fixture {
     url: String,
     setup_code: String,
     root: PathBuf,
+    /// What happens to the next request to start a change of the owner's kit.
+    trouble: Arc<Mutex<Option<Trouble>>>,
+}
+
+/// How the connection to the server fails.
+#[derive(Clone, Copy, PartialEq)]
+enum Trouble {
+    /// The request never gets there, once.
+    RequestLost,
+    /// The server does it, and its answer is lost, once.
+    AnswerLost,
+    /// The same, and nothing gets through afterwards.
+    AnswerLostThenDown,
+    Down,
+}
+
+async fn troubled(
+    axum::extract::State(trouble): axum::extract::State<Arc<Mutex<Option<Trouble>>>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let starts = request.uri().path() == "/v1/owner/key-change";
+    let now = *trouble.lock().unwrap();
+    let then = match now {
+        Some(Trouble::Down) => return StatusCode::BAD_GATEWAY.into_response(),
+        Some(Trouble::RequestLost) if starts => {
+            *trouble.lock().unwrap() = None;
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+        Some(Trouble::AnswerLost) if starts => None,
+        Some(Trouble::AnswerLostThenDown) if starts => Some(Trouble::Down),
+        _ => return next.run(request).await,
+    };
+    next.run(request).await;
+    *trouble.lock().unwrap() = then;
+    StatusCode::GATEWAY_TIMEOUT.into_response()
 }
 
 impl Fixture {
@@ -40,16 +79,20 @@ impl Fixture {
             (state, code, listener)
         });
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let trouble = Arc::new(Mutex::new(None));
+        let router = keystead_server::router(state).layer(axum::middleware::from_fn_with_state(
+            trouble.clone(),
+            troubled,
+        ));
         runtime.spawn(async move {
-            axum::serve(listener, keystead_server::router(state))
-                .await
-                .unwrap();
+            axum::serve(listener, router).await.unwrap();
         });
         Self {
             _runtime: runtime,
             url,
             setup_code,
             root,
+            trouble,
         }
     }
 
@@ -82,6 +125,40 @@ fn login(name: &str, password: &str) -> (Overview, Details) {
 
 fn show_password(home: &Path, name: &str) -> String {
     commands::show(home, name, None).unwrap().1.password.clone()
+}
+
+/// Starting a change of the kit while the connection fails: the new words are shown if it
+/// started, whether at once or the next time, and never thrown away while that isn't known.
+#[test]
+fn a_change_of_a_kit_survives_a_lost_answer() {
+    let fixture = Fixture::start();
+    let alice = fixture.home("alice");
+    commands::setup(&alice, &fixture.url, &fixture.setup_code, "Alice").unwrap();
+    let first = commands::recovery_kit(&alice).unwrap().0;
+    let trouble = |trouble| *fixture.trouble.lock().unwrap() = trouble;
+
+    // It never got there: nothing changed, and it isn't said again later.
+    trouble(Some(Trouble::RequestLost));
+    let error = commands::change_kit(&alice).err().unwrap().to_string();
+    assert!(error.contains("didn't start"), "{error}");
+    assert!(commands::sync(&alice).unwrap().kit_change_ended.is_none());
+    assert_eq!(commands::recovery_kit(&alice).unwrap().0, first);
+
+    // Only the answer was lost, and the sync afterwards tells: with no wait here, it's done.
+    trouble(Some(Trouble::AnswerLost));
+    let second = commands::change_kit(&alice).unwrap().words.unwrap();
+    assert_eq!(commands::recovery_kit(&alice).unwrap().0, second);
+
+    // The server stays away: the new kit is kept, and is the account's once it's back.
+    trouble(Some(Trouble::AnswerLostThenDown));
+    let error = commands::change_kit(&alice).err().unwrap().to_string();
+    assert!(error.contains("may have started all the same"), "{error}");
+    assert_eq!(commands::recovery_kit(&alice).unwrap().0, second);
+    trouble(None);
+    assert!(commands::sync(&alice).unwrap().kit_change_ended.is_none());
+    let third = commands::recovery_kit(&alice).unwrap().0;
+    assert_ne!(third, second);
+    commands::recover(&fixture.home("phone"), &fixture.url, None, &third).unwrap();
 }
 
 #[test]
