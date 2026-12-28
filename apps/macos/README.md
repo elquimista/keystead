@@ -446,8 +446,11 @@ account back on a new Mac with a Recovery Kit.
   screen and printed. Snapshots 5n to 5w show each; `-demo -demoKitChange` (Debug) lets the
   demo go through it.
 - **Sheets are no taller than their window**: macOS holds a sheet to its window's height
-  less 40 points and cuts off what's below, buttons first. The Recovery Kit's sheets, which
-  can need more than that, scroll what's above their buttons (`keepsToSheetHeight()`).
+  less 40 points and cuts off what's below, buttons first. In sheets that can need more than
+  that, what scrolls gives way and the title and buttons stay (`keepsToSheetHeight()`): the
+  Recovery Kit's page, the people or logins in the sharing sheets (`sheetForm(upTo:)`), and
+  the boxes of rows when deleting or importing, which show fewer, always ending half way
+  through one.
 - **Devices added with the Recovery Kit** (0.38.0 servers and later): the words alone add
   a device, with no other device asked, so whoever has them may have. A bar over the
   window says so on the account's other devices, with the device's name and when, until
@@ -579,6 +582,8 @@ With the team of three, that includes each sheet, the welcome and lock screens (
 each Settings tab (`s-settings-…`) and the menu bar panel (`p…`, opened from its menu bar
 icon). The report also records, frame by frame, how the Settings window, the panel and
 the sheets that load something change height, to check they glide rather than jump.
+`-demo big -sheets 1 -crowd` instead opens every sheet with much in it in the lowest window
+(or one as high as the number), and reports whether each one's buttons are in view.
 `-windowsOnly` runs just that part and Settings, `-only <prefix>` just the window's steps
 whose names start with it (`-only rl` for related logins), and `-slowDemo` makes the demo's loads
 as slow as a distant server's. Add `-NSRequiresAquaSystemAppearance YES` for light mode.

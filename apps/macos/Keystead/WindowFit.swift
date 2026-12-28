@@ -12,11 +12,21 @@ extension View {
         modifier(WindowFollowsHeight())
     }
 
-    /// Keeps a sheet's content to the height its sheet can have, for sheets with a
-    /// `ScrollView` in them: that gives way, so the buttons under it stay in view. Goes on the
+    /// Keeps a sheet's content to the height its sheet can have, for sheets with something
+    /// that scrolls in them: that gives way, so the buttons under it stay in view. Goes on the
     /// whole content, inside `windowFollowsHeight()`.
     func keepsToSheetHeight() -> some View {
         modifier(KeepsToSheetHeight())
+    }
+
+    /// The height this asks for, up to a limit, and less where there's less room: for what
+    /// scrolls in a sheet. Where it has to scroll, it ends in a line, `margin` above its
+    /// bottom edge.
+    func scrolls(past height: CGFloat, margin: CGFloat) -> some View {
+        AtMostHeight(limit: height, margin: margin) {
+            self
+            Rectangle().fill(.separator)
+        }
     }
 }
 
@@ -34,19 +44,33 @@ private struct KeepsToSheetHeight: ViewModifier {
     }
 }
 
-/// Gives its one view the height it asks for, up to a limit.
+/// Gives its first view the height it asks for, up to a limit and to the room there is. A
+/// second one is a line under it, there only when it gets less than it asks for.
 private struct AtMostHeight: Layout {
     let limit: CGFloat
+    /// Left empty under the line.
+    var margin: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let view = subviews.first else { return .zero }
         let ideal = view.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        guard ideal.height > limit else { return ideal }
-        return view.sizeThatFits(ProposedViewSize(width: proposal.width, height: limit))
+        let most = min(limit, proposal.height ?? .infinity)
+        guard ideal.height > most else { return ideal }
+        let short = view.sizeThatFits(ProposedViewSize(width: proposal.width, height: max(most - margin, 0)))
+        return CGSize(width: short.width, height: short.height + margin)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        guard let view = subviews.first else { return }
+        let ideal = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        // Where it fits, it's asked for the height it likes, not told that height: a stack
+        // told one shares it out among its views, and moves them.
+        let fits = ideal.height <= bounds.height + 0.5
+        let height = max(bounds.height - margin, 0)
+        view.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: fits ? nil : height))
+        subviews.dropFirst().first?.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + height), anchor: .bottomLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: fits ? 0 : 1))
     }
 }
 

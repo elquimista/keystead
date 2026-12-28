@@ -6025,7 +6025,19 @@ extension AppModel {
         return model
     }
 
+    /// With `-crowd`, everything is shared with more people than a sheet has room for.
+    private static let demoCrowd: Sharing? = CommandLine.arguments.contains("-crowd")
+        ? Sharing(
+            people: ["Olivia", "Mo", "Ada", "Ben", "Cleo", "Dan", "Eve", "Finn", "Gus", "Hana", "Ivo", "Jo", "Kim", "Lou"]
+                .enumerated().map { index, name in
+                    Person(userId: Int64(index + 1), name: name, role: index == 0 ? .manage : .edit, isMe: index == 0)
+                },
+            groups: [GroupShare(
+                groupId: "00000000-0000-4000-8000-0000000000a1", name: "Engineering", role: .edit, isMine: true)])
+        : nil
+
     static func demoSharing(_ folder: String) -> Sharing {
+        if let demoCrowd { return demoCrowd }
         // Databases is yours alone, so logins moving between it and No Folder move unasked.
         if folder == "Production / Databases" {
             return Sharing(people: [Person(userId: 1, name: "Olivia", role: .manage, isMe: true)], groups: [])
@@ -6044,7 +6056,8 @@ extension AppModel {
     }
 
     static func demoSharing(_ item: ItemSummary) -> Sharing {
-        switch item.name {
+        if let demoCrowd { return demoCrowd }
+        return switch item.name {
         case "AWS root":
             Sharing(people: [Person(userId: 2, name: "Mo", role: .edit, isMe: false)], groups: [])
         case "Domain registrar":

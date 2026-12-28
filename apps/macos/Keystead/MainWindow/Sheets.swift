@@ -79,12 +79,20 @@ struct SheetContent: View {
 
 extension View {
     /// A sheet's form in the grouped style, as in System Settings, edge to edge with the
-    /// sheet's other content. Sheets grow to fit it, so it doesn't scroll, unless it's given
-    /// a height for lists that can get long.
-    func sheetForm(height: CGFloat? = nil) -> some View {
+    /// sheet's other content. Sheets grow to fit it, so it doesn't scroll.
+    func sheetForm() -> some View {
         formStyle(.grouped)
-            .scrollDisabled(height == nil)
-            .frame(height: height)
+            .scrollDisabled(true)
+            .padding(.horizontal, -20)
+            .padding(.vertical, -12)
+    }
+
+    /// A sheet's form with a list that can get long: past a height, or where the window is
+    /// too low for it, it scrolls, and the sheet's title and buttons stay in view.
+    func sheetForm(upTo height: CGFloat) -> some View {
+        formStyle(.grouped)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrolls(past: height, margin: 12)
             .padding(.horizontal, -20)
             .padding(.vertical, -12)
     }
@@ -532,6 +540,7 @@ private struct SheetScaffold<Content: View>: View {
         }
         .padding(20)
         .frame(width: width)
+        .keepsToSheetHeight()
     }
 
     private func run() async {
@@ -1291,8 +1300,9 @@ private struct HistorySheet: View {
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // Short enough for the window's first size, 580 points tall; the fields scroll.
-                .frame(height: 340)
+                // Short enough for the window's first size, 580 points tall; the fields
+                // scroll, and give way to an error in a lower one.
+                .frame(minHeight: 200, idealHeight: 340, maxHeight: 340)
                 .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
                 Text("The server keeps the last 10 earlier versions. Restoring one saves it as a new "
@@ -1329,6 +1339,7 @@ private struct HistorySheet: View {
         }
         .padding(20)
         .frame(width: 760)
+        .keepsToSheetHeight()
         .onExitCommand { dismiss() }
         .task { await load() }
         .onChange(of: picked) { Task { await open() } }
@@ -2389,6 +2400,7 @@ private struct DeleteFolderSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .keepsToSheetHeight()
         .task { await load() }
     }
 
@@ -2991,6 +3003,7 @@ private struct DeleteLoginsSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .keepsToSheetHeight()
         .task {
             if model.keepsDeleted == nil { await model.reloadDeleted() }
         }
@@ -3028,7 +3041,8 @@ private struct DeleteLoginsSheet: View {
 }
 
 /// Rows in a box that scrolls past six, so a sheet keeps its size however many there are:
-/// six and a half show, so it's clear the box scrolls.
+/// six and a half show, so it's clear the box scrolls. Fewer do where the window is too low
+/// for the sheet, so its buttons stay in view.
 private struct RowBox<Rows: View>: View {
     let count: Int
     @ViewBuilder let rows: Rows
@@ -3036,23 +3050,42 @@ private struct RowBox<Rows: View>: View {
     static var rowHeight: CGFloat { 26 }
 
     var body: some View {
-        ScrollView {
-            if count > 20 {
-                LazyVStack(spacing: 0) {
-                    rows
-                        .padding(.horizontal, 8)
-                        .frame(height: Self.rowHeight)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    rows
-                        .padding(.horizontal, 8)
-                        .frame(height: Self.rowHeight)
+        RowBoxHeight(count: count, rowHeight: Self.rowHeight) {
+            ScrollView {
+                if count > 20 {
+                    LazyVStack(spacing: 0) {
+                        rows
+                            .padding(.horizontal, 8)
+                            .frame(height: Self.rowHeight)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        rows
+                            .padding(.horizontal, 8)
+                            .frame(height: Self.rowHeight)
+                    }
                 }
             }
         }
-        .frame(height: Self.rowHeight * (count > 6 ? 6.5 : CGFloat(count)) + 8)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// The height of a box of rows: all of them up to six, else six and a half, or as many and
+/// a half as there's room for.
+private struct RowBoxHeight: Layout {
+    let count: Int
+    let rowHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let most = count > 6 ? 6.5 : CGFloat(count)
+        let room = ((proposal.height ?? .infinity) - 8) / rowHeight
+        let rows = room >= most ? most : max((room - 0.5).rounded(.down) + 0.5, min(most, 1.5))
+        return CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: rows * rowHeight + 8)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -3205,7 +3238,7 @@ private struct ShareLoginSheet: View {
                             })
                     }
                 }
-                .sheetForm(height: sharing.people.count + sharing.groups.count > 8 ? 520 : nil)
+                .sheetForm(upTo: 520)
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -3332,7 +3365,7 @@ private struct ShareLoginsSheet: View {
                         }
                     }
                 }
-                .sheetForm(height: logins.count > 6 ? 520 : nil)
+                .sheetForm(upTo: 520)
             }
         }
     }
@@ -3586,7 +3619,7 @@ private struct ManageFolderSheet: View {
                             })
                     }
                 }
-                .sheetForm(height: sharing.people.count + sharing.groups.count > 8 ? 480 : nil)
+                .sheetForm(upTo: 480)
             } else if problem == nil {
                 ProgressView()
                     .controlSize(.small)
@@ -3616,6 +3649,7 @@ private struct ManageFolderSheet: View {
         }
         .padding(20)
         .frame(width: 500)
+        .keepsToSheetHeight()
         .task { await reload() }
     }
 

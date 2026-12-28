@@ -13,6 +13,7 @@ enum DebugSnapshots {
     @MainActor
     static func runIfRequested(_ model: AppModel) async {
         if CommandLine.arguments.contains("-shuffleFolders") { return await shuffleFolders(model) }
+        if CommandLine.arguments.contains("-sheets") { return await showSheets(model) }
         guard CommandLine.arguments.contains("-snapshot") else { return }
         let directory = FileManager.default.temporaryDirectory.appending(path: "snapshots")
         try? FileManager.default.removeItem(at: directory)
@@ -1432,6 +1433,92 @@ enum DebugSnapshots {
             + "\(QuickSearch.shared?.isShortcutRegistered ?? false)\n"
         try? report.write(to: directory.appending(path: "report.txt"), atomically: true, encoding: .utf8)
         print("Snapshots in \(directory.path)")
+        NSApp.terminate(nil)
+    }
+
+    /// Debug builds only: with `-sheets [height]`, opens each sheet the main window has, with
+    /// the window as low as it goes or that high, saves a picture of each, and says whether
+    /// its buttons are in view: macOS cuts off what doesn't fit. Goes with `-demo big` before
+    /// it and `-crowd` after, for sheets with much in them; `-hold <name>` before it opens just that
+    /// sheet and leaves it open.
+    @MainActor
+    private static func showSheets(_ model: AppModel) async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "snapshots")
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let arguments = CommandLine.arguments
+        let asked = arguments.firstIndex(of: "-sheets").flatMap { arguments.dropFirst($0 + 1).first }.flatMap(Double.init)
+        try? await Task.sleep(for: .seconds(2))
+        guard let window = mainWindow() else { return NSApp.terminate(nil) }
+        var frame = window.frame
+        frame.size.height = max(asked ?? 0, window.minSize.height)
+        window.setFrame(frame, display: true)
+        try? await Task.sleep(for: .seconds(0.5))
+
+        let many = Array(model.items.prefix(12))
+        let member = model.users.first { $0.approved && !$0.isOwner && !$0.removed }
+        let waiting = model.users.first { !$0.approved && !$0.removed }
+        var sheets: [(String, AppModel.Sheet)] = [
+            ("history", .history(model.items[0])),
+            ("delete-login", .deleteLogin(model.items[0])),
+            ("delete-logins", .deleteLogins(many)),
+            ("archive-logins", .archiveLogins(many)),
+            ("share-login", .shareLogin(model.items[2])),
+            ("share-logins", .shareLogins(many)),
+            ("new-folder", .newFolder(inside: "Production")),
+            ("rename-folder", .renameFolder("Production")),
+            ("archive-folder", .archiveFolder("Production")),
+            ("delete-folder", .deleteFolders(["Production"])),
+            ("delete-folders", .deleteFolders(["Production", "Staging"])),
+            ("delete-many-folders", .deleteFolders(model.folders)),
+            ("manage-folder", .manageFolder("Production")),
+            ("share-folder", .share(folder: "Production", user: nil)),
+            ("add-device", .addDevice),
+            ("invite", .invite),
+            ("new-group", .newGroup),
+            ("import", .importLogins(AppModel.demoImportFile)),
+            ("export", .exportLogins),
+            ("kit", .recoveryKit(afterSetup: false)),
+            ("change-kit", .changeKit),
+            ("sign-out", .signOut),
+        ]
+        if let member { sheets += [("remove-user", .removeUser(member)), ("help-recover", .helpRecover(member))] }
+        if let waiting { sheets.append(("approve", .approve(waiting))) }
+        if let group = model.groups.first {
+            sheets += [("share-with-group", .shareWithGroup(group)), ("add-to-group", .addToGroup(group))]
+        }
+        if let name = arguments.firstIndex(of: "-hold").flatMap({ arguments.dropFirst($0 + 1).first }) {
+            model.sheet = sheets.first { $0.0 == name }?.1
+            return
+        }
+        var report = "window \(Int(window.frame.height)) high\n"
+        for (name, sheet) in sheets {
+            // Deleting folders is shown with those inside them, part way: as tall as it gets.
+            let deletes = name.hasPrefix("delete-") && name.contains("folder")
+            model.demoDeletesInside = deletes
+            model.sheet = sheet
+            try? await Task.sleep(for: .seconds(1.2))
+            if deletes || name == "import" || name == "share-logins" || name == "delete-logins" {
+                model.showDemoProgress(.init(done: 18, total: 36))
+                try? await Task.sleep(for: .seconds(0.6))
+            }
+            if let shown = window.attachedSheet, let content = shown.contentView {
+                let lowest: CGFloat? = allViews(NSButton.self, in: content)
+                    .filter { !$0.isHiddenOrHasHiddenAncestor && $0.enclosingScrollView == nil }
+                    .map { $0.convert($0.bounds, to: nil).minY }.min()
+                report += "\(name): \(Int(shown.frame.height)) high, "
+                    + (lowest.map { $0 >= 12 ? "buttons \(Int($0)) from the bottom" : "BUTTONS CUT OFF, at \(Int($0))" }
+                        ?? "no buttons found") + "\n"
+                save(shown, to: directory.appending(path: "\(name).png"))
+            } else {
+                report += "\(name): not shown\n"
+            }
+            model.showDemoProgress(nil)
+            model.sheet = nil
+            try? await Task.sleep(for: .seconds(0.6))
+        }
+        try? report.write(to: directory.appending(path: "report.txt"), atomically: true, encoding: .utf8)
+        print(report)
         NSApp.terminate(nil)
     }
 
