@@ -107,12 +107,15 @@ public partial class MainWindow
             }
             waitingToEnter = (from, to, page);
             page.Opacity = 0;
+            UpdateLine.Opacity = 0;
             return;
         }
+        // Under the page, once its parts are nearly in.
+        FadeInLater(UpdateLine, TimeSpan.FromMilliseconds(200));
         var (was, now) = (from is { } before ? Depth(before) : null, Depth(to));
         if (to == Phase.Welcome && was is null)
         {
-            RiseInTurn(WelcomePage, 28, 45);
+            RiseInTurn(PartsOf(WelcomePage)!, 28, 45);
         }
         else if (was is { } a && now is { } b && a != b)
         {
@@ -143,6 +146,7 @@ public partial class MainWindow
         {
             waitingToEnter = null;
             entering.Page.ClearValue(OpacityProperty);
+            UpdateLine.ClearValue(OpacityProperty);
             MovePageIn(entering.From, entering.To);
         }
     }

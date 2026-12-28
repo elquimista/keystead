@@ -894,54 +894,56 @@
         </Grid>
 
         <!-- No account on this PC yet. -->
-        <StackPanel x:Name="WelcomePage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    Width="480">
-            <!-- The app's mark first, as Windows apps' first screens open. -->
-            <Image x:Name="WelcomeMark" Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-            <TextBlock Text="Welcome to Keystead" FontSize="28" FontWeight="SemiBold"
-                       HorizontalAlignment="Center" />
-            <TextBlock Margin="0,8,0,24" TextWrapping="Wrap" TextAlignment="Center"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Your team's passwords, shared safely." />
-            <!-- Each way in says what it's for, as the Mac's welcome does, on cards as
-                 Windows 11's Settings lays out choices that go on to a page. -->
-            <Button x:Name="WelcomeJoinButton" Style="{StaticResource ChoiceCard}" Tag="&#xE8FA;"
-                    Click="JoinChoiceClicked" AutomationProperties.Name="Join a team"
-                    AutomationProperties.HelpText="With the invite your team's owner sent you.">
-                <StackPanel>
-                    <TextBlock Text="Join a team" />
-                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="With the invite your team's owner sent you." />
-                </StackPanel>
-            </Button>
-            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE968;" Click="NewServerChoiceClicked"
-                    AutomationProperties.Name="Set up a new team"
-                    AutomationProperties.HelpText="For whoever runs your team's server. You become its owner.">
-                <StackPanel>
-                    <TextBlock Text="Set up a new team" />
-                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="For whoever runs your team's server. You become its owner." />
-                </StackPanel>
-            </Button>
-            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE977;" Click="AddThisPcChoiceClicked"
-                    AutomationProperties.Name="Add this PC"
-                    AutomationProperties.HelpText="Already use Keystead on another device? Bring your account here.">
-                <StackPanel>
-                    <TextBlock Text="Add this PC" />
-                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="Already use Keystead on another device? Bring your account here." />
-                </StackPanel>
-            </Button>
-            <Button Style="{StaticResource ChoiceCard}" Tag="&#xE777;" Click="RecoverChoiceClicked"
-                    AutomationProperties.Name="Recover your account"
-                    AutomationProperties.HelpText="With your Recovery Kit, or your team owner's help.">
-                <StackPanel>
-                    <TextBlock Text="Recover your account" />
-                    <TextBlock Style="{StaticResource ChoiceDetail}" Text="With your Recovery Kit, or your team owner's help." />
-                </StackPanel>
-            </Button>
-            <TextBlock Margin="0,16,0,0" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="Keystead keeps this PC's keys in its TPM. You'll confirm with Windows Hello, or a Keystead password you choose." />
-        </StackPanel>
+        <!-- It scrolls in a low window, above the line at the window's foot (UpdateLine). -->
+        <ScrollViewer x:Name="WelcomePage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,0,0,44">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="480">
+                <!-- The app's mark first, as Windows apps' first screens open. -->
+                <Image x:Name="WelcomeMark" Source="/Assets/AppIcon.png" Width="80" Height="80" Margin="0,0,0,12"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <TextBlock Text="Welcome to Keystead" FontSize="28" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" />
+                <TextBlock Margin="0,8,0,24" TextWrapping="Wrap" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="Your team's passwords, shared safely." />
+                <!-- Each way in says what it's for, as the Mac's welcome does, on cards as
+                     Windows 11's Settings lays out choices that go on to a page. -->
+                <Button x:Name="WelcomeJoinButton" Style="{StaticResource ChoiceCard}" Tag="&#xE8FA;"
+                        Click="JoinChoiceClicked" AutomationProperties.Name="Join a team"
+                        AutomationProperties.HelpText="With the invite your team's owner sent you.">
+                    <StackPanel>
+                        <TextBlock Text="Join a team" />
+                        <TextBlock Style="{StaticResource ChoiceDetail}" Text="With the invite your team's owner sent you." />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ChoiceCard}" Tag="&#xE968;" Click="NewServerChoiceClicked"
+                        AutomationProperties.Name="Set up a new team"
+                        AutomationProperties.HelpText="For whoever runs your team's server. You become its owner.">
+                    <StackPanel>
+                        <TextBlock Text="Set up a new team" />
+                        <TextBlock Style="{StaticResource ChoiceDetail}" Text="For whoever runs your team's server. You become its owner." />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ChoiceCard}" Tag="&#xE977;" Click="AddThisPcChoiceClicked"
+                        AutomationProperties.Name="Add this PC"
+                        AutomationProperties.HelpText="Already use Keystead on another device? Bring your account here.">
+                    <StackPanel>
+                        <TextBlock Text="Add this PC" />
+                        <TextBlock Style="{StaticResource ChoiceDetail}" Text="Already use Keystead on another device? Bring your account here." />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ChoiceCard}" Tag="&#xE777;" Click="RecoverChoiceClicked"
+                        AutomationProperties.Name="Recover your account"
+                        AutomationProperties.HelpText="With your Recovery Kit, or your team owner's help.">
+                    <StackPanel>
+                        <TextBlock Text="Recover your account" />
+                        <TextBlock Style="{StaticResource ChoiceDetail}" Text="With your Recovery Kit, or your team owner's help." />
+                    </StackPanel>
+                </Button>
+                <TextBlock Margin="0,16,0,0" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="Keystead keeps this PC's keys in its TPM. You'll confirm with Windows Hello, or a Keystead password you choose." />
+            </StackPanel>
+        </ScrollViewer>
 
         <!-- Joining a team with an invite. -->
         <StackPanel x:Name="JoinPage" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -1196,6 +1198,25 @@
             <TextBlock x:Name="LockedServer" HorizontalAlignment="Center" Margin="0,0,0,20"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <local:PasswordUnlock x:Name="LockUnlock" Width="280" ButtonPadding="28,8" IsDefault="True" />
+        </StackPanel>
+
+        <!-- Which Keystead this is and whether a newer one is out, at the foot of the welcome and
+             lock screens: the account page, which has the same, can't be reached from there.
+             The Mac has it in its menu, locked or not. -->
+        <StackPanel x:Name="UpdateLine" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                    Orientation="Horizontal" Margin="24,0,24,16" Visibility="Collapsed">
+            <local:ProgressRing x:Name="UpdateLineRing" Width="14" Height="14" Margin="0,0,8,0" Visibility="Collapsed" />
+            <TextBlock x:Name="UpdateLineGlyph" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                       Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed"
+                       Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+            <TextBlock x:Name="UpdateLineText" FontSize="12" MaxWidth="440" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="UpdateLineAction" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center">
+                <Hyperlink Style="{StaticResource StandaloneLink}" Click="UpdateButtonClicked"><Run x:Name="UpdateLineActionText" /></Hyperlink>
+            </TextBlock>
+            <TextBlock x:Name="UpdateLineWhatsNew" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center">
+                <Hyperlink Style="{StaticResource StandaloneLink}" Click="WhatsNewClicked">What's new</Hyperlink>
+            </TextBlock>
         </StackPanel>
 
         <!-- Setting up, joining or unlocking. -->

@@ -162,6 +162,19 @@ internal sealed class Updates : INotifyPropertyChanged
 
     public bool StatusIsFailure => !isChecking && !IsDownloading && failure is not null;
 
+    /// The same on one line, for the pages without the account page: welcome and locked. What
+    /// failed without its details, "Couldn't reach GitHub.", as those run to several lines.
+    public string Line =>
+        isChecking ? StatusTitle
+        : StatusIsFailure ? Sentence(StatusDetail.Split(": ")[0])
+        : available is not null ? NoticeText
+        : lastChecked is not null ? $"{StatusTitle}. {StatusDetail}"
+        : $"{AppIdentity.Name} {Current}";
+
+    /// What the line's link does; none while it checks.
+    public string LineAction =>
+        isChecking ? "" : available is not null ? InstallLabel : StatusIsFailure ? "Try again" : "Check for updates";
+
     /// Checks a little after the window opens, then whenever a day has passed since the
     /// last check: asked hourly, and when you come back to the window.
     public void StartAutomaticChecks()

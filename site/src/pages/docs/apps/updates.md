@@ -21,7 +21,7 @@ The Mac app uses [Sparkle](https://sparkle-project.org), the update framework ma
 
 ## On Windows
 
-- The account page's **Updates** section shows the version, when Keystead last checked, and **What's new** (the release's page); it checks now, and turns checking on its own off.
+- The account page's **Updates** section shows the version, when Keystead last checked, and **What's new** (the release's page); it checks now, and turns checking on its own off. From 0.56.0, **Check for updates** is also at the foot of the lock screen and the welcome screen.
 - Ten seconds after opening, then whenever a day has passed, Keystead checks. When there's a newer version, a notice over the window and the tray panel say so, with **Install and restart**. A notice you close stays closed until a newer version.
 - **Install and restart** downloads the update, showing how far it's got (**Stop** stops it), then quits as **Quit** does, asking about anything you're editing.
   - **Installed** with the setup, Keystead runs the new setup without its pages, which opens Keystead again when it's done.

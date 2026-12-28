@@ -369,7 +369,8 @@ public partial class MainWindow : Window
     private void RevokedInvitesDismissClicked(object sender, RoutedEventArgs e) => model.DismissRevokedInvites();
 
     /// A newer Keystead: the notice in the navigation pane (its icon when the pane is
-    /// collapsed), and the account page's Updates section.
+    /// collapsed), the account page's Updates section, and the line at the foot of the welcome
+    /// and lock screens.
     private void ShowUpdates()
     {
         var updates = model.Updates;
@@ -387,6 +388,15 @@ public partial class MainWindow : Window
         UpdateRing.Visibility = Visible(updates.IsChecking || updates.IsDownloading);
         UpdateGlyph.SetResourceReference(TextBlock.ForegroundProperty,
             updates.StatusIsFailure ? "SystemFillColorCautionBrush" : "TextFillColorPrimaryBrush");
+        UpdateLine.Visibility = Visible(model.Phase is Phase.Welcome or Phase.Locked);
+        UpdateLineRing.Visibility = UpdateRing.Visibility;
+        UpdateLineGlyph.Visibility = Visible(updates.StatusIsFailure);
+        UpdateLineText.Text = updates.Line;
+        // All of why it failed.
+        UpdateLineText.ToolTip = updates.StatusIsFailure ? updates.StatusDetail : null;
+        UpdateLineActionText.Text = updates.LineAction;
+        UpdateLineAction.Visibility = Visible(updates.LineAction.Length > 0);
+        UpdateLineWhatsNew.Visibility = Visible(updates.Available is not null && !updates.IsDownloading);
     }
 
     /// Install and restart, Stop or Restart now; or Check now when nothing newer is known.

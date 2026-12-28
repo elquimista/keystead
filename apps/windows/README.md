@@ -349,7 +349,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   README). Then an InfoBar over the window's pages says so on one line, as the Mac's notice
   does, and the tray panel too, with Install and restart; a closed notice stays closed until a
   newer version. The account page's Updates section shows the version, the last check and
-  What's new (the release's page), checks now, and turns checking on its own off. Install and
+  What's new (the release's page), checks now, and turns checking on its own off. The welcome
+  and lock screens, which can't reach it, say the same on a line at their foot, with Check for
+  updates, then Install and restart, as the Mac's menu has it locked or not. Install and
   restart downloads the installer, for a Keystead installed with it (its folder is the one its
   entry in Settings › Apps names), or the portable zip, showing how far it's got with Stop;
   the core keeps it only if its length and SHA-256 are the signed feed's, and the app only if
@@ -561,7 +563,7 @@ the new device joined), `kitdevice` (a device added with the Recovery Kit, today
 `ownerchanged` (changing the Recovery Kit: waiting on this PC or another, the owner's, ended
 without being done, done, and the owner's change heard), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `downloading`, `uptodate`, `failed`,
-`checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
+`checking` or `unchecked`, without asking GitHub; on `welcome` and `locked` too). Editing has its own: `edit` (the
 selected login), `newlogin`, `duplicate` (a copy of the selected login), `filled` (a new login typed in), `changed`, `signin=<how>`
 (such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add
 related login's list open, searched; with `chosen`, the best match chosen and its row's
