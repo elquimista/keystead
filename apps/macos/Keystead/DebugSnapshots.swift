@@ -14,6 +14,7 @@ enum DebugSnapshots {
     static func runIfRequested(_ model: AppModel) async {
         if CommandLine.arguments.contains("-shuffleFolders") { return await shuffleFolders(model) }
         if CommandLine.arguments.contains("-sheets") { return await showSheets(model) }
+        if CommandLine.arguments.contains("-panelHeights") { return await panelHeights(model) }
         guard CommandLine.arguments.contains("-snapshot") else { return }
         let directory = FileManager.default.temporaryDirectory.appending(path: "snapshots")
         try? FileManager.default.removeItem(at: directory)
@@ -1676,6 +1677,91 @@ enum DebugSnapshots {
             + clickTook.components.attoseconds / 1_000_000_000_000_000
         return "settings resize to \(label): click took \(milliseconds) ms, "
             + "heights \(heights.map(String.init).joined(separator: " → ")), \(after)\n"
+    }
+
+    /// `-demo [big] -panelHeights [-open]`: locks and unlocks while the menu bar panel closes
+    /// and opens again at different moments (with `-open`, while it stays open too), and
+    /// prints whether it ends up as tall as it's opened unlocked. Then it quits.
+    @MainActor
+    private static func panelHeights(_ model: AppModel) async {
+        func button(in view: NSView?) -> NSStatusBarButton? {
+            view as? NSStatusBarButton ?? view?.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        try? await Task.sleep(for: .seconds(2))
+        let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        guard let icon = NSApp.windows.lazy.compactMap({ button(in: $0.contentView) }).first else { exit(1) }
+        icon.performClick(nil)
+        try? await Task.sleep(for: .seconds(1.5))
+        guard let panel = NSApp.windows.first(where: {
+            $0.isVisible && !before.contains(ObjectIdentifier($0)) && !($0 is QuickSearchPanel)
+        }) else { print("the panel didn't open"); exit(1) }
+        let height = { Int(panel.frame.height.rounded()) }
+        let right = height()
+        // Each line as it's known, into a file too.
+        setvbuf(stdout, nil, _IOLBF, 0)
+        print("screen \(Int(NSScreen.main?.visibleFrame.height ?? 0)), opened unlocked: \(right)")
+        var short = 0, tries = 0
+        func pause(_ ms: Int) async { if ms > 0 { try? await Task.sleep(for: .milliseconds(ms)) } }
+        func settle() async -> [Int] {
+            var heights = [height()], still = 0
+            while still < 40 {
+                still += 1
+                if heights.last != height() { heights.append(height()); still = 0 }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            return heights
+        }
+        func check(_ name: String, _ steps: () async -> Void) async {
+            if !panel.isVisible { icon.performClick(nil); await pause(500) }
+            await steps()
+            if !panel.isVisible { icon.performClick(nil) }
+            let heights = await settle()
+            tries += 1
+            if height() != right { short += 1 }
+            print("\(height() == right ? "ok   " : "WRONG") \(name): \(heights.map(String.init).joined(separator: " "))"
+                + (panel.isVisible ? "" : ", closed"))
+        }
+        let toggle = { icon.performClick(nil) }
+        let working = { model.showDemoPhase(.working(AppModel.unlockingStatus)) }
+        if CommandLine.arguments.contains("-open") {
+            for wait in [0, 16, 40, 85, 130, 210, 260, 600] {
+                await check("open, unlocking \(wait) ms") {
+                    model.showDemoLocked(); await pause(600); working(); await pause(wait); model.showDemoUnlocked()
+                }
+            }
+        }
+        for wait in [0, 30, 120] {
+            await check("closed while locked, unlocked, opened after \(wait) ms") {
+                model.showDemoLocked(); await pause(500); toggle(); await pause(400)
+                working(); await pause(200); model.showDemoUnlocked(); await pause(wait)
+            }
+            await check("closed while unlocking, unlocked, opened after \(wait) ms") {
+                model.showDemoLocked(); await pause(500); working(); await pause(300); toggle(); await pause(300)
+                model.showDemoUnlocked(); await pause(wait)
+            }
+            await check("closed unlocked, locked, opened, unlocked after \(wait) ms") {
+                toggle(); await pause(400); model.showDemoLocked(); await pause(300); toggle(); await pause(wait)
+                working(); await pause(120); model.showDemoUnlocked()
+            }
+            // Opened locked, it's as tall as when it's locked while open.
+            await check("closed unlocked, locked, opened \(wait) ms after") {
+                model.showDemoLocked(); await pause(500); let locked = height(); model.showDemoUnlocked(); await pause(500)
+                toggle(); await pause(400); model.showDemoLocked(); await pause(wait); toggle(); await pause(400)
+                if height() != locked { short += 1; print("WRONG locked height \(height()), not \(locked)") }
+                model.showDemoUnlocked()
+            }
+            await check("closed while unlocking, opened, unlocked after \(wait) ms") {
+                model.showDemoLocked(); await pause(500); working(); await pause(100); toggle(); await pause(300)
+                toggle(); await pause(wait); model.showDemoUnlocked()
+            }
+            await check("logins arrive \(wait) ms after unlocking") {
+                let items = model.items
+                model.showDemoLocked(); await pause(500); working(); await pause(100)
+                model.showDemoUnlocked(); model.showDemoItems([]); await pause(wait); model.showDemoItems(items)
+            }
+        }
+        print("\(short) of \(tries) ended at another height")
+        exit(0)
     }
 
     /// The menu bar panel, opened by clicking the status item: unlocked, then locked, and

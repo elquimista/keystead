@@ -540,7 +540,7 @@ private struct SheetScaffold<Content: View>: View {
         }
         .padding(20)
         .frame(width: width)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
     }
 
     private func run() async {
@@ -1339,7 +1339,7 @@ private struct HistorySheet: View {
         }
         .padding(20)
         .frame(width: 760)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         .onExitCommand { dismiss() }
         .task { await load() }
         .onChange(of: picked) { Task { await open() } }
@@ -2400,7 +2400,7 @@ private struct DeleteFolderSheet: View {
         }
         .padding(20)
         .frame(width: 460)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         .task { await load() }
     }
 
@@ -3003,7 +3003,7 @@ private struct DeleteLoginsSheet: View {
         }
         .padding(20)
         .frame(width: 460)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         .task {
             if model.keepsDeleted == nil { await model.reloadDeleted() }
         }
@@ -3649,7 +3649,7 @@ private struct ManageFolderSheet: View {
         }
         .padding(20)
         .frame(width: 500)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         .task { await reload() }
     }
 

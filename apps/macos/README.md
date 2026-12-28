@@ -404,10 +404,12 @@ account back on a new Mac with a Recovery Kit.
   panel, as quick search closes, so the app you were in is in front to paste into; opened
   again, it starts afresh, with nothing typed and its list back at the top, the first login
   picked and in view, and the row of what was just copied says so
-  with the seconds until the clipboard clears. Locked, it offers what the lock screen
-  does: Touch ID or the Mac's password, or the Keystead password's field. The panel stays
-  within a third of the screen's height, as SwiftUI keeps menu bar panels, its list
-  scrolling past that.
+  with the seconds until the clipboard clears. Locked, it's laid out as the lock screen,
+  your picture, name and server over the same way in: Touch ID or the Mac's password, or the
+  Keystead password's field; it keeps that size while it unlocks. The panel stays within a
+  third of the screen's height, as SwiftUI keeps menu bar panels, its list scrolling past
+  that. Its height follows what it shows, also when that changed while it was closed, such as
+  unlocking in the main window.
 - **Dock icon:** shown by default. Settings > General can turn it off, leaving only the
   menu bar icon.
 - **Approving people:** the owner's Keystead approves whoever joins with an invite line on
@@ -587,6 +589,9 @@ icon). The report also records, frame by frame, how the Settings window, the pan
 the sheets that load something change height, to check they glide rather than jump.
 `-demo big -sheets 1 -crowd` instead opens every sheet with much in it in the lowest window
 (or one as high as the number), and reports whether each one's buttons are in view.
+`-demo big -panelHeights` locks and unlocks while the menu bar panel closes and opens again
+at different moments (with `-open`, while it stays open too), and reports whether it ends up
+as tall as it should.
 `-windowsOnly` runs just that part and Settings, `-only <prefix>` just the window's steps
 whose names start with it (`-only rl` for related logins), and `-slowDemo` makes the demo's loads
 as slow as a distant server's. Add `-NSRequiresAquaSystemAppearance YES` for light mode.

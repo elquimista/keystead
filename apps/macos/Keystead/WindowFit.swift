@@ -8,15 +8,18 @@ extension View {
     ///
     /// SwiftUI otherwise sizes a window to its content's size, so a new tab, a sheet's next
     /// step or a shorter list resizes the window in a single frame.
-    func windowFollowsHeight() -> some View {
-        modifier(WindowFollowsHeight())
+    ///
+    /// `screenShare` is the most of its screen's height the window may take, for the menu bar
+    /// panel's: SwiftUI cuts it off past a third whenever it resizes it.
+    func windowFollowsHeight(screenShare: CGFloat? = nil) -> some View {
+        modifier(WindowFollowsHeight(screenShare: screenShare))
     }
 
-    /// Keeps a sheet's content to the height its sheet can have, for sheets with something
-    /// that scrolls in them: that gives way, so the buttons under it stay in view. Goes on the
-    /// whole content, inside `windowFollowsHeight()`.
-    func keepsToSheetHeight() -> some View {
-        modifier(KeepsToSheetHeight())
+    /// Keeps a window's content to the height the window can have, for sheets and the menu
+    /// bar panel with something that scrolls in them: that gives way, so what's under it stays
+    /// in view. Goes on the whole content, inside `windowFollowsHeight()`.
+    func keepsToWindowHeight() -> some View {
+        modifier(KeepsToWindowHeight())
     }
 
     /// The height this asks for, up to a limit, and less where there's less room: for what
@@ -31,13 +34,13 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// The most a sheet can have for its height: macOS keeps it within the window it's on.
-    /// None outside sheets.
-    @Entry fileprivate var sheetHeightLimit: CGFloat?
+    /// The most a window can have for its height: macOS keeps a sheet within the window it's
+    /// on, and SwiftUI the menu bar panel to a share of its screen. None for others.
+    @Entry fileprivate var windowHeightLimit: CGFloat?
 }
 
-private struct KeepsToSheetHeight: ViewModifier {
-    @Environment(\.sheetHeightLimit) private var limit
+private struct KeepsToWindowHeight: ViewModifier {
+    @Environment(\.windowHeightLimit) private var limit
 
     func body(content: Content) -> some View {
         AtMostHeight(limit: limit ?? .infinity) { content }
@@ -75,6 +78,7 @@ private struct AtMostHeight: Layout {
 }
 
 private struct WindowFollowsHeight: ViewModifier {
+    let screenShare: CGFloat?
     @State private var window: NSWindow?
     /// The view's own height: what the window should fit.
     @State private var height: CGFloat?
@@ -96,12 +100,13 @@ private struct WindowFollowsHeight: ViewModifier {
     /// When the last animated resize started, so rapid typing doesn't stack overlapping
     /// CoreAnimation window resizes.
     @State private var lastAnimatedAt: ContinuousClock.Instant?
-    /// In a sheet, the most its height can be.
+    /// In a sheet or with a share of the screen, the most its height can be.
     @State private var limit: CGFloat?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.sheetHeightLimit, limit)
+            // Before it has a window, for the size that opens with, the screen in use.
+            .environment(\.windowHeightLimit, limit ?? share(of: .main))
             .fixedSize(horizontal: false, vertical: true)
             .background {
                 GeometryReader { proxy in
@@ -123,10 +128,13 @@ private struct WindowFollowsHeight: ViewModifier {
                 fit()
             })
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
-                guard let window, (note.object as? NSWindow) === window,
-                    !window.occlusionState.contains(.visible)
-                else { return }
-                hiddenSinceFit = true
+                guard let window, (note.object as? NSWindow) === window else { return }
+                if !window.occlusionState.contains(.visible) {
+                    hiddenSinceFit = true
+                } else if hiddenSinceFit {
+                    // Shown again: fitted now, so what changes later glides.
+                    fit()
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
                 // The sheet itself, as it appears, or the window it's on.
@@ -134,15 +142,39 @@ private struct WindowFollowsHeight: ViewModifier {
                     resized === window || resized === window.sheetParent
                 else { return }
                 findLimit()
+                // Shown again, the menu bar panel's window is fitted to what changed while it
+                // was closed, such as unlocking, and SwiftUI then finishes opening it at the
+                // height it closed with. Fitted once more after that.
+                if resized === window, window.sheetParent == nil, isAppearing, let height,
+                    abs(window.frame.height - target(for: height, in: window)) >= 1 {
+                    DispatchQueue.main.async { fit() }
+                }
             }
+    }
+
+    /// Whether the window only just turned up, or was shown again.
+    private var isAppearing: Bool {
+        appearedAt.map { ContinuousClock.now - $0 < .milliseconds(300) } ?? false
+    }
+
+    /// How tall the window is with its content this high.
+    private func target(for height: CGFloat, in window: NSWindow) -> CGFloat {
+        (height + window.frame.height - window.contentLayoutRect.height).rounded()
     }
 
     /// AppKit makes a sheet no taller than its window less 40 points, whatever it's asked
     /// for: anything past that is cut off at the bottom.
     private func findLimit() {
-        guard let parent = window?.sheetParent else { return }
-        let found = parent.frame.height - 40
+        guard let window,
+            let found = window.sheetParent.map({ $0.frame.height - 40 }) ?? share(of: window.screen)
+        else { return }
         if limit != found { limit = found }
+    }
+
+    /// The height `screenShare` gives on a screen, less its menu bar and Dock.
+    private func share(of screen: NSScreen?) -> CGFloat? {
+        guard let screenShare, let screen else { return nil }
+        return (screen.visibleFrame.height * screenShare).rounded(.down)
     }
 
     /// Resizes the window so its content area is exactly the view's height, keeping its top
@@ -158,8 +190,7 @@ private struct WindowFollowsHeight: ViewModifier {
             hiddenSinceFit = false
             appearedAt = .now
         }
-        let chrome = window.frame.height - window.contentLayoutRect.height
-        let target = (height + chrome).rounded()
+        let target = target(for: height, in: window)
         guard abs(window.frame.height - target) >= 1 else {
             settled = height
             return
@@ -168,8 +199,7 @@ private struct WindowFollowsHeight: ViewModifier {
         frame.origin.y = frame.maxY - target
         frame.size.height = target
         let now = ContinuousClock.now
-        let appearing = appearedAt.map { now - $0 < .milliseconds(300) } ?? false
-        let animate = window.isVisible && !appearing
+        let animate = window.isVisible && !isAppearing
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard animate else {
             window.setFrame(frame, display: true)

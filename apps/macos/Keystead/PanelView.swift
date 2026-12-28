@@ -22,19 +22,21 @@ struct PanelView: View {
     /// The Keystead password, when this Mac unlocks with one; it empties on each try.
     @State private var password = ""
     @State private var passwordFocus = 0
-    /// Whose account this Mac keeps, for the header before unlocking.
+    /// Whose account this Mac keeps, shown before unlocking.
     @State private var account: LockedAccount?
-    /// How tall everything but the list is, measured, so the list can take the rest.
-    @State private var otherHeight: CGFloat = 180
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+            if !isLocked {
+                header
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+            }
             Group {
                 switch model.phase {
+                case .locked, .working(AppModel.unlockingStatus):
+                    locked
                 case .welcome:
                     welcome
                 case .working(let what):
@@ -44,8 +46,6 @@ struct PanelView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 80)
-                case .locked:
-                    locked
                 case .unlocked:
                     unlocked
                 }
@@ -65,7 +65,7 @@ struct PanelView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
             }
-            if let message = model.message {
+            if !isLocked, let message = model.message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -80,15 +80,11 @@ struct PanelView: View {
                 .padding(.vertical, 6)
         }
         .frame(width: 360)
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { measure(proxy.size.height) }
-                    .onChange(of: proxy.size.height) { measure(proxy.size.height) }
-            }
-        }
+        // Within the third of the screen's height that SwiftUI keeps a menu bar panel to: the
+        // list gives way, and scrolls, so the footer stays in view.
+        .keepsToWindowHeight()
         // The panel glides to its new height as a search narrows the list.
-        .windowFollowsHeight()
+        .windowFollowsHeight(screenShare: 1 / 3)
         .task(id: model.phase == .unlocked) { account = await model.lockedAccount() }
         // Each opening starts afresh, as Spotlight does: nothing typed, the first login picked.
         // Cleared as it closes, so the list is back to its full length before it opens again,
@@ -158,16 +154,77 @@ struct PanelView: View {
         .padding(.vertical, 8)
     }
 
-    /// Locked: the way in this Mac has, as the lock screen offers it. With a Keystead
-    /// password, its field (Touch ID beside it if it's set up); otherwise Touch ID or the
-    /// Mac's password, which macOS asks for.
+    /// While unlocking too, so the panel keeps its size and layout until the logins show.
+    private var isLocked: Bool { model.phase == .locked || isUnlocking }
+
+    private var isUnlocking: Bool { model.phase == .working(AppModel.unlockingStatus) }
+
+    /// Locked, or unlocking: laid out as the lock screen, your picture, name and server over
+    /// the way in, then why it locked itself, or what went wrong.
     private var locked: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text("\(appName) Is Locked")
-                .font(.headline)
+        VStack(spacing: 0) {
+            // With too little room for all of it, on a small screen, the picture goes.
+            ViewThatFits(in: .vertical) {
+                Group {
+                    if let account {
+                        Avatar(name: account.name, size: 52, image: account.avatar.flatMap(NSImage.init(data:)))
+                    } else {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .frame(width: 52, height: 52)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.bottom, 8)
+                Color.clear
+                    .frame(height: 0)
+            }
+            Text(account?.name ?? "\(appName) Is Locked")
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+            if let server = account?.server {
+                Text(URL(string: server)?.host() ?? server)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            wayIn
+                .padding(.top, 12)
+                .disabled(isUnlocking)
+                .opacity(isUnlocking ? 0 : 1)
+                .accessibilityHidden(isUnlocking)
+                .overlay {
+                    if isUnlocking {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(AppModel.unlockingStatus)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 12)
+                    }
+                }
+            // As on the lock screen: when it locked itself, the message is what that stopped.
+            if let note = model.lockNote ?? model.message {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+        // Back from Touch ID without unlocking: the field takes the typing again.
+        .onChange(of: isUnlocking) { if !isUnlocking { passwordFocus += 1 } }
+    }
+
+    /// The way in this Mac has, as the lock screen offers it. With a Keystead password, its
+    /// field (Touch ID under it if it's set up); otherwise Touch ID or the Mac's password,
+    /// which macOS asks for.
+    private var wayIn: some View {
+        VStack(spacing: 8) {
             if case .keysteadPassword(let touchID) = model.unlockSetting {
                 PasswordField(
                     password: $password, checking: model.checkingPassword,
@@ -195,8 +252,6 @@ struct PanelView: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
     }
 
     private func unlockWithPassword() {
@@ -267,9 +322,9 @@ struct PanelView: View {
                             }
                         }
                     }
-                    // Exactly as tall as its rows and titles, up to a cap: a scroll view
+                    // Exactly as tall as its rows and titles where there's room: a scroll view
                     // otherwise reports less as they change, and the panel cuts off its footer.
-                    .frame(height: listHeight)
+                    .frame(minHeight: 0, idealHeight: listHeight, maxHeight: listHeight)
                     .onChange(of: pickedID) { before, now in scroll(proxy, from: before, to: now) }
                     // Each opening starts at the top, with the first login picked in view,
                     // however far down the list was when the panel closed.
@@ -305,27 +360,10 @@ struct PanelView: View {
     private static let rowHeight: CGFloat = 40
     private static let sectionHeight: CGFloat = 24
 
-    /// How tall the list is: its rows and section titles, up to what the panel has room
-    /// for, past which it scrolls.
+    /// How tall the list's rows and section titles are; with less room than that, it scrolls.
     private var listHeight: CGFloat {
         let titles: CGFloat = showsRecent ? 2 : 0
-        let height = CGFloat(rows.count) * Self.rowHeight + titles * Self.sectionHeight
-        return min(height, maxListHeight)
-    }
-
-    /// The most the list may take: SwiftUI keeps a menu bar panel to a third of the screen's
-    /// height whenever it resizes one, cutting off its bottom past that, so the list takes
-    /// what's left of that third, and at least a few rows.
-    private var maxListHeight: CGFloat {
-        let screen = NSScreen.main?.visibleFrame.height ?? 900
-        return max(Self.rowHeight * 3, (screen / 3).rounded(.down) - otherHeight - 1)
-    }
-
-    /// Takes the panel's height, less the list's, as what everything else needs.
-    private func measure(_ total: CGFloat) {
-        let list = model.phase == .unlocked && !rows.isEmpty ? listHeight : 0
-        let other = (total - list).rounded(.up)
-        if abs(other - otherHeight) >= 1 { otherHeight = other }
+        return CGFloat(rows.count) * Self.rowHeight + titles * Self.sectionHeight
     }
 
     private func section(_ title: String) -> some View {

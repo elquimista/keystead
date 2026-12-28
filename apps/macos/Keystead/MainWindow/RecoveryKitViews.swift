@@ -67,7 +67,7 @@ struct RecoveryKitSheet: View {
         }
         .padding(20)
         .frame(width: 540)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         // Wherever the sheet was opened (Settings keeps its own sheets, which locking
         // doesn't close), the words don't stay on screen once Keystead locks.
         .onChange(of: model.phase) {
@@ -273,7 +273,7 @@ struct ChangeKitSheet: View {
         }
         .padding(20)
         .frame(width: 540)
-        .keepsToSheetHeight()
+        .keepsToWindowHeight()
         .onChange(of: model.phase) {
             if model.phase != .unlocked {
                 kit = nil
