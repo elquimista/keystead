@@ -6,6 +6,7 @@
 //! keeps it) and the device's sign-in key, through [`DeviceSigner`]. The CLI uses a
 //! software key; macOS uses the Secure Enclave.
 
+mod connect;
 pub mod http;
 pub mod icons;
 pub mod profile;

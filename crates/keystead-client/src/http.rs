@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::{Host, Url};
 
-use crate::DeviceSigner;
+use crate::{DeviceSigner, connect};
 
 /// Whether what goes between this device and `server` is out of the network's reach:
 /// over https://, or over http:// to this computer only (localhost, 127.0.0.1, ::1).
@@ -117,12 +117,18 @@ pub struct Client {
 
 impl Client {
     pub fn new(server: &str) -> Self {
+        Self::looking_up(server, connect::look_up)
+    }
+
+    /// A client that finds the server's addresses with `look_up`.
+    fn looking_up(server: &str, look_up: connect::LookUp) -> Self {
         // A server that can't be reached says so in 10 seconds; one that answers gets 30
         // for each request, enough for a page of several MB on a slow line.
         let mut agent = ureq::AgentBuilder::new()
             .max_idle_connections_per_host(8)
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
+            .resolver(connect::answering_first(look_up))
             .middleware(timed);
         if let Some(tls) = tls_config() {
             agent = agent.tls_config(tls);
@@ -398,7 +404,43 @@ fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Res
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::time::{Duration, Instant};
+
     use super::{Client, Failure, check_server_address, private_connection, without_ids};
+
+    #[test]
+    fn an_address_that_never_answers_doesnt_hold_up_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                let mut connection = connection.unwrap();
+                if connection.read(&mut [0; 4096]).unwrap_or(0) > 0 {
+                    let answer =
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                    connection.write_all(answer).unwrap();
+                }
+            }
+        });
+        // 192.0.2.0/24 is set aside for documentation, so nothing there answers.
+        let client = Client::looking_up(&format!("http://keys.test:{port}"), |server| {
+            let port = server.rsplit(':').next().unwrap().parse().unwrap();
+            Ok(vec![
+                SocketAddr::from(([192, 0, 2, 1], port)),
+                SocketAddr::from(([192, 0, 2, 2], port)),
+                SocketAddr::from(([127, 0, 0, 1], port)),
+            ])
+        });
+        for _ in 0..2 {
+            let started = Instant::now();
+            client.get::<serde_json::Value>("/v1/health", &[]).unwrap();
+            let took = started.elapsed();
+            println!("connected in {} ms", took.as_millis());
+            assert!(took < Duration::from_secs(4), "took {took:?}");
+        }
+    }
 
     #[test]
     fn request_times_leave_ids_out() {
