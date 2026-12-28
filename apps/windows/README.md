@@ -320,7 +320,10 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   used, and PCs without Windows Hello (`AppModel.Password.cs`). Every page that sets up a
   PC (Set up, Join, Add this PC, Recover and Recover with help) continues to Choose how to
   unlock Keystead: Windows Hello, or Windows Hello or a Keystead password; where Windows
-  Hello isn't set up, or can't be used, the password alone. The account secret is then also
+  Hello isn't set up, or can't be used, the password alone. What that page needs to know
+  (Windows Hello, the TPM, whether the team takes PCs without one) is looked up as the form
+  opens and while its Recovery Kit is checked, and Continue shows a ring until the page
+  comes. The account secret is then also
   wrapped (or only, without Windows Hello) for an RSA key in the TPM made with the
   password as its usage authorisation (`TpmPasswordKey`, Windows' Platform Crypto
   Provider): the TPM checks the password and its dictionary-attack protection stops

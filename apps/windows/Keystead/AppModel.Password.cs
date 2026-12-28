@@ -95,13 +95,18 @@ internal sealed partial class AppModel
             return;
         }
 #endif
+        HelloAvailable = await HasHelloAsync();
+    }
+
+    private static async Task<bool> HasHelloAsync()
+    {
         try
         {
-            HelloAvailable = await WindowsHello.IsAvailableAsync();
+            return await WindowsHello.IsAvailableAsync();
         }
         catch (Exception)
         {
-            HelloAvailable = false;
+            return false;
         }
     }
 
@@ -147,25 +152,81 @@ internal sealed partial class AppModel
     /// it, or alone where Windows Hello isn't set up. `action` does what the form does, once
     /// the choice is made. On a PC without a TPM, the page says so and what to do, and whether
     /// the team on `server` takes such PCs; the owner of a new one decides by going on, and
-    /// `ownerRecovering` their account can always.
+    /// `ownerRecovering` their account can always. `looking` is what's needed for that, if
+    /// the form had something of its own to ask meanwhile.
     public async Task ChooseUnlockAsync(string actionName, Func<Task> action, string? server, bool newTeam = false,
-        bool ownerRecovering = false)
+        bool ownerRecovering = false, Task<UnlockFacts>? looking = null)
     {
         Message = null;
-        await CheckHelloAsync();
-        unlockForm = Phase;
-        var page = SetupPage;
+        var (form, page) = (Phase, SetupPage);
+        var facts = await (looking ?? LookUpUnlockAsync(server));
+        // Unless they went back meanwhile, even if they've come to the form again.
+        if (page != SetupPage)
+        {
+            return;
+        }
+        unlockForm = form;
         unlockAction = action;
         UnlockActionName = actionName;
         unlockServer = server;
         unlockNewTeam = newTeam;
         unlockOwnerRecovering = ownerRecovering;
-        await CheckTpmAsync();
-        // Unless they went back meanwhile, even if they've come to the form again.
-        if (page == SetupPage)
+        Take(facts);
+        Phase = Phase.ChooseUnlock;
+    }
+
+    /// What choosing how to unlock needs to know first: whether Windows Hello is set up, the
+    /// TPM, and without one to use, whether the server's team takes such PCs: `Taken` is null
+    /// if it's too old to know them, and `Problem` why it couldn't be asked.
+    internal sealed record UnlockFacts(bool Hello, TpmState Tpm, bool Asked = false, bool? Taken = null, string? Problem = null);
+
+    private Task<TpmState>? tpmLooked;
+
+    /// Asks Windows for the TPM and Windows Hello as a setup form opens: the first answers can
+    /// take a while, and are there by the time the form is filled in.
+    private void LookAhead()
+    {
+        tpmLooked = Task.Run(TpmStatus.Now);
+        _ = HasHelloAsync();
+    }
+
+    /// Finds all of it out, at once where it can be.
+    public async Task<UnlockFacts> LookUpUnlockAsync(string? server)
+    {
+#if DEBUG
+        var hello = pretendsNoHello ? Task.FromResult(false) : HasHelloAsync();
+#else
+        var hello = HasHelloAsync();
+#endif
+        var found = await (tpmLooked ?? Task.Run(TpmStatus.Now));
+        if (found == TpmState.Ready || server is not { Length: > 0 })
         {
-            Phase = Phase.ChooseUnlock;
+            return new(await hello, found);
         }
+        try
+        {
+            var taken = await Task.Run(() => KeysteadFfiMethods.TakesSoftwareDevices(server));
+            return new(await hello, found, Asked: true, taken);
+        }
+        catch (Exception error)
+        {
+            return new(await hello, found, Problem: Describe(error));
+        }
+    }
+
+    private void Take(UnlockFacts facts)
+    {
+        HelloAvailable = facts.Hello;
+        Tpm = facts.Tpm;
+        WithoutTpmProblem = facts.Problem;
+        WithoutTpmAnswer = !facts.Asked ? WithoutTpmSay.Unknown : facts.Taken switch
+        {
+            null => WithoutTpmSay.ServerTooOld,
+            false when unlockOwnerRecovering => WithoutTpmSay.OwnerOnly,
+            false when !unlockNewTeam => WithoutTpmSay.NotTaken,
+            _ => WithoutTpmSay.Taken,
+        };
+        Notify(nameof(WithoutTpmProblem));
     }
 
     /// Sets up as chosen: `password` null for Windows Hello alone. If setting up stops, the
@@ -368,29 +429,8 @@ internal sealed partial class AppModel
     /// takes PCs without one.
     public async Task CheckTpmAsync()
     {
-        WithoutTpmProblem = null;
-        var say = WithoutTpmSay.Unknown;
-        var found = await Task.Run(TpmStatus.Now);
-        if (found != TpmState.Ready && unlockServer is { Length: > 0 } server)
-        {
-            try
-            {
-                say = await Task.Run(() => KeysteadFfiMethods.TakesSoftwareDevices(server)) switch
-                {
-                    null => WithoutTpmSay.ServerTooOld,
-                    false when unlockOwnerRecovering => WithoutTpmSay.OwnerOnly,
-                    false when !unlockNewTeam => WithoutTpmSay.NotTaken,
-                    _ => WithoutTpmSay.Taken,
-                };
-            }
-            catch (Exception error)
-            {
-                WithoutTpmProblem = Describe(error);
-            }
-        }
-        Tpm = found;
-        WithoutTpmAnswer = say;
-        Notify(nameof(WithoutTpmProblem));
+        tpmLooked = null;
+        Take(await LookUpUnlockAsync(unlockServer));
     }
 
 #if DEBUG

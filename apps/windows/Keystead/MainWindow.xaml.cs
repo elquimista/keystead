@@ -162,6 +162,7 @@ public partial class MainWindow : Window
         {
             var from = shownPhase;
             shownPhase = model.Phase;
+            goingOn?.Invoke();
             MovePageIn(from, model.Phase);
             if (model.Phase == Phase.ChooseUnlock)
             {
@@ -780,13 +781,45 @@ public partial class MainWindow : Window
         model.Phase = Phase.AddThisPc;
     }
 
-    private void SetupLineChanged(object sender, TextChangedEventArgs e) =>
+    private void SetupLineChanged(object sender, TextChangedEventArgs? e) =>
         AddThisPcButton.IsEnabled = SetupLine.Text.Trim().Length > 0;
 
     private async void AddThisPcClicked(object sender, RoutedEventArgs e)
     {
         var line = SetupLine.Text;
-        await model.ChooseUnlockAsync("Continue", () => model.AddThisPcAsync(line), KeysteadFfiMethods.ServerInLine(line));
+        await GoOnAsync(AddThisPcButton, AddThisPcRing, () => SetupLineChanged(this, null), () => model.ChooseUnlockAsync(
+            "Continue", () => model.AddThisPcAsync(line), KeysteadFfiMethods.ServerInLine(line)));
+    }
+
+    /// Ends what `GoOnAsync` shows, if a setup form is going on now.
+    private Action? goingOn;
+
+    /// Goes on from a setup form: Continue is greyed until the next page shows, or this one
+    /// says why not, and a ring turns if that takes a moment. `changed` puts Continue back as
+    /// what's typed has it. Going back meanwhile ends it too.
+    private async Task GoOnAsync(Button button, ProgressRing ring, Action changed, Func<Task> next)
+    {
+        goingOn?.Invoke();
+        Action done = () => { };
+        done = () =>
+        {
+            goingOn = null;
+            ring.Visibility = Visibility.Collapsed;
+            changed();
+        };
+        goingOn = done;
+        button.IsEnabled = false;
+        var going = next();
+        await Task.WhenAny(going, Task.Delay(TimeSpan.FromMilliseconds(150)));
+        if (goingOn == done && !going.IsCompleted)
+        {
+            ring.Visibility = Visibility.Visible;
+        }
+        await going;
+        if (goingOn == done)
+        {
+            done();
+        }
     }
 
     private async void AddDeviceClicked(object sender, RoutedEventArgs e) => await model.StartAddingDeviceAsync();
@@ -875,7 +908,7 @@ public partial class MainWindow : Window
         {
             return;
         }
-        await model.ChooseUnlockAsync("Join", async () =>
+        await GoOnAsync(JoinButton, JoinRing, () => JoinButton.IsEnabled = invite is not null, () => model.ChooseUnlockAsync("Join", async () =>
         {
             await model.JoinAsync(chosen);
             if (model.Phase == Phase.Unlocked && model.Me is { } me)
@@ -884,18 +917,19 @@ public partial class MainWindow : Window
                     ? $"Joined. Read your fingerprint to the team's owner, who approves you: {me.Fingerprint}"
                     : "Joined. Your team owner's Keystead approves you on its own.");
             }
-        }, chosen.Server);
+        }, chosen.Server));
     }
 
     /// Set up needs the server, its setup code and your name, as the Mac's does.
-    private void NewServerChanged(object sender, TextChangedEventArgs e) =>
+    private void NewServerChanged(object sender, TextChangedEventArgs? e) =>
         SetUpButton.IsEnabled = ServerAddress.Text.Trim().Length > 0 && SetupCode.Text.Trim().Length > 0
             && OwnerName.Text.Trim().Length > 0;
 
     private async void SetUpClicked(object sender, RoutedEventArgs e)
     {
         var (server, code, name) = (ServerAddress.Text.Trim(), SetupCode.Text.Trim(), OwnerName.Text.Trim());
-        await model.ChooseUnlockAsync("Set up", () => model.SetUpAsync(server, code, name), server, newTeam: true);
+        await GoOnAsync(SetUpButton, SetUpRing, () => NewServerChanged(this, null), () => model.ChooseUnlockAsync(
+            "Set up", () => model.SetUpAsync(server, code, name), server, newTeam: true));
     }
 
     // MARK: Locked and unlocked
@@ -953,15 +987,16 @@ public partial class MainWindow : Window
         RecoverShowText.Text = RecoverWords.Shown ? "Hide" : "Show";
     }
 
-    private async void RecoverClicked(object sender, RoutedEventArgs e)
+    private async void RecoverClicked(object sender, RoutedEventArgs e) =>
+        await GoOnAsync(RecoverButton, RecoverRing, () => RecoverFormChanged(null, EventArgs.Empty), RecoverAsync);
+
+    private async Task RecoverAsync()
     {
-        // A kit that brings nothing back says so here, before choosing how to unlock.
-        RecoverButton.IsEnabled = false;
-        RecoverRing.Visibility = Visibility.Visible;
         var page = model.SetupPage;
+        // What the next page needs to know is looked up meanwhile, not after.
+        var looking = model.LookUpUnlockAsync(RecoverServer.Text.Trim());
+        // A kit that brings nothing back says so here, before choosing how to unlock.
         var kit = await model.CheckRecoveryKitAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words);
-        RecoverRing.Visibility = Visibility.Collapsed;
-        RecoverFormChanged(null, EventArgs.Empty);
         // Unless they went back meanwhile, even if they've come to the page again.
         if (kit is null || model.SetupPage != page)
         {
@@ -970,16 +1005,17 @@ public partial class MainWindow : Window
         // The words stay in their boxes until it's done (`Update`), read only then.
         await model.ChooseUnlockAsync("Recover",
             () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words), RecoverServer.Text.Trim(),
-            ownerRecovering: kit.Owner);
+            ownerRecovering: kit.Owner, looking: looking);
     }
 
-    private void RecoveryLineChanged(object sender, TextChangedEventArgs e) =>
+    private void RecoveryLineChanged(object sender, TextChangedEventArgs? e) =>
         RecoverWithHelpButton.IsEnabled = RecoveryLine.Text.Trim().Length > 0;
 
     private async void RecoverWithHelpClicked(object sender, RoutedEventArgs e)
     {
         var line = RecoveryLine.Text;
-        await model.ChooseUnlockAsync("Continue", () => model.RecoverWithHelpAsync(line), KeysteadFfiMethods.ServerInLine(line));
+        await GoOnAsync(RecoverWithHelpButton, RecoverWithHelpRing, () => RecoveryLineChanged(this, null), () => model.ChooseUnlockAsync(
+            "Continue", () => model.RecoverWithHelpAsync(line), KeysteadFfiMethods.ServerInLine(line)));
     }
 
     private void CancelWaitingClicked(object sender, RoutedEventArgs e)

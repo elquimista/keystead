@@ -49,5 +49,9 @@ internal sealed partial class AppModel
         {
             setupAhead.Clear();
         }
+        if (to is Phase.JoinTeam or Phase.NewServer or Phase.AddThisPc or Phase.Recover or Phase.RecoverWithHelp)
+        {
+            LookAhead();
+        }
     }
 }
