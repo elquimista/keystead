@@ -2,6 +2,41 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.56.0
+
+A Recovery Kit that doesn't work now says why, an owner can no longer be locked out by an unfinished change of theirs, and both apps get a round of fixes. Update the server and the apps in any order: each works with the other's older versions. The exact reasons, and the change that lapses, need the server updated.
+
+**Mac and Windows apps**
+
+- Recovering with a Recovery Kit that doesn't work says so before you choose how to unlock, and why: a newer kit replaced it, it isn't in effect yet, it's being replaced, or its account was removed. With an older server, the apps say what it may be.
+- If a change of your Recovery Kit ends without being done, your devices say so, and why. Signing out of the device that started it, or removing that device, ends it; the apps warn you first.
+- If the connection drops just as you start a change of your kit, the new kit is kept, and the next sync settles whether the change started. Before, it could be thrown away while the server was already waiting for it.
+- A mouse's back and forward buttons, and the keys for Back and Forward, work on the setup pages too.
+
+**Mac app**
+
+- The menu bar panel opens at its full height after unlocking. If it was closed meanwhile, it could stay as short as it was locked. On small screens, its bottom is no longer cut off.
+- Locked, the panel is laid out as the lock screen, with your picture over the way in, and says why Keystead locked itself.
+- Sheets keep their buttons in view in a low window: a long list scrolls above them. A new Recovery Kit's Print and Done could be cut off even at the usual window size.
+- The lock screen no longer gets a solid title bar after locking from the menu bar panel.
+- A Recovery Kit's words no longer stay in their boxes once you leave the page.
+
+**Windows app**
+
+- The lock and welcome screens show the version and have Check for updates, with Install and restart when there's one.
+- On the setup pages, Tab goes through the fields and buttons in the order they're laid out, and a page that asks for a password starts in its box.
+- The welcome screen scrolls in a low window rather than losing its top.
+
+**Command line**
+
+- `keystead devices remove` asks first if removing the device would end a change of your Recovery Kit; `--yes` skips that. Signing out says so too.
+- `keystead sync` says why a change of your Recovery Kit ended.
+
+**Server**
+
+- Says why it refuses a Recovery Kit.
+- An owner's change of their Recovery Kit lapses a week after it was due, if the device that started it hasn't finished it, and the kit from before works again. Before, an owner who lost their only device meanwhile was locked out for good. It also means that someone who has seen the old kit could use it again after a change lapses, so finish a change you started because of that.
+
 ## 0.55.1
 
 Fixes a crash in the Windows app when something was copied while another app was using the clipboard. The Mac app and the server work as in 0.55.0, so updating them is optional.

@@ -506,6 +506,13 @@ before adding such a PC: with an older one, the app says to update it. Otherwise
 server and the apps in any order. The server adds two columns to its database as it starts, so
 take a backup first: going back to 0.54.0 means restoring it.
 
+**Updating to 0.56.0.** An owner's change of their Recovery Kit lapses a week after it was due
+if the device that started it hasn't finished it, and the kit from before works again. That
+counts for a change already waiting when the server is updated: if one was due more than a week
+ago, open Keystead on the device that started it first, so it's finished rather than lapsed.
+The server also says why it refuses a kit. Update the server and the apps in any order; the
+database doesn't change.
+
 ## Backups
 
 Everything the server knows is one SQLite database in the `keystead_keystead-data`
