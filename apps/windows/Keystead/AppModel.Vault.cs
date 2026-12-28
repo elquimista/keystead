@@ -354,6 +354,7 @@ internal sealed partial class AppModel
             return;
         }
         var (snapshot, newById, newNonEmpty, activeImageIds, newLinking, newRoles, newIndex) = prepared;
+        var kitChangeJustEnded = KitChangeEnded is null && snapshot.KitChangeEnded is not null;
         using (BatchChanges())
         {
 #if DEBUG
@@ -363,6 +364,7 @@ internal sealed partial class AppModel
                 Me = snapshot.Identity;
                 KitDevices = snapshot.KitDevices;
                 KitChange = snapshot.KitChange;
+                KitChangeEnded = snapshot.KitChangeEnded;
                 OwnerChange = snapshot.OwnerChangeNotice;
             }
             ownerName = snapshot.KnownUsers.FirstOrDefault(user => user.IsOwner)?.Name;
@@ -399,6 +401,11 @@ internal sealed partial class AppModel
             Refilter();
             // The selected login may be the same, its warning not.
             ShowWarning();
+        }
+        if (kitChangeJustEnded && IsAccountPage)
+        {
+            // The device it was started on may be gone from the list that shows.
+            _ = LoadDevicesAsync();
         }
         // On unlock, wait until the window shows and the first sync runs so an unreachable
         // server never delays unlocking or contends for the vault lock with sync.

@@ -90,8 +90,12 @@ enum DebugSnapshots {
                 ("5p-kit-change-waiting", { model.showDemoKitChange(here: true, owner: false) }),
                 ("5q-kit-change-elsewhere", { model.showDemoKitChange(here: false, owner: false) }),
                 ("5r-owner-kit-change", { model.showDemoKitChange(here: true, owner: true) }),
+                ("5r1-sign-out-ends-it", { model.sheet = .signOut }),
+                ("5r2-closed", { model.sheet = nil }),
+                ("5r3-kit-change-ended", { model.showDemoKitChangeEnded() }),
+                ("5r4-kit-change-lapsed", { model.showDemoKitChangeEnded(why: .lapsed) }),
                 ("5s-kit-changed", {
-                    model.hideDemoKitChange()
+                    model.showDemoKitChangeEnded(false)
                     model.showDemoKitChanged()
                 }),
                 ("5t-owner-changed", {

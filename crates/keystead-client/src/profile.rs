@@ -292,6 +292,15 @@ pub struct Profile {
     /// until the person dismisses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_change_notice: Option<OwnerChangeNotice>,
+    /// A change of this account's Recovery Kit while it waits, on whichever of its devices
+    /// it was started, as the last sync said: so this one can tell when it ended without
+    /// being done, and says it waits before the next sync does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit_change_waiting: Option<WaitingKitChange>,
+    /// Such a change ended without being done: said until the person dismisses it, or
+    /// another change waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit_change_ended: Option<KitChangeEnded>,
     /// While a change of this account's Recovery Kit started here waits, and until the
     /// server takes them: the account's folder keys and group secrets, wrapped for the new
     /// keys, for this device to give them to the new keys itself once the change is done,
@@ -498,6 +507,56 @@ pub struct OwnerChangeNotice {
     pub fingerprint: String,
 }
 
+/// A change of this account's Recovery Kit while it waits (0.40.0 and later). Nothing in it
+/// is secret: the server says it all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingKitChange {
+    /// The device it was started on, which finishes it.
+    pub device_id: DeviceId,
+    pub device_name: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    /// For a member's change, when it lapses unless the owner approves it; for the owner's,
+    /// when it takes effect. Unix seconds.
+    pub until: i64,
+    /// When it lapses if it isn't done, in Unix seconds. `None` for the owner's on a server
+    /// before 0.56.0, where it waits until it's cancelled.
+    #[serde(default)]
+    pub lapses_at: Option<i64>,
+    /// The new keys' fingerprint.
+    pub fingerprint: String,
+    /// The owner's own change, which waits until `until` instead of for an approval.
+    pub owner: bool,
+}
+
+/// A change of this account's Recovery Kit that ended without being done: the new kit from
+/// it opens nothing, and the one from before still works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KitChangeEnded {
+    /// The device it was started on; empty if it has no name.
+    pub device_name: String,
+    /// It was started on this device.
+    pub here: bool,
+    /// It was the owner's own.
+    #[serde(default)]
+    pub owner: bool,
+    pub why: KitChangeEnd,
+}
+
+/// Why a change of a Recovery Kit ended without being done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KitChangeEnd {
+    /// On one of the account's devices, or, a member's, by the owner.
+    Cancelled,
+    /// The device it was started on, the only one that could finish it, was signed out or
+    /// removed.
+    DeviceGone,
+    /// The owner didn't approve a member's in time, or the device the owner's was started
+    /// on didn't finish it in time.
+    Lapsed,
+}
+
 /// The newest this device has seen of what it no longer holds: a login it lost, a folder
 /// it left, a group it was taken out of. Every copy the server hands it is signed, but an
 /// older copy is signed too. What a device holds says how far it has seen; this keeps
@@ -566,6 +625,8 @@ impl Profile {
             owner_revision: 0,
             earlier_owners: Vec::new(),
             owner_change_notice: None,
+            kit_change_waiting: None,
+            kit_change_ended: None,
             kit_restores: Vec::new(),
             kit_avatar: None,
             cursor: 0,

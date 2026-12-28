@@ -300,6 +300,9 @@ public partial class MainWindow : Window
             KitChangeText.Text = model.KitChangeText;
             ShowNewKitButton.Visibility = Visible(change.Here);
         }
+        KitChangeEndedBar.Visibility = Visible(model.KitChangeEnded is not null);
+        KitChangeEndedGlyph.SetResourceReference(ForegroundProperty, "SystemFillColorCautionBrush");
+        KitChangeEndedText.Text = model.KitChangeEndedText;
         KitChangedBar.Visibility = Visible(model.KitChanged);
         KitChangedGlyph.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
         KitChangedText.Text = "Your Recovery Kit changed. The old one opens nothing now, and your other devices "
@@ -326,7 +329,17 @@ public partial class MainWindow : Window
             await model.ShowNewKitAsync();
             return;
         }
-        // In the window's own dialog, as the Mac's sheet asks: Change kit, or Cancel.
+        await AskChangeKitAsync();
+    }
+
+    private async void KitChangeEndedChangeClicked(object sender, RoutedEventArgs e) => await AskChangeKitAsync();
+
+    private async void KitChangeEndedDismissClicked(object sender, RoutedEventArgs e) =>
+        await model.DismissKitChangeEndedAsync();
+
+    /// In the window's own dialog, as the Mac's sheet asks: Change kit, or Cancel.
+    private async Task AskChangeKitAsync()
+    {
         if (await AskAsync("Change your Recovery Kit?", model.ChangeKitText, ["Change kit", "Cancel"]) == 0)
         {
             await model.StartKitChangeAsync();
@@ -876,15 +889,21 @@ public partial class MainWindow : Window
 
     private async void RecoverClicked(object sender, RoutedEventArgs e)
     {
-        // Words that aren't a kit's say so here, before choosing how to unlock.
-        if (!model.ReadsAsRecoveryWords(RecoverWords.Words))
+        // A kit that brings nothing back says so here, before choosing how to unlock.
+        RecoverButton.IsEnabled = false;
+        RecoverRing.Visibility = Visibility.Visible;
+        var kit = await model.CheckRecoveryKitAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words);
+        RecoverRing.Visibility = Visibility.Collapsed;
+        RecoverFormChanged(null, EventArgs.Empty);
+        // Unless they went back meanwhile.
+        if (kit is null || model.Phase != Phase.Recover)
         {
             return;
         }
         // The words stay in their boxes until it's done (`Update`), read only then.
         await model.ChooseUnlockAsync("Recover",
             () => model.RecoverAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words), RecoverServer.Text.Trim(),
-            recovering: true);
+            ownerRecovering: kit.Owner);
     }
 
     private void RecoveryLineChanged(object sender, TextChangedEventArgs e) =>
@@ -955,9 +974,11 @@ public partial class MainWindow : Window
         {
             return;
         }
+        var ends = model.RemovingEndsKitChange(device.Id);
         if (await AskAsync($"Remove {device.Name}?",
             $"“{device.Name}” is signed out for good: it can't sign in or sync any more. To use it again, "
-                + "add it to your account again.", ["Remove", "Cancel"], accent: 1) == 0)
+                + "add it to your account again." + (ends is null ? "" : $"\n\n{ends}"),
+            ["Remove", "Cancel"], accent: 1) == 0)
         {
             await model.RemoveDeviceAsync(device);
         }
@@ -1354,6 +1375,10 @@ public partial class MainWindow : Window
         var text = "This PC forgets your account: your logins and the keys that open them. Your team and the "
             + "server keep everything else, and the server forgets this PC.\n\nTo use your account on this PC "
             + "again, add it from another device, or use your Recovery Kit.";
+        if (model.SignOutEndsKitChange is { } ends)
+        {
+            text += $"\n\n{ends}";
+        }
         if (model.Me is { IsOwner: true } me && !model.Devices.Any(device => !device.Current))
         {
             var host = Uri.TryCreate(me.Server, UriKind.Absolute, out var server) ? server.Host : me.Server;

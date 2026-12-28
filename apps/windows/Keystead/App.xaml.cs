@@ -626,10 +626,6 @@ public partial class App : Application
         {
             window.OpenSetPassword();
         }
-        if (options.Contains("signout"))
-        {
-            window.AskSignOutForSnapshot();
-        }
         if (options.Contains("choosepassword"))
         {
             window.ChoosePasswordForSnapshot();
@@ -673,6 +669,14 @@ public partial class App : Application
         {
             model.ShowDemoKitChange(here: true, owner: true);
         }
+        if (options.Contains("kitchangeended"))
+        {
+            model.ShowDemoKitChangeEnded();
+        }
+        if (options.Contains("kitchangelapsed"))
+        {
+            model.ShowDemoKitChangeEnded(KitChangeEnd.Lapsed);
+        }
         if (options.Contains("kitchanged"))
         {
             model.ShowDemoKitChanged();
@@ -680,6 +684,11 @@ public partial class App : Application
         if (options.Contains("ownerchanged"))
         {
             model.ShowDemoOwnerChange();
+        }
+        // After those, as it says if signing out ends a change of the kit.
+        if (options.Contains("signout"))
+        {
+            window.AskSignOutForSnapshot();
         }
         if (Option("update") is { } update)
         {

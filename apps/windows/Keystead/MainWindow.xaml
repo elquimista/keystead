@@ -1046,6 +1046,8 @@
                     <Hyperlink Style="{StaticResource StandaloneLink}" Click="RecoverWithHelpChoiceClicked">No Recovery Kit? Recover with your team owner's help.</Hyperlink>
                 </TextBlock>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <local:ProgressRing x:Name="RecoverRing" Margin="0,0,12,0" VerticalAlignment="Center"
+                                        Visibility="Collapsed" />
                     <Button Content="Back" Padding="16,6" IsCancel="True" Click="BackClicked" />
                     <Button x:Name="RecoverButton" Content="Continue" Padding="16,6" Margin="8,0,0,0" IsDefault="True"
                             Style="{DynamicResource AccentButtonStyle}" IsEnabled="False" Click="RecoverClicked" />
@@ -1369,6 +1371,24 @@
                         <TextBlock x:Name="KitChangeGlyph" DockPanel.Dock="Left" Text="&#xE8D7;" FontSize="16" Margin="0,1,10,0"
                                    VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
                         <TextBlock x:Name="KitChangeText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+                <Border x:Name="KitChangeEndedBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"
+                        CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Change kit…" Padding="12,4" Click="KitChangeEndedChangeClicked" />
+                            <Button Padding="8,4" Margin="8,0,0,0" Click="KitChangeEndedDismissClicked" ToolTip="Dismiss"
+                                    AutomationProperties.Name="Dismiss">
+                                <TextBlock Text="&#xE711;" FontSize="12" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="KitChangeEndedGlyph" DockPanel.Dock="Left" Text="&#xE7BA;" FontSize="16" Margin="0,1,10,0"
+                                   VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                        <TextBlock x:Name="KitChangeEndedText" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
                 <Border x:Name="KitChangedBar" DockPanel.Dock="Top" Margin="8,8,8,0" Padding="12,10,12,10"

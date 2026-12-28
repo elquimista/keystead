@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use keystead_client::profile::{KitChangeEnd, KitChangeEnded};
 use keystead_client::{
     ApprovedRecovery, ArchivedMany, DeletedMany, DeviceSetupLine, FolderDeletion, ImportPlan,
     ImportSummary, ImportedLogin, JoiningDevice, KdbxExport, KitChangeState, NewAccount, NewFolder,
@@ -309,6 +310,40 @@ pub fn change_kit(home: &Path) -> Result<KitChangeShown> {
         state: vault.kit_change(),
         me: vault.whoami(),
     })
+}
+
+/// A change of this account's kit while it waits, as the last sync said, without asking the
+/// server: signing out of the device that started it, or removing it, ends the change.
+pub fn waiting_kit_change(home: &Path) -> Result<Option<KitChangeState>> {
+    Ok(open(home)?.kit_change())
+}
+
+/// What ended a change of this account's kit without it being done, and what that means.
+pub fn kit_change_ended_text(ended: &KitChangeEnded) -> String {
+    let device = if ended.here {
+        "this machine".to_owned()
+    } else if ended.device_name.is_empty() {
+        "another device".to_owned()
+    } else {
+        format!("\u{201c}{}\u{201d}", ended.device_name)
+    };
+    let how = match ended.why {
+        KitChangeEnd::Cancelled => format!("started on {device} was cancelled"),
+        KitChangeEnd::DeviceGone => format!(
+            "ended without being done: {device}, where it was started, was signed out or removed"
+        ),
+        KitChangeEnd::Lapsed if ended.owner => format!(
+            "started on {device} lapsed: it wasn't finished {} in the week after it was due",
+            if ended.here { "here" } else { "there" }
+        ),
+        KitChangeEnd::Lapsed => {
+            format!("started on {device} ended: the team's owner didn't approve it in time")
+        }
+    };
+    format!(
+        "The change of your Recovery Kit {how}. The new kit from it opens nothing; your kit from \
+         before works as it did."
+    )
 }
 
 /// Stops a change of this account's kit before it's done, from any of its devices.
@@ -1284,6 +1319,8 @@ pub struct SyncReport {
     pub summary: SyncSummary,
     /// A change of this account's kit while it waits.
     pub kit_change: Option<KitChangeState>,
+    /// One ended without being done, on whichever device: told once.
+    pub kit_change_ended: Option<KitChangeEnded>,
     /// The team's owner changed their kit: their new fingerprint, told once.
     pub owner_changed: Option<String>,
 }
@@ -1298,9 +1335,14 @@ pub fn sync(home: &Path) -> Result<SyncReport> {
     if owner_changed.is_some() {
         vault.dismiss_owner_change_notice()?;
     }
+    let kit_change_ended = vault.kit_change_ended().cloned();
+    if kit_change_ended.is_some() {
+        vault.dismiss_kit_change_ended()?;
+    }
     Ok(SyncReport {
         summary,
         kit_change: vault.kit_change(),
+        kit_change_ended,
         owner_changed,
     })
 }

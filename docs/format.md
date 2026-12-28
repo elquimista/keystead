@@ -272,7 +272,11 @@ existing device:
 
 1. The device derives the account keys from the kit's secret and sends their public half
    to `POST /v1/recover/challenge`. The server answers with a random challenge and the
-   owner's directory entry.
+   owner's directory entry; or, for keys no account has now, 403 saying why as far as it
+   knows (0.56.0 and later): a newer kit replaced them, they're the new ones of a change
+   that hasn't taken effect yet (see Changing a Recovery Kit), their account was removed,
+   or this server doesn't know them. Apps ask this once before the person chooses how to
+   unlock the new device, so a kit that opens nothing says so first, and again to recover.
 2. The device checks the owner's fingerprint against the kit and the owner's
    self-approval, before registering anything. The owner may leave the fingerprint out:
    the device then checks that the owner's keys are the ones it derived, which is just as
@@ -580,6 +584,16 @@ with the old secret and the new one moves to the new keys at once, as what it ha
 only with them. A sync that no longer shows the change, begun after the app had the new
 keys, means it ended: the platform drops the new secret.
 
+Only the device that started a change can finish it, so signing out of that device or
+removing it ends the change: apps say so before doing either. Each device keeps the change
+that waits in its profile (`kit_change_waiting`). Once a sync shows none, and the account's
+keys aren't the change's, it ended without being done, and every device of the account says
+so until dismissed (`kit_change_ended`), with why: the device it was started on is no longer
+listed, its time ran out (`expires_at` for a member's, `lapses_at` for the owner's), or it was
+cancelled. The new kit from it, which the person
+may have saved, opens nothing, and the one from before works again. A new kit carries the
+fingerprint of its own keys, not the account's at the time.
+
 **The owner's change.** Nobody can vouch for the owner's new keys, so the old keys hand
 over to them: `POST /v1/owner/key-change`, `{"handover": {"revision", "from", "to",
 "by_old", "by_new"}}`, both signatures over
@@ -595,7 +609,11 @@ their version in `Keystead-Version`, and the server notes it for the device at s
 answers 409 naming the devices that don't. The change waits 72 hours (`finishes_at`); the
 last sync page of each of the owner's devices carries `owner_change`
 (`OwnerChangeWaiting`), and any of them cancels it with `DELETE /v1/owner/key-change`. If
-the device that started it is removed or signs out, it lapses. After the wait, that
+the device that started it is removed or signs out, it ends. From 0.56.0 it also lapses a
+week after the wait (`lapses_at`) if that device hasn't finished it, as if cancelled:
+otherwise an owner who lost their only device while a change waited could never get back
+in, as the old kit adds no device while it waits, and the new one none until it's done.
+The refusals say when the old kit works again. After the wait, that
 device finishes it on a sync: it gets `GET /v1/owner/key-change` (the digests of every
 signature the server holds by the owner's keys: as any account's, and the directory's
 approvals, removals and lists' approvals; and members' personal keys in escrow, wrapped

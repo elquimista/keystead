@@ -417,8 +417,10 @@ account back on a new Mac with a Recovery Kit.
 - **Recovery Kit:** the account secret as 24 words, shown after Touch ID (hidden until
   asked for), printable, or copied as words alone to this Mac's clipboard for 30 seconds
   (People › You, or Settings › Account). The owner is asked to save one right after setup.
-  Recovering on a new Mac checks the owner's fingerprint from the kit before registering
-  anything (the owner can leave it out); the old Mac can then be removed from the device
+  Recovering on a new Mac checks the kit with the server, and the owner's fingerprint from
+  it, before asking how to unlock and registering anything (the owner can leave the
+  fingerprint out): a kit a newer one replaced, or a new one whose change isn't done, says
+  so there (a server before 0.56.0 doesn't say which it is); the old Mac can then be removed from the device
   list under People › You. Needs a 0.2.0 server. With a 0.33.0 server the new Mac starts
   from what your devices had seen, from the copies each keeps on the server, sealed, after
   a sync (at most hourly), so it turns away older versions a server hands it.
@@ -430,12 +432,16 @@ account back on a new Mac with a Recovery Kit.
   the change with. From the start the old kit adds no device, and only this Mac makes
   changes for the account. A member reads the new fingerprint to the owner, whose People
   page shows "Changing Recovery Kit" and approves it in the Help Recover sheet; the owner's
-  own change takes effect after 72 hours (every device on the team must be on 0.40.0). A
+  own change takes effect after 72 hours (every device on the team must be on 0.40.0), and
+  lapses if the Mac that started it hasn't finished it a week later (0.56.0 servers). A
   bar on every page says what's next, or, on the account's other devices, that a change
   was started and how to cancel it. Once it's done the new secret takes the old one's place,
   the other devices are signed out, and a bar says so. Members hear once that the owner
   changed their kit, with the new fingerprint, and invites the owner's change stopped are
-  listed. Snapshots 5n to 5w show each.
+  listed. Only the Mac that started a change can finish it: signing out of it, or removing
+  it from another device, says first that this cancels the change, and a bar on the
+  account's devices says when one ended without being done, and why. The new kit carries
+  its own keys' fingerprint, on screen and printed. Snapshots 5n to 5w show each.
 - **Devices added with the Recovery Kit** (0.38.0 servers and later): the words alone add
   a device, with no other device asked, so whoever has them may have. A bar over the
   window says so on the account's other devices, with the device's name and when, until

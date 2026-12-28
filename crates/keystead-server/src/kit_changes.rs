@@ -4,9 +4,11 @@
 //! whom nobody can vouch for, hands their keys over to new ones instead
 //! (`POST /v1/owner/key-change`), signed by both; it waits `AppState::owner_change_wait`,
 //! during which any of the owner's devices can cancel it and only the one that started it
-//! makes changes as the owner, then that device finishes it. Apps follow the owner's
-//! hand-overs from `GET /v1/owner/keys`. From the start of either, the old kit adds no
-//! device.
+//! makes changes as the owner, then that device finishes it. If it hasn't a week later, the
+//! change lapses, as a member's does without an approval: an owner who lost that device,
+//! and has no other to cancel it on, would be locked out for good otherwise. Apps follow
+//! the owner's hand-overs from `GET /v1/owner/keys`. From the start of either, until it's
+//! done or has ended, the old kit adds no device.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -41,6 +43,9 @@ const OWNER: UserId = UserId(1);
 
 /// How long a change of someone's kit waits for the owner's approval, as a recovery does.
 const KEY_CHANGE_LIFETIME_SECONDS: i64 = 7 * 24 * 60 * 60;
+
+/// How long after its wait the owner's change can still be finished; then it lapses.
+const OWNER_CHANGE_GRACE_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 /// The oldest Keystead that follows the owner's hand-overs. The owner's change waits for
 /// every device on the team to be at least this, or it would stop trusting the team.
@@ -179,36 +184,132 @@ pub(crate) async fn key_change_waiting(
     }))
 }
 
-/// Whether `user`'s Recovery Kit is being replaced: a change of theirs waits, or, for the
-/// owner, the owner's. It adds no device then, and the account adds none from another.
+/// Whether `user`'s Recovery Kit is being replaced, as a change of theirs waits, or, for the
+/// owner, the owner's: when that lapses, in Unix seconds. It adds no device until then, and
+/// the account adds none from another.
 pub(crate) async fn kit_being_replaced(
     conn: &mut SqliteConnection,
     user: UserId,
-) -> Result<bool, ApiError> {
-    let member: bool = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM recoveries
-                        WHERE user_id = ? AND kit_change AND NOT approved AND expires_at > {NOW})"
+) -> Result<Option<i64>, ApiError> {
+    let member: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT expires_at FROM recoveries
+         WHERE user_id = ? AND kit_change AND NOT approved AND expires_at > {NOW}"
     )))
     .bind(user.0)
-    .fetch_one(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    if member || user != OWNER {
+    if member.is_some() || user != OWNER {
         return Ok(member);
     }
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM owner_changes)")
-            .fetch_one(&mut *conn)
-            .await?,
-    )
+    owner_changing(conn).await
 }
 
-/// What the server says when the old kit tries to add a device.
-pub(crate) fn kit_replaced() -> ApiError {
-    ApiError::Forbidden(
+/// Whether a change of the owner's keys waits: when it lapses, in Unix seconds. One that has
+/// doesn't wait, though its row stays until the next.
+pub(crate) async fn owner_changing(conn: &mut SqliteConnection) -> Result<Option<i64>, ApiError> {
+    Ok(sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT finishes_at + {OWNER_CHANGE_GRACE_SECONDS} FROM owner_changes
+         WHERE finishes_at + {OWNER_CHANGE_GRACE_SECONDS} > {NOW}"
+    )))
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// What the server says when the old kit tries to add a device before the change that
+/// replaces it lapses.
+pub(crate) fn kit_replaced(lapses_at: i64) -> ApiError {
+    ApiError::Forbidden(format!(
         "this Recovery Kit is being replaced by a new one, so it adds no device. If you \
-         didn't start that, cancel it on one of your devices"
-            .into(),
+         didn't start that, cancel it on one of your devices. If you have none left, this kit \
+         works again {}, if the change isn't done by then",
+        from_now(lapses_at)
+    ))
+}
+
+/// How far off a time is, for a message.
+fn from_now(at: i64) -> String {
+    const HOUR: i64 = 60 * 60;
+    match at - unix_now() {
+        ..=HOUR => "within the hour".to_owned(),
+        left if left <= 48 * HOUR => format!("in about {} hours", (left + HOUR - 1) / HOUR),
+        left => format!("in about {} days", (left + 24 * HOUR - 1) / (24 * HOUR)),
+    }
+}
+
+/// Why the Recovery Kit with `keys`, which no account has now, brings none back: it was
+/// replaced, it's the new one of a change that isn't done, its account was removed, or this
+/// server never had it. Only whoever has the kit or the account's directory entry knows
+/// these keys, so it says nothing to a stranger.
+pub(crate) async fn kit_not_in_use(
+    conn: &mut SqliteConnection,
+    keys: &keystead_core::keys::AccountPublicKeys,
+) -> Result<ApiError, ApiError> {
+    let encryption = &keys.encryption.0[..];
+    let signing = &keys.signing.0[..];
+    let removed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users
+                        WHERE encryption_key = ?1 AND signing_key = ?2 AND removed_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM retired_keys k JOIN users u ON u.id = k.user_id
+                        WHERE k.encryption_key = ?1 AND k.signing_key = ?2
+                          AND u.removed_at IS NOT NULL)",
     )
+    .bind(encryption)
+    .bind(signing)
+    .fetch_one(&mut *conn)
+    .await?;
+    if removed {
+        return Ok(ApiError::Forbidden(
+            "the account this Recovery Kit is for was removed from the team".into(),
+        ));
+    }
+    if let Some(waiting) = owner_change(&mut *conn).await?
+        && waiting.handover.to == *keys
+    {
+        let when = match waiting.finishes_at - unix_now() {
+            ..=0 => "it does".to_owned(),
+            1..=3600 => "it does within the hour,".to_owned(),
+            left => format!("it does in about {} hours,", (left + 3599) / 3600),
+        };
+        return Ok(ApiError::Forbidden(format!(
+            "this new Recovery Kit hasn't taken effect yet: {when} once Keystead syncs on the \
+             device you changed it on. If that device is gone, your kit from before works \
+             again {}",
+            from_now(waiting.lapses_at())
+        )));
+    }
+    let member: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM recoveries
+                        WHERE encryption_key = ? AND signing_key = ? AND kit_change
+                          AND NOT approved AND expires_at > {NOW})"
+    )))
+    .bind(encryption)
+    .bind(signing)
+    .fetch_one(&mut *conn)
+    .await?;
+    if member {
+        return Ok(ApiError::Forbidden(
+            "this new Recovery Kit hasn't taken effect yet: your team's owner approves it \
+             first, once you've read them its fingerprint"
+                .into(),
+        ));
+    }
+    let replaced: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM retired_keys WHERE encryption_key = ? AND signing_key = ?)",
+    )
+    .bind(encryption)
+    .bind(signing)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(ApiError::Forbidden(if replaced {
+        "this Recovery Kit was replaced by a newer one and opens nothing any more. Use the \
+         words of your newest kit"
+            .into()
+    } else {
+        "no account on this server uses this Recovery Kit. It may be for another server, or \
+         from a change of your kit that ended without being done: then your kit from before \
+         still works"
+            .into()
+    }))
 }
 
 /// A device that started a change of its account's kit is gone (removed, or signed out):
@@ -240,13 +341,21 @@ struct Waiting {
     finishes_at: i64,
 }
 
+impl Waiting {
+    fn lapses_at(&self) -> i64 {
+        self.finishes_at + OWNER_CHANGE_GRACE_SECONDS
+    }
+}
+
 async fn owner_change(conn: &mut SqliteConnection) -> Result<Option<Waiting>, ApiError> {
-    let row: Option<(String, String, Option<String>, i64, i64)> = sqlx::query_as(
-        "SELECT c.handover, c.device_id, d.name, c.started_at, c.finishes_at
-         FROM owner_changes c LEFT JOIN devices d ON d.id = c.device_id",
-    )
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row: Option<(String, String, Option<String>, i64, i64)> =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT c.handover, c.device_id, d.name, c.started_at, c.finishes_at
+             FROM owner_changes c LEFT JOIN devices d ON d.id = c.device_id
+             WHERE c.finishes_at + {OWNER_CHANGE_GRACE_SECONDS} > {NOW}"
+        )))
+        .fetch_optional(&mut *conn)
+        .await?;
     row.map(
         |(handover, device_id, device_name, started_at, finishes_at)| {
             Ok(Waiting {
@@ -269,6 +378,7 @@ pub(crate) async fn owner_change_waiting(
         return Ok(None);
     };
     Ok(Some(OwnerChangeWaiting {
+        lapses_at: Some(waiting.lapses_at()),
         device_id: parse_device(&waiting.device_id)?,
         device_name: waiting.device_name,
         started_at: waiting.started_at,
@@ -305,6 +415,10 @@ pub(crate) async fn start_owner_change(
     if !behind.is_empty() {
         return Err(behind_error(&behind));
     }
+    // One that lapsed.
+    sqlx::query("DELETE FROM owner_changes")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO owner_changes (id, handover, device_id, started_at, finishes_at)
          VALUES (1, ?, ?, {NOW}, {NOW} + ?)"
@@ -315,7 +429,11 @@ pub(crate) async fn start_owner_change(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    state.kit_change_started(OWNER, auth.device_id, i64::MAX);
+    state.kit_change_started(
+        OWNER,
+        auth.device_id,
+        unix_now() + state.owner_change_wait + OWNER_CHANGE_GRACE_SECONDS,
+    );
     auth.wake_only(OWNER);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -728,17 +846,15 @@ pub(crate) async fn load_changing(
             changing.insert(UserId(user), Changing { device, until });
         }
     }
-    let owner: Option<String> = sqlx::query_scalar("SELECT device_id FROM owner_changes")
-        .fetch_optional(&mut *conn)
-        .await?;
-    if let Some(device) = owner.and_then(|device| device.parse().ok()) {
-        changing.insert(
-            OWNER,
-            Changing {
-                device,
-                until: i64::MAX,
-            },
-        );
+    let owner: Option<(String, i64)> =
+        sqlx::query_as("SELECT device_id, finishes_at FROM owner_changes")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some((device, finishes_at)) = owner
+        && let Ok(device) = device.parse()
+    {
+        let until = finishes_at + OWNER_CHANGE_GRACE_SECONDS;
+        changing.insert(OWNER, Changing { device, until });
     }
     Ok(changing)
 }

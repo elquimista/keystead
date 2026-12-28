@@ -5,7 +5,8 @@
 //!
 //! A member's change waits for the owner, who approves the new keys after checking their
 //! fingerprint with the person, as after a recovery. The owner's waits a set time (72
-//! hours), during which any of the owner's devices can cancel it. Then a sync on the
+//! hours), during which any of the owner's devices can cancel it; if the device that started
+//! it hasn't finished it a week later, it lapses. Then a sync on the
 //! device that started it moves this account to the new keys: it gives its folders and
 //! groups to them itself, while it still holds the old ones, seals its own logins and
 //! settings with the new personal key, and says so ([`SyncSummary::kit_changed`]), for the
@@ -25,13 +26,17 @@ use keystead_core::directory::{
     follow_owner, signature_digest,
 };
 use keystead_core::groups::GroupEntry;
+use keystead_core::ids::DeviceId;
 use keystead_core::items::EncryptedItem;
 use keystead_core::keys::{AccountKeys, AccountPublicKeys, AccountSecret};
 use keystead_core::settings::Settings;
 
 use super::{SyncSummary, Vault};
 use crate::http::Failure;
-use crate::profile::{KitRestore, MAX_RECOVERED_KEYS, OWNER, OwnerChangeNotice};
+use crate::profile::{
+    KitChangeEnd, KitChangeEnded, KitRestore, MAX_RECOVERED_KEYS, OWNER, OwnerChangeNotice,
+    WaitingKitChange,
+};
 
 /// Changing a Recovery Kit came with 0.40.0.
 const NEEDS_0_40: &str = "the server is older than Keystead 0.40.0 and can't change a \
@@ -49,6 +54,9 @@ pub(super) struct KitRun {
     member: Option<KeyChangeWaiting>,
     /// The owner's change while it waits, as the last sync said (owner only).
     owner: Option<OwnerChangeWaiting>,
+    /// A sync has said whether one waits. Until then, the profile says what an earlier run's
+    /// last sync did.
+    heard: bool,
     /// Moved to the new keys on unlocking, as an earlier run had done without its app
     /// hearing so: the settings as the old keys opened them, for the next sync to seal again
     /// with the new ones before it says the change is done.
@@ -66,6 +74,31 @@ impl KitRun {
     ) {
         self.member = member;
         self.owner = owner;
+        self.heard = true;
+    }
+
+    /// The change that waits, as the last sync said, for the profile to keep.
+    fn waiting(&self) -> Option<WaitingKitChange> {
+        if let Some(waiting) = &self.owner {
+            return Some(WaitingKitChange {
+                device_id: waiting.device_id,
+                device_name: waiting.device_name.clone(),
+                started_at: waiting.started_at,
+                until: waiting.finishes_at,
+                lapses_at: waiting.lapses_at,
+                fingerprint: waiting.handover.to.fingerprint(),
+                owner: true,
+            });
+        }
+        self.member.as_ref().map(|waiting| WaitingKitChange {
+            device_id: waiting.device_id,
+            device_name: waiting.device_name.clone(),
+            started_at: waiting.started_at,
+            until: waiting.expires_at,
+            lapses_at: Some(waiting.expires_at),
+            fingerprint: waiting.keys.fingerprint(),
+            owner: false,
+        })
     }
 }
 
@@ -74,13 +107,18 @@ impl KitRun {
 pub struct KitChangeState {
     /// Started on this device, which finishes it.
     pub here: bool,
-    /// The device it was started on.
+    /// The device it was started on. If it's signed out or removed, the change ends without
+    /// being done, so apps say so first.
+    pub device_id: DeviceId,
     pub device_name: String,
     /// Unix seconds.
     pub started_at: i64,
     /// For a member's change, when it lapses unless the owner approves it; for the owner's,
     /// when it takes effect. Unix seconds.
     pub until: i64,
+    /// When it lapses if it isn't done, in Unix seconds. `None` for the owner's on a server
+    /// before 0.56.0, where it waits until it's cancelled.
+    pub lapses_at: Option<i64>,
     /// The new keys' fingerprint, which a member reads to the owner.
     pub fingerprint: String,
     /// The owner's own change, which waits until `until` instead of for an approval.
@@ -192,32 +230,127 @@ impl Vault {
         }
         self.kit.new_keys = None;
         self.kit.since = None;
-        self.kit.member = None;
-        self.kit.owner = None;
-        Ok(())
+        self.forget_waiting_change();
+        self.save()
     }
 
-    /// A change of this account's kit while it waits, as the last sync said.
-    pub fn kit_change(&self) -> Option<KitChangeState> {
-        let here = |device| device == self.profile.device_id;
-        if let Some(waiting) = &self.kit.owner {
-            return Some(KitChangeState {
-                here: here(waiting.device_id),
-                device_name: waiting.device_name.clone(),
-                started_at: waiting.started_at,
-                until: waiting.finishes_at,
-                fingerprint: waiting.handover.to.fingerprint(),
-                owner: true,
-            });
+    /// Nothing waits any more, as this device just saw to: nothing to say about it.
+    fn forget_waiting_change(&mut self) {
+        self.kit.member = None;
+        self.kit.owner = None;
+        self.profile
+            .replace(|profile| &mut profile.kit_change_waiting, None);
+    }
+
+    /// Another of the account's devices was just removed from here. A change of the kit
+    /// started on it ended with it, as the person was told before removing it.
+    pub(super) fn removed_device(&mut self, device: DeviceId) {
+        if self
+            .kit_change()
+            .is_some_and(|change| change.device_id == device)
+        {
+            self.forget_waiting_change();
         }
-        self.kit.member.as_ref().map(|waiting| KitChangeState {
-            here: here(waiting.device_id),
-            device_name: waiting.device_name.clone(),
+    }
+
+    /// A change of this account's kit while it waits, as the last sync said, in an earlier
+    /// run if this one hasn't had one.
+    pub fn kit_change(&self) -> Option<KitChangeState> {
+        let waiting = if self.kit.heard {
+            self.kit.waiting()
+        } else {
+            // Not one that was done since: this account has its keys now.
+            self.profile
+                .kit_change_waiting
+                .clone()
+                .filter(|waiting| !self.has_keys(&waiting.fingerprint))
+        }?;
+        Some(KitChangeState {
+            here: waiting.device_id == self.profile.device_id,
+            device_id: waiting.device_id,
+            device_name: waiting.device_name,
             started_at: waiting.started_at,
-            until: waiting.expires_at,
-            fingerprint: waiting.keys.fingerprint(),
-            owner: false,
+            until: waiting.until,
+            lapses_at: waiting.lapses_at,
+            fingerprint: waiting.fingerprint,
+            owner: waiting.owner,
         })
+    }
+
+    /// Whether this account's keys are the ones with `fingerprint`.
+    fn has_keys(&self, fingerprint: &str) -> bool {
+        self.keys.public().fingerprint() == fingerprint
+    }
+
+    /// After a sync: keeps the change that waits in the profile, and once none does any
+    /// more, says it ended, and why, unless it was done. Every device of the account says
+    /// so, not only the one it was started on: that one may be gone, and whoever saved the
+    /// new kit would otherwise find out only when they need it.
+    pub(super) fn note_kit_change(&mut self, summary: &SyncSummary) {
+        if let Some(waiting) = self.kit.waiting() {
+            self.profile
+                .replace(|profile| &mut profile.kit_change_waiting, Some(waiting));
+            self.profile
+                .replace(|profile| &mut profile.kit_change_ended, None);
+            return;
+        }
+        if self.kit.new_keys.is_some() {
+            // Started here, and not known to have ended: the sync may have begun before it.
+            return;
+        }
+        let ended = match self.profile.kit_change_waiting.clone() {
+            Some(waiting) if self.has_keys(&waiting.fingerprint) => None,
+            Some(waiting) => {
+                let here = waiting.device_id == self.profile.device_id;
+                let gone = if here {
+                    false
+                } else {
+                    match self.devices() {
+                        Ok(devices) => !devices.iter().any(|row| row.id == waiting.device_id),
+                        // Said after the next sync instead.
+                        Err(_) => return,
+                    }
+                };
+                Some(KitChangeEnded {
+                    device_name: waiting.device_name,
+                    here,
+                    owner: waiting.owner,
+                    why: if gone {
+                        KitChangeEnd::DeviceGone
+                    } else if waiting.lapses_at.is_some_and(|at| unix_now() >= at) {
+                        KitChangeEnd::Lapsed
+                    } else {
+                        KitChangeEnd::Cancelled
+                    },
+                })
+            }
+            // Started here and cancelled elsewhere before a sync here saw it wait.
+            None if summary.kit_change_ended => Some(KitChangeEnded {
+                device_name: String::new(),
+                here: true,
+                owner: self.profile.user_id == OWNER,
+                why: KitChangeEnd::Cancelled,
+            }),
+            None => return,
+        };
+        self.profile
+            .replace(|profile| &mut profile.kit_change_waiting, None);
+        if ended.is_some() {
+            self.profile
+                .replace(|profile| &mut profile.kit_change_ended, ended);
+        }
+    }
+
+    /// That a change of this account's kit ended without being done, until the person
+    /// dismisses it.
+    pub fn kit_change_ended(&self) -> Option<&KitChangeEnded> {
+        self.profile.kit_change_ended.as_ref()
+    }
+
+    pub fn dismiss_kit_change_ended(&mut self) -> Result<()> {
+        self.profile
+            .replace(|profile| &mut profile.kit_change_ended, None);
+        self.save()
     }
 
     /// After a sync: moves this account to its new keys if the change started here was

@@ -143,9 +143,9 @@ public partial class MainWindow
                 + "long one."
                 + (model.SettingUpNewTeam ? " Your team can then use other PCs without a TPM too, until you say "
                     + "otherwise on your account page." : ""),
-            AppModel.WithoutTpmSay.OwnerOnly => "Your team doesn't take PCs without a TPM, but if you're its owner, you "
-                + "can recover here with a Keystead password alone. Someone who copies this PC's disk could try "
-                + "passwords for as long as they like, so choose a long one. Anyone else needs the owner to allow it.",
+            AppModel.WithoutTpmSay.OwnerOnly => "Your team doesn't take PCs without a TPM, but as its owner, you can "
+                + "recover here with a Keystead password alone. Someone who copies this PC's disk could try passwords "
+                + "for as long as they like, so choose a long one.",
             AppModel.WithoutTpmSay.NotTaken => "Your team doesn't take PCs without a TPM. Its owner can allow them: "
                 + "on a PC on their account page, under Devices, and on a Mac on their own page in People. Then choose "
                 + "Check again.",

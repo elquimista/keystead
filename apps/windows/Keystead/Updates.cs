@@ -503,7 +503,7 @@ internal sealed class Updates : INotifyPropertyChanged
     }
 
     /// "couldn't reach GitHub: …" as "Couldn't reach GitHub: ….".
-    private static string Sentence(string reason)
+    internal static string Sentence(string reason)
     {
         var sentence = reason.Length > 0 ? char.ToUpperInvariant(reason[0]) + reason[1..] : reason;
         return sentence.EndsWith('.') ? sentence : sentence + ".";

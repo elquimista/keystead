@@ -258,6 +258,7 @@ internal sealed class DemoLogins : ILoginSource
             KnownUsers: KnownUsers(),
             KitDevices: [],
             KitChange: null,
+            KitChangeEnded: null,
             OwnerChangeNotice: null,
             Abilities: new LocalAbilities(true, true, true, true, true, true, takesAvatars));
     }

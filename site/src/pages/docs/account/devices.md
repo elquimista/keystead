@@ -48,4 +48,4 @@ Signing out makes a device forget your account: the server forgets the device, a
 - **Windows:** **Sign out…** beside this PC in the account page's list of devices.
 - **Command line:** `keystead sign-out`.
 
-Keystead offers to show your Recovery Kit first, and warns an owner who's signing out of their only device. Save the kit before you go on.
+Keystead offers to show your Recovery Kit first, and warns an owner who's signing out of their only device. Save the kit before you go on. If a [change of your kit](/docs/account/recovery-kit/#changing-your-kit) started on this device isn't done yet, signing out cancels it, and Keystead says so first.

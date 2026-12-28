@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use keystead_client::http::Client;
+use keystead_client::profile::KitChangeEnd;
 use keystead_client::{
     DeviceSetupLine, DeviceSigner, EditOutcome, ImportedLogin, JoiningDevice, NewAccount,
-    RecoveryLine, ShareWith, SharedMany, Vault, Waited, claim_recovery, join,
+    RecoveryLine, ShareWith, SharedMany, Vault, Waited, check_recovery_kit, claim_recovery, join,
     kit_devices_while_locked, recover, setup, takes_software_devices,
 };
 use keystead_core::api::{
@@ -2394,6 +2395,11 @@ fn a_change_of_a_kit_cancelled_on_another_device_ends_and_the_old_kit_works_agai
     let summary = bob.sync().unwrap();
     assert!(summary.kit_change_ended && !summary.kit_changed);
     assert_eq!(bob.whoami().fingerprint, before);
+    // The device it was started on says so; the one that cancelled it knows.
+    let ended = bob.kit_change_ended().unwrap();
+    assert!(ended.here && ended.why == KitChangeEnd::Cancelled);
+    laptop.sync().unwrap();
+    assert!(laptop.kit_change_ended().is_none());
     let row = alice
         .users()
         .unwrap()
@@ -2408,6 +2414,193 @@ fn a_change_of_a_kit_cancelled_on_another_device_ends_and_the_old_kit_works_agai
         Some(&alice.whoami().fingerprint),
     )
     .unwrap();
+}
+
+/// Signing out of the device that started a change, or removing it, ends the change: the
+/// new kit, which the person may have saved already, never opens anything. The account's
+/// other devices say so.
+#[test]
+fn a_change_of_a_kit_whose_device_goes_is_told_to_the_others() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        alice_secret,
+        alice_signer,
+        ..
+    } = team(&fixture);
+    let mut desktop = add_device_from(&fixture, &mut alice, &alice_secret, "Desktop");
+    let new_secret = AccountSecret::generate();
+    desktop.start_kit_change(&new_secret).unwrap();
+    assert!(alice.sync().unwrap().changed);
+    let waiting = alice.kit_change().unwrap();
+    assert!(!waiting.here && waiting.device_name == "Desktop");
+    // It says so before the first sync of its next run, too.
+    let mut alice = Vault::open(&fixture.profile("alice"), &alice_secret, alice_signer).unwrap();
+    assert_eq!(alice.kit_change(), Some(waiting));
+
+    desktop.sign_out().unwrap();
+    assert!(alice.sync().unwrap().changed);
+    assert!(alice.kit_change().is_none());
+    let ended = alice.kit_change_ended().unwrap();
+    assert_eq!(ended.device_name, "Desktop");
+    assert!(!ended.here && ended.why == KitChangeEnd::DeviceGone);
+    // The new kit opens nothing, and the one from before works.
+    let Err(error) = from_kit(&fixture, "Phone", &new_secret, None) else {
+        panic!("the kit of a change that ended added a device");
+    };
+    assert!(
+        error.to_string().starts_with("no account on this server"),
+        "{error:#}"
+    );
+    let mut phone = from_kit(&fixture, "Phone", &alice_secret, None).unwrap();
+    phone.sync().unwrap();
+    assert!(phone.kit_change_ended().is_none());
+    // Said until it's dismissed.
+    alice.sync().unwrap();
+    assert!(alice.kit_change_ended().is_some());
+    alice.dismiss_kit_change_ended().unwrap();
+    alice.sync().unwrap();
+    assert!(alice.kit_change_ended().is_none());
+
+    // Removing the device ends it too: the one that removed it was told before, and only
+    // the others say so.
+    phone.start_kit_change(&AccountSecret::generate()).unwrap();
+    let mut tablet = {
+        // Added while no change waits.
+        alice.cancel_kit_change().unwrap();
+        from_kit(&fixture, "Tablet", &alice_secret, None).unwrap()
+    };
+    phone.start_kit_change(&AccountSecret::generate()).unwrap();
+    alice.sync().unwrap();
+    tablet.sync().unwrap();
+    let from = alice.kit_change().unwrap().device_id;
+    alice.remove_device(from).unwrap();
+    assert!(alice.kit_change().is_none());
+    alice.sync().unwrap();
+    assert!(alice.kit_change_ended().is_none());
+    tablet.sync().unwrap();
+    assert_eq!(
+        tablet.kit_change_ended().unwrap().why,
+        KitChangeEnd::DeviceGone
+    );
+    // Another change waiting takes the notice's place.
+    alice.start_kit_change(&AccountSecret::generate()).unwrap();
+    tablet.sync().unwrap();
+    assert!(tablet.kit_change().is_some() && tablet.kit_change_ended().is_none());
+}
+
+/// The owner's change lapses if the device it was started on isn't there to finish it: that
+/// device drops the new kit when it's back, and each of the owner's devices says why.
+#[test]
+fn an_owners_change_nobody_finished_lapses() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        alice_secret,
+        ..
+    } = team(&fixture);
+    let mut desktop = add_device_from(&fixture, &mut alice, &alice_secret, "Desktop");
+    // Three days, as on a real server, and none of them gone yet.
+    let now = "CAST(strftime('%s', 'now') AS INTEGER)";
+    let new_secret = AccountSecret::generate();
+    desktop.start_kit_change(&new_secret).unwrap();
+    fixture.lie(&format!(
+        "UPDATE owner_changes SET finishes_at = {now} + 259200"
+    ));
+    assert!(!desktop.sync().unwrap().kit_change_ended);
+    alice.sync().unwrap();
+    for vault in [&alice, &desktop] {
+        let waiting = vault.kit_change().unwrap();
+        assert_eq!(waiting.lapses_at, Some(waiting.until + 7 * 24 * 60 * 60));
+    }
+
+    // Both last synced just before it lapsed, when the desktop couldn't finish it, as Bob's
+    // device was too old to follow.
+    fixture.lie(&format!(
+        "UPDATE owner_changes SET finishes_at = {now} - 604800 + 4"
+    ));
+    fixture.lie("UPDATE devices SET app_version = '0.39.0' WHERE user_id = 2");
+    let summary = desktop.sync().unwrap();
+    assert!(!summary.kit_changed && !summary.kit_change_ended);
+    assert_eq!(summary.rekey_problems.len(), 1);
+    alice.sync().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+
+    let summary = desktop.sync().unwrap();
+    assert!(summary.kit_change_ended && !summary.kit_changed);
+    alice.sync().unwrap();
+    for (vault, here) in [(&alice, false), (&desktop, true)] {
+        assert!(vault.kit_change().is_none());
+        let ended = vault.kit_change_ended().unwrap();
+        assert!(ended.owner && ended.here == here);
+        assert_eq!(ended.why, KitChangeEnd::Lapsed);
+        assert_eq!(ended.device_name, "Desktop");
+    }
+    // The kit from before is the owner's, and the new one nobody's.
+    let mut phone = from_kit(&fixture, "Phone", &alice_secret, None).unwrap();
+    phone.sync().unwrap();
+    assert!(from_kit(&fixture, "Thief", &new_secret, None).is_err());
+}
+
+/// A kit is checked before anything is set up with it, and says why it opens nothing.
+#[test]
+fn a_kit_is_checked_before_setting_up_with_it() {
+    let fixture = Fixture::start();
+    let Team {
+        mut alice,
+        mut bob,
+        alice_secret,
+        bob_secret,
+        ..
+    } = team(&fixture);
+    let owner = alice.whoami().fingerprint;
+    let check = |secret: &AccountSecret, owner: Option<&str>| {
+        check_recovery_kit(&fixture.url, secret, owner)
+            .map(|kit| kit.owner)
+            .map_err(|error| format!("{error:#}"))
+    };
+    assert_eq!(check(&alice_secret, None), Ok(true));
+    assert_eq!(check(&alice_secret, Some(&owner)), Ok(true));
+    assert_eq!(check(&bob_secret, Some(&owner)), Ok(false));
+    // A member who leaves the owner's fingerprint out, or mistypes it, hears so.
+    assert!(check(&bob_secret, None).is_err());
+    assert!(check(&bob_secret, Some("0000-0000")).is_err());
+    let refusal = check(&AccountSecret::generate(), None).unwrap_err();
+    assert!(
+        refusal.starts_with("no account on this server"),
+        "{refusal}"
+    );
+
+    let new_secret = AccountSecret::generate();
+    let started = bob.start_kit_change(&new_secret).unwrap();
+    let refusal = check(&bob_secret, Some(&owner)).unwrap_err();
+    assert!(refusal.contains("being replaced"), "{refusal}");
+    let refusal = check(&new_secret, Some(&owner)).unwrap_err();
+    assert!(refusal.contains("owner approves it"), "{refusal}");
+    alice
+        .approve_recovery(bob.whoami().user_id, &started.fingerprint)
+        .unwrap();
+    assert!(bob.sync().unwrap().kit_changed);
+    assert!(bob.kit_change_ended().is_none());
+    let refusal = check(&bob_secret, Some(&owner)).unwrap_err();
+    assert!(refusal.contains("replaced by a newer one"), "{refusal}");
+    assert_eq!(check(&new_secret, Some(&owner)), Ok(false));
+
+    // The owner's, once done: the new kit with either fingerprint, as apps follow the
+    // owner's keys from the old one.
+    let next = AccountSecret::generate();
+    let started = alice.start_kit_change(&next).unwrap();
+    let refusal = check(&next, None).unwrap_err();
+    assert!(refusal.contains("hasn't taken effect yet"), "{refusal}");
+    assert!(alice.sync().unwrap().kit_changed);
+    assert!(alice.kit_change_ended().is_none());
+    assert_eq!(check(&next, Some(&started.fingerprint)), Ok(true));
+    assert_eq!(check(&next, Some(&owner)), Ok(true));
+    let refusal = check(&alice_secret, None).unwrap_err();
+    assert!(refusal.contains("replaced by a newer one"), "{refusal}");
+    // Checking registered nothing.
+    assert_eq!(bob.devices().unwrap().len(), 1);
+    assert_eq!(alice.devices().unwrap().len(), 1);
 }
 
 #[test]

@@ -42,7 +42,10 @@ pub(crate) async fn start(
     OsRng.fill_bytes(&mut token);
     let mut tx = state.writer.begin().await?;
     // The new device would get the old secret, which stops working with the change.
-    if crate::kit_changes::kit_being_replaced(&mut tx, auth.user_id).await? {
+    if crate::kit_changes::kit_being_replaced(&mut tx, auth.user_id)
+        .await?
+        .is_some()
+    {
         return Err(ApiError::Conflict(
             "your Recovery Kit is being changed; add devices once that's done".into(),
         ));

@@ -23,14 +23,14 @@ pub use vault::{
     DeviceSetupLine, EditOutcome, FOLDER_SEPARATOR, FolderContents, FolderDeletion, FolderMove,
     GroupMemberRow, GroupRow, GroupShareRow, HealthCheck, HealthRow, HistoryRow, ImportFolder,
     ImportPlan, ImportSummary, InviteInfo, ItemRow, JoiningDevice, KdbxExport, KitChangeStarted,
-    KitChangeState, LocalAbilities, LoginPlace, MAX_ACCOUNT_NAME, MemberRow, MovedMany, NewAccount,
-    NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
+    KitChangeState, KitCheck, LocalAbilities, LoginPlace, MAX_ACCOUNT_NAME, MemberRow, MovedMany,
+    NewAccount, NewFolder, OLD_AFTER_SECONDS, PASSWORD_LENGTHS, PASSWORD_SYMBOLS, PasswordHealth,
     PasswordRecipe, RecoveryClaim, RecoveryLine, RecoveryProgress, RecoveryRequest, RelatedLink,
     RenamedFolder, SettingsSaved, ShareWith, SharedMany, SyncFetch, SyncSummary, ToChangeRow,
     UndeletedMany, UserRow, Vault, WAIT_SECONDS, Waited, WebsiteIconJob, Whoami, archived_folders,
-    claim_recovery, device_password_problem, finish_recovery, generate_password,
-    generate_password_with, in_folder, join, kit_devices_while_locked, recover, recovery_approved,
-    recovery_progress, setup, takes_software_devices, tile_image_id,
+    check_recovery_kit, claim_recovery, device_password_problem, finish_recovery,
+    generate_password, generate_password_with, in_folder, join, kit_devices_while_locked, recover,
+    recovery_approved, recovery_progress, setup, takes_software_devices, tile_image_id,
 };
 
 use keystead_core::api::KeyStorage;

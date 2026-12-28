@@ -634,6 +634,11 @@ final class AppModel {
     /// The change of the kit started on this Mac is done, until dismissed: the old kit
     /// opens nothing now, and the account's other devices were signed out.
     private(set) var kitChanged = false
+    /// A change of this account's kit, started on this Mac or another device, ended without
+    /// being done, until dismissed: the new kit from it opens nothing.
+    private(set) var kitChangeEnded: KitChangeEnded?
+    /// The Recovery Kit typed is being checked with its server.
+    private(set) var checkingKit = false
     /// The team's owner changed their Recovery Kit, until dismissed.
     private(set) var ownerChangeNotice: OwnerChangeNotice?
     /// After the owner's change of their kit: invites nobody had used, which stopped
@@ -2038,6 +2043,35 @@ final class AppModel {
         }
     }
 
+    /// Checks a Recovery Kit with its server before asking how this Mac will unlock: the
+    /// words read, the server takes them, and the owner's fingerprint is right. If not, says
+    /// why, such as that a newer kit replaced it. Registers nothing.
+    func checkRecoveryKit(server: String, ownerFingerprint: String, words: String) async -> Bool {
+        message = nil
+        let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ownerFingerprint: String? = ownerFingerprint.trimmed.isEmpty ? nil : ownerFingerprint
+        let secret: SymmetricKey
+        do {
+            secret = SymmetricKey(data: try accountSecretFromRecoveryWords(words: words))
+        } catch {
+            message = "Check the words: \(describe(error))."
+            return false
+        }
+        checkingKit = true
+        defer { checkingKit = false }
+        do {
+            _ = try await Task.detached {
+                try Keystead.checkRecoveryKit(
+                    server: server, accountSecret: secret.withUnsafeBytes { Data($0) },
+                    ownerFingerprint: ownerFingerprint)
+            }.value
+            return true
+        } catch {
+            message = sentence(describe(error))
+            return false
+        }
+    }
+
     /// Brings an account back on this Mac with the 24 words from its recovery kit. The
     /// owner's fingerprint from the kit is checked before anything is registered; the owner
     /// can leave it empty, and their own keys are checked instead.
@@ -2895,6 +2929,7 @@ final class AppModel {
         kitDevices = []
         kitChange = nil
         kitChanged = false
+        kitChangeEnded = nil
         ownerChangeNotice = nil
         revokedInvites = []
         hidesPlainHTTPNotice = false
@@ -3189,10 +3224,7 @@ final class AppModel {
             needsReload = result.changed || result.kitChanged || result.kitChangeEnded
                 || !result.approved.isEmpty || !result.revokedInvites.isEmpty
             checkInvites = checkInvites || needsReload
-            if result.kitChangeEnded {
-                message = "The change of your Recovery Kit ended without being done: it was "
-                    + "cancelled, or it lapsed. Your current kit works as before."
-            } else if result.older > 0 || result.serverWentBack {
+            if result.older > 0 || result.serverWentBack {
                 // A server restored from a backup looks like this; so does one that lies.
                 message = (result.older > 0
                     ? "The server sent older copies of \(result.older) login(s), folder(s) or "
@@ -5293,13 +5325,12 @@ final class AppModel {
         let secret: Data
         #if DEBUG
         if isDemo {
-            return RecoveryKit(
-                words: try recoveryWords(accountSecret: Data(count: 32)), identity: identity)
+            return try RecoveryKit(secret: Data(count: 32), identity: identity)
         }
         #endif
         secret = try await approve(reason: "show your recovery kit").secret
             .withUnsafeBytes { Data($0) }
-        return RecoveryKit(words: try recoveryWords(accountSecret: secret), identity: identity)
+        return try RecoveryKit(secret: secret, identity: identity)
     }
 
     // MARK: - Changing the Recovery Kit
@@ -5326,7 +5357,7 @@ final class AppModel {
             throw error
         }
         await refresh()
-        return RecoveryKit(words: try recoveryWords(accountSecret: bytes), identity: identity)
+        return try RecoveryKit(secret: bytes, identity: identity)
     }
 
     /// The new kit of the change started on this Mac, again, after Touch ID.
@@ -5335,8 +5366,7 @@ final class AppModel {
         guard let secret = try await approve(reason: "show your new Recovery Kit").newSecret else {
             throw AppError("No change of your Recovery Kit was started on this Mac.")
         }
-        return RecoveryKit(
-            words: try recoveryWords(accountSecret: secret.withUnsafeBytes { Data($0) }), identity: identity)
+        return try RecoveryKit(secret: secret.withUnsafeBytes { Data($0) }, identity: identity)
     }
 
     /// Stops a change of this account's kit before it's done, from any of its devices.
@@ -5352,6 +5382,11 @@ final class AppModel {
 
     func dismissKitChanged() {
         kitChanged = false
+    }
+
+    func dismissKitChangeEnded() async {
+        kitChangeEnded = nil
+        try? await perform { try $0.dismissKitChangeEnded() }
     }
 
     func dismissOwnerChangeNotice() async {
@@ -5541,6 +5576,8 @@ final class AppModel {
         #endif
         try await perform { try $0.removeDevice(deviceId: id) }
         update(\.kitDevices, to: try await perform { try $0.kitDevices() })
+        // A change of the kit started on it ended with it.
+        update(\.kitChange, to: try await perform { try $0.kitChange() })
         await reloadDevices()
     }
 
@@ -5601,6 +5638,7 @@ final class AppModel {
             update(\.users, to: raw.knownUsers)
             update(\.kitDevices, to: raw.kitDevices)
             update(\.kitChange, to: raw.kitChange)
+            update(\.kitChangeEnded, to: raw.kitChangeEnded)
             update(\.ownerChangeNotice, to: raw.ownerChangeNotice)
             cachedAbilities = raw.abilities
             if keepsDeleted == nil && raw.abilities.namesPasswords {
@@ -6090,14 +6128,24 @@ extension AppModel {
     func showDemoKitChange(here: Bool, owner: Bool) {
         let today = Calendar.current.date(bySettingHour: 14, minute: 2, second: 0, of: .now) ?? .now
         let started = Int64(today.timeIntervalSince1970)
+        let until = started + (owner ? 72 : 7 * 24) * 3600
         kitChange = KitChange(
-            here: here, deviceName: "MacBook Pro", startedAt: started,
-            until: started + (owner ? 72 : 7 * 24) * 3600,
+            here: here, deviceId: here ? "this" : devices.first { !$0.current }?.deviceId ?? "other",
+            deviceName: "MacBook Pro", startedAt: started, until: until,
+            lapsesAt: owner ? until + 7 * 24 * 3600 : until,
             fingerprint: "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b", owner: owner)
     }
 
     func hideDemoKitChange() {
         kitChange = nil
+    }
+
+    /// The change ended without being done, as the device it was started on went, or, the
+    /// owner's, wasn't there to finish it.
+    func showDemoKitChangeEnded(_ on: Bool = true, why: KitChangeEnd = .deviceGone) {
+        kitChange = nil
+        kitChangeEnded = on
+            ? KitChangeEnded(deviceName: "MacBook Pro", here: false, owner: true, why: why) : nil
     }
 
     func showDemoKitChanged(_ on: Bool = true) {
@@ -6237,15 +6285,18 @@ struct RecoveryKit {
     let words: [String]
     let name: String
     let server: String
+    /// Of the keys these words give: a new kit's differs from the account's until its change
+    /// is done.
     let fingerprint: String
     let ownerFingerprint: String
 
-    init(words: String, identity: Identity) {
-        self.words = words.split(separator: " ").map(String.init)
+    init(secret: Data, identity: Identity) throws {
+        words = try recoveryWords(accountSecret: secret).split(separator: " ").map(String.init)
         name = identity.name
         server = identity.server
-        fingerprint = identity.fingerprint
-        ownerFingerprint = identity.ownerFingerprint
+        fingerprint = try accountFingerprint(accountSecret: secret)
+        // The owner's own kit names the owner by the same keys.
+        ownerFingerprint = identity.isOwner ? fingerprint : identity.ownerFingerprint
     }
 }
 
@@ -6330,6 +6381,13 @@ func describe(_ error: Error) -> String {
         return "Cancelled."
     }
     return error.localizedDescription
+}
+
+/// "this Recovery Kit was replaced…" as a sentence of its own: "This Recovery Kit was
+/// replaced….".
+func sentence(_ reason: String) -> String {
+    let sentence = reason.prefix(1).uppercased() + reason.dropFirst()
+    return sentence.hasSuffix(".") ? sentence : sentence + "."
 }
 
 /// Hands a long job's progress from the core's thread to the main actor, in order, and

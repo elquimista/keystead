@@ -1138,6 +1138,13 @@ async fn recovery_challenge(server: &Server, keys: AccountPublicKeys) -> (Status
         .await
 }
 
+/// What the server says to a Recovery Kit with `keys`, which must bring no account back.
+async fn refused_kit(server: &Server, keys: AccountPublicKeys) -> String {
+    let (status, body) = recovery_challenge(server, keys).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    body["error"].as_str().unwrap().to_owned()
+}
+
 /// Recovers `person`'s account onto their (new) device, signing with `signer`'s keys.
 async fn recover(server: &Server, person: &Person, signer: &AccountKeys) -> (StatusCode, Value) {
     recover_naming(server, person, signer, None).await
@@ -1242,9 +1249,22 @@ async fn the_owners_change_of_their_kit_waits_for_every_device_and_its_time() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
-    // From now on the old kit adds no device.
-    let (status, _) = recovery_challenge(&server, alice.keys.public()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    // From now on the old kit adds no device, and the new one doesn't yet, saying when.
+    let old_says = refused_kit(&server, alice.keys.public()).await;
+    assert!(old_says.contains("being replaced"), "{old_says}");
+    let new_says = refused_kit(&server, new.public()).await;
+    assert!(new_says.contains("in about 72 hours"), "{new_says}");
+    server
+        .sql("UPDATE owner_changes SET finishes_at = CAST(strftime('%s', 'now') AS INTEGER)")
+        .await;
+    let new_says = refused_kit(&server, new.public()).await;
+    assert!(
+        new_says.contains("it does once Keystead syncs on the device"),
+        "{new_says}"
+    );
+    server
+        .sql("UPDATE owner_changes SET finishes_at = started_at + 259200")
+        .await;
     // It can't be finished before its time: 72 hours.
     let mut entry = DirectoryEntry::new(UserId(1), "Alice", new.public());
     entry.revision = 1;
@@ -1272,13 +1292,175 @@ async fn the_owners_change_of_their_kit_waits_for_every_device_and_its_time() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Cancelled, the old kit works again.
+    // Cancelled, the old kit works again, and the new one is nobody's.
     let (status, _) = alice
         .call(&server, Method::DELETE, "/v1/owner/key-change", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = recovery_challenge(&server, alice.keys.public()).await;
     assert_eq!(status, StatusCode::OK);
+    let new_says = refused_kit(&server, new.public()).await;
+    assert!(new_says.contains("no account on this server"), "{new_says}");
+
+    // A member's new kit waits for the owner instead.
+    approve(&server, &alice, &bob).await;
+    let bobs_new = AccountKeys::derive(&AccountSecret::generate());
+    let change = json(&KeyChangeRequest {
+        change: KeyChange::sign(bob.user_id, 1, &bob.keys, &bobs_new),
+    });
+    let (status, body) = bob
+        .call(&server, Method::POST, "/v1/key-change", change)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let new_says = refused_kit(&server, bobs_new.public()).await;
+    assert!(new_says.contains("owner approves it"), "{new_says}");
+}
+
+/// An owner who loses the device a change was started on, with no other to cancel it on,
+/// gets back in with the kit from before: the change lapses a week after it was due.
+#[tokio::test]
+async fn the_owners_change_lapses_a_week_after_it_was_due() {
+    const WAIT: i64 = 72 * 60 * 60;
+    const WEEK: i64 = 7 * 24 * 60 * 60;
+    let server = Server::new().await;
+    let secret = AccountSecret::generate();
+    let lost = set_up(&server, Person::with_secret("Alice", &secret)).await;
+    server
+        .sql("UPDATE devices SET app_version = '0.40.0'")
+        .await;
+    let new = AccountKeys::derive(&AccountSecret::generate());
+    let start = json(&OwnerKeyChangeRequest {
+        handover: OwnerHandover::sign(1, &lost.keys, &new),
+    });
+    let (status, body) = lost
+        .call(&server, Method::POST, "/v1/owner/key-change", start)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let waiting = lost.sync(&server, 0, 1000).await.owner_change.unwrap();
+    assert_eq!(waiting.finishes_at, waiting.started_at + WAIT);
+    assert_eq!(waiting.lapses_at, Some(waiting.finishes_at + WEEK));
+    let old_says = refused_kit(&server, lost.keys.public()).await;
+    assert!(
+        old_says.contains("works again in about 10 days"),
+        "{old_says}"
+    );
+
+    // Due for almost a week: it still waits, and both kits say when that ends.
+    let due_for = |seconds: i64| {
+        format!(
+            "UPDATE owner_changes SET finishes_at = CAST(strftime('%s', 'now') AS INTEGER) - {seconds}"
+        )
+    };
+    server.sql(&due_for(WEEK - 2 * 60 * 60)).await;
+    let old_says = refused_kit(&server, lost.keys.public()).await;
+    assert!(
+        old_says.contains("works again in about 2 hours"),
+        "{old_says}"
+    );
+    let new_says = refused_kit(&server, new.public()).await;
+    assert!(
+        new_says.contains("your kit from before works again in about 2 hours"),
+        "{new_says}"
+    );
+    assert!(lost.sync(&server, 0, 1000).await.owner_change.is_some());
+
+    // A week: it's as if it had been cancelled. The device it was started on can't finish
+    // it any more, and the new kit is nobody's.
+    server.sql(&due_for(WEEK)).await;
+    assert!(lost.sync(&server, 0, 1000).await.owner_change.is_none());
+    let (status, _) = lost
+        .call(&server, Method::GET, "/v1/owner/key-change", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut entry = DirectoryEntry::new(UserId(1), "Alice", new.public());
+    entry.revision = 1;
+    entry.approve(&new);
+    let mut signed_before = SignedBefore::new(UserId(1), 0, []);
+    signed_before.approve(&new);
+    let finish = json(&FinishOwnerChangeRequest {
+        approval: entry.approval.clone().unwrap(),
+        signed_before,
+        escrows: Vec::new(),
+    });
+    let (status, _) = lost
+        .call(&server, Method::POST, "/v1/owner/key-change/finish", finish)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let new_says = refused_kit(&server, new.public()).await;
+    assert!(new_says.contains("no account on this server"), "{new_says}");
+
+    // The kit from before adds a device, which removes the lost one.
+    let mut found = Person::with_secret("Alice", &secret);
+    let (status, body) = recover(&server, &found, &found.keys).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    found.sign_in(&server).await;
+    let gone = format!("/v1/devices/{}", lost.device_id);
+    let (status, body) = found.call(&server, Method::DELETE, &gone, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// Once the owner's change has lapsed, all their devices make changes again, also after a
+/// restart, and another change can be started without cancelling the one that lapsed.
+#[tokio::test]
+async fn after_the_owners_change_lapsed_another_can_start() {
+    let mut server = Server::new().await;
+    let secret = AccountSecret::generate();
+    let lost = set_up(&server, Person::with_secret("Alice", &secret)).await;
+    let mut tablet = Person::with_secret("Alice", &secret);
+    let (status, body) = recover(&server, &tablet, &tablet.keys).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    tablet.sign_in(&server).await;
+    server
+        .sql("UPDATE devices SET app_version = '0.40.0'")
+        .await;
+    let start = || {
+        let new = AccountKeys::derive(&AccountSecret::generate());
+        json(&OwnerKeyChangeRequest {
+            handover: OwnerHandover::sign(1, &lost.keys, &new),
+        })
+    };
+    let (status, body) = lost
+        .call(&server, Method::POST, "/v1/owner/key-change", start())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let invite = |name: &str| {
+        json(&InviteRequest {
+            name: name.into(),
+            nonce: None,
+        })
+    };
+    let (status, body) = tablet
+        .call(&server, Method::POST, "/v1/invites", invite("Bob"))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, _) = tablet
+        .call(&server, Method::POST, "/v1/owner/key-change", start())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The server restarts while it still waits, with a minute left, then after it lapsed.
+    let a_week_ago_and = |seconds: i64| {
+        format!(
+            "UPDATE owner_changes
+             SET finishes_at = CAST(strftime('%s', 'now') AS INTEGER) - 604800 + {seconds}"
+        )
+    };
+    for (seconds, status) in [(60, StatusCode::CONFLICT), (0, StatusCode::OK)] {
+        server.sql(&a_week_ago_and(seconds)).await;
+        server.state = AppState::open(&server.path).await.unwrap();
+        server.router = router(server.state.clone());
+        tablet.sign_in(&server).await;
+        let (got, body) = tablet
+            .call(&server, Method::POST, "/v1/invites", invite("Bob"))
+            .await;
+        assert_eq!(got, status, "{body}");
+    }
+    let (status, body) = tablet
+        .call(&server, Method::POST, "/v1/owner/key-change", start())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let waiting = tablet.sync(&server, 0, 1000).await.owner_change.unwrap();
+    assert_eq!(waiting.device_id, tablet.device_id);
 }
 
 #[tokio::test]
@@ -2045,8 +2227,8 @@ async fn the_owner_can_remove_someone_from_the_team() {
     // Bob's devices stop working, and his account can't be recovered.
     let (status, _) = devices(&server, &bob).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = recovery_challenge(&server, bob.keys.public()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let says = refused_kit(&server, bob.keys.public()).await;
+    assert!(says.contains("removed from the team"), "{says}");
 
     // He's still in the directory, marked removed, so his past signatures verify.
     let (_, body) = alice

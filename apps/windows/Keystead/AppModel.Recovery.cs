@@ -224,14 +224,19 @@ internal sealed partial class AppModel
             }
             saved = true;
             ReadUnlockWays();
-            var words = KeysteadFfiMethods.RecoveryWords(keys.Secret);
-            CryptographicOperations.ZeroMemory(keys.Secret);
             waitingKeys = null;
             ownerApproved = false;
             Claim = null;
             Notify(nameof(RecoveryNeedsFinishing));
-            await OpenedAsync(opened, keys.Signer);
-            ShowKit(words, afterSetup: false);
+            try
+            {
+                await OpenedAsync(opened, keys.Signer);
+                ShowKit(keys.Secret, afterSetup: false);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(keys.Secret);
+            }
         }
         catch (Exception error) when (saved)
         {
@@ -292,7 +297,10 @@ internal sealed partial class AppModel
         private set => Set(ref kitCopyProblem, value);
     }
 
-    private void ShowKit(string words, bool afterSetup, bool newKit = false)
+    /// Shows the kit of the account with `secret`, which it doesn't keep: the words, and the
+    /// fingerprint of the keys they give, which for a new kit differs from the account's until
+    /// its change is done. The owner's own kit names the owner by the same keys.
+    private void ShowKit(byte[] secret, bool afterSetup, bool newKit = false)
     {
         if (Me is not { } me)
         {
@@ -303,7 +311,10 @@ internal sealed partial class AppModel
         KitWordsShown = false;
         KitCopied = false;
         KitCopyProblem = null;
-        Kit = new(words.Split(' ', StringSplitOptions.RemoveEmptyEntries), me.Name, me.Server, me.Fingerprint, me.OwnerFingerprint);
+        var words = KeysteadFfiMethods.RecoveryWords(secret);
+        var fingerprint = KeysteadFfiMethods.AccountFingerprint(secret);
+        Kit = new(words.Split(' ', StringSplitOptions.RemoveEmptyEntries), me.Name, me.Server, fingerprint,
+            me.IsOwner ? fingerprint : me.OwnerFingerprint);
     }
 
     /// Shows the Recovery Kit, after Windows Hello.
@@ -313,7 +324,7 @@ internal sealed partial class AppModel
 #if DEBUG
         if (isDemo)
         {
-            ShowKit(KeysteadFfiMethods.RecoveryWords(new byte[32]), afterSetup: false);
+            ShowKit(new byte[32], afterSetup: false);
             return;
         }
 #endif
@@ -324,7 +335,7 @@ internal sealed partial class AppModel
         }
         try
         {
-            ShowKit(KeysteadFfiMethods.RecoveryWords(secret), afterSetup: false);
+            ShowKit(secret, afterSetup: false);
         }
         finally
         {
@@ -532,6 +543,8 @@ internal sealed partial class AppModel
         try
         {
             await Task.Run(() => open.RemoveDevice(device.Id));
+            // A change of the kit started on it ended with it.
+            KitChange = await Task.Run(open.KitChange);
             await LoadKitDevicesAsync();
             await LoadDevicesAsync();
         }
@@ -659,7 +672,9 @@ internal sealed partial class AppModel
     /// Who loses what if the device the notice is about is removed, and what to do next.
     public string RemoveKitDeviceText =>
         "It won't be able to sign in any more. Whoever added it has your Recovery Kit's words and could add "
-        + "another device with them: change your kit on your account page, and the old one stops working.";
+        + "another device with them: change your kit on your account page, and the old one stops working."
+        + (KitDevices.FirstOrDefault() is { } device && RemovingEndsKitChange(device.DeviceId) is { } ends
+            ? $"\n\n{ends}" : "");
 
 #if DEBUG
     /// Someone added a device to the demo account with its Recovery Kit, today at 14:02.

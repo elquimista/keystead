@@ -72,29 +72,39 @@ struct WelcomeView: View {
     private static let minimumPassword = 8
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                hero
-                content
-                    .frame(maxWidth: model.welcomePage == .recover ? 560 : 500)
-                if let message = model.message {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: 500, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 28) {
+                    hero
+                    content
+                        .frame(maxWidth: model.welcomePage == .recover ? 560 : 500)
+                    if let message = model.message {
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: 500, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.welcomePage == .start {
+                        Text("\(appName) keeps this Mac's keys in its Secure Enclave. You'll confirm "
+                            + "with Touch ID or your Mac password, or a \(appName) password you choose.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
+                    }
                 }
-                if model.welcomePage == .start {
-                    Text("\(appName) keeps this Mac's keys in its Secure Enclave. You'll confirm "
-                        + "with Touch ID or your Mac password, or a \(appName) password you choose.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
+                .padding(.horizontal, 40)
+                .padding(.vertical, 44)
+                .frame(maxWidth: .infinity)
+                .id("page")
             }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 44)
-            .frame(maxWidth: .infinity)
+            // What went wrong shows under the buttons, past the bottom of a long page, such as
+            // the recovery words' in a small window: down to it, or the button that was
+            // clicked would seem to do nothing.
+            .onChange(of: model.message) { _, message in
+                guard message != nil else { return }
+                Task { withAnimation { proxy.scrollTo("page", anchor: .bottom) } }
+            }
         }
         .animation(.snappy(duration: 0.22), value: model.welcomePage)
         #if DEBUG
@@ -416,8 +426,22 @@ struct WelcomeView: View {
             .buttonStyle(.link)
             .font(.callout)
         } actions: {
-            Button("Continue") { model.welcomePage = .unlock(.recover) }
-                .disabled(!serverUsable || recoveryWords.contains { $0.trimmed.isEmpty })
+            if model.checkingKit {
+                ProgressView().controlSize(.small)
+            }
+            Button("Continue") { Task { await checkKit() } }
+                .disabled(!serverUsable || recoveryWords.contains { $0.trimmed.isEmpty } || model.checkingKit)
+        }
+    }
+
+    /// On to choosing how to unlock, once the server has said it takes this kit.
+    private func checkKit() async {
+        let good = await model.checkRecoveryKit(
+            server: server, ownerFingerprint: ownerFingerprint,
+            words: recoveryWords.joined(separator: " "))
+        // Unless they went back meanwhile.
+        if good, model.welcomePage == .recover {
+            model.welcomePage = .unlock(.recover)
         }
     }
 

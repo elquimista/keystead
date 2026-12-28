@@ -35,8 +35,9 @@ Keystead never stores the words anywhere. Apps show them hidden until you ask, a
 1. Install Keystead, and on its welcome page choose **Recover your account**.
 2. Type or paste the 24 words, in order, into their numbered boxes. They stay hidden as you type, like a password.
 3. Enter the server's address and the owner's fingerprint, both on the kit. The owner can leave their own fingerprint out.
-4. Choose how to unlock Keystead on this device, and confirm.
-5. Remove the device you lost: see [Devices](/docs/account/devices/#removing-a-lost-device).
+4. Choose **Continue**. Keystead checks the kit with your server, and says so if it's an old one or its change isn't done yet.
+5. Choose how to unlock Keystead on this device, and confirm.
+6. Remove the device you lost: see [Devices](/docs/account/devices/#removing-a-lost-device).
 :::
 
 !pair mac-recover win-recover | The Recover your account page in Keystead for Mac, with the server address, the owner's fingerprint and 24 numbered boxes for the words | The Recover your account page in Keystead for Windows, with the server address, the owner's fingerprint and 24 numbered boxes for the words | Recovering: the words go in numbered boxes, laid out like the kit, hidden as you type.
@@ -54,7 +55,13 @@ If someone may have seen your words, change them (needs a 0.40.0 server). You ge
 Then:
 
 - **A member** reads the new fingerprint to the owner, who approves it, as for a recovery.
-- **The owner's own change** takes effect after 72 hours, which any of the owner's devices can cancel meanwhile. Kits and invite lines made before keep working: apps follow the owner's keys from the old fingerprint.
+- **The owner's own change** takes effect after 72 hours, the next time Keystead is unlocked on the device that started it. Any of the owner's devices can cancel it meanwhile. Kits and invite lines made before keep working: apps follow the owner's keys from the old fingerprint.
+
+::: important Keep the old kit until the change is done
+The new words open nothing until then, and only the device that started the change can finish it. Signing out of that device, or removing it, cancels the change: the old kit works again, and the new one never will. Keystead warns you first, and your other devices say so afterwards.
+:::
+
+A change that isn't done in time lapses, as if you'd cancelled it: a member's after a week without the owner's approval, the owner's if the device that started it hasn't finished it a week after it was due (with a 0.56.0 server). So losing your only device halfway doesn't lock you out: at most ten days after you started, the old kit adds a device again. If someone else may have seen that kit, finish the change in time, or it works again for them too.
 
 Until it's done, only the device that started the change makes changes for the account; then the account's other devices are signed out, and you add them again. A bar on every page says what's next.
 

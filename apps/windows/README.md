@@ -380,10 +380,13 @@ Recovering works as on the Mac:
   in `device.json` (`new_account_secret`, and `new_password_secret` for the password), with
   the same signature, before the server hears of it; unlocking opens both. Bars over
   every page say what's next, that a change was started elsewhere (to cancel it), that it's
-  done, that the owner changed theirs, and which invites that stopped. The owner approves a
-  member's change on the Mac or with the CLI.
+  done or ended without being done, that the owner changed theirs, and which invites that
+  stopped. Signing out of the PC that started a change, or removing it from another device,
+  says first that this cancels the change. The new kit carries its own keys' fingerprint.
 - **Recover your account** on the welcome page takes the kit's words in 24 numbered
-  boxes laid out like the kit, as on the Mac, hidden as passwords are until shown; the
+  boxes laid out like the kit, as on the Mac, hidden as passwords are until shown. Continue
+  checks the kit with the server before asking how to unlock, so an old kit, or a new one
+  whose change isn't done, says so there; the
   account page then lists your devices, to remove the one you lost.
 - **Recovering with the owner's help**, for someone who lost every device and the kit:
   the owner's line, new keys whose fingerprint is read to the owner, a wait for their
@@ -552,9 +555,9 @@ all-zero secret), `words` (the kit's words shown), `typed` (a made-up kit's word
 the recover page), `approved` (waiting for the owner, approved), `printpage` (the printed
 kit, on US Letter), `adddevice` with `joined` (the Add a device dialog, waiting or with
 the new device joined), `kitdevice` (a device added with the Recovery Kit, today at 14:02),
-`kitchangehere`, `kitchangeelsewhere`, `ownerkitchange`, `kitchanged` and `ownerchanged`
-(changing the Recovery Kit: waiting on this PC or another, the owner's, done, and the
-owner's change heard), `end` (the account page scrolled to its foot), and
+`kitchangehere`, `kitchangeelsewhere`, `ownerkitchange`, `kitchangeended`, `kitchangelapsed`, `kitchanged` and
+`ownerchanged` (changing the Recovery Kit: waiting on this PC or another, the owner's, ended
+without being done, done, and the owner's change heard), `end` (the account page scrolled to its foot), and
 `update=<state>` (what a check for updates found: `available`, `downloading`, `uptodate`, `failed`,
 `checking` or `unchecked`, without asking GitHub). Editing has its own: `edit` (the
 selected login), `newlogin`, `duplicate` (a copy of the selected login), `filled` (a new login typed in), `changed`, `signin=<how>`

@@ -1193,6 +1193,85 @@ pub fn join(
     Vault::create(path, profile, keys, account.signer)
 }
 
+/// What a Recovery Kit is for, once its server has said it takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KitCheck {
+    /// The team's owner's account, whose devices the team always takes, one without a
+    /// security chip too.
+    pub owner: bool,
+}
+
+/// Checks a Recovery Kit with its server before a device is set up with it, so a kit that
+/// opens nothing says why before the person chooses how to unlock: the account has these
+/// keys, its kit isn't being replaced, and the owner's fingerprint is the kit's (or, left
+/// out, the account is the owner's). It registers nothing; [`recover`] checks it all again.
+pub fn check_recovery_kit(
+    server: &str,
+    secret: &AccountSecret,
+    owner_fingerprint: Option<&str>,
+) -> Result<KitCheck> {
+    check_server_address(server)?;
+    let public = AccountKeys::derive(secret).public();
+    let challenge = ask_to_recover(
+        &Client::new(server),
+        &public,
+        expected_owner(owner_fingerprint, &public),
+    )?;
+    Ok(KitCheck {
+        owner: challenge.owner.keys == public,
+    })
+}
+
+/// Who a Recovery Kit says the owner is: the fingerprint typed from it, or, left out, the
+/// account itself, as the owner may.
+fn expected_owner<'a>(fingerprint: Option<&'a str>, me: &'a AccountPublicKeys) -> Owner<'a> {
+    match fingerprint.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(fingerprint) => Owner::Fingerprint(fingerprint),
+        None => Owner::Me(me),
+    }
+}
+
+const CHECK_KIT_OWNER: &str = "check the owner's fingerprint on your recovery kit";
+
+/// Asks `client`'s server for a challenge to recover the account with `keys`, and checks
+/// its owner before anything is registered, so a mistyped fingerprint leaves no trace.
+fn ask_to_recover(
+    client: &Client,
+    keys: &AccountPublicKeys,
+    expected: Owner<'_>,
+) -> Result<RecoveryChallenge> {
+    let request = RecoveryChallengeRequest { keys: keys.clone() };
+    let challenge: RecoveryChallenge = match client.post("/v1/recover/challenge", &request) {
+        Ok(challenge) => challenge,
+        Err(Failure::Status { code: 404, .. }) => bail!(NEEDS_0_2),
+        Err(error) => return Err(kit_refused(error)),
+    };
+    check_owner(client, &challenge.owner, expected, CHECK_KIT_OWNER)?;
+    Ok(challenge)
+}
+
+/// What servers before 0.56.0 say to every kit they have no account for.
+const NO_ACCOUNT_BEFORE_0_56: &str = "this server has no account for that recovery kit";
+
+/// Why the server won't take a Recovery Kit, in its own words, which say what to do; an
+/// older server doesn't know why, so what it may be instead.
+fn kit_refused(failure: Failure) -> anyhow::Error {
+    let said = match &failure {
+        Failure::Status { code: 403, body } => body["error"].as_str(),
+        _ => None,
+    };
+    match said {
+        Some(NO_ACCOUNT_BEFORE_0_56) => anyhow::anyhow!(
+            "no account on this server uses this Recovery Kit now. If you changed your kit, \
+             the old one opens nothing any more: use the newest. A new kit works once its \
+             change has taken effect, and never if that was cancelled. Or this kit may be for \
+             another server"
+        ),
+        Some(said) => anyhow::anyhow!("{said}"),
+        None => failure.into(),
+    }
+}
+
 /// Recovers an account onto a new device with its secret, from a recovery kit. The account
 /// key signs for the new device; then, as when joining, the owner's keys are pinned only
 /// if their fingerprint matches the one on the kit. The owner can leave the fingerprint
@@ -1218,54 +1297,38 @@ fn recover_with(
         Some(from) => (from.handover, Some(from.token.to_owned())),
         None => (None, None),
     };
-    const ADVICE: &str = "check the owner's fingerprint on your recovery kit";
     check_server_address(account.server)?;
     check_key_storage(&account, transfer.is_none())?;
     let keys = AccountKeys::derive(account.secret);
     let public = keys.public();
-    let expected = match owner_fingerprint
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
-        Some(fingerprint) => Owner::Fingerprint(fingerprint),
-        None => Owner::Me(&public),
-    };
+    let expected = expected_owner(owner_fingerprint, &public);
     let mut client = Client::new(account.server);
-    let challenge: RecoveryChallenge = match client.post(
-        "/v1/recover/challenge",
-        &RecoveryChallengeRequest {
-            keys: keys.public(),
-        },
-    ) {
-        Ok(challenge) => challenge,
-        Err(Failure::Status { code: 404, .. }) => bail!(NEEDS_0_2),
-        Err(error) => return Err(error.into()),
-    };
-    // Before registering anything, so a mistyped fingerprint leaves no trace.
-    check_owner(&client, &challenge.owner, expected, ADVICE)?;
+    let challenge = ask_to_recover(&client, &public, expected)?;
     let device_key = account.signer.public_key();
     let signature = keys.sign(&recovery_message(
         challenge.challenge.as_slice(),
         account.device_id,
         &device_key,
     ));
-    let enrolled: Enrolled = client.post(
-        "/v1/recover",
-        &RecoverRequest {
-            challenge: challenge.challenge,
-            device_id: account.device_id,
-            device_key,
-            device_name: account.device_name.to_owned(),
-            key_storage: account.signer.key_storage(),
-            signature,
-            transfer,
-        },
-    )?;
+    let enrolled: Enrolled = client
+        .post(
+            "/v1/recover",
+            &RecoverRequest {
+                challenge: challenge.challenge,
+                device_id: account.device_id,
+                device_key,
+                device_name: account.device_name.to_owned(),
+                key_storage: account.signer.key_storage(),
+                signature,
+                transfer,
+            },
+        )
+        .map_err(kit_refused)?;
     client.sign_in(account.device_id, account.signer.as_ref())?;
     let directory: Directory = client.get("/v1/directory", &[])?;
 
     let owner = owner_entry(&directory)?;
-    let trusted = check_owner(&client, owner, expected, ADVICE)?;
+    let trusted = check_owner(&client, owner, expected, CHECK_KIT_OWNER)?;
     let me = directory
         .entries
         .iter()
@@ -2330,6 +2393,7 @@ impl Vault {
         // This account's picture, signed with its new keys now the directory lists them.
         self.sign_avatar_again();
         self.keep_seen_copy();
+        self.note_kit_change(&summary);
         let now = Instant::now();
         if watch_due(self.watch_tried, self.profile.watch_token.is_some(), now) {
             self.watch_tried = Some(now);
@@ -3078,9 +3142,9 @@ impl Vault {
             self.profile
                 .kit_devices
                 .retain(|kit| kit.device_id != device);
-            self.save()?;
         }
-        Ok(())
+        self.removed_device(device);
+        self.save()
     }
 
     /// Renames one of the account's devices, this one or another (0.46.0 and later
@@ -8190,6 +8254,19 @@ mod tests {
         assert!(!watch_due(Some(start), false, later(1)));
         assert!(!watch_due(Some(start), false, later(59)));
         assert!(watch_due(Some(start), false, later(60)));
+    }
+
+    /// The server says why itself from 0.56.0; before, this does, without its status code.
+    #[test]
+    fn a_kit_refused_says_what_to_do_whatever_the_server() {
+        let refused = |code, body| kit_refused(Failure::Status { code, body }).to_string();
+        let older = refused(403, serde_json::json!({ "error": NO_ACCOUNT_BEFORE_0_56 }));
+        assert!(older.contains("use the newest"), "{older}");
+        let newer = refused(403, serde_json::json!({ "error": "it was replaced" }));
+        assert_eq!(newer, "it was replaced");
+        // Not from Keystead's server, as from a proxy in front of it.
+        assert_eq!(refused(403, serde_json::Value::Null), "server answered 403");
+        assert_eq!(refused(500, serde_json::Value::Null), "server answered 500");
     }
 
     #[test]

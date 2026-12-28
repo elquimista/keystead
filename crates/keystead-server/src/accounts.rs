@@ -795,7 +795,8 @@ pub(crate) async fn approve(
 
 /// `POST /v1/recover/challenge`: a challenge for a new device to sign with the account
 /// key of the account it wants to recover, plus the owner's entry for it to check first.
-/// Each challenge works once.
+/// Each challenge works once. Keys no account has are refused saying why, as far as the
+/// server knows.
 pub(crate) async fn recovery_challenge(
     State(state): State<AppState>,
     Json(request): Json<RecoveryChallengeRequest>,
@@ -808,12 +809,13 @@ pub(crate) async fn recovery_challenge(
     .bind(&request.keys.signing.0[..])
     .fetch_optional(&state.readers)
     .await?;
-    let user_id = user_id.ok_or_else(|| {
-        ApiError::Forbidden("this server has no account for that recovery kit".into())
-    })?;
     let mut conn = state.readers.acquire().await?;
-    if crate::kit_changes::kit_being_replaced(&mut conn, UserId(user_id)).await? {
-        return Err(crate::kit_changes::kit_replaced());
+    let Some(user_id) = user_id else {
+        return Err(crate::kit_changes::kit_not_in_use(&mut conn, &request.keys).await?);
+    };
+    if let Some(lapses) = crate::kit_changes::kit_being_replaced(&mut conn, UserId(user_id)).await?
+    {
+        return Err(crate::kit_changes::kit_replaced(lapses));
     }
     let owner = user_entry(&mut conn, UserId(1))
         .await?
@@ -875,8 +877,8 @@ pub(crate) async fn recover(
         Some(now) if !now.removed && now.keys == entry.keys => {}
         _ => return Err(ApiError::Unauthorized),
     }
-    if crate::kit_changes::kit_being_replaced(&mut tx, user).await? {
-        return Err(crate::kit_changes::kit_replaced());
+    if let Some(lapses) = crate::kit_changes::kit_being_replaced(&mut tx, user).await? {
+        return Err(crate::kit_changes::kit_replaced(lapses));
     }
     // The owner always: with every other device lost, nobody could allow it for them.
     if user != UserId(1) {
@@ -2193,10 +2195,7 @@ pub(crate) async fn put_escrow(
     refuse_while_recovering(&mut tx, auth.user_id).await?;
     // Escrow is wrapped for the owner's keys; while the owner hands theirs over, it would be
     // for keys about to go. The duty stays, and the next sync after the change does it.
-    let owner_changing: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM owner_changes)")
-        .fetch_one(&mut *tx)
-        .await?;
-    if owner_changing {
+    if crate::kit_changes::owner_changing(&mut tx).await?.is_some() {
         return Err(ApiError::Conflict(
             "the team's owner is changing their Recovery Kit; escrow waits until that's done"
                 .into(),

@@ -4172,6 +4172,14 @@ struct SignOutSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("To use your account again, on this Mac or another, you'll need your Recovery Kit.")
                 .fixedSize(horizontal: false, vertical: true)
+            if model.kitChange?.here == true {
+                Label("Your new Recovery Kit hasn't taken effect yet, and only this Mac can finish "
+                    + "the change. Signing out cancels it: the new kit won't work, and your current "
+                    + "one keeps working.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if model.isOwner && onlyDevice {
                 Label("You're the owner, and this is your only device. Without your Recovery Kit, "
                     + "nobody could invite or approve people on "

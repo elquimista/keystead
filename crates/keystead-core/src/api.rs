@@ -415,7 +415,8 @@ pub struct KeyChangeWaiting {
 
 /// `POST /v1/owner/key-change` (0.40.0 and later): the owner starts changing their
 /// Recovery Kit, handing their keys over to new ones. It takes effect after a wait
-/// (`OwnerChangeWaiting::finishes_at`), when the device that started it finishes it.
+/// (`OwnerChangeWaiting::finishes_at`), when the device that started it finishes it. If
+/// that device hasn't a week later (`OwnerChangeWaiting::lapses_at`), it lapses.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OwnerKeyChangeRequest {
     pub handover: OwnerHandover,
@@ -433,6 +434,11 @@ pub struct OwnerChangeWaiting {
     pub started_at: i64,
     /// From when the device that started it can finish it, in Unix seconds.
     pub finishes_at: i64,
+    /// When it lapses if that device hasn't finished it, in Unix seconds, so an owner who
+    /// lost it isn't locked out: the kit from before works again. `None` from servers
+    /// before 0.56.0, where it waits until it's cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lapses_at: Option<i64>,
     pub handover: OwnerHandover,
 }
 

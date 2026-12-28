@@ -23,7 +23,7 @@ use keystead_core::items::{
     CustomField, Details, Overview, Related, ShownField, SignIn, fields_in_order, split_fields,
 };
 use keystead_core::keys::{
-    AccountSecret, DeviceKeyScheme, DevicePublicKey, SoftwareDeviceKey, WindowsHello,
+    AccountKeys, AccountSecret, DeviceKeyScheme, DevicePublicKey, SoftwareDeviceKey, WindowsHello,
     WindowsPassword, WrappedKey,
 };
 use keystead_core::settings::HealthProblem as CoreHealthProblem;
@@ -352,6 +352,7 @@ pub struct LocalSnapshot {
     pub known_users: Vec<User>,
     pub kit_devices: Vec<AccountDevice>,
     pub kit_change: Option<KitChange>,
+    pub kit_change_ended: Option<KitChangeEnded>,
     pub owner_change_notice: Option<OwnerChangeNotice>,
     pub abilities: LocalAbilities,
 }
@@ -406,17 +407,48 @@ pub struct KitChange {
     /// Started on this device, which finishes it; keep its new secret until a sync says
     /// `kit_changed` or `kit_change_ended`.
     pub here: bool,
-    /// The device it was started on.
+    /// The device it was started on. Signing out of it or removing it ends the change
+    /// without being done: say so first.
+    pub device_id: String,
     pub device_name: String,
     /// Unix seconds.
     pub started_at: i64,
     /// A member's change lapses then unless the owner approves it; the owner's takes
     /// effect then. Unix seconds.
     pub until: i64,
+    /// When it lapses if it isn't done, in Unix seconds; none for the owner's on a server
+    /// before 0.56.0, where it waits until it's cancelled.
+    pub lapses_at: Option<i64>,
     /// The new keys' fingerprint, which a member reads to the owner.
     pub fingerprint: String,
     /// The owner's own change, which waits until `until` instead of for an approval.
     pub owner: bool,
+}
+
+/// A change of this account's Recovery Kit that ended without being done: say so until
+/// it's dismissed, on whichever device. The new kit from it opens nothing; the one from
+/// before still works.
+#[derive(uniffi::Record)]
+pub struct KitChangeEnded {
+    /// The device it was started on; empty if it has no name.
+    pub device_name: String,
+    /// It was started on this device.
+    pub here: bool,
+    /// It was the owner's own.
+    pub owner: bool,
+    pub why: KitChangeEnd,
+}
+
+/// Why a change of a Recovery Kit ended without being done.
+#[derive(uniffi::Enum)]
+pub enum KitChangeEnd {
+    /// On one of the account's devices, or, a member's, by the owner.
+    Cancelled,
+    /// The device it was started on was signed out or removed.
+    DeviceGone,
+    /// The owner didn't approve a member's in time, or the device the owner's was started
+    /// on wasn't there to finish it.
+    Lapsed,
 }
 
 /// The team's owner changed their Recovery Kit (0.40.0 and later): say so once, with
@@ -1503,6 +1535,7 @@ impl Vault {
             .map(AccountDevice::from)
             .collect();
         let kit_change = vault.kit_change().map(kit_change_from);
+        let kit_change_ended = vault.kit_change_ended().map(kit_change_ended_from);
         let owner_change_notice = vault.owner_change_notice().map(owner_change_from);
         let abilities = vault.local_abilities().into();
         Ok(LocalSnapshot {
@@ -1516,6 +1549,7 @@ impl Vault {
             known_users,
             kit_devices,
             kit_change,
+            kit_change_ended,
             owner_change_notice,
             abilities,
         })
@@ -1629,6 +1663,15 @@ impl Vault {
     /// A change of this account's kit while it waits, as the last sync said.
     pub fn kit_change(&self) -> Result<Option<KitChange>, CoreError> {
         Ok(self.vault()?.kit_change().map(kit_change_from))
+    }
+
+    /// That a change of this account's kit ended without being done, until dismissed.
+    pub fn kit_change_ended(&self) -> Result<Option<KitChangeEnded>, CoreError> {
+        Ok(self.vault()?.kit_change_ended().map(kit_change_ended_from))
+    }
+
+    pub fn dismiss_kit_change_ended(&self) -> Result<(), CoreError> {
+        Ok(self.vault()?.dismiss_kit_change_ended()?)
     }
 
     /// That the team's owner changed their Recovery Kit, until dismissed.
@@ -3211,6 +3254,35 @@ pub fn recovery_words(account_secret: Vec<u8>) -> Result<String, CoreError> {
         .to_string())
 }
 
+/// The fingerprint of the account with this secret, for its Recovery Kit to carry: a new
+/// kit's words give new keys, so a new fingerprint, before the change to them is done.
+#[uniffi::export]
+pub fn account_fingerprint(account_secret: Vec<u8>) -> Result<String, CoreError> {
+    let secret = account_secret_from(account_secret)?;
+    Ok(AccountKeys::derive(&secret).public().fingerprint())
+}
+
+/// Whose a Recovery Kit is, once its server has said it takes it.
+#[derive(uniffi::Record)]
+pub struct KitCheck {
+    /// The team's owner's, whose devices the team always takes, one without a security chip
+    /// too.
+    pub owner: bool,
+}
+
+/// Checks a Recovery Kit's secret with its server, and the owner's fingerprint, before the
+/// person chooses how to unlock: a kit that opens nothing says why. Registers nothing.
+#[uniffi::export]
+pub fn check_recovery_kit(
+    server: String,
+    account_secret: Vec<u8>,
+    owner_fingerprint: Option<String>,
+) -> Result<KitCheck, CoreError> {
+    let secret = account_secret_from(account_secret)?;
+    let kit = keystead_client::check_recovery_kit(&server, &secret, owner_fingerprint.as_deref())?;
+    Ok(KitCheck { owner: kit.owner })
+}
+
 /// Wraps the account secret for Windows Hello, for the Windows app to keep beside it:
 /// `signature` is the Windows Hello key's over `challenge`, 32 random bytes made once, and
 /// `public_key` is that key's, as Windows gives it. Returns the wrapped key as JSON, in the
@@ -3693,11 +3765,27 @@ fn group_summary_from(group: keystead_client::GroupRow) -> GroupSummary {
 fn kit_change_from(change: keystead_client::KitChangeState) -> KitChange {
     KitChange {
         here: change.here,
+        device_id: change.device_id.to_string(),
         device_name: change.device_name,
         started_at: change.started_at,
         until: change.until,
+        lapses_at: change.lapses_at,
         fingerprint: change.fingerprint,
         owner: change.owner,
+    }
+}
+
+fn kit_change_ended_from(ended: &keystead_client::profile::KitChangeEnded) -> KitChangeEnded {
+    use keystead_client::profile::KitChangeEnd as End;
+    KitChangeEnded {
+        device_name: ended.device_name.clone(),
+        here: ended.here,
+        owner: ended.owner,
+        why: match ended.why {
+            End::Cancelled => KitChangeEnd::Cancelled,
+            End::DeviceGone => KitChangeEnd::DeviceGone,
+            End::Lapsed => KitChangeEnd::Lapsed,
+        },
     }
 }
 

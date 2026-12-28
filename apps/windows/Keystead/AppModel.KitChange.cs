@@ -28,6 +28,15 @@ internal sealed partial class AppModel
         private set => Set(ref kitChanged, value);
     }
 
+    private KitChangeEnded? kitChangeEnded;
+    /// A change of this account's kit, started on this PC or another device, ended without
+    /// being done, until dismissed: the new kit from it opens nothing.
+    public KitChangeEnded? KitChangeEnded
+    {
+        get => kitChangeEnded;
+        private set => Set(ref kitChangeEnded, value);
+    }
+
     private OwnerChangeNotice? ownerChange;
     /// The team's owner changed their Recovery Kit, until dismissed.
     public OwnerChangeNotice? OwnerChange
@@ -71,6 +80,7 @@ internal sealed partial class AppModel
             {
                 return change.Owner
                     ? $"Your new Recovery Kit takes effect {When(change.Until)}. Until then, only this PC makes changes as the owner."
+                        + Lapse(change)
                     : $"Your new Recovery Kit waits for {OwnerName} to approve it. Read them its fingerprint: {change.Fingerprint}.";
             }
             var device = change.DeviceName.Length > 0 ? $"“{change.DeviceName}”" : "another device";
@@ -79,6 +89,48 @@ internal sealed partial class AppModel
                 + "for your account.";
         }
     }
+
+    /// By when the owner's own is to be finished here (a server before 0.56.0 sets no end).
+    private static string Lapse(KitChange change) => change.LapsesAt is { } at
+        ? $" Unlock {AppIdentity.Name} here after that, before {DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime:d MMM}, or it lapses."
+        : "";
+
+    /// What ended a change without it being done, and what that means for the kits.
+    public string KitChangeEndedText
+    {
+        get
+        {
+            if (KitChangeEnded is not { } ended)
+            {
+                return "";
+            }
+            var device = ended.Here ? "this PC" : ended.DeviceName.Length > 0 ? $"“{ended.DeviceName}”" : "another device";
+            var how = ended.Why switch
+            {
+                KitChangeEnd.DeviceGone =>
+                    $"ended without being done: {device}, where it was started, was signed out or removed",
+                KitChangeEnd.Lapsed when ended.Owner =>
+                    $"started on {device} lapsed: it wasn't finished {(ended.Here ? "here" : "there")} in the week after it was due",
+                KitChangeEnd.Lapsed => $"started on {device} ended: {OwnerName} didn't approve it in time",
+                _ => $"started on {device} was cancelled",
+            };
+            return $"The change of your Recovery Kit {how}. The new kit from it opens nothing; your kit from before "
+                + "works as it did.";
+        }
+    }
+
+    /// Said before signing out of this PC while a change started on it waits; null otherwise.
+    public string? SignOutEndsKitChange => KitChange is { Here: true }
+        ? "Your new Recovery Kit hasn't taken effect yet, and only this PC can finish the change. Signing out cancels "
+            + "it: the new kit won't work, and your current one keeps working."
+        : null;
+
+    /// Said before removing `deviceId` while a change started on it waits; null otherwise.
+    public string? RemovingEndsKitChange(string deviceId) => KitChange is { } change && change.DeviceId == deviceId
+        ? "A change of your Recovery Kit was started on it and isn't done. Removing it cancels the change: the new kit "
+            + "from it won't work, and your current one keeps working. If it wasn't you who started it, remove the "
+            + "device, then change your kit yourself."
+        : null;
 
     /// What starting a change means, for the question before it.
     public string ChangeKitText => Me?.IsOwner == true
@@ -173,9 +225,8 @@ internal sealed partial class AppModel
             kept = true;
             var bytes = secret;
             await Task.Run(() => open.StartKitChange(bytes));
-            var words = KeysteadFfiMethods.RecoveryWords(secret);
             await SyncAsync();
-            ShowKit(words, afterSetup: false, newKit: true);
+            ShowKit(secret, afterSetup: false, newKit: true);
         }
         catch (Exception error)
         {
@@ -215,7 +266,7 @@ internal sealed partial class AppModel
                 Message = "No change of your Recovery Kit was started on this PC.";
                 return;
             }
-            ShowKit(KeysteadFfiMethods.RecoveryWords(secret), afterSetup: false, newKit: true);
+            ShowKit(secret, afterSetup: false, newKit: true);
             CryptographicOperations.ZeroMemory(secret);
         }
         catch (Exception error)
@@ -246,6 +297,22 @@ internal sealed partial class AppModel
     public void DismissKitChanged() => KitChanged = false;
 
     public void DismissRevokedInvites() => RevokedInvites = [];
+
+    public async Task DismissKitChangeEndedAsync()
+    {
+        KitChangeEnded = null;
+        if (vault is { } open)
+        {
+            try
+            {
+                await Task.Run(open.DismissKitChangeEnded);
+            }
+            catch (Exception)
+            {
+                // Said again after the next sync.
+            }
+        }
+    }
 
     public async Task DismissOwnerChangeAsync()
     {
@@ -278,18 +345,18 @@ internal sealed partial class AppModel
     }
 
     /// Applies one-shot Recovery Kit events reported by `SyncResult`; steady-state kit fields
-    /// (`KitChange`, `OwnerChange`, `ownerName`) are hydrated directly by `ReloadAsync`'s
+    /// (`KitChange`, `KitChangeEnded`, `OwnerChange`, `ownerName`) are hydrated directly by `ReloadAsync`'s
     /// `LocalSnapshot()`.
     private void ApplySyncKitEvents(SyncResult result)
     {
         if (result.KitChanged)
         {
             KitChanged = true;
-        }
-        if (result.KitChangeEnded)
-        {
-            Message = "The change of your Recovery Kit ended without being done: it was cancelled, or it lapsed. "
-                + "Your current kit works as before.";
+            if (IsAccountPage)
+            {
+                // The other devices were signed out: gone from the list that shows.
+                _ = LoadDevicesAsync();
+            }
         }
         if (result.RevokedInvites.Length > 0)
         {
@@ -360,9 +427,18 @@ internal sealed partial class AppModel
     public void ShowDemoKitChange(bool here, bool owner)
     {
         var started = new DateTimeOffset(DateTime.Today.AddHours(14).AddMinutes(2)).ToUnixTimeSeconds();
+        var until = started + (owner ? 72 : 7 * 24) * 3600;
         KitChange = new KitChange(
-            here, "MacBook Pro", started, started + (owner ? 72 : 7 * 24) * 3600,
+            here, "d2", "MacBook Pro", started, until, owner ? until + 7 * 24 * 3600 : until,
             "3f2a-9c41-07be-d58e-1a6c-44f0-92d7-e31b", owner);
+    }
+
+    /// The change ended without being done, as the device it was started on went, or, the
+    /// owner's, wasn't there to finish it.
+    public void ShowDemoKitChangeEnded(KitChangeEnd why = KitChangeEnd.DeviceGone)
+    {
+        KitChange = null;
+        KitChangeEnded = new KitChangeEnded("MacBook Pro", false, true, why);
     }
 
     public void ShowDemoKitChanged()

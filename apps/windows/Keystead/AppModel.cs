@@ -157,19 +157,37 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             store.ProfilePath, invite.Server, invite.Token, invite.OwnerFingerprint, invite.Key,
             secret, deviceId, Environment.MachineName, signer));
 
-    /// Whether `words` read as a Recovery Kit's 24, saying what's wrong if not.
-    public bool ReadsAsRecoveryWords(string words)
+    /// Checks a Recovery Kit with its server before asking how this PC will unlock: the words
+    /// read, the server takes them, and the owner's fingerprint is right. Returns whose it is;
+    /// if it brings nothing back, null, saying why, such as that a newer kit replaced it.
+    /// Registers nothing.
+    public async Task<KitCheck?> CheckRecoveryKitAsync(string server, string ownerFingerprint, string words)
     {
         Message = null;
+        byte[] secret;
         try
         {
-            CryptographicOperations.ZeroMemory(KeysteadFfiMethods.AccountSecretFromRecoveryWords(words));
-            return true;
+            secret = KeysteadFfiMethods.AccountSecretFromRecoveryWords(words);
         }
         catch (Exception error)
         {
             Message = $"Check the words: {Describe(error)}.";
-            return false;
+            return null;
+        }
+        try
+        {
+            var owner = ownerFingerprint.Trim();
+            return await Task.Run(() => KeysteadFfiMethods.CheckRecoveryKit(
+                server.Trim(), secret, owner.Length == 0 ? null : owner));
+        }
+        catch (Exception error)
+        {
+            Message = Updates.Sentence(Describe(error));
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
         }
     }
 
@@ -259,11 +277,10 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             store.Save(made);
             saved = true;
             ReadUnlockWays();
-            var words = showKit ? KeysteadFfiMethods.RecoveryWords(secret) : null;
             await OpenedAsync(opened, keySigner);
-            if (words is not null)
+            if (showKit)
             {
-                ShowKit(words, afterSetup: true);
+                ShowKit(secret, afterSetup: true);
             }
             return true;
         }

@@ -147,9 +147,9 @@ internal sealed partial class AppModel
     /// it, or alone where Windows Hello isn't set up. `action` does what the form does, once
     /// the choice is made. On a PC without a TPM, the page says so and what to do, and whether
     /// the team on `server` takes such PCs; the owner of a new one decides by going on, and
-    /// one `recovering` their account can always.
+    /// `ownerRecovering` their account can always.
     public async Task ChooseUnlockAsync(string actionName, Func<Task> action, string? server, bool newTeam = false,
-        bool recovering = false)
+        bool ownerRecovering = false)
     {
         Message = null;
         await CheckHelloAsync();
@@ -158,7 +158,7 @@ internal sealed partial class AppModel
         UnlockActionName = actionName;
         unlockServer = server;
         unlockNewTeam = newTeam;
-        unlockRecovering = recovering;
+        unlockOwnerRecovering = ownerRecovering;
         await CheckTpmAsync();
         if (Phase == unlockForm)
         {
@@ -324,7 +324,7 @@ internal sealed partial class AppModel
         Unknown,
         Taken,
         NotTaken,
-        /// Not taken, but recovering an account: the owner's is always.
+        /// Not taken, but it's the owner recovering their account, which always is.
         OwnerOnly,
         /// A server older than 0.55.0, which doesn't know them.
         ServerTooOld,
@@ -351,7 +351,7 @@ internal sealed partial class AppModel
 
     private string? unlockServer;
     private bool unlockNewTeam;
-    private bool unlockRecovering;
+    private bool unlockOwnerRecovering;
     public bool SettingUpNewTeam => unlockNewTeam;
     /// Setting up now without a TPM, as chosen.
     private bool settingUpWithoutTpm;
@@ -383,7 +383,7 @@ internal sealed partial class AppModel
                 say = await Task.Run(() => KeysteadFfiMethods.TakesSoftwareDevices(server)) switch
                 {
                     null => WithoutTpmSay.ServerTooOld,
-                    false when unlockRecovering => WithoutTpmSay.OwnerOnly,
+                    false when unlockOwnerRecovering => WithoutTpmSay.OwnerOnly,
                     false when !unlockNewTeam => WithoutTpmSay.NotTaken,
                     _ => WithoutTpmSay.Taken,
                 };

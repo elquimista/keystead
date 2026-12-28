@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use keystead_cli::commands::{self, EditOutcome, ShareWith};
 use keystead_cli::default_home;
 use keystead_core::api::AddedWith;
-use keystead_core::ids::UserId;
+use keystead_core::ids::{DeviceId, UserId};
 use keystead_core::items::{CustomField, Details, Overview, SignIn};
 use zeroize::Zeroizing;
 
@@ -497,7 +497,12 @@ enum DevicesCommand {
     /// shows, and sends it your account, sealed so only it can open it
     Add,
     /// Remove one of your other devices, such as a lost one; it can't sign in any more
-    Remove { device_id: String },
+    Remove {
+        device_id: String,
+        /// Don't ask, even if a change of your Recovery Kit started on it would end
+        #[arg(long)]
+        yes: bool,
+    },
     /// Rename one of your devices, this one or another
     Rename { device_id: String, name: String },
     /// Whether the team takes computers without a security chip (TPM), whose keys a
@@ -795,13 +800,23 @@ fn run(cli: Cli) -> Result<()> {
                 println!("Write these down now and keep them somewhere safe and offline.");
             }
             match &shown.state {
-                Some(state) if state.owner => println!(
-                    "Its fingerprint: {}\nIt takes effect on {}, at this machine's first sync \
-                     after that. Until then only this machine makes changes as the owner, and \
-                     any of your devices can cancel it. Your old kit adds no device from now on.",
-                    state.fingerprint,
-                    commands::date(state.until)
-                ),
+                Some(state) if state.owner => {
+                    println!(
+                        "Its fingerprint: {}\nIt takes effect on {}, at this machine's first \
+                         sync after that. Until then only this machine makes changes as the \
+                         owner, and any of your devices can cancel it. Your old kit adds no \
+                         device from now on.",
+                        state.fingerprint,
+                        commands::date(state.until)
+                    );
+                    if let Some(at) = state.lapses_at {
+                        println!(
+                            "If this machine hasn't synced by {}, the change lapses: the new kit \
+                             never works, and your old one does again.",
+                            commands::date(at)
+                        );
+                    }
+                }
                 Some(state) => println!(
                     "Read this fingerprint to the team's owner, in person or on a call, for them \
                      to approve it: {}\nThen run `keystead sync` here: this machine moves to the \
@@ -972,6 +987,13 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::SignOut { yes } => {
             let me = commands::whoami(&home)?;
+            if commands::waiting_kit_change(&home)?.is_some_and(|change| change.here) {
+                println!(
+                    "Your new Recovery Kit hasn't taken effect yet, and only this machine can \
+                     finish the change. Signing out cancels it: the new kit won't work, and your \
+                     current one keeps working."
+                );
+            }
             if !yes {
                 if !std::io::stdin().is_terminal() {
                     anyhow::bail!("add --yes to sign out without being asked");
@@ -1085,11 +1107,33 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Devices {
-            action: Some(DevicesCommand::Remove { device_id }),
+            action: Some(DevicesCommand::Remove { device_id, yes }),
         } => {
-            let device = device_id.parse().map_err(|_| {
+            let device: DeviceId = device_id.parse().map_err(|_| {
                 anyhow::anyhow!("{device_id} isn't a device id; see `keystead devices`")
             })?;
+            if commands::waiting_kit_change(&home)?.is_some_and(|change| change.device_id == device)
+            {
+                println!(
+                    "A change of your Recovery Kit was started on that device and isn't done. \
+                     Removing the device cancels it: the new kit from it won't work, and your \
+                     current one keeps working. If it wasn't you who started it, remove the \
+                     device, then change your kit yourself: whoever did has its words."
+                );
+                if !yes {
+                    if !std::io::stdin().is_terminal() {
+                        anyhow::bail!("add --yes to remove it without being asked");
+                    }
+                    print!("Remove it? [y/N] ");
+                    std::io::Write::flush(&mut std::io::stdout())?;
+                    let mut answer = String::new();
+                    std::io::stdin().lock().read_line(&mut answer)?;
+                    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                        println!("Not removed.");
+                        return Ok(());
+                    }
+                }
+            }
             commands::remove_device(&home, device)?;
             println!("Removed {device_id}. It can't sign in any more.");
         }
@@ -2248,11 +2292,8 @@ fn run(cli: Cli) -> Result<()> {
                      recovery-kit` shows the new one. Add your other devices again from this one."
                 );
             }
-            if summary.kit_change_ended {
-                println!(
-                    "The change of your Recovery Kit ended without being done (cancelled, or it \
-                     lapsed). Your current kit works as before."
-                );
+            if let Some(ended) = &report.kit_change_ended {
+                println!("{}", commands::kit_change_ended_text(ended));
             }
             if !summary.revoked_invites.is_empty() {
                 println!(

@@ -4570,8 +4570,10 @@ private struct PersonDetail: View {
                     Button("Add a Device…") { model.sheet = .addDevice }
                         .help("Use your account on another Mac or computer too")
                 }
-                // Fetched here, where they're shown, rather than on every sync.
-                .task { await model.reloadDevices() }
+                // Fetched here, where they're shown, rather than on every sync; and again once a
+                // change of the kit is done, which signs the other devices out, or ended, as the
+                // one it was started on may be gone.
+                .task(id: [model.kitChanged, model.kitChangeEnded != nil]) { await model.reloadDevices() }
                 if let software = model.softwareDevices {
                     Section {
                         Toggle("Let your team use PCs without a security chip (TPM)",
@@ -5055,7 +5057,8 @@ private struct DeviceRow: View {
             }
         } message: {
             Text("It won't be able to sign in any more. Do this for a lost or retired device. "
-                + "To use it again, recover your account on it with your Recovery Kit.")
+                + "To use it again, recover your account on it with your Recovery Kit."
+                + kitChangeEnds(with: device, model: model))
         }
     }
 }
@@ -5104,7 +5107,59 @@ private struct KitDeviceNotice: View {
         } message: {
             Text("It won\u{2019}t be able to sign in any more. Whoever added it has your Recovery "
                 + "Kit\u{2019}s words and could add another device with them: change your kit in "
-                + "Settings \u{203A} Account, and the old one stops working.")
+                + "Settings \u{203A} Account, and the old one stops working."
+                + kitChangeEnds(with: device, model: model))
+        }
+    }
+}
+
+/// What else removing `device` does if the account's Recovery Kit is being changed from it:
+/// only that device can finish the change. Empty otherwise.
+@MainActor
+private func kitChangeEnds(with device: AccountDevice, model: AppModel) -> String {
+    guard let change = model.kitChange, change.deviceId == device.deviceId else { return "" }
+    return "\n\nA change of your Recovery Kit was started on it and isn\u{2019}t done. Removing it "
+        + "cancels the change: the new kit from it won\u{2019}t work, and your current one keeps "
+        + "working. If it wasn\u{2019}t you who started it, remove the device, then change your kit "
+        + "yourself."
+}
+
+/// A change of this account's Recovery Kit ended without being done, said on each of its
+/// devices: whoever saved the new kit would otherwise find out only when they need it.
+private struct KitChangeEndedNotice: View {
+    let model: AppModel
+    let ended: KitChangeEnded
+
+    private var text: String {
+        let device = ended.here ? "this Mac"
+            : ended.deviceName.isEmpty ? "another device" : "\u{201C}\(ended.deviceName)\u{201D}"
+        let owner = model.users.first(where: \.isOwner)?.name ?? "your team\u{2019}s owner"
+        let how = switch ended.why {
+        case .cancelled: "started on \(device) was cancelled"
+        case .deviceGone:
+            "ended without being done: \(device), where it was started, was signed out or removed"
+        case .lapsed where ended.owner:
+            "started on \(device) lapsed: it wasn\u{2019}t finished \(ended.here ? "here" : "there") "
+                + "in the week after it was due"
+        case .lapsed: "started on \(device) ended: \(owner) didn\u{2019}t approve it in time"
+        }
+        return "The change of your Recovery Kit \(how). The new kit from it opens nothing; your kit "
+            + "from before works as it did."
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Change Kit\u{2026}") { model.sheet = .changeKit }
+            Button {
+                Task { await model.dismissKitChangeEnded() }
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
         }
     }
 }
@@ -5122,7 +5177,7 @@ private struct KitChangeNotice: View {
         if change.here {
             return change.owner
                 ? "Your new Recovery Kit takes effect \(when(change.until)). Until then, only this "
-                    + "Mac makes changes as the owner."
+                    + "Mac makes changes as the owner." + lapse
                 : "Your new Recovery Kit waits for \(ownerName) to approve it. Read them its "
                     + "fingerprint: \(change.fingerprint)."
         }
@@ -5130,6 +5185,14 @@ private struct KitChangeNotice: View {
         return "A change of your Recovery Kit was started on \(device) \(when(change.startedAt)). If "
             + "it wasn\u{2019}t you, cancel it: whoever started it has your kit\u{2019}s words. Until "
             + "it\u{2019}s done, only that device makes changes for your account."
+    }
+
+    /// By when the owner's own is to be finished here (a server before 0.56.0 sets no end).
+    private var lapse: String {
+        guard let lapsesAt = change.lapsesAt else { return "" }
+        let day = Date(timeIntervalSince1970: TimeInterval(lapsesAt))
+            .formatted(.dateTime.day().month(.abbreviated))
+        return " Unlock \(appName) here after that, before \(day), or it lapses."
     }
 
     var body: some View {
@@ -5205,6 +5268,10 @@ private struct Notices: View {
             }
             if let change = model.kitChange {
                 KitChangeNotice(model: model, change: change)
+                    .notice()
+            }
+            if let ended = model.kitChangeEnded {
+                KitChangeEndedNotice(model: model, ended: ended)
                     .notice()
             }
             if model.kitChanged {

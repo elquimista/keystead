@@ -82,12 +82,28 @@ internal static class NoTpmCheck
             await alice.UnlockAsync(second);
             Check(alice.Phase == Phase.Unlocked, "the new one does");
 
+            var oldWords = await KitWordsAsync(alice, second);
             var before = alice.Me?.Fingerprint;
             var starting = alice.StartKitChangeAsync();
             await AnswerAsync(alice, second);
             await starting;
+            var newWords = string.Join(' ', alice.Kit?.Words ?? []);
+            Check(alice.KitChange is { } change && change.Fingerprint != before && alice.Kit?.Fingerprint == change.Fingerprint
+                    && alice.Kit.OwnerFingerprint == change.Fingerprint,
+                $"a change of the Recovery Kit starts, its kit with the new fingerprint{(alice.Message is { } why ? $" ({why})" : "")}");
             alice.CloseKit();
-            Check(alice.KitChange is not null, $"a change of the Recovery Kit starts{(alice.Message is { } why ? $" ({why})" : "")}");
+            Check(alice.SignOutEndsKitChange is not null, "signing out would say it ends the change");
+            // Kits checked as the recover page checks them, before asking how to unlock.
+            var lost = On("alice-lost");
+            lost.ShowForSnapshot(Phase.Recover);
+            async Task RefusedAsync(string kitWords, string because, string what)
+            {
+                var kit = await lost.CheckRecoveryKitAsync(server, "", kitWords);
+                Check(kit is null && lost.Phase == Phase.Recover && lost.Message?.Contains(because) == true,
+                    $"{what} is refused at once: “{lost.Message}”");
+            }
+            await RefusedAsync(newWords, "hasn't taken effect yet", "the new kit, while the change waits,");
+            await RefusedAsync(oldWords, "being replaced", "the old kit then");
             // Locked and unlocked while it waits, as anyone would over three days.
             alice.Lock();
             await alice.UnlockAsync(second);
@@ -98,6 +114,7 @@ internal static class NoTpmCheck
                 await alice.SyncAsync();
             }
             Check(alice.Me?.Fingerprint != before, "and it's done after the wait, without the password");
+            await RefusedAsync(oldWords, "replaced by a newer one", "the old kit from then on");
             alice.Lock();
             await alice.UnlockAsync(second);
             await alice.SyncAsync();
@@ -127,21 +144,24 @@ internal static class NoTpmCheck
             Check(alice.PeopleRows.FirstOrDefault(row => row.Name == "Bob")?.User is { } user && alice.HasSoftwareDevice(user.UserId),
                 "the owner sees they have such a PC");
             Check(bob.TakesSoftwareDevices is null, "the setting is the owner's alone");
+            var bobsWords = await KitWordsAsync(bob, first);
             await bob.SignOutAsync();
             Check(bob.Phase == Phase.Welcome && !File.Exists(Path.Combine(root, "bob", "device.json")),
                 "signing out forgets the keys");
 
             // With only the kit's words left, the owner gets back in on such a PC, allowed or not.
             await alice.TakeSoftwareDevicesAsync(false);
-            var showing = alice.ShowRecoveryKitAsync();
-            await AnswerAsync(alice, second);
-            await showing;
-            var words = string.Join(' ', alice.Kit?.Words ?? []);
-            alice.CloseKit();
+            var bobsKit = await lost.CheckRecoveryKitAsync(server, alice.Me?.Fingerprint ?? "", bobsWords);
+            await lost.ChooseUnlockAsync("Recover", () => Task.CompletedTask, server, ownerRecovering: bobsKit?.Owner == true);
+            Check(bobsKit is { Owner: false } && lost.WithoutTpmAnswer == AppModel.WithoutTpmSay.NotTaken,
+                $"a member recovering hears the team doesn't take them{(lost.Message is { } not ? $" ({not})" : "")}");
+            var words = await KitWordsAsync(alice, second);
             var again = On("alice-again");
             again.ShowForSnapshot(Phase.Recover);
-            await again.ChooseUnlockAsync("Recover", () => again.RecoverAsync(server, "", words), server, recovering: true);
-            Check(again.WithoutTpmAnswer == AppModel.WithoutTpmSay.OwnerOnly, "recovering says it's for the owner alone");
+            var kitIs = await again.CheckRecoveryKitAsync(server, "", words);
+            await again.ChooseUnlockAsync("Recover", () => again.RecoverAsync(server, "", words), server,
+                ownerRecovering: kitIs?.Owner == true);
+            Check(again.WithoutTpmAnswer == AppModel.WithoutTpmSay.OwnerOnly, "the owner recovering hears they can");
             await again.FinishChoosingUnlockAsync(first);
             Check(again is { Phase: Phase.Unlocked, WithoutTpm: true, Me.IsOwner: true },
                 $"the owner recovers with their kit{(again.Phase == Phase.Unlocked ? "" : $" ({again.Message})")}");
@@ -170,6 +190,23 @@ internal static class NoTpmCheck
             third.Lock();
             await third.UnlockAsync(second);
             Check(third.Phase == Phase.Unlocked, "unlocking with its own password");
+
+            // Signing out of the device a change was started on ends it, and the others say so.
+            var startingThere = third.StartKitChangeAsync();
+            await AnswerAsync(third, second);
+            await startingThere;
+            third.CloseKit();
+            await again.SyncAsync();
+            Check(again.KitChange is { Here: false } there && again.SignOutEndsKitChange is null
+                    && again.RemovingEndsKitChange(there.DeviceId) is not null,
+                "a change started on another PC: removing that one would say it ends");
+            await third.SignOutAsync();
+            await again.SyncAsync();
+            Check(again is { KitChange: null, KitChangeEnded: { Why: KitChangeEnd.DeviceGone, Here: false } },
+                $"signed out there, this one says so: “{again.KitChangeEndedText}”");
+            await again.DismissKitChangeEndedAsync();
+            await again.SyncAsync();
+            Check(again.KitChangeEnded is null, "until it's dismissed");
             third.Lock();
             again.Lock();
             alice.Lock();
@@ -192,6 +229,17 @@ internal static class NoTpmCheck
         }
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
+    }
+
+    /// The words of `model`'s Recovery Kit, shown with its password and closed again.
+    private static async Task<string> KitWordsAsync(AppModel model, string password)
+    {
+        var showing = model.ShowRecoveryKitAsync();
+        await AnswerAsync(model, password);
+        await showing;
+        var words = string.Join(' ', model.Kit?.Words ?? []);
+        model.CloseKit();
+        return words;
     }
 
     /// Types `password` in the dialog, once it asks and nothing is being checked.

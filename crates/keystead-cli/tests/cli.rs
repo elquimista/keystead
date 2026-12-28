@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use keystead_cli::commands::{self, EditOutcome, Role};
+use keystead_client::profile;
 use keystead_core::ids::UserId;
 use keystead_core::items::{Details, Overview};
 use keystead_server::AppState;
@@ -463,6 +464,33 @@ fn members_and_the_owner_change_their_recovery_kits() {
         &new_words,
     )
     .unwrap();
+
+    // Signing out of the machine that started a change ends it: said there first, as the
+    // last sync knew it, and on the other one, once.
+    let bob_2 = fixture.home("bob-2");
+    let shown = commands::change_kit(&bob_2).unwrap();
+    assert!(commands::waiting_kit_change(&bob_2).unwrap().unwrap().here);
+    commands::sync(&bob).unwrap();
+    assert!(!commands::waiting_kit_change(&bob).unwrap().unwrap().here);
+    commands::sign_out(&bob_2).unwrap();
+    let ended = commands::sync(&bob).unwrap().kit_change_ended.unwrap();
+    let text = commands::kit_change_ended_text(&ended);
+    assert!(text.contains("was signed out or removed"), "{text}");
+    // A change that ran out of time says whose fault that was.
+    let lapsed = |owner| {
+        let why = profile::KitChangeEnd::Lapsed;
+        commands::kit_change_ended_text(&profile::KitChangeEnded {
+            owner,
+            why,
+            ..ended.clone()
+        })
+    };
+    assert!(lapsed(false).contains("didn't approve it in time"));
+    assert!(lapsed(true).contains("in the week after it was due"));
+    assert!(commands::sync(&bob).unwrap().kit_change_ended.is_none());
+    assert!(commands::waiting_kit_change(&bob).unwrap().is_none());
+    let refused = commands::recover(&bob_2, &fixture.url, Some(&owner), &shown.words.unwrap());
+    assert!(refused.is_err());
 
     // The owner changes theirs; with no wait here, the next sync finishes it.
     let (alice_old, _) = commands::recovery_kit(&alice).unwrap();
