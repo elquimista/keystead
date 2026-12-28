@@ -3355,6 +3355,20 @@ final class AppModel {
         }
     }
 
+    /// Delete All… in the sidebar's menu: shows Recently Deleted as it is now, so what would
+    /// go is seen, then asks. With nothing there, its list says so.
+    func askToPurgeAll() {
+        afterEditing { [self] in
+            selectInSidebar([.recentlyDeleted])
+            Task {
+                await reloadDeleted()
+                if section == .recentlyDeleted && !recentlyDeleted.isEmpty {
+                    purgeAsked = recentlyDeleted
+                }
+            }
+        }
+    }
+
     /// Brings back a deleted login for everyone who had it. Returns a note if someone else
     /// changed it first, in which case nothing was saved.
     func undelete(_ login: DeletedLogin) async throws -> String? {

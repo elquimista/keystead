@@ -28,7 +28,7 @@ public partial class MainWindow
 
     private void AskOptionToggled(object sender, RoutedEventArgs e) => askOptionChanged?.Invoke(AskOption.IsChecked == true);
 
-    /// A folder's menu, or New folder's: made as it opens, for what you can do with it.
+    /// A folder's menu, Recently deleted's or New folder's: made as it opens, for what you can do with it.
     private void NavMenuOpening(object sender, ContextMenuEventArgs e)
     {
         e.Handled = true;
@@ -92,6 +92,13 @@ public partial class MainWindow
                 }
                 Add("Delete folder…", MenuIcons.Delete, () => AskToDeleteFolderAsync(folder));
             }
+        }
+        else if (entry.Kind == NavKind.RecentlyDeleted)
+        {
+            // As the Recycle Bin has Empty Recycle Bin. The right-click has gone there already,
+            // and its logins may still be on their way.
+            Add("Delete all…", MenuIcons.Delete, () => ShowAndAskToPurgeAllAsync(entry),
+                !model.DeletedBusy && model.Job is null && !model.ShowsNoneDeleted);
         }
         else if (entry.HasAdd)
         {

@@ -308,7 +308,7 @@ internal static class EditCheck
         await model.PurgeSelectedAsync();
         Check(model.DeletedRows.Count == left - 1 && model.DeletedRows.All(row => row.Name != "Old VPN")
             && model.SelectedDeleted?.Name == "Staging database", "Delete… deletes one for good, and the next is selected");
-        await model.PurgeAllAsync();
+        await model.PurgeAllAsync(model.AllDeleted);
         Check(model.DeletedRows.Count == 0 && model.Job is null && !model.HasDeleted
             && model.DeletedEmptyText.StartsWith("Logins deleted in the last 30 days", StringComparison.Ordinal),
             "Delete all… deletes the rest, and the list says what it's for");

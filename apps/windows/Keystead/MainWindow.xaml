@@ -211,7 +211,7 @@
 
         <!-- A login in Recently deleted: recovering it or deleting it for good, as on the Mac. -->
         <ContextMenu x:Key="DeletedMenu">
-            <MenuItem Header="Recover" Click="RecoverLoginClicked">
+            <MenuItem Header="Recover" Click="RecoverMenuClicked">
                 <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE777;" /></MenuItem.Icon>
             </MenuItem>
             <MenuItem Header="Delete…" InputGestureText="Del" Click="PurgeClicked">
@@ -222,6 +222,7 @@
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="Margin" Value="0,1" />
             <Setter Property="ContextMenu" Value="{StaticResource DeletedMenu}" />
+            <EventSetter Event="ContextMenuOpening" Handler="DeletedMenuOpening" />
         </Style>
 
         <!-- Flat buttons, as on a command bar. -->
@@ -2056,11 +2057,20 @@
                                          SelectionMode="Extended" SelectionChanged="DeletedListSelectionChanged"
                                          PreviewMouseLeftButtonDown="ListMouseDown"
                                          ItemContainerStyle="{StaticResource DeletedItem}"
+                                         ContextMenuOpening="DeletedListMenuOpening"
                                          Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                          VirtualizingPanel.IsVirtualizing="True"
                                          VirtualizingPanel.VirtualizationMode="Recycling"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          AutomationProperties.Name="Deleted logins">
+                                    <!-- Below the last login: what the title bar has for them all. -->
+                                    <ListView.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem x:Name="PurgeAllMenuItem" Header="Delete all…" Click="PurgeAllClicked">
+                                                <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE74D;" /></MenuItem.Icon>
+                                            </MenuItem>
+                                        </ContextMenu>
+                                    </ListView.ContextMenu>
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
                                             <Grid Margin="0,4" MinHeight="36">

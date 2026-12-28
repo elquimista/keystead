@@ -481,6 +481,12 @@ private struct Sidebar: View {
                 .padding(.leading, room)
                 .tag(AppModel.Section.recentlyDeleted)
                 .help("Logins deleted in the last 30 days, which can be brought back")
+                .contextMenu {
+                    // As the Trash in the Dock has Empty Trash.
+                    Button("Delete All\u{2026}") { model.askToPurgeAll() }
+                        .disabled(model.jobProgress != nil
+                            || model.section == .recentlyDeleted && model.recentlyDeleted.isEmpty)
+                }
             archiveRow
             if model.showsArchivedFolders {
                 // Folders archived as a whole, under Archive, as Mail nests mailboxes in one.
@@ -4058,11 +4064,17 @@ private struct DeletedList: View {
         }
         .contextMenu(forSelectionType: DeletedLogin.ID.self) { ids in
             let chosen = model.recentlyDeleted.filter { ids.contains($0.id) }
-            Button(chosen.count == 1 ? "Recover" : "Recover \(chosen.count) Logins") {
-                Task { await model.recover(chosen) }
-            }
-            Button(chosen.count == 1 ? "Delete\u{2026}" : "Delete \(chosen.count) Logins\u{2026}") {
-                model.purgeAsked = chosen
+            if chosen.isEmpty {
+                // Below the last one: what the toolbar has for them all.
+                Button("Delete All\u{2026}") { model.purgeAsked = model.recentlyDeleted }
+                    .disabled(model.jobProgress != nil || model.recentlyDeleted.isEmpty)
+            } else {
+                Button(chosen.count == 1 ? "Recover" : "Recover \(chosen.count) Logins") {
+                    Task { await model.recover(chosen) }
+                }
+                Button(chosen.count == 1 ? "Delete\u{2026}" : "Delete \(chosen.count) Logins\u{2026}") {
+                    model.purgeAsked = chosen
+                }
             }
         }
         .overlay {

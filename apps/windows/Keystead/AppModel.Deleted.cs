@@ -121,6 +121,10 @@ internal sealed partial class AppModel
     public IReadOnlyList<DeletedLogin> AllDeleted => deletedLogins;
     public bool HasDeleted => deletedLogins.Length > 0;
 
+    private bool fetchingDeleted;
+    /// Recently deleted is shown and known to be empty, not still on its way from the server.
+    public bool ShowsNoneDeleted => IsDeletedPage && !fetchingDeleted && !HasDeleted;
+
     /// "12/3/2026", in this PC's format, from seconds since 1970.
     public static string Day(long seconds) => DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime.ToString("d");
 
@@ -133,6 +137,7 @@ internal sealed partial class AppModel
         {
             return;
         }
+        fetchingDeleted = true;
         try
         {
             var fetched = await Task.Run(from.DeletedLogins);
@@ -151,6 +156,10 @@ internal sealed partial class AppModel
                 return;
             }
             deletedProblem = Describe(error);
+        }
+        finally
+        {
+            fetchingDeleted = false;
         }
         deletedLoaded = true;
         RefilterDeleted();
@@ -289,8 +298,9 @@ internal sealed partial class AppModel
         await ReloadDeletedAsync();
     }
 
-    /// Deletes everything in Recently deleted for good, as Finder's Empty Trash does.
-    public Task PurgeAllAsync() => PurgeManyAsync([.. deletedLogins.Select(login => login.ItemId)]);
+    /// Deletes everything in Recently deleted for good, as Finder's Empty Trash does: those
+    /// asked about, not one that came since.
+    public Task PurgeAllAsync(IReadOnlyList<DeletedLogin> all) => PurgeManyAsync([.. all.Select(login => login.ItemId)]);
 
     /// Deletes the logins selected together for good.
     public Task PurgeSeveralAsync() => PurgeManyAsync([.. severalDeleted.Select(row => row.Id)]);

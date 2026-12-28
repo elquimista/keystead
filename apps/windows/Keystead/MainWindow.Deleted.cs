@@ -90,6 +90,24 @@ public partial class MainWindow
 
     private async void PurgeClicked(object sender, RoutedEventArgs e) => await AskToPurgeAsync();
 
+    /// Recover in the right-click menu: the login, or all those selected together.
+    private async void RecoverMenuClicked(object sender, RoutedEventArgs e) =>
+        await (model.SeveralDeleted.Count > 1 ? model.RecoverSeveralAsync() : model.RecoverSelectedAsync());
+
+    /// A deleted login's menu says how many it acts on, as on the Mac.
+    private void DeletedMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is ListViewItem { ContextMenu.Items: [MenuItem recover, MenuItem delete] })
+        {
+            var count = model.SeveralDeleted.Count;
+            recover.Header = count > 1 ? $"Recover {count:N0} logins" : "Recover";
+            delete.Header = count > 1 ? $"Delete {count:N0} logins…" : "Delete…";
+            recover.IsEnabled = delete.IsEnabled = !model.DeletedBusy && model.Job is null;
+        }
+    }
+
+    private void DeletedListMenuOpening(object sender, ContextMenuEventArgs e) => PurgeAllMenuItem.IsEnabled = PurgeAllButton.IsEnabled;
+
     /// Asks before deleting the selected login for good; Enter cancels, as deleting a login does.
     private async Task AskToPurgeAsync()
     {
@@ -112,7 +130,21 @@ public partial class MainWindow
         }
     }
 
-    private async void PurgeAllClicked(object sender, RoutedEventArgs e)
+    private async void PurgeAllClicked(object sender, RoutedEventArgs e) => await AskToPurgeAllAsync();
+
+    /// Delete all… in the navigation pane's menu: shows Recently deleted as it is now, so what
+    /// would go is seen, then asks. With nothing there, its list says so.
+    private async Task ShowAndAskToPurgeAllAsync(NavEntry deleted)
+    {
+        model.Section = deleted;
+        await model.ReloadDeletedAsync();
+        if (model.IsDeletedPage && asking is null)
+        {
+            await AskToPurgeAllAsync();
+        }
+    }
+
+    private async Task AskToPurgeAllAsync()
     {
         var all = model.AllDeleted;
         if (all.Count == 0 || model.DeletedBusy || model.Job is not null)
@@ -128,7 +160,7 @@ public partial class MainWindow
             [one ? "Delete for good" : $"Delete {all.Count:N0} for good", "Cancel"], accent: 1);
         if (answer == 0)
         {
-            await model.PurgeAllAsync();
+            await model.PurgeAllAsync(all);
         }
     }
 

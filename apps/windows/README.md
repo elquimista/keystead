@@ -242,8 +242,10 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   and after each sync while it is. It searches its own list (Ctrl+F there). Recover brings
   the selected login back for everyone who had it, as it was, and shows it in All logins
   (or the Archive); Delete… (also the Delete key) deletes it for good, and the bin beside
-  the search, Delete all…, deletes everything there, in a dialog with how far it's got and
-  Stop. Both ask first, and Enter cancels. Several selected recover or delete together.
+  the search, Delete all… (also in the right-click menu of Recently deleted in the
+  navigation pane, and below its last login), deletes everything there, in a dialog with how
+  far it's got and Stop. Both ask first, and Enter cancels. Several selected recover or
+  delete together, from the right-click menu too.
   Needs a 0.9.0 server; with an older one, the list says so. `--check`
   recovers a deleted login, then deletes one for good and another as Delete all… does.
 - **Finish** (`MainWindow.Polish.cs`), as Windows 11's own apps have it: each page starts

@@ -342,8 +342,9 @@ account back on a new Mac with a Recovery Kit.
 - **Recently Deleted:** a deleted login stays in Recently Deleted (in the sidebar) for 30
   days, for everyone who could edit it, with who deleted it and when. Recover returns it
   to everyone who had it and Delete… deletes it for good. Select several with ⌘-click, ⇧-click or ⌘A to recover
-  or delete them at once, also from the right-click menu; Delete All… deletes everything
-  there. Several are recovered fifty to a request; deleted for good, a hundred to a request
+  or delete them at once, also from the right-click menu; Delete All… (in the toolbar, or
+  right-clicking Recently Deleted in the sidebar or the space below its last login) deletes
+  everything there. Several are recovered fifty to a request; deleted for good, a hundred to a request
   with a 0.23.0 server and one at a time with an older one. As Finder's Empty Trash does, a
   sheet shows how far it's got and Stop stops it, and logins leave the list as they go.
   Needs a 0.9.0 server; with an older one, it says so.
