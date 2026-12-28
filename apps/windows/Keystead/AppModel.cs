@@ -97,7 +97,14 @@ internal sealed partial class AppModel : INotifyPropertyChanged
     public Phase Phase
     {
         get => phase;
-        set => Set(ref phase, value);
+        set
+        {
+            if (value != phase)
+            {
+                NoteSetupPage(phase, value);
+            }
+            Set(ref phase, value);
+        }
     }
 
     /// What's under way, while `Phase` is `Working`.

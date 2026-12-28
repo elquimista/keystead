@@ -268,20 +268,14 @@ internal sealed class SecretBox : DockPanel
             VerticalAlignment = VerticalAlignment.Center,
             Focusable = true,
         };
-        eye.Click += (_, _) =>
+        eye.Click += (_, _) => Reveal();
+        PreviewKeyDown += (_, e) =>
         {
-            Shown = !Shown;
-            // Inside the box, typing goes on where it was, as Windows' own reveal button keeps it.
-            if (eyeInside)
+            // Windows' key for showing a password, as at its own sign-in.
+            if (eyeInside && e.SystemKey == Key.F8 && Keyboard.Modifiers == ModifierKeys.Alt)
             {
-                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-                {
-                    Box.Focus();
-                    if (Box is TextBox typed)
-                    {
-                        typed.CaretIndex = typed.Text.Length;
-                    }
-                });
+                Reveal();
+                e.Handled = true;
             }
         };
         SetDock(eye, Dock.Right);
@@ -312,6 +306,23 @@ internal sealed class SecretBox : DockPanel
         Show();
     }
 
+    private void Reveal()
+    {
+        Shown = !Shown;
+        // Inside the box, typing goes on where it was, as Windows' own reveal button keeps it.
+        if (eyeInside)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                Box.Focus();
+                if (Box is TextBox typed)
+                {
+                    typed.CaretIndex = typed.Text.Length;
+                }
+            });
+        }
+    }
+
     public string Value
     {
         get => (string)GetValue(ValueProperty);
@@ -339,7 +350,8 @@ internal sealed class SecretBox : DockPanel
     /// The eye inside the box, at its right edge, as Windows 11's own password boxes show
     /// theirs: for a password typed to get in or to protect a file, where the box stands
     /// alone and lines up with the button under it. Off, the eye is beside the box, among a
-    /// login's other buttons, as on the Mac.
+    /// login's other buttons, as on the Mac. Inside, Tab passes it by, as in Windows' own, so
+    /// it goes from a password to its repeat; Alt+F8 shows it from the keyboard.
     public bool EyeInside
     {
         get => eyeInside;
@@ -350,6 +362,7 @@ internal sealed class SecretBox : DockPanel
                 return;
             }
             eyeInside = value;
+            eye.IsTabStop = !value;
             Children.Remove(eye);
             boxes.Children.Remove(eye);
             if (value)
@@ -428,7 +441,7 @@ internal sealed class SecretBox : DockPanel
         hint.Visibility = Value.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         eye.Content = Shown ? "\uED1A" : "\uE890";
         var tip = Shown ? $"Hide {What}" : $"Show {What}";
-        eye.ToolTip = tip;
+        eye.ToolTip = eyeInside ? $"{tip} (Alt+F8)" : tip;
         AutomationPropertiesName(eye, tip);
     }
 

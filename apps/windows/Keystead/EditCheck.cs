@@ -981,8 +981,22 @@ internal static class EditCheck
         await setting.ChooseUnlockAsync("Set up", StopsSettingUp, null);
         Check(setting.Phase == Phase.ChooseUnlock && setting.UnlockActionName == "Set up" && setUp == 0,
             "a setup form goes on to choosing how to unlock, whose button says what the form does");
-        setting.LeaveUnlockChoice();
+        setting.GoBackInSetup();
         Check(setting.Phase == Phase.NewServer && setUp == 0, "Back goes from the choice to the form, setting up nothing");
+        setting.GoBackInSetup();
+        Check(setting.Phase == Phase.Welcome && setting.SetupForward == Phase.NewServer, "then to the first page, and Forward to the form again");
+        setting.GoBackInSetup();
+        Check(setting.Phase == Phase.Welcome && setting.SetupForward == Phase.NewServer, "where Back goes nowhere further");
+        setting.Phase = Phase.NewServer;
+        Check(setting.SetupForward == Phase.ChooseUnlock, "Forward then goes on to the choice");
+        setting.GoBackInSetup();
+        setting.Phase = Phase.Recover;
+        Check(setting.SetupForward is null, "but not once another way is taken");
+        setting.Phase = Phase.RecoverWithHelp;
+        setting.GoBackInSetup();
+        Check(setting.Phase == Phase.Recover && setting.SetupForward == Phase.RecoverWithHelp,
+            "recovering with the owner's help goes back to the Recovery Kit");
+        setting.Phase = Phase.NewServer;
         await setting.ChooseUnlockAsync("Set up", StopsSettingUp, null);
         await setting.FinishChoosingUnlockAsync("a Keystead password");
         Check(setUp == 1 && setting.Phase == Phase.NewServer && setting.Message == "Couldn't reach the server.",

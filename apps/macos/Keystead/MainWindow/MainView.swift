@@ -107,6 +107,18 @@ struct WelcomeView: View {
             }
         }
         .animation(.snappy(duration: 0.22), value: model.welcomePage)
+        // A mouse's back and forward buttons, as Back and Forward.
+        .background(MouseBackForward(model: model))
+        .onChange(of: model.goesOnFromForm) {
+            if isReady(model.welcomePage) { goOn(from: model.welcomePage) }
+        }
+        // The words don't stay in their boxes once their page is left; they wait while you
+        // choose how to unlock.
+        .onChange(of: model.welcomePage) { _, page in
+            guard page != .recover, page != .unlock(.recover) else { return }
+            recoveryWords = Array(repeating: "", count: 24)
+            showsWords = false
+        }
         #if DEBUG
         .onChange(of: model.demoUnlocksWithPassword) { _, shown in
             if let shown { unlocksWithPassword = shown }
@@ -220,7 +232,7 @@ struct WelcomeView: View {
     /// The step after every form that sets this Mac up, as Setup Assistant asks one thing
     /// at a time: how this Mac will unlock. Its button then sets it up as the form says.
     private func unlockPage(for form: AppModel.WelcomePage) -> some View {
-        FormPage(model: model, back: form) {
+        FormPage(model: model) {
             unlockChoice
         } actions: {
             Button(finishTitle(form)) { finish(form) }
@@ -318,6 +330,33 @@ struct WelcomeView: View {
             .onAppear { DispatchQueue.main.async { firstField = page } }
     }
 
+    private func continueButton(_ form: AppModel.WelcomePage) -> some View {
+        Button("Continue") { goOn(from: form) }
+            .disabled(!isReady(form))
+    }
+
+    /// Whether a form has all it needs to go on.
+    private func isReady(_ form: AppModel.WelcomePage) -> Bool {
+        switch form {
+        case .join: !invite.trimmed.isEmpty
+        case .setUp: serverUsable && !setupCode.trimmed.isEmpty && !name.trimmed.isEmpty
+        case .addThisMac: !setupLine.trimmed.isEmpty
+        case .recover:
+            serverUsable && !recoveryWords.contains { $0.trimmed.isEmpty } && !model.checkingKit
+        case .recoverWithHelp: !recoveryLine.trimmed.isEmpty
+        case .start, .unlock: false
+        }
+    }
+
+    /// From a form on to choosing how to unlock; a Recovery Kit is checked first.
+    private func goOn(from form: AppModel.WelcomePage) {
+        if form == .recover {
+            Task { await checkKit() }
+        } else {
+            model.welcomePage = .unlock(form)
+        }
+    }
+
     private var joinForm: some View {
         FormPage(model: model) {
             Card {
@@ -325,8 +364,7 @@ struct WelcomeView: View {
             }
             Footnote("Paste the whole invite, as your team's owner sent it.")
         } actions: {
-            Button("Continue") { model.welcomePage = .unlock(.join) }
-                .disabled(invite.trimmed.isEmpty)
+            continueButton(.join)
         }
     }
 
@@ -355,8 +393,7 @@ struct WelcomeView: View {
                 + "Docker, `docker compose logs server` shows it. You'll invite people, approve "
                 + "them and make groups.")
         } actions: {
-            Button("Continue") { model.welcomePage = .unlock(.setUp) }
-                .disabled(!serverUsable || setupCode.trimmed.isEmpty || name.trimmed.isEmpty)
+            continueButton(.setUp)
         }
     }
 
@@ -376,8 +413,7 @@ struct WelcomeView: View {
             .buttonStyle(.link)
             .font(.callout)
         } actions: {
-            Button("Continue") { model.welcomePage = .unlock(.addThisMac) }
-                .disabled(setupLine.trimmed.isEmpty)
+            continueButton(.addThisMac)
         }
     }
 
@@ -429,25 +465,25 @@ struct WelcomeView: View {
             if model.checkingKit {
                 ProgressView().controlSize(.small)
             }
-            Button("Continue") { Task { await checkKit() } }
-                .disabled(!serverUsable || recoveryWords.contains { $0.trimmed.isEmpty } || model.checkingKit)
+            continueButton(.recover)
         }
     }
 
     /// On to choosing how to unlock, once the server has said it takes this kit.
     private func checkKit() async {
+        let page = model.welcomePagesShown
         let good = await model.checkRecoveryKit(
             server: server, ownerFingerprint: ownerFingerprint,
             words: recoveryWords.joined(separator: " "))
-        // Unless they went back meanwhile.
-        if good, model.welcomePage == .recover {
+        // Unless they went back meanwhile, even if they've come to the page again.
+        if good, model.welcomePagesShown == page {
             model.welcomePage = .unlock(.recover)
         }
     }
 
     /// Recovering when every device and the Recovery Kit are gone: with a line from the owner.
     private var recoverWithHelpForm: some View {
-        FormPage(model: model, back: .recover) {
+        FormPage(model: model) {
             Card {
                 first(
                     LineField(text: $recoveryLine, prompt: "keystead recover-with-help https://… --owner …"),
@@ -458,8 +494,7 @@ struct WelcomeView: View {
                 + "shared with you comes back, and your own logins and folders too if you let "
                 + "the owner keep them in escrow.")
         } actions: {
-            Button("Continue") { model.welcomePage = .unlock(.recoverWithHelp) }
-                .disabled(recoveryLine.trimmed.isEmpty)
+            continueButton(.recoverWithHelp)
         }
     }
 
@@ -586,7 +621,6 @@ private struct ChoiceRow: View {
 /// the right.
 private struct FormPage<Content: View, Actions: View>: View {
     let model: AppModel
-    var back: AppModel.WelcomePage = .start
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
 
@@ -595,8 +629,7 @@ private struct FormPage<Content: View, Actions: View>: View {
             content
             HStack {
                 Button {
-                    model.dismissMessage()
-                    model.welcomePage = back
+                    model.goBack()
                 } label: {
                     Label("Back", systemImage: "chevron.left")
                 }

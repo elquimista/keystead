@@ -255,9 +255,9 @@ private struct HistoryButton: View {
 }
 
 /// A mouse's back and forward buttons, its fourth and fifth (numbered 3 and 4), as browsers
-/// take them: Back and Forward, wherever the pointer is in the main window. A sheet over it
-/// keeps its own clicks.
-private struct MouseBackForward: NSViewRepresentable {
+/// take them: Back and Forward, wherever the pointer is in the main window, unlocked or
+/// setting up. A sheet over it keeps its own clicks.
+struct MouseBackForward: NSViewRepresentable {
     let model: AppModel
 
     func makeNSView(context: Context) -> Watcher { Watcher(model: model) }

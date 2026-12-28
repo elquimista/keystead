@@ -81,7 +81,10 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   Forward keys or a mouse's side buttons, as File Explorer goes back, go through the
   logins shown, each in the place it was shown in: a click in the list, a related login
   followed or quick search. Logins deleted or no longer shared since are passed over;
-  while a login is edited they wait. Locking forgets them.
+  while a login is edited they wait. Locking forgets them. While setting up, the same go
+  through its pages (`AppModel.Setup`): Back as the page's Back button does, and Forward to
+  the page gone back from, or on to choosing how to unlock as the form's Continue does. A
+  page that waits has Cancel instead, which gives something up, so they leave it alone.
 - Tiles are drawn as on the Mac, so a login gets the same colour on both, in Windows'
   accent colours and Segoe Fluent Icons.
 - **Adding and editing** work as on the Mac (`LoginEditor`, `AppModel.Editing`): Edit
@@ -245,7 +248,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - **Finish** (`MainWindow.Polish.cs`), as Windows 11's own apps have it: each page starts
   with the keyboard where you'd type first (the welcome page's first choice, each form's
   first field, Unlock, and once unlocked the search box), and Enter presses each form's
-  main button; on Recover, Show comes after the 24 words in the Tab order. Elsewhere Tab
+  main button; on Recover, Show comes after the 24 words in the Tab order. Tab passes by
+  the eye inside a password's box, as in Windows' own, so it goes from a password to its
+  repeat; Alt+F8 shows the password, as at Windows' sign-in. Elsewhere Tab
   goes as the window is laid out: the title bar, the navigation pane top to bottom, the
   list, the login. Screen readers read each row of a list by its words ("Bank of Example,
   sam.rivera, Finance"; a hidden secret by its name alone, never its value) and each

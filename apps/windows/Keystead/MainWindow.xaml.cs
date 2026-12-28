@@ -559,8 +559,20 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // Alt+Left and Alt+Right, or a keyboard's own Back and Forward keys.
+        var back = (Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Left) || e.Key == Key.BrowserBack;
+        var forward = (Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Right) || e.Key == Key.BrowserForward;
         if (model.Phase != Phase.Unlocked)
         {
+            if (back)
+            {
+                GoBackInSetup();
+            }
+            else if (forward)
+            {
+                GoForwardInSetup();
+            }
+            e.Handled = back || forward;
             return;
         }
         // A question or a list to pick from is in front: it takes the keys.
@@ -568,15 +580,15 @@ public partial class MainWindow : Window
         {
             return;
         }
-        // Back and forward through the logins shown, as File Explorer goes back: Alt+Left and
-        // Alt+Right, or a keyboard's own Back and Forward keys. They wait while one is edited.
-        if ((Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Left) || e.Key == Key.BrowserBack)
+        // Back and forward through the logins shown, as File Explorer goes back. They wait
+        // while one is edited.
+        if (back)
         {
             model.GoBack();
             e.Handled = true;
             return;
         }
-        if ((Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Right) || e.Key == Key.BrowserForward)
+        if (forward)
         {
             model.GoForward();
             e.Handled = true;
@@ -710,10 +722,54 @@ public partial class MainWindow : Window
         model.Phase = Phase.NewServer;
     }
 
-    private void BackClicked(object sender, RoutedEventArgs e)
+    private void BackClicked(object sender, RoutedEventArgs e) => GoBackInSetup();
+
+    private void GoBackInSetup()
     {
-        model.Message = null;
-        model.Phase = Phase.Welcome;
+        ForgetChoicePasswords();
+        model.GoBackInSetup();
+    }
+
+    /// To the setup page last gone back from, as it was left; to choosing how to unlock as the
+    /// form's Continue does, which checks what's typed again.
+    private void GoForwardInSetup()
+    {
+        if (model.SetupForward is not { } next)
+        {
+            return;
+        }
+        if (next != Phase.ChooseUnlock)
+        {
+            model.Message = null;
+            model.Phase = next;
+            return;
+        }
+        var goOn = model.Phase switch
+        {
+            Phase.JoinTeam => JoinButton,
+            Phase.NewServer => SetUpButton,
+            Phase.AddThisPc => AddThisPcButton,
+            Phase.Recover => RecoverButton,
+            Phase.RecoverWithHelp => RecoverWithHelpButton,
+            _ => null,
+        };
+        if (goOn is { IsEnabled: true })
+        {
+            goOn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+    }
+
+    /// A mouse's back and forward buttons while setting up; the unlocked page has its own.
+    private void WindowMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.XButton1)
+        {
+            GoBackInSetup();
+        }
+        else if (e.ChangedButton == MouseButton.XButton2)
+        {
+            GoForwardInSetup();
+        }
     }
 
     // MARK: Adding this PC, or another device
@@ -902,11 +958,12 @@ public partial class MainWindow : Window
         // A kit that brings nothing back says so here, before choosing how to unlock.
         RecoverButton.IsEnabled = false;
         RecoverRing.Visibility = Visibility.Visible;
+        var page = model.SetupPage;
         var kit = await model.CheckRecoveryKitAsync(RecoverServer.Text, RecoverOwner.Text, RecoverWords.Words);
         RecoverRing.Visibility = Visibility.Collapsed;
         RecoverFormChanged(null, EventArgs.Empty);
-        // Unless they went back meanwhile.
-        if (kit is null || model.Phase != Phase.Recover)
+        // Unless they went back meanwhile, even if they've come to the page again.
+        if (kit is null || model.SetupPage != page)
         {
             return;
         }
@@ -1180,7 +1237,8 @@ public partial class MainWindow : Window
             Phase.Recover => RecoverServer,
             Phase.RecoverWithHelp => RecoveryLine,
             Phase.Locked => LockUnlock.AsksPassword ? null : LockUnlock.Button,
-            Phase.ChooseUnlock => model.Tpm != TpmState.Ready ? CheckTpmButton : model.HelloAvailable ? ChooseHello : ChoicePassword.Box,
+            Phase.ChooseUnlock when model.Tpm != TpmState.Ready => model.CanGoWithoutTpm ? AlonePassword.Box : CheckTpmButton,
+            Phase.ChooseUnlock => model.HelloAvailable ? ChooseHello : ChoicePassword.Box,
             Phase.Unlocked => SearchBox,
             _ => null,
         };

@@ -229,6 +229,16 @@ final class AppModel {
         case start, join, setUp, addThisMac, recover, recoverWithHelp
         /// After a form: how this Mac will unlock, then setting it up as the form says.
         indirect case unlock(WelcomePage)
+
+        /// Where the page's Back button goes; the choices have none.
+        var back: WelcomePage? {
+            switch self {
+            case .start: nil
+            case .join, .setUp, .addThisMac, .recover: .start
+            case .recoverWithHelp: .recover
+            case .unlock(let form): form
+            }
+        }
     }
 
     /// The choices, unless a Debug build was launched with `-welcome` and a page: `join`,
@@ -385,7 +395,18 @@ final class AppModel {
     }
 
     private(set) var phase: Phase
-    var welcomePage = AppModel.initialWelcomePage
+    var welcomePage = AppModel.initialWelcomePage {
+        didSet {
+            if welcomePage != oldValue { noteWelcomePage(after: oldValue) }
+        }
+    }
+    /// The welcome pages gone back from, the next one forward last.
+    private var pagesAhead: [WelcomePage] = []
+    /// Counts the welcome pages shown, so what waited on something can tell if its page was
+    /// left.
+    @ObservationIgnored private(set) var welcomePagesShown = 0
+    /// Goes up when Forward goes on from a form, whose fields only the window has.
+    private(set) var goesOnFromForm = 0
     private(set) var identity: Identity?
     /// A sync is under way.
     private(set) var isSyncing = false
@@ -614,6 +635,7 @@ final class AppModel {
             // Setting up that stops goes back to its form, whose fields the message is about.
             if message != nil, phase == .welcome, case .unlock(let form) = welcomePage {
                 welcomePage = form
+                pagesAhead = []
             }
         }
     }
@@ -1960,19 +1982,55 @@ final class AppModel {
         phase == .unlocked && editingItemID == nil && sheet == nil
     }
 
-    var canGoBack: Bool { canStep && backStep != nil }
-    var canGoForward: Bool { canStep && forwardStep != nil }
+    var canGoBack: Bool { canStep && backStep != nil || canTurnWelcomePage && welcomePage.back != nil }
+    var canGoForward: Bool { canStep && forwardStep != nil || canTurnWelcomePage && !pagesAhead.isEmpty }
 
-    /// Back (⌘[): the login shown before.
+    /// Back (⌘[): the login shown before; while setting up, as the page's Back button.
     func goBack() {
+        if phase == .welcome {
+            guard canTurnWelcomePage, let back = welcomePage.back else { return }
+            dismissMessage()
+            welcomePage = back
+            return
+        }
         noteVisit()
         if canStep, let step = backStep { go(to: step) }
     }
 
-    /// Forward (⌘]): the login gone back from.
+    /// Forward (⌘]): the login gone back from; while setting up, the page, until another
+    /// way is taken. Choosing how to unlock is gone on to as the form's Continue does, which
+    /// checks what's typed again.
     func goForward() {
+        if phase == .welcome {
+            guard canTurnWelcomePage, let next = pagesAhead.last else { return }
+            if case .unlock = next {
+                goesOnFromForm += 1
+            } else {
+                dismissMessage()
+                welcomePage = next
+            }
+            return
+        }
         noteVisit()
         if canStep, let step = forwardStep { go(to: step) }
+    }
+
+    /// While waiting on someone, Cancel gives something up, so Back leaves it alone.
+    private var canTurnWelcomePage: Bool {
+        phase == .welcome && sheet == nil && joiningCode == nil && recoveryClaim == nil
+            && !recoveryNeedsFinishing
+    }
+
+    /// Keeps the pages gone back from as the page changes.
+    private func noteWelcomePage(after before: WelcomePage) {
+        welcomePagesShown += 1
+        if before.back == welcomePage {
+            pagesAhead.append(before)
+        } else if pagesAhead.last == welcomePage {
+            pagesAhead.removeLast()
+        } else {
+            pagesAhead = []
+        }
     }
 
     /// Shows a step's login in the list it was shown in, if that list still has it;

@@ -172,10 +172,17 @@ public partial class MainWindow
         if (model.Tpm == TpmState.Ready)
         {
             OpenUnlockChoice();
-            return;
         }
-        ShowTpm();
-        ShowPasswordForms();
+        else
+        {
+            ShowTpm();
+            ShowPasswordForms();
+        }
+        // The button lost the keyboard while it checked; unless they've gone on to type.
+        if (!NoTpmPanel.IsKeyboardFocusWithin)
+        {
+            FocusFirstField();
+        }
     }
 
     private void TpmHelpClicked(object sender, RoutedEventArgs e) => model.OpenTpmHelp();
@@ -250,12 +257,6 @@ public partial class MainWindow
                 + "account back."
             : "Only this password will unlock Keystead on this PC. Forgot it? Your Recovery Kit brings your account back.",
             false);
-    }
-
-    private void UnlockChoiceBackClicked(object sender, RoutedEventArgs e)
-    {
-        ForgetChoicePasswords();
-        model.LeaveUnlockChoice();
     }
 
     private async void UnlockChoiceClicked(object sender, RoutedEventArgs e)

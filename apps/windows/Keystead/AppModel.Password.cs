@@ -154,13 +154,15 @@ internal sealed partial class AppModel
         Message = null;
         await CheckHelloAsync();
         unlockForm = Phase;
+        var page = SetupPage;
         unlockAction = action;
         UnlockActionName = actionName;
         unlockServer = server;
         unlockNewTeam = newTeam;
         unlockOwnerRecovering = ownerRecovering;
         await CheckTpmAsync();
-        if (Phase == unlockForm)
+        // Unless they went back meanwhile, even if they've come to the form again.
+        if (page == SetupPage)
         {
             Phase = Phase.ChooseUnlock;
         }
@@ -195,13 +197,6 @@ internal sealed partial class AppModel
                 Phase = unlockForm;
             }
         }
-    }
-
-    /// Back to the setup form, as it was.
-    public void LeaveUnlockChoice()
-    {
-        Message = null;
-        Phase = unlockForm;
     }
 
     // MARK: Making this PC's keys

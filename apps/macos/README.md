@@ -261,7 +261,10 @@ account back on a new Mac with a Recovery Kit.
   window, go through the logins shown, each in the list it was
   shown in: a click in the list, a link followed, quick search or the menu bar. Logins
   deleted or no longer shared since are passed over; while a login is edited, or a sheet
-  is up, they wait. Locking forgets them.
+  is up, they wait. Locking forgets them. While setting up, the same go through its pages:
+  Back as the page's Back button does, and Forward to the page gone back from, or on to
+  choosing how to unlock as the form's Continue does. A page that waits has Cancel instead,
+  which gives something up, so they leave it alone.
 - **Archive:** a login whose account is no longer in use, closed or blocked by its admin,
   can be archived rather than deleted: Archive… in the toolbar (the archive box), the
   Login menu, the right-click menu or the pane shown with several selected, for one or
