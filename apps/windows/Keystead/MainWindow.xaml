@@ -1997,20 +1997,6 @@
                                             <TextBlock Style="{StaticResource SectionFoot}"
                                                        Text="Shown and searched like the name. Keep secrets in the notes or custom fields." />
     
-                                            <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
-                                            <Border Style="{StaticResource Card}">
-                                                <StackPanel>
-                                                    <ItemsControl x:Name="RelatedList" ItemsSource="{Binding Related}" Focusable="False"
-                                                                  ItemTemplate="{StaticResource EditedRelatedTemplate}" />
-                                                    <Grid Style="{StaticResource EditRow}">
-                                                        <Button x:Name="AddRelatedButton" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                                Margin="0,0,4,0" Content="Add related login…" Click="AddRelatedClicked"
-                                                                IsEnabled="{Binding CanAddRelated}" />
-                                                    </Grid>
-                                                </StackPanel>
-                                            </Border>
-                                            <TextBlock x:Name="RelatedFoot" Style="{StaticResource SectionFoot}" />
-    
                                             <TextBlock Text="Notes" Style="{StaticResource SectionTitle}" />
                                             <Border Style="{StaticResource Card}">
                                                 <Grid Style="{StaticResource EditRow}">
@@ -2028,6 +2014,20 @@
                                             </Border>
                                             <TextBlock Style="{StaticResource SectionFoot}"
                                                        Text="Hidden until shown, like the password, and not searched." />
+    
+                                            <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
+                                            <Border Style="{StaticResource Card}">
+                                                <StackPanel>
+                                                    <ItemsControl x:Name="RelatedList" ItemsSource="{Binding Related}" Focusable="False"
+                                                                  ItemTemplate="{StaticResource EditedRelatedTemplate}" />
+                                                    <Grid Style="{StaticResource EditRow}">
+                                                        <Button x:Name="AddRelatedButton" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                Margin="0,0,4,0" Content="Add related login…" Click="AddRelatedClicked"
+                                                                IsEnabled="{Binding CanAddRelated}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock x:Name="RelatedFoot" Style="{StaticResource SectionFoot}" />
     
                                             <TextBlock Text="Sharing" Style="{StaticResource SectionTitle}" />
                                             <Border Style="{StaticResource Card}">

@@ -1771,7 +1771,6 @@ private struct LoginDetail: View {
                     .frame(minHeight: loginRowHeight)
                 }
             }
-            RelatedSection(model: model, item: item)
             Section("Notes") {
                 LinesRow {
                     if showsNotes {
@@ -1790,6 +1789,7 @@ private struct LoginDetail: View {
                 }
                 .frame(minHeight: loginRowHeight)
             }
+            RelatedSection(model: model, item: item)
             LoginPlace(item: item)
             if let error {
                 Text(error)
@@ -3041,8 +3041,8 @@ private struct LoginEditor: View {
                 }
             }
             DescriptionField(description: $description, typing: $typingLines)
-            RelatedEditor(model: model, item: item, related: $related, enabled: canRelate)
             NotesField(notes: $notes, typing: $typingLines, shown: $showsNotes)
+            RelatedEditor(model: model, item: item, related: $related, enabled: canRelate)
             LoginPlace(item: item)
         }
         .formStyle(.grouped)

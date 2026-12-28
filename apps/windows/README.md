@@ -96,7 +96,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   a code or link by email, or an account such as Google, with that mailbox's or
   account's login), the password with what it's called and Generate (its length and
   characters kept per PC in `generator.json`), the one-time code's secret, custom fields,
-  the description, related logins and the notes, hidden until shown. The list that
+  the description, the notes, hidden until shown, and related logins. The list that
   chooses a related login, or the login of the mailbox or account it signs in with,
   searches as quick search does, the typed letters in bold, the best match first and
   chosen as it's typed, so Enter takes it; a related login chosen gets a row whose label

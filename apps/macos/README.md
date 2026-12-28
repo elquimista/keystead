@@ -238,7 +238,7 @@ account back on a new Mac with a Recovery Kit.
   in when they save them.
 - **Related logins:** a login can link other logins it goes with, each with a label: the
   VoIP account its phone number is on, or the mailbox its recovery email is. While
-  editing, Related, under the description, has a row for each, its label typed on the
+  editing, Related, under the notes, has a row for each, its label typed on the
   left, as a custom field's name is, the login in a pop-up on the right with Choose
   Another Login…, and remove; Add Related Login… opens the list of your logins, searched,
   without those already related; the one chosen gets a row whose label has the keyboard,
