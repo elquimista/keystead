@@ -528,8 +528,28 @@ private struct Sidebar: View {
                     .tag(AppModel.Section.groups)
             }
         }
+        // The rows have menus of their own; this is for the double-click.
+        .contextMenu(forSelectionType: AppModel.Section.self) { _ in
+        } primaryAction: { rows in
+            // The list counts Return as one too, which opens nothing in a sidebar.
+            guard rows.count == 1, let row = rows.first, NSApp.currentEvent?.type != .keyDown else { return }
+            openOrClose(row)
+        }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
             openWithArrow(right: press.key == .rightArrow, all: press.modifiers.contains(.option)) ? .handled : .ignored
+        }
+    }
+
+    /// Double-clicking a folder that holds others, or Archive over archived folders, opens or
+    /// closes it, as its triangle does; with ⌥, those inside it too.
+    private func openOrClose(_ row: AppModel.Section) {
+        if row == .archive {
+            guard !model.archivedFolderRoots.isEmpty else { return }
+            FolderTriangle.press { _ in model.showsArchivedFolders.toggle() }
+        } else if let folder = row.folderName,
+            model.folders.contains(where: { $0.hasPrefix(folder + FolderNode.separator) })
+        {
+            FolderTriangle.press { model.open(folder, !model.expandedFolders.contains(folder), all: $0) }
         }
     }
 

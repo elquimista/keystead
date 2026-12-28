@@ -23,6 +23,7 @@
             <EventSetter Event="Drop" Handler="NavDrop" />
             <!-- A folder you manage drags onto another, or onto the Folders heading. -->
             <EventSetter Event="PreviewMouseLeftButtonDown" Handler="NavDragPressed" />
+            <EventSetter Event="MouseDoubleClick" Handler="NavDoubleClicked" />
             <!-- A folder's menu, made when it opens (see MainWindow.Folders.cs). -->
             <Setter Property="ContextMenu">
                 <Setter.Value>

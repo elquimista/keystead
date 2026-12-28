@@ -179,8 +179,8 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   you manage too, and the dialog says what's forgotten from To change). Share… lists who's
   in it and its groups with their roles, which its managers change or take away; anyone
   can leave. Folders inside folders show as a tree (`AppModel.FolderTree.cs`), each inside
-  the one it's in, with a chevron to open it, as Windows 11's navigation view has; Right
-  and Left open and close the one selected. They start closed, and those you open stay
+  the one it's in, with a chevron to open it, as Windows 11's navigation view has; a
+  double-click opens and closes one too, and Right and Left the one selected. They start closed, and those you open stay
   open after locking and restarting, kept in `settings.json` by folder ID, never by name.
   Showing a folder, such as one just made inside another, opens those it's inside. A level
   that's no folder of its own, as older imports left above the folders they made, shows
@@ -638,7 +638,7 @@ and prints each step: `ok`, or `FAILED` (exit code 1).
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
 the clipboard. What's added or changed there stays until the window closes. It has the notification icon and quick search too,
-with its window's settings, so try them there. `--demo
+with its window's settings, so try them there. `--demo nested` has folders inside folders. `--demo
 --autolocktest` writes the time since the window was last used to stderr every second and
 locks after 5 seconds of it, as the Mac's `-autoLockTest` does. `--nohello` runs the app as
 on a PC without Windows Hello, so setting up with a throwaway server offers the Keystead

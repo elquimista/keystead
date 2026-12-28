@@ -143,6 +143,8 @@ public partial class App : Application
                 Dispatcher.InvokeAsync(async () => Shutdown(await EditCheck.RunAsync(Console.WriteLine) ? 0 : 1));
                 break;
             case ["--demo"]:
+            case ["--demo", "nested"]:
+                DemoLogins.Nested = e.Args.Contains("nested");
                 var demo = new AppModel();
                 var demoWindow = new MainWindow(demo, live: false);
                 demoWindow.Show();

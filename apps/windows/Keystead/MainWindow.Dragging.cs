@@ -362,6 +362,23 @@ public partial class MainWindow
         }
     }
 
+    /// Double-clicking a folder that holds others, or Archive, opens or closes it, as its
+    /// chevron does. Not on the chevron itself, where each of the two clicks counts.
+    private void NavDoubleClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || Keyboard.Modifiers != ModifierKeys.None
+            || sender is not ListViewItem { DataContext: NavEntry { Fold: { } fold } entry }
+            || e.OriginalSource is DependencyObject pressed && FindParent<Button>(pressed) is not null)
+        {
+            return;
+        }
+        // The second press doesn't start a drag as well.
+        navDragStart = null;
+        navDragEntry = null;
+        Fold(entry, !fold.Expanded);
+        e.Handled = true;
+    }
+
     /// Opens or closes a folder, or Archive over the archived folders.
     private void Fold(NavEntry entry, bool open)
     {

@@ -106,9 +106,11 @@ account back on a new Mac with a Recovery Kit.
   the sidebar. New Folder Inside… (a folder's right-click menu) makes one that starts out
   shared like its parent, or private. After that each folder has its own access: sharing
   one never shares another, and the Access sheet says so. Folders start collapsed in the
-  sidebar, as Finder's do, so a new team's or an import's many folders don't fill it;
-  what you open stays open after relaunching, including a level that only holds folders,
-  as older imports made: Keystead keeps folder IDs for it, never names, which are encrypted.
+  sidebar, as Finder's do, so a new team's or an import's many folders don't fill it. Click
+  a folder's triangle, double-click the folder or press → to open it, and the same or ← to
+  close it; with ⌥, the folders inside it too. What you open stays open after relaunching,
+  including a level that only holds folders, as older imports made: Keystead keeps folder
+  IDs for it, never names, which are encrypted.
   Showing a folder, such as one just made inside another, opens the folders above it.
   Importing makes every level a folder, including one that only holds folders, as
   Passbolt's can. A level an older import left without a folder of its own still shows,
