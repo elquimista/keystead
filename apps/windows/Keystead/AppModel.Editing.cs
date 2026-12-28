@@ -42,6 +42,7 @@ internal sealed partial class AppModel
     private LoginRow? newRow;
     /// What was selected before a new login was started, put back if it's dropped.
     private string? selectedBeforeNew;
+    private bool nonePickedBeforeNew;
     /// A login to select after the next reload, such as one just added.
     private string? selectAfterReload;
 
@@ -336,6 +337,7 @@ internal sealed partial class AppModel
             Notify(nameof(Search));
         }
         selectedBeforeNew = selected?.Id;
+        nonePickedBeforeNew = nonePicked;
         var item = new ItemSummary(
             Id: LoginEditor.NewLoginId, Folder: folder, Name: "", Username: "", Url: "", Owner: null,
             SharedWith: [], SharedWithGroups: [], SharedWithMe: false, Role: Role.Manage,
@@ -382,6 +384,7 @@ internal sealed partial class AppModel
         if (wasNew)
         {
             selectAfterReload = selectedBeforeNew;
+            nonePicked = nonePickedBeforeNew;
             Refilter();
         }
         else

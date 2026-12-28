@@ -44,6 +44,11 @@ public partial class MainWindow
         dragStart = null;
         dragRow = null;
         pressedInSelection = false;
+        if (Keyboard.Modifiers == ModifierKeys.None && IsBelowRows(LoginList, e))
+        {
+            model.Deselect();
+            return;
+        }
         if (model.Editor is not null || Ancestor<ListViewItem>(e.OriginalSource as DependencyObject) is not { DataContext: LoginRow row } item)
         {
             return;

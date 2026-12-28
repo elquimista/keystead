@@ -235,6 +235,7 @@ internal sealed partial class AppModel
             using (BatchChanges())
             {
                 severalFolders = [.. folders.Select(entry => entry.Folder!)];
+                nonePicked = false;
                 if (!folders.Contains(section!))
                 {
                     Set(ref section, folders.Contains(clicked) ? clicked : folders[^1], nameof(Section));
@@ -252,6 +253,7 @@ internal sealed partial class AppModel
         // The same place, now on its own: listed again for it alone.
         if (alone)
         {
+            nonePicked = false;
             Refilter();
         }
     }

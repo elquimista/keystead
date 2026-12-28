@@ -185,6 +185,63 @@ internal static class EditCheck
         Check(before is not null && model.Selected?.Name == before && model.Rows.All(row => row.Id != LoginEditor.NewLoginId),
             "Cancel on a new login drops it and selects what was selected");
 
+        // None selected, as a click below the last login leaves it.
+        void Reload() => model.RefilterForMeasure();
+        model.Deselect();
+        Reload();
+        Check(model.Selected is null && model.Rows.Count > 0, "a click below the last login selects none, and none stays so as the list reloads");
+        model.NewLogin();
+        await Settle();
+        model.StopEditing();
+        Check(model.Selected is null, "also after a new login is started and dropped");
+        model.Selected = Row("GitHub");
+        Reload();
+        Check(model.Selected?.Name == "GitHub", "one picked after it stays selected");
+        await model.EditAsync();
+        model.Deselect();
+        Check(model.Editor is null && model.Selected is null, "with one edited but not changed, editing ends");
+        model.Selected = Row("GitHub");
+        await model.EditAsync();
+        model.Editor!.Description = "Changed";
+        model.Deselect();
+        Check(model.LeavingAsked is not null && model.Selected?.Name == "GitHub", "with changes, it asks first");
+        await model.AnswerLeavingAsync(model.LeavingAsked!, LeavingAnswer.Cancel);
+        Check(model.Editor is { Changed: true } && model.Selected?.Name == "GitHub", "Cancel keeps editing");
+        model.Deselect();
+        await model.AnswerLeavingAsync(model.LeavingAsked!, LeavingAnswer.DontSave);
+        Reload();
+        Check(model.Editor is null && model.Selected is null, "Don't save goes on to none");
+        model.SelectRows([.. model.Rows.Take(3)]);
+        model.Deselect();
+        Reload();
+        Check(!model.HasSeveral && model.Selected is null, "several selected are let go too");
+        model.Search = "github";
+        Check(model.Selected?.Name == "GitHub", "a search then picks its first login, as before");
+        model.Search = "";
+
+        // The same in People and Groups, which a sync reloads too.
+        model.Section = Place(NavKind.People);
+        await model.ReloadPeopleAsync();
+        var picked = model.SelectedPerson;
+        model.Deselect();
+        await model.ReloadPeopleAsync();
+        Check(picked is not null && model.SelectedPerson is null && model.PeopleRows.Count > 1,
+            "a click below the last person selects none, and none stays so as People reloads");
+        model.PeopleSearch = model.PeopleRows[1].Name;
+        Check(model.SelectedPerson is not null, "a search there picks its first");
+        model.PeopleSearch = "";
+        model.Section = Place(NavKind.Groups);
+        await model.ReloadPeopleAsync();
+        var group = model.SelectedGroup;
+        model.Deselect();
+        await model.ReloadPeopleAsync();
+        Check(group is not null && model.SelectedGroup is null && model.SelectedPerson is not null,
+            "in Groups too, leaving who's selected in People");
+        model.Section = Place(NavKind.People);
+        model.Section = Place(NavKind.Groups);
+        await model.ReloadPeopleAsync();
+        Check(model.SelectedGroup is not null, "coming back to it picks its first, as before");
+
         // In a folder: a new login goes in it.
         model.Section = model.Sections.First(entry => entry.Folder == "Databases");
         model.NewLogin();
@@ -236,6 +293,10 @@ internal static class EditCheck
         model.DeletedSearch = "vpn";
         Check(model.DeletedRows.Count == 1 && model.DeletedRows[0].Name == "Old VPN", "it searches its own list");
         model.DeletedSearch = "";
+        model.Deselect();
+        await model.ReloadDeletedAsync();
+        Check(model.SelectedDeleted is null && model.DeletedRows.Count > 1,
+            "a click below its last login selects none, and none stays so as it reloads");
         model.SelectedDeleted = model.DeletedRows.First(row => row.Name == "Office router");
         await model.RecoverSelectedAsync();
         Check(model.ShowsLogins && model.Selected?.Name == "Office router" && model.Selected.Item.Folder == "Finance",

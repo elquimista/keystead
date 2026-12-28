@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 
 namespace Keystead;
 
@@ -19,6 +20,12 @@ public partial class MainWindow
             return;
         }
         var picked = LoginList.SelectedItems.OfType<LoginRow>().ToHashSet();
+        if (picked.Count == 0)
+        {
+            // A Ctrl-click on the only one selected: once the list is done with it.
+            Dispatcher.BeginInvoke(model.Deselect);
+            return;
+        }
         model.SelectRows([.. model.Rows.Where(picked.Contains)]);
     }
 
@@ -29,8 +36,40 @@ public partial class MainWindow
             return;
         }
         var picked = DeletedList.SelectedItems.Cast<DeletedRow>().ToHashSet();
+        if (picked.Count == 0)
+        {
+            Dispatcher.BeginInvoke(model.Deselect);
+            return;
+        }
         model.SelectDeletedRows([.. model.DeletedRows.Where(picked.Contains)]);
     }
+
+    /// People and Groups, whose selection is bound to the model's: only a Ctrl-click on the one
+    /// selected is seen to here, as in the lists of logins, not the model clearing it, as
+    /// locking does.
+    private void TeamListSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.Control && sender is ListView { SelectedItems.Count: 0 } list && Clicked(list, e))
+        {
+            Dispatcher.BeginInvoke(model.Deselect);
+        }
+    }
+
+    /// A press below the last row of Recently deleted, People or Groups, as in the logins' list.
+    private void ListMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.None && IsBelowRows((ListView)sender, e))
+        {
+            model.Deselect();
+        }
+    }
+
+    /// Whether a press is on the empty space below a list's last row, which selects none, as in
+    /// File Explorer; not in the thin gaps between rows, nor on the scroll bar.
+    private static bool IsBelowRows(ListView list, MouseButtonEventArgs e) =>
+        list.ItemContainerGenerator.ContainerFromIndex(list.Items.Count - 1) is ListViewItem last
+            && e.GetPosition(last).Y > last.ActualHeight
+            && Ancestor<ScrollBar>(e.OriginalSource as DependencyObject) is null;
 
     /// Whether a change of selection came from a click or a key, rather than the list being
     /// given new rows, which drops those it no longer has; the model then picks again.

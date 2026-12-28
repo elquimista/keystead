@@ -210,7 +210,8 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   `--check` makes a folder, shares it, makes one inside it, renames both, changes a role,
   has the guest leave, and deletes both.
 - **Several at once**, as on the Mac (`AppModel.Several.cs`, `MainWindow.Several.cs`):
-  Ctrl- and Shift-clicks (and Ctrl+A) select several logins, and the pane beside the list
+  Ctrl- and Shift-clicks (and Ctrl+A) select several logins, a click below the last one
+  selects none (in every list, as in File Explorer), and the pane beside the list
   says how many, with Share…, Move to folder…, Archive… (Unarchive when they're all
   archived), Icon (Use site icons, Paste image, Reset icons) and Delete…, one under
   another; the right-click menu has them too, and the Delete key deletes them. Each acts on

@@ -878,6 +878,9 @@ final class AppModel {
     func selectInList(_ ids: Set<ItemSummary.ID>) {
         let before = selectedItemIDs
         selectedItemIDs = ids
+        // None, after a click below the last login: none comes back either, as Password
+        // Health's does once its check is done.
+        if ids.isEmpty { selectedBySection[section ?? .allLogins] = [] }
         guard ids != before, let editing = editingItemID, ids != [editing] else { return }
         clickedAway { [self] in selectedItemIDs = before }
     }

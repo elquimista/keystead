@@ -66,6 +66,7 @@ internal sealed partial class AppModel
             // Going to another place alone.
             using (BatchChanges())
             {
+                nonePicked = false;
                 ForgetSeveralFolders();
                 Set(ref section, value);
                 Notify(nameof(IsAccountPage));
@@ -115,6 +116,7 @@ internal sealed partial class AppModel
         set
         {
             Set(ref search, value);
+            nonePicked = false;
             if (IsAccountPage && value.Length > 0)
             {
                 Section = Sections.FirstOrDefault();
@@ -196,6 +198,10 @@ internal sealed partial class AppModel
                         }
                     });
                 }
+            }
+            if (value is not null && ShowsLogins)
+            {
+                nonePicked = false;
             }
             // The details first, so the window shows the new login with them.
             selected = value;
@@ -606,7 +612,8 @@ internal sealed partial class AppModel
         {
             Several = [];
         }
-        Selected = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep)) ?? newRows.FirstOrDefault();
+        Selected = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep))
+            ?? (nonePicked && ShowsLogins ? null : newRows.FirstOrDefault());
     }
 
     /// Rows by login, kept while the login stays the same: a sync or a search then keeps the
@@ -1080,6 +1087,7 @@ internal sealed partial class AppModel
         abilitiesVerified = false;
         keepsDeleted = null;
         selectAfterReload = null;
+        nonePicked = false;
         ForgetVisits();
         clipboard.ClearNow();
         ForgetCopied();

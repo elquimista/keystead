@@ -2054,6 +2054,7 @@
                             <Grid>
                                 <ListView x:Name="DeletedList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding DeletedRows}"
                                          SelectionMode="Extended" SelectionChanged="DeletedListSelectionChanged"
+                                         PreviewMouseLeftButtonDown="ListMouseDown"
                                          ItemContainerStyle="{StaticResource DeletedItem}"
                                          Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                          VirtualizingPanel.IsVirtualizing="True"
@@ -2181,7 +2182,8 @@
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ListView x:Name="PeopleList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding PeopleRows}"
-                                     SelectedItem="{Binding SelectedPerson}"
+                                     SelectedItem="{Binding SelectedPerson}" SelectionChanged="TeamListSelectionChanged"
+                                     PreviewMouseLeftButtonDown="ListMouseDown"
                                      ItemContainerStyle="{StaticResource TeamItem}"
                                      Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -2274,7 +2276,8 @@
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ListView x:Name="GroupList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding GroupRows}"
-                                     SelectedItem="{Binding SelectedGroup}"
+                                     SelectedItem="{Binding SelectedGroup}" SelectionChanged="TeamListSelectionChanged"
+                                     PreviewMouseLeftButtonDown="ListMouseDown"
                                      ItemContainerStyle="{StaticResource TeamItem}"
                                      Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"

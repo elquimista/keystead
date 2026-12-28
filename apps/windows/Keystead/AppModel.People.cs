@@ -34,7 +34,14 @@ internal sealed partial class AppModel
     public PersonRow? SelectedPerson
     {
         get => selectedPerson;
-        set => Set(ref selectedPerson, value);
+        set
+        {
+            if (value is not null && IsPeoplePage)
+            {
+                nonePicked = false;
+            }
+            Set(ref selectedPerson, value);
+        }
     }
 
     private string peopleSearch = "";
@@ -44,6 +51,7 @@ internal sealed partial class AppModel
         set
         {
             Set(ref peopleSearch, value);
+            nonePicked = false;
             RefilterPeople();
         }
     }
@@ -66,7 +74,14 @@ internal sealed partial class AppModel
     public GroupRow? SelectedGroup
     {
         get => selectedGroup;
-        set => Set(ref selectedGroup, value);
+        set
+        {
+            if (value is not null && IsGroupsPage)
+            {
+                nonePicked = false;
+            }
+            Set(ref selectedGroup, value);
+        }
     }
 
     private string groupsSearch = "";
@@ -76,6 +91,7 @@ internal sealed partial class AppModel
         set
         {
             Set(ref groupsSearch, value);
+            nonePicked = false;
             RefilterGroups();
         }
     }
@@ -149,7 +165,8 @@ internal sealed partial class AppModel
         PeopleEmptyText = words.Length > 0 ? $"No one matches “{peopleSearch.Trim()}”"
             : peopleProblem.Length > 0 ? $"Couldn't get the team from the server ({peopleProblem})."
             : "";
-        SelectedPerson = rows.FirstOrDefault(row => row.Key == keep) ?? rows.FirstOrDefault();
+        SelectedPerson = rows.FirstOrDefault(row => row.Key == keep)
+            ?? (nonePicked && IsPeoplePage ? null : rows.FirstOrDefault());
     }
 
     /// A single-use invite for someone the team will see as `name`, to send them; null,
@@ -326,7 +343,8 @@ internal sealed partial class AppModel
                 ? "No groups yet. Make one for a team or a role, like Engineering or Support, then share folders and "
                     + "logins with everyone in it at once. People added to it later get them too."
                 : "No groups yet. The owner makes them.";
-        SelectedGroup = rows.FirstOrDefault(row => row.Group.Id == keep) ?? rows.FirstOrDefault();
+        SelectedGroup = rows.FirstOrDefault(row => row.Group.Id == keep)
+            ?? (nonePicked && IsGroupsPage ? null : rows.FirstOrDefault());
     }
 
     public bool GroupExists(string name) => groups.Any(group => group.Name == name.Trim());

@@ -39,6 +39,10 @@ internal sealed partial class AppModel
             {
                 return;
             }
+            if (value is not null && IsDeletedPage)
+            {
+                nonePicked = false;
+            }
             selectedDeleted = value;
             ShowDeletedDetails();
             Notify(nameof(SelectedDeleted));
@@ -58,6 +62,7 @@ internal sealed partial class AppModel
     {
         if (picked.Count > 1)
         {
+            nonePicked = false;
             SeveralDeleted = picked;
             SelectedDeleted = null;
             return;
@@ -74,6 +79,7 @@ internal sealed partial class AppModel
         set
         {
             Set(ref deletedSearch, value);
+            nonePicked = false;
             RefilterDeleted();
         }
     }
@@ -177,7 +183,8 @@ internal sealed partial class AppModel
             return;
         }
         SeveralDeleted = [];
-        SelectedDeleted = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep)) ?? newRows.FirstOrDefault();
+        SelectedDeleted = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep))
+            ?? (nonePicked && IsDeletedPage ? null : newRows.FirstOrDefault());
     }
 
     private static bool Matches(DeletedLogin login, string word) =>

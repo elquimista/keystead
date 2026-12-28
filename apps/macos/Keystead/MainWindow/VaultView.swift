@@ -425,30 +425,6 @@ private class BehindList: NSView {
     }
 }
 
-/// Keeps a list's selection when a click lands on blank space below its rows, as Mail's,
-/// Notes' and Contacts' lists do: what's selected is what the pane beside it shows. ⌘-click
-/// can't empty it either; code still can. SwiftUI has no setting for this, so it's AppKit's,
-/// set on the table under the list this sits behind.
-private struct KeepsSelectionOnBlankClicks: NSViewRepresentable {
-    func makeNSView(context: Context) -> Finder {
-        Finder()
-    }
-
-    func updateNSView(_ view: Finder, context: Context) {}
-
-    final class Finder: BehindList {
-        private var watching: NSKeyValueObservation?
-
-        override func found(_ table: NSTableView) {
-            table.allowsEmptySelection = false
-            // SwiftUI turns it back on each time it updates the list.
-            watching = table.observe(\.allowsEmptySelection) { table, _ in
-                if table.allowsEmptySelection { table.allowsEmptySelection = false }
-            }
-        }
-    }
-}
-
 /// The detail pane with nothing picked: its message over an empty page like the ones shown
 /// when something is, so the pane and its toolbar look the same either way. Over a column
 /// with no scrolling page, macOS gives the toolbar a background and a line.
@@ -1402,7 +1378,6 @@ private struct LoginList: View {
                 }
             }
         }
-        .background(KeepsSelectionOnBlankClicks())
         .background(CopiesWithReturn(model: model))
         .background(ListPlace(
             model: model, section: section, selection: $selection, items: items,
@@ -4081,7 +4056,6 @@ private struct DeletedList: View {
             }
             .padding(.vertical, 3)
         }
-        .background(KeepsSelectionOnBlankClicks())
         .contextMenu(forSelectionType: DeletedLogin.ID.self) { ids in
             let chosen = model.recentlyDeleted.filter { ids.contains($0.id) }
             Button(chosen.count == 1 ? "Recover" : "Recover \(chosen.count) Logins") {
@@ -4286,7 +4260,6 @@ private struct PeopleList: View {
                 .tag(PeopleSelection.invite(invite.id))
             }
         }
-        .background(KeepsSelectionOnBlankClicks())
         // Over the list, like an empty login list's: a bottom inset with wrapping text
         // breaks the split view's layout, blanking the sidebar too.
         .overlay {
@@ -4768,7 +4741,6 @@ private struct GroupList: View {
                 .padding(.vertical, 3)
             }
         }
-        .background(KeepsSelectionOnBlankClicks())
         // Over the list, as in People.
         .overlay {
             if !search.trimmed.isEmpty && shown.isEmpty {

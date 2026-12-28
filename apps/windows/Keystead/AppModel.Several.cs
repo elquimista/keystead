@@ -50,6 +50,46 @@ internal sealed partial class AppModel
         ShowSeveral(picked);
     }
 
+    /// None is selected in the list shown because you clicked below its last row: it then stays
+    /// so as it reloads, rather than picking its first, until you pick one, search or go
+    /// elsewhere. The lists of logins, Recently deleted, People and Groups share it, as only
+    /// one of them shows.
+    private bool nonePicked;
+
+    /// Selects none in the list shown, as a click below its last row does. A login being
+    /// edited is left as by clicking another: asked first if it has changes.
+    public void Deselect()
+    {
+        if (editor is not null)
+        {
+            AfterEditing(Deselect, () => Notify(nameof(Selected)));
+            // Meanwhile the list shows the one edited as selected.
+            Notify(nameof(Selected));
+            return;
+        }
+        nonePicked = true;
+        if (IsDeletedPage)
+        {
+            SelectDeletedRows([]);
+            return;
+        }
+        if (IsPeoplePage)
+        {
+            SelectedPerson = null;
+            return;
+        }
+        if (IsGroupsPage)
+        {
+            SelectedGroup = null;
+            return;
+        }
+        if (several.Count > 0)
+        {
+            Several = [];
+        }
+        Selected = null;
+    }
+
     private void ShowSeveral(IReadOnlyList<LoginRow> picked)
     {
         using var _ = BatchChanges();

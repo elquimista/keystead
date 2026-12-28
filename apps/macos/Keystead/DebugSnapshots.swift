@@ -1362,7 +1362,6 @@ enum DebugSnapshots {
                 }
                 report += "\n"
             }
-            report += listsKeepingSelection(in: window)
             report += middleListScroll(in: window)
             report += columns(in: window)
             save(window, to: directory.appending(path: "\(name).png"))
@@ -2239,16 +2238,6 @@ enum DebugSnapshots {
         let end = max(0, document.frame.height - pane.contentView.bounds.height)
         pane.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? end : 0))
         pane.reflectScrolledClipView(pane.contentView)
-    }
-
-    /// Whether the middle column's list keeps its selection on a click on blank space.
-    private static func listsKeepingSelection(in window: NSWindow) -> String {
-        func tables(in view: NSView) -> [NSTableView] {
-            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
-        }
-        let middle = (window.contentView.map(tables) ?? []).filter { $0.convert($0.bounds, to: nil).minX > 100 }
-        guard !middle.isEmpty else { return "" }
-        return "  blank click keeps selection: \(middle.map { !$0.allowsEmptySelection })\n"
     }
 
     /// The middle column's table, beside the sidebar's.

@@ -24,7 +24,7 @@ account back on a new Mac with a Recovery Kit.
   search in it, and stays once the search is cancelled. Recently Deleted, People and
   Groups search their own lists. Escape cancels a search wherever the focus is in the
   window, not only in the field; while a login is edited, it's the editor's Cancel. A search's results start at the top; a search cancelled where it stays shows the
-  login picked from its results. As in Mail, a click on blank space in a list keeps what's selected, and switching
+  login picked from its results. A click below a list's last row selects none, as in Finder. Switching
   between sidebar rows keeps the login you have if the new list has it, or brings back
   the one you last had there. Each row's list stays scrolled to where you left it, and
   scrolls to a login it didn't have selected before. A login's page keeps its layout when
