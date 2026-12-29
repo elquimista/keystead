@@ -2,6 +2,31 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.59.0
+
+Search finds logins from every page, People and Groups included, and the Mac's Archive can be searched. The Windows app's login page is laid out like the Mac's, and editing a login takes less room in both apps. The server works as in 0.58.0, so updating it is optional.
+
+**Mac and Windows apps**
+
+- A search started in People or Groups now finds logins too, with the people and groups that match above them. Choosing a person or group opens it on its own page. Escape takes you back to where you started.
+- Searching the Archive also finds the logins in the folders archived under it.
+- When nothing matches in Recently Deleted or the Archive, Search All Logins looks for the same words in all your logins.
+- Editing a login no longer shows empty boxes for a description, notes or related logins it hasn't got. Buttons beside + Field add them, ready to type in.
+
+**Mac app**
+
+- The Archive, and each folder archived under it, now search their own logins. Before, a search there went to All Logins, which leaves archived logins out, so it never found one.
+- How many logins a list has shows under its title, or how many a search found.
+- In the narrowest window, Cancel is no longer cut off while you edit a login.
+
+**Windows app**
+
+- A login's page has its labels at the left and its values at the right, in the middle of the pane, so a custom field's long name is no longer cut off. Recently deleted, People and Groups are laid out the same way.
+- While you edit a login, Save and Cancel are beside its name, or under it in a narrow window, and Edit no longer moves the page.
+- A search started in a folder now looks in all your logins, and Escape goes back to the folder, as on the Mac.
+- Ctrl+F works in People and Groups.
+- When you searched for a related login, or for the login one signs in with, Enter or Choose could take the first login found instead of the one highlighted. It now takes the highlighted one.
+
 ## 0.58.0
 
 Folders are quicker to get around: double-click one to open or close it, and click the folder on a login's page to go there. The Windows app's sidebar now has the same rows as the Mac's, in the same order. The server works as in 0.57.0, so updating it is optional.
