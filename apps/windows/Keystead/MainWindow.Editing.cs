@@ -1436,7 +1436,10 @@ public partial class MainWindow
     internal sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "",
         int Depth = 0, bool Enabled = true, bool ShowsDetail = true)
     {
-        public Thickness Indent => new(Depth * 20, 4, 0, 4);
+        private bool TwoLines => Login is not null || (ShowsDetail && Detail.Length > 0);
+        public Thickness Indent => new(Depth * 16, TwoLines ? 4 : 0, 0, TwoLines ? 4 : 0);
+        public double LinesHeight => TwoLines ? 36 : 0;
+
         /// A login, for what's typed.
         public static PickItem Of(ItemSummary login, string query) => new(login.Id, login.Name, "", Login: login, Query: query);
 

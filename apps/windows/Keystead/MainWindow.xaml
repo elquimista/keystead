@@ -830,24 +830,25 @@
 
         <!-- A choice in the dialog that picks a folder or a login. -->
         <!-- A folder that holds one to pick but can't be picked itself: greyed, out of reach. -->
-        <Style x:Key="PickItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+        <Style x:Key="PickItem" TargetType="ListViewItem" BasedOn="{StaticResource NavItemBase}">
             <Setter Property="IsEnabled" Value="{Binding Enabled}" />
         </Style>
+        <!-- Folders are spaced as in the navigation pane; a login, or a folder that says where
+             it is, has two lines, as the lists of logins do. -->
         <DataTemplate x:Key="PickTemplate">
-            <Grid Margin="{Binding Indent}" MinHeight="32">
+            <Grid Margin="{Binding Indent}" MinHeight="{Binding LinesHeight}">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                           VerticalAlignment="Center" Visibility="{Binding GlyphVisibility}" />
+                <TextBlock Text="{Binding Glyph}" Style="{StaticResource NavGlyph}" Visibility="{Binding GlyphVisibility}" />
                 <Border Width="24" Height="24" CornerRadius="4" Background="{Binding TileFill}"
                         Visibility="{Binding TileVisibility}" HorizontalAlignment="Left">
                     <TextBlock Text="{Binding TileText}" FontFamily="{Binding TileFont}" FontSize="12"
                                FontWeight="SemiBold" Foreground="White"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                     <TextBlock local:Runs.Text="{Binding TitleRuns}" TextTrimming="CharacterEllipsis" />
                     <TextBlock local:Runs.Text="{Binding DetailRuns}" FontSize="12" TextTrimming="CharacterEllipsis"
                                Visibility="{Binding DetailVisibility}"
