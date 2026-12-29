@@ -53,13 +53,24 @@ jobs:
       # one's own, whose ~/.cargo it would clean up.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: ${{ !inputs.publish && runner.environment == 'github-hosted' }}
-      # Homebrew's rustup, as a Mac of one's own may have, isn't on the PATH by itself.
+      # A Mac of one's own may not have it on the runner's PATH: rustup's installer leaves
+      # that to the shell's profile, and Homebrew puts only rustup there, without rustc and
+      # cargo.
       - name: Find Rust, and say what the app is built with
         run: |
-          if ! command -v rustup > /dev/null; then
-            export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-            echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
-          fi
+          for folder in "$HOME/.cargo/bin" /opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin; do
+            if [ -x "$folder/rustup" ] && [ -x "$folder/rustc" ] && [ -x "$folder/cargo" ]; then
+              export PATH="$folder:$PATH"
+              echo "$folder" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          for tool in rustup rustc cargo; do
+            if ! command -v "$tool" > /dev/null; then
+              echo "::error::This Mac has no $tool; install Rust with rustup (rustup.rs, or Homebrew's rustup)."
+              exit 1
+            fi
+          done
           sw_vers -productVersion
           xcodebuild -version
           rustc --version
