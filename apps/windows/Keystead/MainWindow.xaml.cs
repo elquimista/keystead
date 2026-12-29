@@ -213,7 +213,6 @@ public partial class MainWindow : Window
         ShowTeam();
         ShortcutProblemPanel.Visibility = Visible(model.ShortcutProblem is not null);
         ShowPictureChoices();
-        SharingTitle.Visibility = Visible(model.Sharing.Count > 0);
         SharingCard.Visibility = Visible(model.Sharing.Count > 0);
         AccountSubtitle.Text = model.Me is { } me
             ? (me.IsOwner ? "The team's owner · " : "") + (Uri.TryCreate(me.Server, UriKind.Absolute, out var server) ? server.Host : me.Server)

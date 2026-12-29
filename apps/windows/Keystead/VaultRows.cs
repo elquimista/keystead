@@ -282,8 +282,8 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
 
     public DetailKind Kind { get; } = kind;
     public string Label { get; } = label;
-    /// A symbol that stands for the label, such as a folder's.
-    public string LabelGlyph { get; init; } = "";
+    /// A symbol before the value, such as a folder's.
+    public string ValueGlyph { get; init; } = "";
     public bool IsSecret { get; } = secret;
     /// A custom field's name, for decrypting it.
     public string? FieldName { get; init; }
@@ -343,8 +343,7 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
     public Visibility ShowLoginVisibility => LinkedLogin is null ? Visibility.Collapsed : Visibility.Visible;
     public string ShowLoginTip => $"Show “{Value}”";
     public string SpokenText => ToString();
-    public Visibility LabelVisibility => LabelGlyph.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
-    public Visibility LabelGlyphVisibility => LabelGlyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ValueGlyphVisibility => ValueGlyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoteVisibility => Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string RevealGlyph => Shown ? "\uED1A" : "\uE890";
     public string RevealTip => Shown ? $"Hide {Label.ToLowerInvariant()}" : $"Show {Label.ToLowerInvariant()}";

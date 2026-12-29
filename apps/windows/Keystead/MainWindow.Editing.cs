@@ -780,6 +780,17 @@ public partial class MainWindow
     private void EditorScrolled(object sender, ScrollChangedEventArgs e) =>
         EditorEdge.Opacity = EditorScroll.VerticalOffset > 0 ? 1 : 0;
 
+    /// The labels' column, 180 wide on a full page, so custom fields' names fit theirs, and
+    /// less in a narrow window, to leave the fields room; the same in every row, so they line up.
+    private void EditorSized(object sender, SizeChangedEventArgs e)
+    {
+        var width = Math.Clamp(Math.Round(e.NewSize.Width * 0.29), 120, 180);
+        EditorPanel.Resources["EditLabelWidth"] = new GridLength(width);
+        EditorPanel.Resources["EditNameWidth"] = new GridLength(width - 14);
+        // The menus, 220 wide where there's room: the card's borders, the row's margins and theirs.
+        SignInBox.MinWidth = SignInLoginBox.MinWidth = Math.Clamp(e.NewSize.Width - width - 24, 0, 220);
+    }
+
     // MARK: More: moving, archiving, deleting
 
     /// More, beside Edit: Duplicate, History…, Move to folder…, Archive… or Unarchive, then

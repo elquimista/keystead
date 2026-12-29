@@ -42,7 +42,7 @@ internal sealed class DemoLogins : ILoginSource
         Login("3", "Hetzner Cloud", "billing@example.com", "console.hetzner.cloud", folder: "Production",
             tileColor: "red", tileIcon: "symbol:drive"),
         Login("4", "AWS root", "root@example.com", "aws.amazon.com", folder: "Production", code: true,
-            description: "Break-glass account; use only with a second person."),
+            description: "Break-glass account; use only with a second person.", fields: ["2FA recovery code"]),
         Login("5", "Postgres primary", "keystead", "db1.internal.example.com:5432", folder: "Databases",
             tileIcon: "symbol:key", tileColor: "indigo"),
         Login("6", "Redis", "default", "", folder: "Databases"),

@@ -788,7 +788,7 @@ internal sealed partial class AppModel
         {
             Add(Sharing, new(DetailKind.Folder, "Folder", item.Folder ?? "None")
             {
-                LabelGlyph = "\uE8B7",
+                ValueGlyph = item.Folder is null ? "" : "\uE8B7",
                 GoesToFolder = item.Folder is not null,
             });
         }

@@ -375,7 +375,7 @@ internal static class EditCheck
         await Settled();
         model.Selected = Row("Office router");
         await Settled();
-        Check(model.Sharing[0] is { GoesToFolder: true, Value: "Finance", LabelGlyph.Length: > 0 },
+        Check(model.Sharing[0] is { GoesToFolder: true, Value: "Finance", ValueGlyph.Length: > 0 },
             "a login's page has its folder, with the folder's symbol, to click");
         model.ShowFolderOf(model.Selected!.Id);
         await Settled();
@@ -383,7 +383,7 @@ internal static class EditCheck
             && model.Selected?.Name == "Office router", "a click goes to the folder, with the login still selected and the search over");
         model.Section = model.Sections.First();
         model.Selected = model.Rows.First(row => row.Item.Folder is null && !row.Item.SharedWithMe);
-        Check(model.Sharing[0] is { GoesToFolder: false, Value: "None" }, "one in no folder has none to go to");
+        Check(model.Sharing[0] is { GoesToFolder: false, Value: "None", ValueGlyph: "" }, "one in no folder has none to go to");
 
         // Shown from a list it isn't in, as a related login is followed, a login opens where it
         // lives, as on the Mac: its folder, or No folder for one of yours outside folders.
@@ -502,6 +502,29 @@ internal static class EditCheck
         await model.PurgeSeveralAsync();
         Check(model.DeletedRows.Count == 0 && model.Notice == "Deleted 2 logins for good.", "and Delete… deletes them all for good");
         model.Section = model.Sections.First();
+
+        // A login's rows: a name beside a short value has all the room it needs; beside a long
+        // one it gives way, and both stay readable.
+        (double Label, double Wanted, double Value, double End) RowOf(string label, string value)
+        {
+            static System.Windows.Controls.TextBlock Text(string text) => new() { Text = text, TextTrimming = System.Windows.TextTrimming.CharacterEllipsis };
+            var wanted = Text(label);
+            wanted.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            var row = new LabelledRow();
+            var shown = Text(value);
+            shown.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            row.Children.Add(Text(label));
+            row.Children.Add(shown);
+            row.Children.Add(new System.Windows.Controls.Border { Width = 64 });
+            row.Measure(new System.Windows.Size(400, 40));
+            row.Arrange(new System.Windows.Rect(0, 0, 400, 40));
+            var place = shown.TransformToAncestor(row).Transform(new System.Windows.Point(0, 0)).X;
+            return (((System.Windows.FrameworkElement)row.Children[0]).ActualWidth, wanted.DesiredSize.Width, shown.ActualWidth, place + shown.ActualWidth);
+        }
+        var fits = RowOf("2FA recovery codes (printed)", "••••••••••••");
+        var crowded = RowOf(new string('m', 80), new string('w', 80));
+        Check(fits.Label >= fits.Wanted && Math.Abs(fits.End - 336) < 1, "a field's long name shows whole, its value at the right");
+        Check(crowded.Label is > 140 and < 160 && crowded.Value > 170 && crowded.End < 337, "and beside a long value, each has its share");
 
         // Folders: a new one, shared; one inside it shared alike; both renamed at once; then
         // deleted together, the login inside going to Recently deleted.

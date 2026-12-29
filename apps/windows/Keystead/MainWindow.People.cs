@@ -94,17 +94,17 @@ public partial class MainWindow
         return row;
     }
 
-    private Grid ValueRow(string label, string value)
+    private LabelledRow ValueRow(string label, string value)
     {
-        // The value where a login's are, by its own column: not the style's indent as well.
-        var row = new Grid { Style = (Style)FindResource("SettingRow") };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        var name = new TextBlock { Text = label, Style = (Style)FindResource("SettingLabel") };
-        var shown = new TextBlock { Text = value, Style = (Style)FindResource("SettingValue"), Margin = new Thickness(0) };
-        Grid.SetColumn(shown, 1);
-        row.Children.Add(name);
-        row.Children.Add(shown);
+        // The value at the right, as a login's are: not at the style's indent.
+        var row = new LabelledRow { MinHeight = 40, Margin = new Thickness(16, 0, 12, 0) };
+        row.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("SettingLabel"), Margin = new Thickness(0, 0, 16, 0) });
+        row.Children.Add(new TextBlock
+        {
+            Text = value, Style = (Style)FindResource("SettingValue"), Margin = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        });
+        row.Children.Add(new StackPanel());
         return row;
     }
 

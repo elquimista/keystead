@@ -102,8 +102,9 @@ internal static class Hint
         block.FontStretch = box.FontStretch;
         var lines = box.AcceptsReturn || box.TextWrapping != TextWrapping.NoWrap;
         block.VerticalAlignment = lines ? VerticalAlignment.Top : VerticalAlignment.Center;
+        block.HorizontalAlignment = box.TextAlignment == TextAlignment.Right ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         block.Margin = new Thickness(box.BorderThickness.Left + box.Padding.Left + 2,
-            lines ? box.BorderThickness.Top + box.Padding.Top + 1 : 0, box.Padding.Right + 4, 0);
+            lines ? box.BorderThickness.Top + box.Padding.Top + 1 : 0, box.Padding.Right + (box.TextAlignment == TextAlignment.Right ? box.BorderThickness.Right + 2 : 4), 0);
     }
 
     /// Draws the hint over the box while it's empty, where its template has no room for it.
@@ -397,6 +398,20 @@ internal sealed class SecretBox : DockPanel
                     box.ClearValue(Control.PaddingProperty);
                 }
             }
+        }
+    }
+
+    /// What's typed is at the right, as a login's values are, rather than the left.
+    public bool FromRight
+    {
+        get => shown.TextAlignment == TextAlignment.Right;
+        set
+        {
+            shown.TextAlignment = value ? TextAlignment.Right : TextAlignment.Left;
+            // A PasswordBox has no TextAlignment of its own, but takes this one.
+            hidden.HorizontalContentAlignment = value ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            hint.HorizontalAlignment = value ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+            hint.Margin = value ? new Thickness(12, 0, 12, 0) : new Thickness(12, 0, eyeInside ? 34 : 0, 0);
         }
     }
 

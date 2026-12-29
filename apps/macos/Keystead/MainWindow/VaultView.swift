@@ -2743,8 +2743,8 @@ private struct LoginPlace: View {
     }
 }
 
-/// The folder a login is in, or None, its icon standing for the word. A click goes there, as
-/// one on a related login shows it.
+/// The folder a login is in, with its icon beside it, or None. A click goes there, as one on
+/// a related login shows it.
 private struct LoginFolderRow: View {
     let folder: String?
     let show: (() -> Void)?
@@ -2753,10 +2753,9 @@ private struct LoginFolderRow: View {
         if let folder, let show {
             Button(action: show) {
                 HStack(spacing: 10) {
-                    icon
+                    Text("Folder")
                     Spacer(minLength: 0)
-                    Text(folder)
-                        .foregroundStyle(.secondary)
+                    name(folder)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -2767,18 +2766,24 @@ private struct LoginFolderRow: View {
             .buttonStyle(.plain)
             .help("Show \u{201C}\(folder)\u{201D}")
         } else {
-            LabeledContent {
-                Text(folder ?? "None")
-            } label: {
-                icon
+            LabeledContent("Folder") {
+                if let folder {
+                    name(folder)
+                } else {
+                    Text("None")
+                }
             }
         }
     }
 
-    private var icon: some View {
-        Image(systemName: "folder")
-            .foregroundStyle(.tint)
-            .accessibilityLabel("Folder")
+    private func name(_ folder: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            Text(folder)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

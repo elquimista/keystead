@@ -27,8 +27,10 @@ and when it was archived, as the Mac's lists say, its edge dragged to make it wi
 narrower (the same in People and Groups, and kept, as the pane's width is, in
 `settings.json`), short of crowding the login beside it; and the selected login, with a command bar
 (Edit, Share and more) and its details in a card, each row with its own copy and open buttons,
-as on the Mac, at most as wide as the account page's cards, beside the list, so on a wide
-screen a value's buttons stay near it. Password health's Ignored is a row at the end of its
+as on the Mac: labels at the left and values at the right (`LabelledRow.cs`), so a custom
+field's long name fits, in a column in the middle of the pane, at most 640 wide, so on a wide
+screen a value and its buttons stay near its label. While editing, what's typed is at the right
+too. Recently deleted, People and Groups are laid out alike. Password health's Ignored is a row at the end of its
 list rather than a group, which would have WPF make every row, not only those in view. The page's search is in the title bar, as Windows 11's own apps put it, its
 hint saying how many there are ("Search 14 logins"), with what the page makes beside it: a
 new login, an invite, a group, or Delete all in Recently deleted. Spacing is compact. The window runs up into its title bar over Mica,
@@ -76,7 +78,7 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   every minute while the owner has invites out. Also when the window comes back to the
   front after a minute or more; Sync now and F5 sync at once. A sync asked for while one
   runs waits for it and then runs once.
-- The folder on a login's page, with the folder's symbol for its label, is a button that goes
+- The folder on a login's page, with the folder's symbol before its name, is a button that goes
   there (`AppModel.ShowFolderOf`), as on the Mac: opened in the pane, the search cleared, the
   login still selected. While editing it only says which.
 - **Back and forward**, as the Mac's View › Back and Forward (`AppModel.Visits`): ← and →
