@@ -526,6 +526,19 @@ internal static class EditCheck
         Check(fits.Label >= fits.Wanted && Math.Abs(fits.End - 336) < 1, "a field's long name shows whole, its value at the right");
         Check(crowded.Label is > 140 and < 160 && crowded.Value > 170 && crowded.End < 337, "and beside a long value, each has its share");
 
+        // A list of logins to choose from, drawn, then searched: what Enter takes is the login
+        // highlighted, not the one that was first before anything was typed.
+        var choices = new System.Windows.Controls.ListView();
+        MainWindow.PickItem Choice(string name, string query) => MainWindow.PickItem.Of(Row(name).Item, query);
+        model.Section = model.Sections.First();
+        List<MainWindow.PickItem> unsearched = [Choice("Analytics", ""), Choice("Google", "")];
+        choices.ItemsSource = unsearched;
+        choices.SelectedIndex = 0;
+        _ = unsearched.Select(choice => (choice.TitleRuns.Count, choice.DetailRuns.Count)).ToList();
+        choices.ItemsSource = new List<MainWindow.PickItem> { Choice("Google", "goo") };
+        choices.SelectedIndex = 0;
+        Check(choices.SelectedItem is MainWindow.PickItem { Title: "Google" }, "searching a list of logins chooses the one highlighted");
+
         // Folders: a new one, shared; one inside it shared alike; both renamed at once; then
         // deleted together, the login inside going to Recently deleted.
         NavEntry Folder(string name) => model.Sections.First(entry => entry.Folder == name);

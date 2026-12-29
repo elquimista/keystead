@@ -1384,12 +1384,17 @@ public partial class MainWindow
 
     /// A folder or a group, or a login, which shows the letters typed in bold, as quick search does.
     /// Folders step in by how deep they are; one that can't be picked shows greyed.
-    private sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "",
+    internal sealed record PickItem(string Id, string Title, string Detail, string Glyph = "", ItemSummary? Login = null, string Query = "",
         int Depth = 0, bool Enabled = true, bool ShowsDetail = true)
     {
         public Thickness Indent => new(Depth * 20, 4, 0, 4);
         /// A login, for what's typed.
         public static PickItem Of(ItemSummary login, string query) => new(login.Id, login.Name, "", Login: login, Query: query);
+
+        /// Itself only, not one with the same values: `found` is one of them and changes when
+        /// a row is drawn, and a list that can't find what it had selected keeps it selected.
+        public bool Equals(PickItem? other) => ReferenceEquals(this, other);
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
 
         private SearchHighlight? found;
 
