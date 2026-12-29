@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace Keystead;
 
@@ -20,6 +21,12 @@ public partial class MainWindow
             return;
         }
         var picked = LoginList.SelectedItems.OfType<LoginRow>().ToHashSet();
+        if (picked.Count == 0 && LoginList.SelectedItems.OfType<FoundRow>().FirstOrDefault() is { } found)
+        {
+            // Someone or a group a search found; a click then opens it.
+            model.PickFound(found);
+            return;
+        }
         if (picked.Count == 0)
         {
             // A Ctrl-click on the only one selected: once the list is done with it.
@@ -53,6 +60,56 @@ public partial class MainWindow
         {
             Dispatcher.BeginInvoke(model.Deselect);
         }
+    }
+
+    /// A click on a person or group a search found opens it on its own page.
+    private void FoundClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListViewItem { DataContext: FoundRow found } && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            // Once the list is done with the click.
+            Dispatcher.BeginInvoke(() =>
+            {
+                model.OpenFound(found);
+                ShowTeamSelection();
+            });
+        }
+    }
+
+    /// People and Groups get new rows whenever the team's fetched, on going there and after each
+    /// sync, which drops the row the keyboard was on and leaves it on the list, whose arrow keys
+    /// would start again from the top: back to the one selected.
+    private void TeamListFocused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is ListView list && e.OriginalSource == list)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (list.IsKeyboardFocused)
+                {
+                    ShowTeamSelection();
+                }
+            });
+        }
+    }
+
+    /// Shows the person or group selected, however far down their list, with the keyboard on it.
+    private void ShowTeamSelection()
+    {
+        if (!model.IsPeoplePage && !model.IsGroupsPage)
+        {
+            return;
+        }
+        var list = model.IsPeoplePage ? PeopleList : GroupList;
+        object? row = model.IsPeoplePage ? model.SelectedPerson : model.SelectedGroup;
+        if (row is null)
+        {
+            list.Focus();
+            return;
+        }
+        list.ScrollIntoView(row);
+        list.UpdateLayout();
+        (list.ItemContainerGenerator.ContainerFromItem(row) as ListViewItem)?.Focus();
     }
 
     /// A press below the last row of Recently deleted, People or Groups, as in the logins' list.
@@ -148,7 +205,8 @@ public partial class MainWindow
     /// The pane shown with several selected, and the list's selection.
     private void ShowSeveral()
     {
-        ShowListSelection(LoginList, model.HasSeveral ? [.. model.Several] : model.Selected is { } one ? [one] : []);
+        ShowListSelection(LoginList, model.HasSeveral ? [.. model.Several] : model.Selected is { } one ? [one]
+            : model.PickedFound is { } found ? [found] : []);
         var several = model.HasSeveral && model.ShowsLogins;
         SeveralPanel.Visibility = Visible(several);
         if (!several)

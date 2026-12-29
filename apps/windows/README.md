@@ -32,7 +32,8 @@ field's long name fits, in a column in the middle of the pane, at most 640 wide,
 screen a value and its buttons stay near its label. While editing, what's typed is at the right
 too. Recently deleted, People and Groups are laid out alike. Password health's Ignored is a row at the end of its
 list rather than a group, which would have WPF make every row, not only those in view. The page's search is in the title bar, as Windows 11's own apps put it, its
-hint saying how many there are ("Search 14 logins"), with what the page makes beside it: a
+hint saying how many there are ("Search 14 logins") or, in People and Groups, that it finds
+both ("Search logins and people"), with what the page makes beside it: a
 new login, an invite, a group, or Delete all in Recently deleted. Spacing is compact. The window runs up into its title bar over Mica,
 as Settings does (`MainWindow.TitleBar.cs`): the pane's button, Back and Forward, the
 app's icon and name, and Windows' own minimize, maximize and close, with their snap
@@ -69,6 +70,15 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a
   double-click copies the password too. Ctrl+F searches, F5 syncs and
   Ctrl+L locks.
+- **Searching**, as on the Mac (`AppModel.Searching.cs`): a search looks in All logins,
+  wherever it's started, and clearing it (Escape) goes back there, to the login that was
+  selected. Started in People or Groups, it finds those too, above the logins: people by name
+  or by a whole word of their status ("removed"), groups by name; a click or Enter opens one
+  on its own page. Another row picked in the pane while searching keeps the search, but for
+  People and Groups, which end it. Recently deleted, the Archive and each folder archived
+  under it search their own lists, whose logins All logins leaves out, the Archive with the
+  logins of every folder under it; when nothing there matches, Search all logins looks for
+  the same there.
 - **Syncing** on its own, as the Mac does, as soon as something you can see changes (a
   login shared with you, someone's change to one), with a server on 0.31.0 or later: while
   unlocked, the PC waits on the server, one request at a time answered within a minute,
@@ -247,7 +257,8 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - **Recently deleted**, as on the Mac (`AppModel.Deleted.cs`, `MainWindow.Deleted.cs`):
   above Archive in the navigation pane, it lists the logins deleted in the last 30 days that
   you could edit, with who deleted each and when, fetched from the server when it's shown
-  and after each sync while it is. It searches its own list (Ctrl+F there). Recover brings
+  and after each sync while it is. It searches its own list (Ctrl+F there), and when nothing
+  there matches, Search all logins looks for the same in All logins. Recover brings
   the selected login back for everyone who had it, as it was, and shows it in All logins
   (or the Archive); Delete… (also the Delete key) deletes it for good, and the bin beside
   the search, Delete all… (also in the right-click menu of Recently deleted in the

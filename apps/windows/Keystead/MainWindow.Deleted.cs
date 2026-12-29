@@ -12,6 +12,7 @@ public partial class MainWindow
     {
         DeletedPane.Visibility = Visible(model.IsDeletedPage);
         DeletedEmpty.Visibility = Visible(model.DeletedRows.Count == 0);
+        SearchAllButton.Visibility = Visible(model.DeletedSearch.Trim().Length > 0);
         NoDeletedSelection.Visibility = Visible(model.SelectedDeleted is null && model.DeletedRows.Count > 0
             && model.SeveralDeleted.Count < 2);
         DeletedDetailsPanel.Visibility = Visible(model.SelectedDeleted is not null);
@@ -71,6 +72,14 @@ public partial class MainWindow
                 e.Handled = true;
                 break;
         }
+    }
+
+    /// Nothing deleted has what's typed: the logins may.
+    private void SearchAllClicked(object sender, RoutedEventArgs e)
+    {
+        model.SearchAllLogins();
+        SearchBox.Focus();
+        SearchBox.CaretIndex = SearchBox.Text.Length;
     }
 
     private void FocusSelectedDeleted()

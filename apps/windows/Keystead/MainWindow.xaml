@@ -203,7 +203,120 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <local:ListRowStyles x:Key="ListRowStyles" Login="{StaticResource LoginItem}" Fold="{StaticResource FoldItem}" />
+        <!-- "People", "Groups" or "Logins" over each in a search's results: a line of words, not
+             selected or focused, so the arrow keys pass it by. -->
+        <Style x:Key="FoundHeadingItem" TargetType="ListViewItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <TextBlock Text="{Binding Text}" Margin="10,8,10,4" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Someone or a group found, above the logins: a click opens it on its own page. -->
+        <Style x:Key="FoundItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="0,1" />
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="FoundClicked" />
+        </Style>
+        <local:ListRowStyles x:Key="ListRowStyles" Login="{StaticResource LoginItem}" Fold="{StaticResource FoldItem}"
+                             Heading="{StaticResource FoundHeadingItem}" Found="{StaticResource FoundItem}" />
+
+        <!-- A row of the logins' list, of People and of Groups; a search's results have all three. -->
+        <DataTemplate x:Key="LoginRowTemplate">
+            <Grid Margin="0,4" MinHeight="36" Opacity="{Binding RowOpacity}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ContentControl Content="{Binding}" Focusable="False"
+                                ContentTemplate="{StaticResource Tile}"
+                                VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Margin="10,0,0,0"
+                            VerticalAlignment="Center">
+                    <!-- On Password health, what's wrong: on the name's line,
+                         as Mail puts a message's date beside its sender, so
+                         the line under it still says which login it is. -->
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" FontSize="12"
+                                   Margin="8,0,0,1" VerticalAlignment="Bottom"
+                                   ToolTip="{Binding NoteTip}" Visibility="{Binding NoteVisibility}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsIgnored}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding Detail}" FontSize="12"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding DetailVisibility}"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="PersonTemplate">
+            <Grid Margin="0,4" MinHeight="36" Opacity="{Binding Opacity}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <local:PersonCircle Width="28" Height="28" VerticalAlignment="Center"
+                                    PersonName="{Binding Name}" Picture="{Binding Picture}" />
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Waiting}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="GroupTemplate">
+            <Grid Margin="0,4" MinHeight="36">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="28" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Width="28" Height="28" CornerRadius="4" VerticalAlignment="Center"
+                        Background="{DynamicResource AccentFillColorDefaultBrush}">
+                    <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                               Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Summary}" FontSize="12" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="FoundPersonTemplate">
+            <ContentPresenter Content="{Binding Person}" ContentTemplate="{StaticResource PersonTemplate}" />
+        </DataTemplate>
+        <DataTemplate x:Key="FoundGroupTemplate">
+            <ContentPresenter Content="{Binding Group}" ContentTemplate="{StaticResource GroupTemplate}" />
+        </DataTemplate>
+        <local:ListRowTemplates x:Key="ListRowTemplates" Login="{StaticResource LoginRowTemplate}"
+                                Person="{StaticResource FoundPersonTemplate}" Group="{StaticResource FoundGroupTemplate}" />
 
         <!-- Someone in People, or a group in Groups. -->
         <Style x:Key="TeamItem" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
@@ -902,7 +1015,9 @@
             <!-- The page's search in the middle, as Windows 11's own apps put it in their
                  title bar, with what the page makes beside it: a login, an invite, a group,
                  or Delete all in Recently deleted. Only the one for the page shown. -->
-            <!-- Each page's search, then what it makes, in that order for Tab as on screen. -->
+            <!-- The search, then what the page makes, in that order for Tab as on screen: one box
+                 for the logins, People and Groups, so a search started there keeps the keyboard as
+                 it goes to All logins, and Recently deleted's own. -->
             <Grid x:Name="TitleSearch" Grid.Column="1" MaxWidth="460" Margin="16,0" VerticalAlignment="Center">
                 <Grid x:Name="LoginsSearchBar" Visibility="Collapsed">
                     <Grid Margin="0,0,40,0">
@@ -917,6 +1032,17 @@
                     <Button x:Name="NewLoginButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
                             MinWidth="0" MinHeight="0" Padding="0" Click="NewLoginClicked"
                             ToolTip="New login (Ctrl+N)" AutomationProperties.Name="New login">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <!-- In People and Groups, in its place. -->
+                    <Button x:Name="InviteButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
+                            ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
+                        <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
+                    </Button>
+                    <Button x:Name="NewGroupButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
+                            MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
+                            ToolTip="New group" AutomationProperties.Name="New group">
                         <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                 </Grid>
@@ -935,30 +1061,6 @@
                             ToolTip="Delete everything here for good now"
                             AutomationProperties.Name="Delete all">
                         <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
-                </Grid>
-                <Grid x:Name="PeopleSearchBar" Visibility="Collapsed">
-                    <Grid Margin="0,0,40,0">
-                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="PeopleSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search people"
-                                 Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Search people" />
-                    </Grid>
-                    <Button x:Name="InviteButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="InviteClicked"
-                            ToolTip="Invite someone" AutomationProperties.Name="Invite someone">
-                        <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
-                    </Button>
-                </Grid>
-                <Grid x:Name="GroupsSearchBar" Visibility="Collapsed">
-                    <Grid Margin="0,0,40,0">
-                        <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="GroupsSearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True" local:Hint.Text="Search groups"
-                                 Text="{Binding GroupsSearch, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="Search groups" />
-                    </Grid>
-                    <Button x:Name="NewGroupButton" WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Right" Width="32" Height="32"
-                            MinWidth="0" MinHeight="0" Padding="0" Click="NewGroupClicked"
-                            ToolTip="New group" AutomationProperties.Name="New group">
-                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" />
                     </Button>
                 </Grid>
             </Grid>
@@ -1613,48 +1715,8 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      KeyDown="LoginListKeyDown" AutomationProperties.Name="Logins"
                                      PreviewMouseLeftButtonDown="LoginListMouseDown" PreviewMouseMove="LoginListMouseMove"
-                                     PreviewMouseLeftButtonUp="LoginListMouseUp">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,4" MinHeight="36" Opacity="{Binding RowOpacity}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="28" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <ContentControl Content="{Binding}" Focusable="False"
-                                                            ContentTemplate="{StaticResource Tile}"
-                                                            VerticalAlignment="Center" />
-                                            <StackPanel Grid.Column="1" Margin="10,0,0,0"
-                                                        VerticalAlignment="Center">
-                                                <!-- On Password health, what's wrong: on the name's line,
-                                                     as Mail puts a message's date beside its sender, so
-                                                     the line under it still says which login it is. -->
-                                                <DockPanel>
-                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" FontSize="12"
-                                                               Margin="8,0,0,1" VerticalAlignment="Bottom"
-                                                               ToolTip="{Binding NoteTip}" Visibility="{Binding NoteVisibility}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsIgnored}" Value="True">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                </DockPanel>
-                                                <TextBlock Text="{Binding Detail}" FontSize="12"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Visibility="{Binding DetailVisibility}"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
+                                     PreviewMouseLeftButtonUp="LoginListMouseUp"
+                                     ItemTemplateSelector="{StaticResource ListRowTemplates}" />
                         </DockPanel>
 
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
@@ -2189,9 +2251,13 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
-                                <TextBlock x:Name="DeletedEmpty" Text="{Binding DeletedEmptyText}" TextWrapping="Wrap"
-                                           TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <StackPanel x:Name="DeletedEmpty" Margin="16,24">
+                                    <TextBlock Text="{Binding DeletedEmptyText}" TextWrapping="Wrap"
+                                               TextAlignment="Center" HorizontalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <Button x:Name="SearchAllButton" Content="Search all logins" Padding="14,5" Margin="0,14,0,0"
+                                            HorizontalAlignment="Center" Click="SearchAllClicked" />
+                                </StackPanel>
                             </Grid>
                         </DockPanel>
 
@@ -2288,41 +2354,14 @@
                             <TextBlock x:Name="PeopleEmpty" DockPanel.Dock="Top" Text="{Binding PeopleEmptyText}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ListView x:Name="PeopleList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding PeopleRows}"
+                            <ListView x:Name="PeopleList" FocusVisualStyle="{x:Null}" GotKeyboardFocus="TeamListFocused" ItemsSource="{Binding PeopleRows}"
                                      SelectedItem="{Binding SelectedPerson}" SelectionChanged="TeamListSelectionChanged"
                                      PreviewMouseLeftButtonDown="ListMouseDown"
                                      ItemContainerStyle="{StaticResource TeamItem}"
                                      Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     AutomationProperties.Name="People">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,4" MinHeight="36" Opacity="{Binding Opacity}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="28" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <local:PersonCircle Width="28" Height="28" VerticalAlignment="Center"
-                                                                PersonName="{Binding Name}" Picture="{Binding Picture}" />
-                                            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Waiting}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
+                                     AutomationProperties.Name="People"
+                                     ItemTemplate="{StaticResource PersonTemplate}" />
                         </DockPanel>
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"
@@ -2382,35 +2421,14 @@
                             <TextBlock x:Name="GroupsEmpty" DockPanel.Dock="Top" Text="{Binding GroupsEmptyText}" TextWrapping="Wrap"
                                        TextAlignment="Center" Margin="16,24" HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ListView x:Name="GroupList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding GroupRows}"
+                            <ListView x:Name="GroupList" FocusVisualStyle="{x:Null}" GotKeyboardFocus="TeamListFocused" ItemsSource="{Binding GroupRows}"
                                      SelectedItem="{Binding SelectedGroup}" SelectionChanged="TeamListSelectionChanged"
                                      PreviewMouseLeftButtonDown="ListMouseDown"
                                      ItemContainerStyle="{StaticResource TeamItem}"
                                      Background="Transparent" BorderThickness="0" Padding="4,6,4,4"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     AutomationProperties.Name="Groups">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,4" MinHeight="36">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="28" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="28" Height="28" CornerRadius="4" VerticalAlignment="Center"
-                                                    Background="{DynamicResource AccentFillColorDefaultBrush}">
-                                                <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
-                                                           Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding Summary}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
+                                     AutomationProperties.Name="Groups"
+                                     ItemTemplate="{StaticResource GroupTemplate}" />
                         </DockPanel>
                         <Border Grid.Column="1" Width="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                         <GridSplitter Grid.Column="1" Width="7" Margin="-3,0" HorizontalAlignment="Center"

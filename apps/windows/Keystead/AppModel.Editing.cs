@@ -334,6 +334,7 @@ internal sealed partial class AppModel
         if (search.Length > 0)
         {
             search = "";
+            ForgetSearchStart();
             Notify(nameof(Search));
         }
         selectedBeforeNew = selected?.Id;
@@ -825,6 +826,7 @@ internal sealed partial class AppModel
         ForgetSeveralFolders();
         section = place ?? Sections.FirstOrDefault(entry => entry.Kind == NavKind.AllLogins) ?? Sections.FirstOrDefault();
         search = "";
+        ForgetSearchStart();
         Notify(nameof(Search));
         Notify(nameof(Section));
         Notify(nameof(IsAccountPage));

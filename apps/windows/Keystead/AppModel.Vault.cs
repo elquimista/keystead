@@ -69,6 +69,7 @@ internal sealed partial class AppModel
                 nonePicked = false;
                 ForgetSeveralFolders();
                 Set(ref section, value);
+                PlaceChanged(value);
                 Notify(nameof(IsAccountPage));
                 Refilter();
             }
@@ -115,16 +116,11 @@ internal sealed partial class AppModel
         get => search;
         set
         {
+            var before = search;
             Set(ref search, value);
             nonePicked = false;
-            if (IsAccountPage && value.Length > 0)
-            {
-                Section = Sections.FirstOrDefault();
-            }
-            else
-            {
-                Refilter();
-            }
+            PickedFound = null;
+            Searched(before);
         }
     }
 
@@ -139,7 +135,8 @@ internal sealed partial class AppModel
         }
     }
 
-    /// What the list shows: the rows, with Password health's ignored logins at the end after
+    /// What the list shows: the rows, after the people or groups a search found, each under a
+    /// heading, and with Password health's ignored logins at the end after
     /// a row that folds them, left out while it's folded. One flat list rather than a group,
     /// which would have the window make every row, not only those in view: half a second to
     /// show 500 there.
@@ -148,7 +145,17 @@ internal sealed partial class AppModel
     private void ShowListRows()
     {
         var ignored = rows.Where(row => row.IsIgnored).ToList();
-        var shown = new List<object>(rows.Count + 1);
+        var shown = new List<object>(rows.Count + found.Count + 2);
+        if (found.Count > 0)
+        {
+            // Few at most, so first: a long list of logins can't push them out of sight.
+            shown.Add(new FoundHeading(found[0].Group is null ? "People" : "Groups"));
+            shown.AddRange(found);
+            if (rows.Count > 0)
+            {
+                shown.Add(new FoundHeading("Logins"));
+            }
+        }
         shown.AddRange(ignored.Count == 0 ? rows : rows.Where(row => !row.IsIgnored));
         if (ignored.Count > 0)
         {
@@ -202,6 +209,7 @@ internal sealed partial class AppModel
             if (value is not null && ShowsLogins)
             {
                 nonePicked = false;
+                PickedFound = null;
             }
             // The details first, so the window shows the new login with them.
             selected = value;
@@ -498,28 +506,31 @@ internal sealed partial class AppModel
     {
         using var _ = BatchChanges();
         var kind = section?.Kind ?? NavKind.AllLogins;
+        var words = Words(search);
         var selectedFolders = kind == NavKind.Folder && severalFolders.Count > 1 ? severalFolders.ToHashSet() : null;
         IEnumerable<ItemSummary> shown = selectedFolders is not null
             ? items.Where(item => item.Folder is { } folder
                 && selectedFolders.Contains(folder) && (item.ArchivedAt is null || ArchivedFolderContaining(folder) is not null))
+            // A search of the Archive finds those in the folders under it too.
+            : kind == NavKind.Archive && words.Length > 0 ? items.Where(item => item.ArchivedAt is not null)
             : items.Where(item => Lists(item, section));
-        var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        FindTeam();
         // Found as quick search finds them, and in its order while something's typed: every
         // word as typed, or letters spread out, the best first.
-        Dictionary<string, (int Tier, int Score, int Rank)>? found = null;
+        Dictionary<string, (int Tier, int Score, int Rank)>? places = null;
         if (words.Length > 0)
         {
             var hits = EnsureSearchIndex().Hits(search, includeArchived: true);
-            found = new Dictionary<string, (int Tier, int Score, int Rank)>(hits.Count);
+            places = new Dictionary<string, (int Tier, int Score, int Rank)>(hits.Count);
             foreach (var hit in hits)
             {
-                found[hit.Item.Id] = (hit.Tier, hit.Score, hit.Rank);
+                places[hit.Item.Id] = (hit.Tier, hit.Score, hit.Rank);
             }
         }
         // The login being edited stays, whatever's searched, after those found; a new one, at
         // the top.
         (int Tier, int Score, int Rank) Place(ItemSummary item) =>
-            found is null ? default : found.TryGetValue(item.Id, out var place) ? place : (4, 0, 0);
+            places is null ? default : places.TryGetValue(item.Id, out var place) ? place : (4, 0, 0);
         var editing = editor?.Item.Id;
         var keep = editing ?? selectAfterReload ?? selected?.Id;
         selectAfterReload = null;
@@ -529,7 +540,7 @@ internal sealed partial class AppModel
         bool Ignored(ItemSummary item) => kind == NavKind.Health
             && healthByItem.TryGetValue(item.Id, out var entry) && Unignored(entry).Length == 0;
         var newRows = shown
-            .Where(item => item.Id == editing || found is null || found.ContainsKey(item.Id))
+            .Where(item => item.Id == editing || places is null || places.ContainsKey(item.Id))
             .OrderBy(Ignored)
             .ThenBy(Place)
             .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -549,12 +560,17 @@ internal sealed partial class AppModel
         ListTitle = severalFolders.Count > 1 ? $"{severalFolders.Count} folders" : section?.Folder ?? section?.Title ?? "All logins";
         // The logins in the list itself, outside Ignored.
         var count = newRows.Count(row => !row.IsIgnored) - (newRow is null ? 0 : 1);
-        ListIsEmpty = count == 0 && newRow is null;
+        ListIsEmpty = count == 0 && newRow is null && found.Count == 0;
         // Password health has no count until its first check is done.
         CountText = kind == NavKind.Health && health is null ? ""
             : count == 1 ? "1 login" : $"{count:N0} logins";
         var (empty, about) = HealthTexts(kind);
-        EmptyText = words.Length > 0 ? $"No logins match “{search.Trim()}”"
+        EmptyText = words.Length > 0 ? searchStart?.Place.Kind switch
+            {
+                NavKind.People => $"No logins or people match “{search.Trim()}”",
+                NavKind.Groups => $"No logins or groups match “{search.Trim()}”",
+                _ => ListsArchived ? $"No archived logins match “{search.Trim()}”" : $"No logins match “{search.Trim()}”",
+            }
             : kind == NavKind.Archive ? "No archived logins"
             : empty.Length > 0 ? empty
             : "No logins here yet";
@@ -564,7 +580,7 @@ internal sealed partial class AppModel
             || (kind == NavKind.Folder && section is { Archived: false, IsLevel: false, Folder: { } here } && severalFolders.Count < 2
                 && folderRoles.TryGetValue(here, out var hereRole) && hereRole != Role.View);
         (EmptyGlyph, EmptyHint, EmptyAction) = words.Length > 0
-            ? ("\uE721", "Check the spelling, or try fewer letters.", EmptyActions.ClearSearch)
+            ? ("\uE721", "Check the spelling, or try fewer letters.", ListsArchived ? EmptyActions.SearchAll : EmptyActions.ClearSearch)
             : kind == NavKind.Archive ? ("\uE7B8", "Logins whose accounts are no longer in use go here, out of your lists.", EmptyActions.None)
             : empty.Length > 0 ? (kind == NavKind.Health && health is null ? "\uE7BA" : "\uE73E", "", EmptyActions.None)
             : kind == NavKind.SharedWithMe ? ("\uE716", "Logins people share with you one by one show up here.", EmptyActions.None)
@@ -1088,6 +1104,7 @@ internal sealed partial class AppModel
         Sections.Clear();
         section = null;
         search = "";
+        ForgetSearchStart();
         Notify(nameof(Search));
         Notify(nameof(Section));
         Notice = "";
@@ -1271,11 +1288,13 @@ internal sealed partial class AppModel
 #endif
 }
 
-/// What an empty list offers: nothing, clearing the search, or adding a login.
+/// What an empty list offers: nothing, clearing the search, taking it from archived logins to
+/// All logins, or adding a login.
 internal enum EmptyActions
 {
     None,
     ClearSearch,
+    SearchAll,
     NewLogin,
 }
 

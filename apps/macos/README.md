@@ -21,8 +21,13 @@ account back on a new Mac with a Recovery Kit.
   wherever it's started: the first letter typed goes there, and cancelling the search
   (Escape, the field's clear button, or clearing the field and clicking away) goes back
   to the row it started in, as that row was left. A row picked while searching keeps the
-  search in it, and stays once the search is cancelled. Recently Deleted, People and
-  Groups search their own lists. Escape cancels a search wherever the focus is in the
+  search in it, and stays once the search is cancelled, but for People and Groups, which
+  end it. Started in People or Groups, a search finds those too, above the logins: people
+  by name or by a whole word of their status (“removed”), groups by name. Choosing one
+  ends the search and opens it on its own page. Recently Deleted, Archive and each folder
+  archived under it search their own lists, whose logins All Logins leaves out, Archive
+  with the logins of every folder under it; when
+  nothing there matches, Search All Logins looks for the same there. Escape cancels a search wherever the focus is in the
   window, not only in the field; while a login is edited, it's the editor's Cancel. A search's results start at the top; a search cancelled where it stays shows the
   login picked from its results. A click below a list's last row selects none, as in Finder. Switching
   between sidebar rows keeps the login you have if the new list has it, or brings back

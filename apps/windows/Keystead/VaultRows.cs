@@ -123,13 +123,38 @@ internal sealed class IgnoredFold(int count)
     public override string ToString() => Spoken.Join("Ignored", Count.ToString("N0"));
 }
 
-/// The list's rows: a login's style, or the Ignored heading's.
+/// The list's rows: a login's style, the Ignored heading's, or those of a search's results: a
+/// heading, and a person or group found.
 internal sealed class ListRowStyles : StyleSelector
 {
     public Style? Login { get; set; }
     public Style? Fold { get; set; }
+    public Style? Heading { get; set; }
+    public Style? Found { get; set; }
 
-    public override Style? SelectStyle(object item, DependencyObject container) => item is IgnoredFold ? Fold : Login;
+    public override Style? SelectStyle(object item, DependencyObject container) => item switch
+    {
+        IgnoredFold => Fold,
+        FoundHeading => Heading,
+        FoundRow => Found,
+        _ => Login,
+    };
+}
+
+/// What those rows show; the headings draw their own.
+internal sealed class ListRowTemplates : DataTemplateSelector
+{
+    public DataTemplate? Login { get; set; }
+    public DataTemplate? Person { get; set; }
+    public DataTemplate? Group { get; set; }
+
+    public override DataTemplate? SelectTemplate(object item, DependencyObject container) => item switch
+    {
+        LoginRow => Login,
+        FoundRow { Person: not null } => Person,
+        FoundRow => Group,
+        _ => null,
+    };
 }
 
 /// A login in the list, with its tile. The website icon loads when the row first asks.

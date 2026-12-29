@@ -239,6 +239,7 @@ internal sealed partial class AppModel
                 if (!folders.Contains(section!))
                 {
                     Set(ref section, folders.Contains(clicked) ? clicked : folders[^1], nameof(Section));
+                    PlaceChanged(section!);
                     Notify(nameof(IsAccountPage));
                 }
                 Refilter();

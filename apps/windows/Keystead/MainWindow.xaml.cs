@@ -205,7 +205,7 @@ public partial class MainWindow : Window
         EaseInDetails();
         // With the pane collapsed to icons, no scroll bar beside them; the wheel still scrolls.
         ScrollViewer.SetVerticalScrollBarVisibility(SectionList, model.NavExpanded ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden);
-        NoSelection.Visibility = Visible(model.Selected is null && model.Rows.Count > 0 && !model.HasSeveral);
+        NoSelection.Visibility = Visible(model.Selected is null && (model.Rows.Count > 0 || model.HasFound) && !model.HasSeveral);
         DetailsPanel.Visibility = Visible(model.Selected is not null);
         ArchivedBar.Visibility = Visible(model.ArchivedNote.Length > 0);
         ShowHealth();
@@ -250,15 +250,16 @@ public partial class MainWindow : Window
     }
 
     /// The page's search in the title bar, with what the page makes beside it; its hint
-    /// says how many there are, as the line over the list did.
+    /// says how many there are, as the line over the list did, or what else it finds.
     private void ShowTitleSearch()
     {
         var unlocked = model.Phase == Phase.Unlocked;
-        LoginsSearchBar.Visibility = Visible(unlocked && model.ShowsLogins);
+        LoginsSearchBar.Visibility = Visible(unlocked && (model.ShowsLogins || model.IsPeoplePage || model.IsGroupsPage));
+        NewLoginButton.Visibility = Visible(model.ShowsLogins);
+        InviteButton.Visibility = Visible(model.IsPeoplePage);
+        NewGroupButton.Visibility = Visible(model.IsGroupsPage);
         DeletedSearchBar.Visibility = Visible(unlocked && model.IsDeletedPage);
-        PeopleSearchBar.Visibility = Visible(unlocked && model.IsPeoplePage);
-        GroupsSearchBar.Visibility = Visible(unlocked && model.IsGroupsPage);
-        SearchHint.Text = model.CountText.Length > 0 ? $"Search {model.CountText}" : "Search";
+        SearchHint.Text = model.SearchHint;
         var deleted = model.DeletedRows.Count;
         DeletedSearchHint.Text = model.DeletedCountText.Length == 0 ? "Search deleted logins"
             : deleted == 1 ? "Search 1 deleted login" : $"Search {deleted:N0} deleted logins";
@@ -1369,31 +1370,62 @@ public partial class MainWindow : Window
     private void SearchChanged(object sender, TextChangedEventArgs e) =>
         SearchHint.Visibility = Visible(SearchBox.Text.Length == 0);
 
-    /// Escape clears the search, then goes to the list; the down arrow goes to the list;
-    /// Enter copies the selected login's password, so Ctrl+F, a few letters and Enter copy
-    /// one.
+    /// Escape clears the search, which goes back where it started, then goes to the list; the
+    /// down arrow goes to the list; Enter copies the selected login's password, so Ctrl+F, a few
+    /// letters and Enter copy one, or opens the first person or group found with no login.
     private void SearchKeyDown(object sender, KeyEventArgs e)
     {
         switch (e.Key)
         {
             case Key.Escape when SearchBox.Text.Length > 0:
                 model.Search = "";
+                if (model.IsDeletedPage)
+                {
+                    // Back to its own box.
+                    DeletedSearchBox.Focus();
+                }
                 e.Handled = true;
                 break;
             case Key.Escape:
             case Key.Down:
-                FocusSelectedLogin();
+                FocusShownList();
                 e.Handled = true;
                 break;
-            case Key.Enter:
-                _ = model.CopyPasswordAsync();
+            case Key.Enter when model.ShowsLogins:
+                if (model.OpenFirstFound())
+                {
+                    ShowTeamSelection();
+                }
+                else
+                {
+                    _ = model.CopyPasswordAsync();
+                }
                 e.Handled = true;
                 break;
         }
     }
 
+    /// The keyboard to the list the page shows, on what's selected there.
+    private void FocusShownList()
+    {
+        if (model.IsPeoplePage || model.IsGroupsPage)
+        {
+            ShowTeamSelection();
+            return;
+        }
+        FocusSelectedLogin();
+    }
+
     private void FocusSelectedLogin()
     {
+        // With no login found, the first person or group.
+        if (model.Selected is null && model.Rows.Count == 0 && model.ListRows.OfType<FoundRow>().FirstOrDefault() is { } first)
+        {
+            LoginList.UpdateLayout();
+            (LoginList.ItemContainerGenerator.ContainerFromItem(first) as ListBoxItem)?.Focus();
+            model.PickFound(first);
+            return;
+        }
         if (model.Selected is not { } row)
         {
             LoginList.Focus();
@@ -1408,7 +1440,15 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Enter)
         {
-            _ = model.CopyPasswordAsync();
+            if (model.PickedFound is { } found)
+            {
+                model.OpenFound(found);
+                ShowTeamSelection();
+            }
+            else
+            {
+                _ = model.CopyPasswordAsync();
+            }
             e.Handled = true;
         }
     }

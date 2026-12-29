@@ -1424,8 +1424,7 @@ final class AppModel {
         let items = snap.items
         guard !items.isEmpty else { return [] }
         let search = SearchWords(query)
-        let archivedOnly = section == .archive
-            || section.folderName.map { archivedFolder(containing: $0) != nil } == true
+        let archivedOnly = listsOnlyArchived(section)
         if search.isEmpty {
             var found: [ItemSummary] = []
             found.reserveCapacity(section == .allLogins ? items.count : min(items.count, 128))
@@ -1440,8 +1439,11 @@ final class AppModel {
             snap.fuzzyBytes.withUnsafeBufferPointer { fuzzyBuf in
                 let cBase = UnsafeRawPointer(searchBuf.baseAddress!).assumingMemoryBound(to: CChar.self)
                 for index in items.indices {
+                    // A search of Archive finds those in the folders under it too.
                     guard (snap.searchMasks[index] & search.mask) == search.mask,
-                          lists(items[index], in: section, archivedOnly: archivedOnly)
+                          section == .archive
+                              ? items[index].isArchived
+                              : lists(items[index], in: section, archivedOnly: archivedOnly)
                     else { continue }
                     if let hit = Self.searchRank(
                         of: index, for: search, snap: snap, cBase: cBase,
@@ -1471,6 +1473,11 @@ final class AppModel {
         return results
     }
 
+    /// Whether `section` is Archive or an archived folder, whose logins the other lists leave out.
+    func listsOnlyArchived(_ section: Section) -> Bool {
+        section == .archive || section.folderName.map { archivedFolder(containing: $0) != nil } == true
+    }
+
     /// Whether `section`'s list has `item`, with nothing typed; `archivedOnly` for a list of
     /// archived logins alone, Archive's or an archived folder's.
     private func lists(_ item: ItemSummary, in section: Section, archivedOnly: Bool) -> Bool {
@@ -1496,9 +1503,7 @@ final class AppModel {
         case .people, .groups, .recentlyDeleted: return false
         default: break
         }
-        let archivedOnly = section == .archive
-            || section.folderName.map { archivedFolder(containing: $0) != nil } == true
-        return lists(item, in: section, archivedOnly: archivedOnly)
+        return lists(item, in: section, archivedOnly: listsOnlyArchived(section))
             || (item.isArchived && archivedLogins(in: section).contains { $0.id == item.id })
     }
 
@@ -1920,6 +1925,12 @@ final class AppModel {
         }
         selectInSidebar([.folder(folder)])
         selectInList([id])
+        endSearch()
+    }
+
+    /// Ends the main window's search, which goes back where it started unless another row was
+    /// picked since.
+    func endSearch() {
         searchesEnded += 1
     }
 

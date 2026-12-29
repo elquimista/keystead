@@ -5,6 +5,8 @@ import SwiftUI
 struct VaultView: View {
     @Bindable var model: AppModel
     @State private var search = ""
+    /// Recently Deleted's own search, which goes once it's left.
+    @State private var deletedSearch = ""
     /// Whether a search is on, from a click in the search field or ⌘F until it's cancelled.
     @State private var searching = false
     /// A search looks in All Logins, wherever it's started: the first thing typed takes the
@@ -29,20 +31,27 @@ struct VaultView: View {
                 case .groups:
                     GroupList(model: model, selection: $model.selectedGroupID)
                 case .recentlyDeleted:
-                    DeletedList(model: model, selection: $model.selectedDeletedIDs)
+                    DeletedList(
+                        model: model, search: $deletedSearch, selection: $model.selectedDeletedIDs,
+                        searchLogins: { searchLogins(for: deletedSearch) })
                 case let section:
                     // A click on another login leaves one being edited, asking first
                     // whether to save its changes.
                     LoginList(
                         model: model, section: section, search: $search,
-                        searchStartedOrEnded: { started in
-                            searching = started
-                            rowPickedWhileSearching = false
-                            if !started { goBackAfterSearch() }
-                        },
+                        startedIn: searchStart?.section,
+                        searchLogins: { searchLogins(for: search) },
                         selection: Binding(get: { model.selectedItemIDs }, set: model.selectInList))
                 }
             }
+            .background(SearchSession(model: model, text: searchText) { started in
+                searching = started
+                rowPickedWhileSearching = false
+                if !started { goBackAfterSearch() }
+            })
+            // One field for every list, so it keeps the keyboard as a search started in People
+            // goes to All Logins.
+            .searchable(text: searchText, prompt: searchPrompt)
             // Room for a folder's name and its two buttons, so they stay on the list's side
             // of the toolbar like every other section's.
             .navigationSplitViewColumnWidth(min: 260, ideal: 260)
@@ -88,16 +97,17 @@ struct VaultView: View {
             // Typed into an empty field, as a search starts or after its text is cleared.
             guard before.trimmed.isEmpty, !typed.trimmed.isEmpty, !rowPickedWhileSearching
             else { return }
-            if let section = model.section, section != .allLogins, Self.listsLogins(section) {
-                searchStart = SearchStart(
-                    section: section, allLoginsPlace: model.scrolledBySection[.allLogins])
-                switchingForSearch = true
-                model.section = .allLogins
+            // Archive searches its own logins, which All Logins leaves out.
+            if let section = model.section, Self.listsLogins(section),
+               !model.listsOnlyArchived(section)
+            {
+                searchLogins(for: typed)
             }
         }
         .onChange(of: model.section) { left, _ in
             let forSearch = switchingForSearch
             switchingForSearch = false
+            if left == .recentlyDeleted { deletedSearch = "" }
             if !forSearch {
                 // Picked while searching: the search stays in this row, cancelled too.
                 searchStart = nil
@@ -315,6 +325,44 @@ private struct SearchStart {
 }
 
 extension VaultView {
+    /// What the search field has. People and Groups list everyone: what's typed there
+    /// searches the logins too, in All Logins.
+    fileprivate var searchText: Binding<String> {
+        switch model.section ?? .allLogins {
+        case .people, .groups:
+            Binding(get: { "" }, set: { if !$0.trimmed.isEmpty { searchLogins(for: $0) } })
+        case .recentlyDeleted: $deletedSearch
+        default: $search
+        }
+    }
+
+    fileprivate var searchPrompt: String {
+        switch model.section ?? .allLogins {
+        case .people: "Search logins and people"
+        case .groups: "Search logins and groups"
+        case .recentlyDeleted: "Search deleted logins"
+        case let section where model.listsOnlyArchived(section): "Search archived logins"
+        default: "Search logins"
+        }
+    }
+
+    /// Takes a search to All Logins, noting where it started to go back there once it's
+    /// cancelled. From People or Groups, those found show above the logins.
+    fileprivate func searchLogins(for typed: String) {
+        guard let section = model.section, section != .allLogins else { return }
+        searchStart = SearchStart(
+            section: section, allLoginsPlace: model.scrolledBySection[.allLogins])
+        // From a page without logins, the one last shown elsewhere doesn't come up beside
+        // the results.
+        if !Self.listsLogins(section), model.editingItemID == nil {
+            model.selectedItemIDs = []
+        }
+        rowPickedWhileSearching = false
+        switchingForSearch = true
+        search = typed
+        model.section = .allLogins
+    }
+
     /// Back where a search started, once it's cancelled, if it went to All Logins and no
     /// other row was picked while searching. All Logins' list stays as it was.
     fileprivate func goBackAfterSearch() {
@@ -978,6 +1026,8 @@ private struct ListPlace: View {
     let model: AppModel
     let section: AppModel.Section
     let selection: Binding<Set<ItemSummary.ID>>
+    /// Rows before the logins: people or groups a search found, with the headings.
+    var leading = 0
     let items: [ItemSummary]
     /// Rows after a folded section's heading, such as a folder's archived logins, opened.
     var trailing: [ItemSummary] = []
@@ -987,11 +1037,12 @@ private struct ListPlace: View {
 
     var body: some View {
         let selected = selection.wrappedValue
-        let after = items.count + headings
+        let after = leading + items.count + headings
         KeepsListsPlace(
             model: model, section: section, selection: selected,
-            rows: items.count + headings + trailing.count, query: query,
-            selectedRows: selected.isEmpty ? [] : items.indices.filter { selected.contains(items[$0].id) }
+            rows: after + trailing.count, query: query,
+            selectedRows: selected.isEmpty ? []
+                : items.indices.filter { selected.contains(items[$0].id) }.map { $0 + leading }
                 + trailing.indices.filter { selected.contains(trailing[$0].id) }.map { $0 + after })
     }
 }
@@ -1344,9 +1395,14 @@ private struct LoginList: View {
     let model: AppModel
     let section: AppModel.Section
     @Binding var search: String
-    /// Told true when the search field is clicked or ⌘F pressed, false when it's cancelled.
-    let searchStartedOrEnded: (Bool) -> Void
+    /// Where the search that came here started, if not in All Logins: from People or Groups,
+    /// those it finds show above the logins.
+    let startedIn: AppModel.Section?
+    /// Takes what's typed to All Logins, from an archived list where nothing matches.
+    let searchLogins: () -> Void
     @Binding var selection: Set<ItemSummary.ID>
+    /// The found person or group the arrow keys are on; Return opens it.
+    @State private var pickedMatch: TeamMatch.ID?
 
     private var folder: String? {
         if case .folder(let folder) = section { return folder }
@@ -1388,8 +1444,20 @@ private struct LoginList: View {
         // results, which leave archived logins out.
         let archived = search.trimmed.isEmpty ? model.archivedLogins(in: section) : []
         let archivedOpen = model.showsArchivedInFolders
-        List(selection: $selection) {
-            rows(shown, busy: busy)
+        // The people or groups found, a few at most, above the logins, so a long list of
+        // those can't push them out of sight; no headings when there are none.
+        let team = section == .allLogins ? teamMatches(search, on: startedIn, model: model) : []
+        List(selection: team.isEmpty ? $selection : selection(with: team)) {
+            if team.isEmpty {
+                rows(shown, busy: busy)
+            } else {
+                Section(startedIn == .groups ? "Groups" : "People") {
+                    ForEach(team) { TeamMatchRow(model: model, match: $0) }
+                }
+                if !shown.isEmpty {
+                    Section("Logins") { rows(shown, busy: busy) }
+                }
+            }
             if !ignored.isEmpty {
                 let open = model.showsIgnoredHealth
                 Section {
@@ -1418,7 +1486,8 @@ private struct LoginList: View {
         }
         .background(CopiesWithReturn(model: model))
         .background(ListPlace(
-            model: model, section: section, selection: $selection, items: items,
+            model: model, section: section, selection: $selection,
+            leading: team.isEmpty ? 0 : team.count + (shown.isEmpty ? 1 : 2), items: items,
             trailing: archivedOpen ? archived : [], headings: archived.isEmpty ? 0 : 1,
             query: search.trimmed))
         // The new login has none of these until it's saved.
@@ -1431,8 +1500,10 @@ private struct LoginList: View {
                 LoginMenuItems(model: model, logins: chosen)
             }
         } primaryAction: { ids in
-            // Double-click or Return copies the password.
-            if ids.count == 1, let id = ids.first, let item = model.item(id: id) {
+            // Double-click or Return copies the password, or opens the person or group found.
+            if let match = team.first(where: { ids.contains($0.id) }) {
+                open(match)
+            } else if ids.count == 1, let id = ids.first, let item = model.item(id: id) {
                 Task { await model.copyPassword(of: item) }
             }
         }
@@ -1457,10 +1528,9 @@ private struct LoginList: View {
         .animation(shown.count < 200 ? .snappy(duration: 0.25) : nil, value: model.items.count)
         // Logins dropped on a folder: moved on screen at once, sliding out of a folder's list.
         .animation(shown.count < 200 ? .snappy(duration: 0.25) : nil, value: model.movesShown)
-        .background(SearchSession(model: model, text: $search, startedOrEnded: searchStartedOrEnded))
         .overlay {
             // A folder whose logins are all archived shows their heading instead.
-            if shown.isEmpty && archived.isEmpty {
+            if shown.isEmpty && archived.isEmpty && team.isEmpty {
                 emptyState
             }
         }
@@ -1468,9 +1538,8 @@ private struct LoginList: View {
         // Those in the list itself: not a login still being added, nor those folded at its
         // end, whose heading counts them.
         .navigationSubtitle(countText(
-            shown.count - (model.newLogin == nil ? 0 : 1), one: "login", many: "logins",
-            searching: !search.trimmed.isEmpty))
-        .searchable(text: $search, prompt: "Search logins")
+            team.count + shown.count - (model.newLogin == nil ? 0 : 1), one: "login",
+            many: "logins", searching: !search.trimmed.isEmpty))
         .toolbar {
             // Always there, so the toolbar keeps one layout in every section; greyed out
             // where a new login wouldn't show up in the list (Password Health, To Change,
@@ -1496,6 +1565,41 @@ private struct LoginList: View {
                 }
             }
         }
+    }
+
+    /// The list's selection with people or groups found in it: a click on one opens it, and
+    /// the arrow keys go through them as through the logins.
+    private func selection(with team: [TeamMatch]) -> Binding<Set<String>> {
+        Binding(
+            get: { pickedMatch.map { [$0] } ?? selection },
+            set: { ids in
+                guard let match = team.first(where: { ids.contains($0.id) }) else {
+                    pickedMatch = nil
+                    selection = ids
+                    return
+                }
+                pickedMatch = match.id
+                selection = []
+                let event = NSApp.currentEvent?.type
+                if event == .leftMouseDown || event == .leftMouseUp { open(match) }
+            })
+    }
+
+    /// Goes to a person or group found, on their own page: selected there, and the search
+    /// ended, which goes back to that page, where it started.
+    private func open(_ match: TeamMatch) {
+        pickedMatch = nil
+        switch match {
+        case .user(let user):
+            model.selectedUserID = user.id
+            model.selectedInviteID = nil
+        case .invite(let invite):
+            model.selectedUserID = nil
+            model.selectedInviteID = invite.id
+        case .group(let group):
+            model.selectedGroupID = group.id
+        }
+        model.endSearch()
     }
 
     /// A folded section's heading, Ignored on Password Health or Archived in a folder. A
@@ -1646,7 +1750,15 @@ private struct LoginList: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if !search.trimmed.isEmpty {
+        if !search.trimmed.isEmpty && model.listsOnlyArchived(section) {
+            ContentUnavailableView {
+                Label("Not in \(section == .archive ? "Archive" : "This Folder")", systemImage: "magnifyingglass")
+            } description: {
+                Text("No login archived here matches \u{201C}\(search.trimmed)\u{201D}.")
+            } actions: {
+                Button("Search All Logins", action: searchLogins)
+            }
+        } else if !search.trimmed.isEmpty {
             ContentUnavailableView.search(text: search)
         // Titles short enough for one line in the list's 260 points.
         } else if section == .toChange {
@@ -4256,9 +4368,11 @@ private struct OneTimeCodeRow: View {
 
 private struct DeletedList: View {
     let model: AppModel
+    @Binding var search: String
     /// One, or several to recover or delete at once (⌘-click, ⇧-click or ⌘A).
     @Binding var selection: Set<DeletedLogin.ID>
-    @State private var search = ""
+    /// Takes what's typed to All Logins, as nothing here has it.
+    let searchLogins: () -> Void
 
     private var shown: [DeletedLogin] {
         model.recentlyDeleted.filter {
@@ -4300,7 +4414,13 @@ private struct DeletedList: View {
         }
         .overlay {
             if !search.trimmed.isEmpty && shown.isEmpty {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView {
+                    Label("Not in Recently Deleted", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Nothing deleted in the last 30 days matches \u{201C}\(search.trimmed)\u{201D}.")
+                } actions: {
+                    Button("Search All Logins", action: searchLogins)
+                }
             } else if model.recentlyDeleted.isEmpty {
                 if model.keepsDeleted == false {
                     ContentUnavailableView(
@@ -4316,12 +4436,10 @@ private struct DeletedList: View {
                 }
             }
         }
-        .background(SearchSession(model: model, text: $search))
         .navigationTitle("Recently Deleted")
         .navigationSubtitle(countText(
             shown.count, one: "deleted login", many: "deleted logins",
             searching: !search.trimmed.isEmpty))
-        .searchable(text: $search, prompt: "Search deleted logins")
         .toolbar {
             ToolbarItem {
                 Button {
@@ -4432,15 +4550,6 @@ private enum PeopleSelection: Hashable {
 
 private struct PeopleList: View {
     let model: AppModel
-    @State private var search = ""
-
-    private var shown: [User] {
-        model.users.filter { matches(search, $0.name, status(of: $0)) }
-    }
-
-    private var shownInvites: [PendingInvitation] {
-        model.invites.filter { matches(search, $0.name, "Invited") }
-    }
 
     private var selection: Binding<PeopleSelection?> {
         Binding(
@@ -4464,46 +4573,32 @@ private struct PeopleList: View {
     }
 
     var body: some View {
-        List(selection: selection) {
-            ForEach(shown) { user in
-                HStack(spacing: 10) {
-                    Avatar(user, size: 28)
-                        .opacity(user.removed ? 0.5 : 1)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(user.userId == model.identity?.userId ? "\(user.name) (you)" : user.name)
-                            .lineLimit(1)
-                        Text(status(of: user))
-                            .font(.caption)
-                            .foregroundStyle(user.approved ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                    }
+        ScrollViewReader { page in
+            List(selection: selection) {
+                ForEach(model.users) { user in
+                    PersonRow(model: model, user: user)
+                        .tag(PeopleSelection.user(user.id))
                 }
-                .padding(.vertical, 3)
-                .tag(PeopleSelection.user(user.id))
+                ForEach(model.invites) { invite in
+                    InviteRow(invite: invite)
+                        .tag(PeopleSelection.invite(invite.id))
+                }
             }
-            ForEach(shownInvites) { invite in
-                HStack(spacing: 10) {
-                    Avatar(name: invite.name, size: 28)
-                        .opacity(0.5)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(invite.name)
-                            .lineLimit(1)
-                        Text("Invited · hasn't joined yet")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            // Someone found by a search shows, however far down the list they are.
+            .onAppear {
+                DispatchQueue.main.async {
+                    if let id = model.selectedUserID {
+                        page.scrollTo(id)
+                    } else if let id = model.selectedInviteID {
+                        page.scrollTo(id)
                     }
                 }
-                .padding(.vertical, 3)
-                .tag(PeopleSelection.invite(invite.id))
             }
         }
         // Over the list, like an empty login list's: a bottom inset with wrapping text
         // breaks the split view's layout, blanking the sidebar too.
         .overlay {
-            if !search.trimmed.isEmpty && shown.isEmpty && shownInvites.isEmpty {
-                ContentUnavailableView.search(text: search)
-            } else if model.isOwner && model.users.count <= 1 && model.invites.isEmpty
-                && search.trimmed.isEmpty
-            {
+            if model.isOwner && model.users.count <= 1 && model.invites.isEmpty {
                 ContentUnavailableView {
                     Label("Just you so far", systemImage: "person.circle")
                 } description: {
@@ -4513,9 +4608,7 @@ private struct PeopleList: View {
                 }
             }
         }
-        .background(SearchSession(model: model, text: $search))
         .navigationTitle("People")
-        .searchable(text: $search, prompt: "Search people")
         .toolbar {
             ToolbarItem {
                 Button {
@@ -4527,6 +4620,101 @@ private struct PeopleList: View {
                 .disabled(!model.isOwner)
             }
         }
+    }
+}
+
+/// Someone on the team in a list: People's, or a search's.
+private struct PersonRow: View {
+    let model: AppModel
+    let user: User
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Avatar(user, size: 28)
+                .opacity(user.removed ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(user.userId == model.identity?.userId ? "\(user.name) (you)" : user.name)
+                    .lineLimit(1)
+                Text(status(of: user))
+                    .font(.caption)
+                    .foregroundStyle(user.approved ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// An invite nobody has used yet, in the same lists.
+private struct InviteRow: View {
+    let invite: PendingInvitation
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Avatar(name: invite.name, size: 28)
+                .opacity(0.5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(invite.name)
+                    .lineLimit(1)
+                Text("Invited · hasn't joined yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// A person, an invite or a group that a search started on their page found, above the logins.
+private enum TeamMatch: Identifiable {
+    case user(User)
+    case invite(PendingInvitation)
+    case group(GroupSummary)
+
+    /// Never a login's, which it's selected beside.
+    var id: String {
+        switch self {
+        case .user(let user): "person \(user.id)"
+        case .invite(let invite): "invite \(invite.id)"
+        case .group(let group): "group \(group.id)"
+        }
+    }
+}
+
+private struct TeamMatchRow: View {
+    let model: AppModel
+    let match: TeamMatch
+
+    var body: some View {
+        switch match {
+        case .user(let user): PersonRow(model: model, user: user)
+        case .invite(let invite): InviteRow(invite: invite)
+        case .group(let group): GroupRow(group: group)
+        }
+    }
+}
+
+/// Who or which groups a search finds, if it started in People or Groups.
+@MainActor
+private func teamMatches(_ search: String, on page: AppModel.Section?, model: AppModel) -> [TeamMatch] {
+    guard !search.trimmed.isEmpty else { return [] }
+    switch page {
+    case .people:
+        return model.users.filter { finds(search, name: $0.name, status: status(of: $0)) }.map(TeamMatch.user)
+            + model.invites.filter { finds(search, name: $0.name, status: "Invited") }.map(TeamMatch.invite)
+    case .groups:
+        return model.groups.filter { matches(search, $0.name) }.map(TeamMatch.group)
+    default:
+        return []
+    }
+}
+
+/// Whether a search finds someone: each word in their name, or a whole word of their status.
+/// Part of one won't do: "app", for a login, would find everyone who's approved.
+private func finds(_ search: String, name: String, status: String) -> Bool {
+    let said = status.split(separator: " ")
+    return search.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+        name.localizedStandardContains(word)
+            || said.contains { $0.compare(word, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
     }
 }
 
@@ -4954,34 +5142,22 @@ private struct PasswordsToChange: View {
 private struct GroupList: View {
     let model: AppModel
     @Binding var selection: GroupSummary.ID?
-    @State private var search = ""
-
-    private var shown: [GroupSummary] {
-        model.groups.filter { matches(search, $0.name) }
-    }
 
     var body: some View {
-        List(selection: $selection) {
-            ForEach(shown) { group in
-                HStack(spacing: 10) {
-                    GroupTile(size: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(group.name)
-                            .lineLimit(1)
-                        Text(summary(of: group))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        ScrollViewReader { page in
+            List(selection: $selection) {
+                ForEach(model.groups) { GroupRow(group: $0) }
+            }
+            // One found by a search shows, as in People.
+            .onAppear {
+                DispatchQueue.main.async {
+                    if let selection { page.scrollTo(selection) }
                 }
-                .padding(.vertical, 3)
             }
         }
         // Over the list, as in People.
         .overlay {
-            if !search.trimmed.isEmpty && shown.isEmpty {
-                ContentUnavailableView.search(text: search)
-            } else if model.groups.isEmpty {
+            if model.groups.isEmpty {
                 ContentUnavailableView {
                     Label("No groups yet", systemImage: "person.2.circle")
                 } description: {
@@ -4997,9 +5173,7 @@ private struct GroupList: View {
                 }
             }
         }
-        .background(SearchSession(model: model, text: $search))
         .navigationTitle("Groups")
-        .searchable(text: $search, prompt: "Search groups")
         .toolbar {
             ToolbarItem {
                 Button {
@@ -5012,8 +5186,28 @@ private struct GroupList: View {
             }
         }
     }
+}
 
-    private func summary(of group: GroupSummary) -> String {
+/// A group in a list: Groups', or a search's.
+private struct GroupRow: View {
+    let group: GroupSummary
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GroupTile(size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(group.name)
+                    .lineLimit(1)
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var summary: String {
         let count = group.members.count == 1 ? "1 person" : "\(group.members.count) people"
         if group.members.contains(where: { $0.isMe && $0.isManager }) {
             return "\(count) · you manage it"

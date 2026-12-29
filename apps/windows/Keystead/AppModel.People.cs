@@ -44,18 +44,6 @@ internal sealed partial class AppModel
         }
     }
 
-    private string peopleSearch = "";
-    public string PeopleSearch
-    {
-        get => peopleSearch;
-        set
-        {
-            Set(ref peopleSearch, value);
-            nonePicked = false;
-            RefilterPeople();
-        }
-    }
-
     private string peopleEmptyText = "";
     public string PeopleEmptyText
     {
@@ -81,18 +69,6 @@ internal sealed partial class AppModel
                 nonePicked = false;
             }
             Set(ref selectedGroup, value);
-        }
-    }
-
-    private string groupsSearch = "";
-    public string GroupsSearch
-    {
-        get => groupsSearch;
-        set
-        {
-            Set(ref groupsSearch, value);
-            nonePicked = false;
-            RefilterGroups();
         }
     }
 
@@ -148,25 +124,20 @@ internal sealed partial class AppModel
 
     private void RefilterPeople()
     {
-        var words = peopleSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        bool Matches(PersonRow row) => words.All(word =>
-            row.Name.Contains(word, StringComparison.CurrentCultureIgnoreCase)
-            || row.Status.Contains(word, StringComparison.CurrentCultureIgnoreCase));
         var meId = me?.UserId;
         var rows = users
             .OrderBy(user => user.Removed ? 1 : 0)
             .ThenBy(user => user.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(user => new PersonRow(user, null, user.UserId == meId) { Picture = PictureOf(user.UserId) })
             .Concat(invites.Select(invite => new PersonRow(null, invite, false)))
-            .Where(Matches)
             .ToList();
         var keep = selectedPerson?.Key;
         PeopleRows = rows;
-        PeopleEmptyText = words.Length > 0 ? $"No one matches “{peopleSearch.Trim()}”"
-            : peopleProblem.Length > 0 ? $"Couldn't get the team from the server ({peopleProblem})."
+        PeopleEmptyText = peopleProblem.Length > 0 ? $"Couldn't get the team from the server ({peopleProblem})."
             : "";
         SelectedPerson = rows.FirstOrDefault(row => row.Key == keep)
             ?? (nonePicked && IsPeoplePage ? null : rows.FirstOrDefault());
+        FoundTeamChanged(NavKind.People);
     }
 
     /// A single-use invite for someone the team will see as `name`, to send them; null,
@@ -329,22 +300,20 @@ internal sealed partial class AppModel
 
     private void RefilterGroups()
     {
-        var words = groupsSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var rows = groups
             .OrderBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Where(group => words.All(word => group.Name.Contains(word, StringComparison.CurrentCultureIgnoreCase)))
             .Select(group => new GroupRow(group))
             .ToList();
         var keep = selectedGroup?.Group.Id;
         GroupRows = rows;
-        GroupsEmptyText = words.Length > 0 ? $"No groups match “{groupsSearch.Trim()}”"
-            : groups.Length > 0 ? ""
+        GroupsEmptyText = groups.Length > 0 ? ""
             : IsOwner
                 ? "No groups yet. Make one for a team or a role, like Engineering or Support, then share folders and "
                     + "logins with everyone in it at once. People added to it later get them too."
                 : "No groups yet. The owner makes them.";
         SelectedGroup = rows.FirstOrDefault(row => row.Group.Id == keep)
             ?? (nonePicked && IsGroupsPage ? null : rows.FirstOrDefault());
+        FoundTeamChanged(NavKind.Groups);
     }
 
     public bool GroupExists(string name) => groups.Any(group => group.Name == name.Trim());
@@ -410,10 +379,6 @@ internal sealed partial class AppModel
         invites = [];
         groups = [];
         peopleProblem = "";
-        peopleSearch = "";
-        groupsSearch = "";
-        Notify(nameof(PeopleSearch));
-        Notify(nameof(GroupsSearch));
         SelectedPerson = null;
         SelectedGroup = null;
         PeopleRows = [];

@@ -244,9 +244,6 @@ internal static class EditCheck
         await model.ReloadPeopleAsync();
         Check(picked is not null && model.SelectedPerson is null && model.PeopleRows.Count > 1,
             "a click below the last person selects none, and none stays so as People reloads");
-        model.PeopleSearch = model.PeopleRows[1].Name;
-        Check(model.SelectedPerson is not null, "a search there picks its first");
-        model.PeopleSearch = "";
         model.Section = Place(NavKind.Groups);
         await model.ReloadPeopleAsync();
         var group = model.SelectedGroup;
@@ -258,6 +255,70 @@ internal static class EditCheck
         model.Section = Place(NavKind.Groups);
         await model.ReloadPeopleAsync();
         Check(model.SelectedGroup is not null, "coming back to it picks its first, as before");
+
+        // A search started in People goes to All logins, those it finds above the logins, and
+        // back once it's cleared, as it was.
+        model.Section = Place(NavKind.People);
+        await model.ReloadPeopleAsync();
+        List<string> Found() => [.. model.ListRows.OfType<FoundRow>().Select(row => row.Person?.Name ?? row.Group!.Name)];
+        List<string> Headings() => [.. model.ListRows.OfType<FoundHeading>().Select(row => row.Text)];
+        Check(model.SearchHint == "Search logins and people", "People's search says it finds both");
+        var someone = model.PeopleRows[1];
+        model.SelectedPerson = model.PeopleRows[2];
+        model.Search = "github";
+        Check(model.Section?.Kind == NavKind.AllLogins && model.Selected?.Name == "GitHub" && !model.HasFound
+            && Headings().Count == 0, "a search started in People finds a login, chosen at once");
+        model.Search = "";
+        Check(model.Section?.Kind == NavKind.People && model.SelectedPerson == model.PeopleRows[2], "cleared, it goes back to who was selected");
+        model.Search = someone.Name;
+        Check(Found().FirstOrDefault() == someone.Name && Headings()[0] == "People" && model.ListRows[0] is FoundHeading,
+            "and finds someone by name, above the logins");
+        await model.ReloadPeopleAsync();
+        Check(Found().FirstOrDefault() == someone.Name, "still once People reloads");
+        var foundRow = model.ListRows.OfType<FoundRow>().First();
+        model.PickFound(foundRow);
+        Check(model.PickedFound == foundRow && model.Selected is null, "the arrow keys go to them, with no login selected");
+        model.OpenFound(foundRow);
+        Check(model.Section?.Kind == NavKind.People && model.SelectedPerson?.Name == someone.Name && model.Search == ""
+            && model.PickedFound is null, "opening them goes to their page, the search over");
+        model.Search = "approve";
+        var part = Found();
+        model.Search = "approved";
+        Check(part.Count == 0 && Found().Count == model.PeopleRows.Count(row => row.Status == "Approved") && Found().Count > 0,
+            "a status finds people by its whole word, not part of one");
+        model.Search = "zzzz";
+        Check(model.ListIsEmpty && model.EmptyText.StartsWith("No logins or people match", StringComparison.Ordinal), "nothing found says so of both");
+        model.Search = "";
+        // Groups alike; another place picked meanwhile keeps the search, but for People.
+        model.Section = Place(NavKind.Groups);
+        await model.ReloadPeopleAsync();
+        var lastGroup = model.GroupRows[^1];
+        model.Search = lastGroup.Name;
+        Check(Headings()[0] == "Groups" && Found().Contains(lastGroup.Name), "a search started in Groups finds groups");
+        model.OpenFound(model.ListRows.OfType<FoundRow>().First(row => row.Group!.Name == lastGroup.Name));
+        Check(model.Section?.Kind == NavKind.Groups && model.SelectedGroup?.Name == lastGroup.Name, "and opens one on its page");
+        model.Search = "github";
+        model.Section = Place(NavKind.NoFolder);
+        var stayed = model.Search;
+        model.Search = "";
+        Check(stayed == "github" && model.Section?.Kind == NavKind.NoFolder, "a place picked while searching keeps the search, and stays once it's cleared");
+        model.Section = model.Sections.First();
+        model.Search = "github";
+        model.Section = Place(NavKind.People);
+        Check(model.Search == "" && model.Section?.Kind == NavKind.People, "People, picked while searching, ends it");
+        // From a folder: all the logins, then back to the folder and the login that was selected.
+        var folderPlace = model.Sections.First(entry => entry is { Kind: NavKind.Folder, IsLevel: false, Archived: false }
+            && model.FolderNames.Contains(entry.Folder!));
+        model.Section = folderPlace;
+        var lastThere = model.Rows[^1].Name;
+        model.Selected = model.Rows[^1];
+        var elsewhereInSearch = model.Rows.Any(row => row.Name == "GitHub") ? "Payroll" : "GitHub";
+        model.Search = elsewhereInSearch;
+        Check(model.Section?.Kind == NavKind.AllLogins && model.Selected?.Name == elsewhereInSearch, "a search started in a folder looks in all logins");
+        model.Search = "";
+        Check(model.Section == folderPlace && model.Selected?.Name == lastThere, "and goes back to the folder, and the login selected there");
+        model.Section = Place(NavKind.Groups);
+        await model.ReloadPeopleAsync();
 
         // In a folder: a new login goes in it.
         model.Section = model.Sections.First(entry => entry.Folder == "Databases");
@@ -314,6 +375,14 @@ internal static class EditCheck
         await model.ReloadDeletedAsync();
         Check(model.SelectedDeleted is null && model.DeletedRows.Count > 1,
             "a click below its last login selects none, and none stays so as it reloads");
+        // Recently deleted then offers the rest.
+        model.DeletedSearch = "github";
+        var noneDeleted = model.DeletedRows.Count;
+        model.SearchAllLogins();
+        Check(noneDeleted == 0 && model.Section?.Kind == NavKind.AllLogins && model.Search == "github" && model.Selected?.Name == "GitHub",
+            "nothing deleted found, Search all logins looks there for the same");
+        model.Search = "";
+        Check(model.Section?.Kind == NavKind.RecentlyDeleted && model.DeletedSearch == "" && model.DeletedRows.Count > 0, "and back in Recently deleted, all of it shows");
         model.SelectedDeleted = model.DeletedRows.First(row => row.Name == "Office router");
         await model.RecoverSelectedAsync();
         Check(model.ShowsLogins && model.Selected?.Name == "Office router" && model.Selected.Item.Folder == "Finance",
@@ -1027,10 +1096,26 @@ internal static class EditCheck
             "the folder leaves Folders for Archive, with the one inside it");
         tree.Section = tree.Sections.First(entry => entry.Kind == NavKind.Archive);
         Check(tree.Rows.Count == 0, "Archive itself lists only logins archived on their own");
+        tree.Search = "github";
+        Check(tree.Section?.Kind == NavKind.Archive && tree.Rows is [{ Name: "GitHub", Item.ArchivedAt: not null }, ..],
+            "but a search there finds those in the folders under it, and stays there");
+        tree.Search = "zzzz";
+        Check(tree.ListIsEmpty && tree.EmptyAction == EmptyActions.SearchAll
+            && tree.EmptyText.StartsWith("No archived logins match", StringComparison.Ordinal), "with none found, it offers all logins");
+        tree.Search = "payroll";
+        var noneArchived = tree.Rows.Count;
+        tree.SearchAllLogins();
+        Check(noneArchived == 0 && tree.Section?.Kind == NavKind.AllLogins && tree.Search == "payroll" && tree.Rows is [{ Name: "Payroll" }, ..],
+            "and looks there for the same");
+        tree.Search = "";
+        Check(tree.Section?.Kind == NavKind.Archive && !tree.SearchHint.Contains('0'), "clearing it goes back to the Archive");
         tree.Section = tree.Sections.First(entry => entry is { Archived: true, Folder: "Production" });
         Check(tree.Rows.Count == 5 && tree.Rows.All(row => row.Item.ArchivedAt is not null)
             && tree.Rows.First(row => row.Name == "Old CI server").Item.ArchiveReason == "Replaced by GitHub Actions",
             "the archived folder lists its logins, the one archived on its own keeping why");
+        tree.Search = "github";
+        Check(tree.Section is { Archived: true, Folder: "Production" } && tree.Rows is [{ Name: "GitHub" }, ..], "and searches its own");
+        tree.Search = "";
         await tree.UnarchiveFolderAsync("Production");
         Check(tree.Sections.Any(entry => entry is { Archived: false, Folder: "Production" })
             && tree.LoginsInside("Production").Count(item => item.ArchivedAt is not null) == 1,
@@ -1046,6 +1131,11 @@ internal static class EditCheck
         Check(tree.SeveralFolders is ["Databases", "Finance"] && tree.ListTitle == "2 folders"
             && tree.Rows.Select(row => row.Name).Order().SequenceEqual(["Bank of Example", "Payroll", "Redis"]),
             "Ctrl-clicked folders go together, listing their logins together");
+        tree.Search = "github";
+        var searchedAll = tree.Section?.Kind == NavKind.AllLogins && tree.SeveralFolders.Count == 0;
+        tree.Search = "";
+        Check(searchedAll && tree.SeveralFolders is ["Databases", "Finance"] && tree.Rows.Count == 3,
+            "a search goes from them to all logins, and back to them");
         tree.ShowPlaces([Live("Finance")], Live("Finance"));
         Check(tree.SeveralFolders.Count == 0 && tree.Section?.Folder == "Finance" && tree.Rows.Count == 2,
             "a click on one of them shows it alone");

@@ -181,7 +181,12 @@ public partial class MainWindow
         EmptyHint.Text = model.EmptyHint;
         EmptyHint.Visibility = Visible(model.EmptyHint.Length > 0);
         EmptyAction.Visibility = Visible(model.EmptyAction != EmptyActions.None);
-        EmptyAction.Content = model.EmptyAction == EmptyActions.ClearSearch ? "Clear search" : "New login";
+        EmptyAction.Content = model.EmptyAction switch
+        {
+            EmptyActions.ClearSearch => "Clear search",
+            EmptyActions.SearchAll => "Search all logins",
+            _ => "New login",
+        };
     }
 
     private void EmptyActionClicked(object sender, RoutedEventArgs e)
@@ -191,6 +196,9 @@ public partial class MainWindow
             case EmptyActions.ClearSearch:
                 model.Search = "";
                 SearchBox.Focus();
+                break;
+            case EmptyActions.SearchAll:
+                SearchAllClicked(sender, e);
                 break;
             case EmptyActions.NewLogin:
                 model.NewLogin();
