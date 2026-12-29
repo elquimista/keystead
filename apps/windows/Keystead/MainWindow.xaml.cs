@@ -517,6 +517,18 @@ public partial class MainWindow : Window
 
     private Visibility Shown(Phase page) => model.Phase == page ? Visibility.Visible : Visibility.Collapsed;
 
+    /// Escape, Backspace and Enter arrive as typed characters too, after their keys. A list or
+    /// a drop-down, which finds a row by the letters typed, would take one as matching every
+    /// name and pick its first: another login, or a shorter time to lock after.
+    private void TextTyped(object sender, TextCompositionEventArgs e)
+    {
+        if (e.Text.Length > 0 && e.Text.All(char.IsControl)
+            && e.OriginalSource is not (System.Windows.Controls.Primitives.TextBoxBase or PasswordBox))
+        {
+            e.Handled = true;
+        }
+    }
+
     /// The window's shortcuts. Copying and opening follow KeePass's, which Windows users of
     /// password managers know: Ctrl+C the password, Ctrl+B the username, Ctrl+T the
     /// one-time code, Ctrl+U opens the website and Ctrl+Shift+U copies its address.

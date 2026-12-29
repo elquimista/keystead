@@ -4,7 +4,8 @@
         xmlns:local="clr-namespace:Keystead"
         xmlns:system="clr-namespace:System;assembly=mscorlib"
         Title="Keystead" Width="1080" Height="680" MinWidth="720" MinHeight="460"
-        WindowStartupLocation="CenterScreen" PreviewKeyDown="KeyPressed" MouseUp="WindowMouseUp">
+        WindowStartupLocation="CenterScreen" PreviewKeyDown="KeyPressed" PreviewTextInput="TextTyped"
+        MouseUp="WindowMouseUp">
     <Window.Resources>
         <!-- Compact, as Windows 11's compact sizing: 32-pixel navigation entries and
              buttons, two-line list rows of about 44, detail rows of 40. -->
