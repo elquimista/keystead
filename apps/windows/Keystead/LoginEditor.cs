@@ -89,9 +89,8 @@ internal sealed class LoginEditor : Observable
         {
             AddRelated(link.Login, link.Label);
         }
-        // Nothing to hide yet in a new login's notes: ready to type, as its other fields.
-        // A copy's are hidden as its login's are.
-        notesShown = IsNew && notes.Length == 0;
+        descriptionOpen = description.Length > 0;
+        notesOpen = notes.Length > 0;
         Fields.CollectionChanged += (_, _) => Edited();
         Related.CollectionChanged += (_, _) => Edited();
     }
@@ -153,6 +152,30 @@ internal sealed class LoginEditor : Observable
     {
         get => notes;
         set => Change(ref notes, value);
+    }
+
+    private bool descriptionOpen;
+    /// The description has its box: it says something, or one was asked for. It stays once
+    /// it's there, emptied or not, so nothing moves while typing.
+    public bool DescriptionOpen
+    {
+        get => descriptionOpen;
+        set => Set(ref descriptionOpen, value);
+    }
+
+    private bool notesOpen;
+    /// The notes have their box, as the description does.
+    public bool NotesOpen
+    {
+        get => notesOpen;
+        private set => Set(ref notesOpen, value);
+    }
+
+    /// Notes for a login without any: nothing to hide yet, so ready to type.
+    public void OpenNotes()
+    {
+        NotesOpen = true;
+        NotesShown = true;
     }
 
     private bool notesShown;

@@ -2577,38 +2577,37 @@ private struct RelatedRow: View {
     }
 }
 
+/// What the list of logins chooses a related login for: a new row, or another login for a row.
+private enum RelatedChoice: Identifiable {
+    case adding
+    case replacing(UUID)
+
+    var id: String {
+        switch self {
+        case .adding: "adding"
+        case .replacing(let row): row.uuidString
+        }
+    }
+}
+
 /// Related logins while editing: a row each, its label typed on the left, as a custom
 /// field's name is, the login in a pop-up on the right, and remove; Add Related Login…
-/// opens the list of your logins, searched, as Choose Another Login… does.
+/// opens the list of your logins, searched, as Choose Another Login… does
+/// (`RelatedChooser`). There once the login has one.
 private struct RelatedEditor: View {
     let model: AppModel
-    let item: ItemSummary
     @Binding var related: [EditedRelated]
     /// The server keeps related logins.
     let enabled: Bool
-    /// What the list of logins chooses for: a new row, or another login for a row.
-    @State private var choosing: Choosing?
-    /// The row added from the list of logins, whose label takes the keyboard once the list
-    /// has gone, so what it is to this login can be typed at once.
-    @State private var added: EditedRelated.ID?
-    @FocusState private var labelFocused: EditedRelated.ID?
-
-    enum Choosing: Identifiable {
-        case adding
-        case replacing(UUID)
-
-        var id: String {
-            switch self {
-            case .adding: "adding"
-            case .replacing(let row): row.uuidString
-            }
-        }
-    }
+    @Binding var choosing: RelatedChoice?
+    var labelFocus: FocusState<EditedRelated.ID?>.Binding
+    /// The end of this part, to scroll to.
+    static let end = "related-end"
 
     var body: some View {
         Section {
             ForEach($related) { $link in
-                RelatedEditorRow(model: model, link: $link, labelFocus: $labelFocused) {
+                RelatedEditorRow(model: model, link: $link, labelFocus: labelFocus) {
                     choosing = .replacing(link.id)
                 } remove: {
                     related.removeAll { $0.id == link.id }
@@ -2628,12 +2627,30 @@ private struct RelatedEditor: View {
         } header: {
             Text("Related")
         } footer: {
-            if !enabled {
-                FormFooter("Related logins need your server on 0.27.0 or later.")
-            } else if !related.isEmpty {
-                FormFooter("Say what each is to this login, such as Phone number or Recovery email.")
-            }
+            FormFooter(enabled
+                ? "Say what each is to this login, such as Phone number or Recovery email."
+                : "Related logins need your server on 0.27.0 or later.")
+                .id(Self.end)
         }
+    }
+}
+
+/// The list of your logins, searched, for a related login: a new row, or another login for
+/// one there is. On the whole form, as a login's first one is asked for before Related shows.
+private struct RelatedChooser: ViewModifier {
+    let model: AppModel
+    let item: ItemSummary
+    @Binding var related: [EditedRelated]
+    @Binding var choosing: RelatedChoice?
+    var labelFocus: FocusState<EditedRelated.ID?>.Binding
+    /// Scrolls to Related, which has a new row.
+    let reveal: () -> Void
+    /// The row added from the list of logins, whose label takes the keyboard once the list
+    /// has gone, so what it is to this login can be typed at once.
+    @State private var added: EditedRelated.ID?
+
+    func body(content: Content) -> some View {
+        content
         #if DEBUG
         .onChange(of: model.demoShowsRelatedChooser, initial: true) {
             choosing = model.demoShowsRelatedChooser ? .adding : nil
@@ -2643,7 +2660,10 @@ private struct RelatedEditor: View {
             // Once the sheet has gone, which hands the keyboard back to what had it before.
             guard let row = added else { return }
             added = nil
-            DispatchQueue.main.async { labelFocused = row }
+            DispatchQueue.main.async {
+                labelFocus.wrappedValue = row
+                reveal()
+            }
         }) { purpose in
             LoginChooser(
                 model: model,
@@ -2840,6 +2860,13 @@ private struct LoginEditor: View {
     /// were copied.
     @State private var copied: LoginDetails?
     @State private var showsNotes = false
+    /// The description and the notes have their boxes: they say something, or a button by Add
+    /// Field asked for one. A box stays once it's there, emptied or not, so nothing moves
+    /// while typing; one asked for has the keyboard.
+    @State private var describes: Bool
+    @State private var hasNotes = false
+    @State private var asked: Set<String> = []
+    @State private var choosingRelated: RelatedChoice?
     @State private var saving = false
     @State private var error: String?
     /// The description or the notes has the focus: Return starts a new line there, and
@@ -2849,6 +2876,8 @@ private struct LoginEditor: View {
     @FocusState private var passwordFocused: Bool
     /// The custom field whose name has the keyboard: a new one's, once Add Field adds it.
     @FocusState private var fieldNameFocused: EditedField.ID?
+    /// The related login whose label has the keyboard: a new one's, once it's chosen.
+    @FocusState private var relatedFocused: EditedRelated.ID?
 
     init(model: AppModel, item: ItemSummary) {
         self.model = model
@@ -2861,6 +2890,7 @@ private struct LoginEditor: View {
         _username = State(initialValue: from.username)
         _url = State(initialValue: from.url)
         _description = State(initialValue: from.description)
+        _describes = State(initialValue: !from.description.isEmpty)
         _passwordName = State(initialValue: from.passwordName)
         _tileColor = State(initialValue: from.tileColor)
         _tileIcon = State(initialValue: from.tileIcon)
@@ -2990,6 +3020,113 @@ private struct LoginEditor: View {
     }
 
     private var form: some View {
+        ScrollViewReader { page in
+            fieldsForm(page)
+                .modifier(RelatedChooser(
+                    model: model, item: item, related: $related, choosing: $choosingRelated,
+                    labelFocus: $relatedFocused
+                ) {
+                    reveal(RelatedEditor.end, on: page)
+                })
+        }
+    }
+
+    /// What the login can have besides, flush right, as each row ends: a field, and each part
+    /// it hasn't got yet, which opens below ready to type. In two rows where one is too wide,
+    /// whichever way fits, no name cut off.
+    private func additions(_ page: ScrollViewProxy) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                addField
+                addDescription(page)
+                addNotes(page)
+                addRelated
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) {
+                    addField
+                    addDescription(page)
+                    addNotes(page)
+                }
+                addRelated
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) {
+                    addField
+                    addDescription(page)
+                }
+                HStack(spacing: 8) {
+                    addNotes(page)
+                    addRelated
+                }
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.vertical, 4)
+    }
+
+    /// Scrolls to the end of a part just opened, so all of it shows: a moment later, once the
+    /// form has laid it out, as until then there's nowhere to scroll to.
+    private func reveal(_ end: String, on page: ScrollViewProxy) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            withAnimation(.easeOut(duration: 0.15)) { page.scrollTo(end) }
+        }
+    }
+
+    private var addField: some View {
+        Button("Field", systemImage: "plus") {
+            let added = EditedField()
+            fields.append(added)
+            // Its name ready to type, once its row is there.
+            DispatchQueue.main.async { fieldNameFocused = added.id }
+        }
+        .help("A field of its own, such as a PIN or a recovery code, hidden like the password unless unlocked")
+        .accessibilityLabel("Add Field")
+    }
+
+    @ViewBuilder
+    private func addDescription(_ page: ScrollViewProxy) -> some View {
+        if !describes {
+            Button("Description", systemImage: "plus") {
+                asked.insert(DescriptionField.end)
+                describes = true
+                reveal(DescriptionField.end, on: page)
+            }
+            .help("What this login is for, shown and searched like the name")
+            .accessibilityLabel("Add Description")
+        }
+    }
+
+    @ViewBuilder
+    private func addNotes(_ page: ScrollViewProxy) -> some View {
+        if !hasNotes {
+            Button("Notes", systemImage: "plus") {
+                asked.insert(NotesField.end)
+                // Nothing to hide yet: ready to type.
+                showsNotes = true
+                hasNotes = true
+                reveal(NotesField.end, on: page)
+            }
+            .help("Notes, hidden like the password, and not searched")
+            .accessibilityLabel("Add Notes")
+        }
+    }
+
+    @ViewBuilder
+    private var addRelated: some View {
+        if related.isEmpty {
+            Button("Related Login\u{2026}", systemImage: "plus") { choosingRelated = .adding }
+                .disabled(!canRelate)
+                .help(canRelate
+                    ? "Link another login this one goes with, such as the VoIP account its phone number is on"
+                    : "Related logins need your server on 0.27.0 or later")
+                .accessibilityLabel("Add Related Login")
+        }
+    }
+
+    private func fieldsForm(_ page: ScrollViewProxy) -> some View {
         Form {
             Section {
                 Group {
@@ -3026,17 +3163,7 @@ private struct LoginEditor: View {
                             fields.removeAll { $0.id == id }
                         }
                     }
-                    // Flush right, as each row ends.
-                    HStack {
-                        Spacer()
-                        Button("Add Field") {
-                            let added = EditedField()
-                            fields.append(added)
-                            // Its name ready to type, once its row is there.
-                            DispatchQueue.main.async { fieldNameFocused = added.id }
-                        }
-                            .help("A field of its own, such as a PIN or a recovery code, hidden like the password unless unlocked")
-                    }
+                    additions(page)
                 }
                 .frame(minHeight: loginRowHeight)
             } header: {
@@ -3092,6 +3219,7 @@ private struct LoginEditor: View {
                                     Button("Cancel") { model.stopEditing() }
                                         .keyboardShortcut(.cancelAction)
                                         .help(isNew ? "Don't add this login" : "Put everything back as it was")
+                                        .fixedSize()
                                     Button("Save") { Task { await save() } }
                                         .keyboardShortcut(typingLines ? .saveWhileTypingLines : .defaultAction)
                                         .buttonStyle(.borderedProminent)
@@ -3111,9 +3239,21 @@ private struct LoginEditor: View {
                     FormFooter(footnote, color: missing != nil || error != nil ? .orange : nil)
                 }
             }
-            DescriptionField(description: $description, typing: $typingLines)
-            NotesField(notes: $notes, typing: $typingLines, shown: $showsNotes)
-            RelatedEditor(model: model, item: item, related: $related, enabled: canRelate)
+            if describes {
+                DescriptionField(
+                    description: $description, typing: $typingLines,
+                    takesKeyboard: asked.contains(DescriptionField.end))
+            }
+            if hasNotes {
+                NotesField(
+                    notes: $notes, typing: $typingLines, shown: $showsNotes,
+                    takesKeyboard: asked.contains(NotesField.end))
+            }
+            if !related.isEmpty {
+                RelatedEditor(
+                    model: model, related: $related, enabled: canRelate, choosing: $choosingRelated,
+                    labelFocus: $relatedFocused)
+            }
             LoginPlace(item: item)
         }
         .formStyle(.grouped)
@@ -3153,9 +3293,7 @@ private struct LoginEditor: View {
             fields = details.fields.map(EditedField.init)
             // A new login's changes are all it has, a copy's too.
             original = isNew ? empty : details
-            // Nothing to hide yet in a new login's notes: ready to type, as its other fields.
-            // A copy's are hidden as its login's are.
-            if isNew, notes.isEmpty { showsNotes = true }
+            hasNotes = !notes.isEmpty
             // Once the fields are there.
             DispatchQueue.main.async {
                 if model.editingPassword { passwordFocused = true } else { nameFocused = true }

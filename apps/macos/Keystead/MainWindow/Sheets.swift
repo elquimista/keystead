@@ -155,12 +155,14 @@ struct MultilineField: View {
     /// How tall it is when empty, in lines.
     var lines = 3
     @Binding var typing: Bool
+    /// It takes the keyboard when it appears.
+    var takesKeyboard = false
 
     private static let firstBaseline = NSLayoutManager()
         .defaultBaselineOffset(for: .systemFont(ofSize: NSFont.systemFontSize))
 
     var body: some View {
-        PlainTextView(title: title, text: $text, lines: lines, typing: $typing)
+        PlainTextView(title: title, text: $text, lines: lines, typing: $typing, takesKeyboard: takesKeyboard)
             // Where its first line sits, for rows lined up on text baselines: an AppKit view
             // doesn't say. It draws from its top with no margin.
             .alignmentGuide(.firstTextBaseline) { _ in Self.firstBaseline }
@@ -182,6 +184,7 @@ private struct PlainTextView: NSViewRepresentable {
     @Binding var text: String
     let lines: Int
     @Binding var typing: Bool
+    let takesKeyboard: Bool
 
     func makeNSView(context: Context) -> FocusReportingTextView {
         let view = FocusReportingTextView(usingTextLayoutManager: false)
@@ -208,6 +211,7 @@ private struct PlainTextView: NSViewRepresentable {
         view.setAccessibilityLabel(title)
         view.string = text
         view.delegate = context.coordinator
+        view.takesKeyboard = takesKeyboard
         return view
     }
 
@@ -288,6 +292,19 @@ private struct PlainTextView: NSViewRepresentable {
 /// A text view that says when it gains or loses the focus.
 final class FocusReportingTextView: NSTextView {
     var focusChanged: (Bool) -> Void = { _ in }
+    /// It takes the keyboard once it's in its window.
+    var takesKeyboard = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesKeyboard, window != nil else { return }
+        takesKeyboard = false
+        // Once SwiftUI has placed it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(self)
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -831,15 +848,22 @@ private struct OptionalFocus: ViewModifier {
 struct DescriptionField: View {
     @Binding var description: String
     @Binding var typing: Bool
+    /// Asked for, for a login without one: its box takes the keyboard as it appears.
+    var takesKeyboard = false
+    /// The end of this part, to scroll to.
+    static let end = "description-end"
 
     var body: some View {
         Section {
-            MultilineField(title: "Description", text: $description, lines: 2, typing: $typing)
+            MultilineField(
+                title: "Description", text: $description, lines: 2, typing: $typing,
+                takesKeyboard: takesKeyboard)
         } header: {
             Text("Description")
         } footer: {
             FormFooter("Shown and searched like the name. Keep secrets in the notes or custom "
                 + "fields.")
+                .id(Self.end)
         }
     }
 }
@@ -1226,6 +1250,10 @@ struct NotesField: View {
     @Binding var notes: String
     @Binding var typing: Bool
     @Binding var shown: Bool
+    /// Asked for, for a login without any: their box takes the keyboard as it appears.
+    var takesKeyboard = false
+    /// The end of this part, to scroll to.
+    static let end = "notes-end"
 
     var body: some View {
         Section {
@@ -1233,7 +1261,8 @@ struct NotesField: View {
             // up, and shown, the eye sits by the first line.
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if shown {
-                    MultilineField(title: "Notes", text: $notes, typing: $typing)
+                    MultilineField(
+                        title: "Notes", text: $notes, typing: $typing, takesKeyboard: takesKeyboard)
                 } else {
                     Text("Hidden")
                         .foregroundStyle(.secondary)
@@ -1252,6 +1281,7 @@ struct NotesField: View {
             Text("Notes")
         } footer: {
             FormFooter("Hidden until shown, like the password, and not searched.")
+                .id(Self.end)
         }
     }
 }

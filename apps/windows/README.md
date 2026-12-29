@@ -129,7 +129,10 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   to another folder, asking first when that changes who has it besides you; archive it,
   with why, or bring it back; and delete it (Delete), saying who loses it; Recently
   deleted keeps it for 30 days. Viewing shows the logins one goes with and the one it
-  signs in through, a click away. Editing, Read QR code… beside the one-time code reads its
+  signs in through, a click away. Editing, as on the Mac, has Save and Cancel beside the name
+  (under it in a narrow pane) and leaves out what the login hasn't got: + Description, + Notes
+  and + Related login…, beside + Field, open each part below, ready to type
+  (`LoginEditor.DescriptionOpen`, `NotesOpen`). The QR code button by the one-time code reads its
   secret from a screenshot or image of the site's QR code (opening in Pictures\Screenshots,
   where the Snipping Tool keeps them), in memory, through the core (`keystead_client::qr`,
   as Windows has no QR reader of its own); the link it holds is kept, settings and all.

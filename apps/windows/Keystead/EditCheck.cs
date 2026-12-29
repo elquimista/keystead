@@ -124,6 +124,23 @@ internal static class EditCheck
         var bank = model.Selected!.Item;
         Check(bank.Fields.SequenceEqual(["PIN", "Card PIN"]), "the new field is saved after the old");
 
+        // A part a login hasn't got takes no room until it's asked for, and then stays, emptied
+        // or not; one that says something is there from the start, the notes still hidden.
+        model.Selected = Row("AWS root");
+        await model.EditAsync();
+        var parts = model.Editor!;
+        Check(parts is { DescriptionOpen: true, NotesOpen: true, NotesShown: false }, "a description and notes open with their login, the notes hidden");
+        parts.Description = "";
+        Check(parts.DescriptionOpen, "an emptied description keeps its box");
+        model.StopEditing();
+        model.NewLogin();
+        parts = model.Editor!;
+        Check(parts is { DescriptionOpen: false, NotesOpen: false, Related.Count: 0 }, "a new login starts without a description, notes or related logins");
+        parts.OpenNotes();
+        Check(parts is { NotesOpen: true, NotesShown: true, Changed: false }, "notes asked for are ready to type, and nothing has changed yet");
+        model.StopEditing();
+        model.Selected = Row("Bank of Example");
+
         // Leaving with changes asks; Cancel stays, Don't save goes.
         await model.EditAsync();
         model.Editor!.Description = "Changed";
@@ -538,6 +555,39 @@ internal static class EditCheck
         choices.ItemsSource = new List<MainWindow.PickItem> { Choice("Google", "goo") };
         choices.SelectedIndex = 0;
         Check(choices.SelectedItem is MainWindow.PickItem { Title: "Google" }, "searching a list of logins chooses the one highlighted");
+
+        // A warning's buttons are beside its title when they fit, and under its text when not.
+        (System.Windows.Point Buttons, double Height) WarningAt(double width)
+        {
+            var warning = new WarningLayout();
+            foreach (var (wide, tall) in new[] { (250, 20), (200, 38), (270, 30) })
+            {
+                warning.Children.Add(new System.Windows.Controls.Border { Width = wide, Height = tall });
+            }
+            warning.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+            warning.Arrange(new System.Windows.Rect(0, 0, width, warning.DesiredSize.Height));
+            return (warning.Children[2].TransformToAncestor(warning).Transform(new System.Windows.Point(0, 0)), warning.DesiredSize.Height);
+        }
+        Check(WarningAt(590) == (new System.Windows.Point(320, 0), 72), "a warning's buttons are at the right of its title");
+        Check(WarningAt(300) == (new System.Windows.Point(0, 68), 98), "and under its text in a narrow pane");
+
+        // Buttons flow at the right, a second row as far right as the first; one that's gone leaves no gap.
+        var flow = new RightFlow();
+        foreach (var wide in new[] { 60, 100, 70, 110 })
+        {
+            flow.Children.Add(new System.Windows.Controls.Border { Width = wide, Height = 30 });
+        }
+        double[] Ends(double width)
+        {
+            flow.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+            flow.Arrange(new System.Windows.Rect(0, 0, width, flow.DesiredSize.Height));
+            return [.. flow.Children.Cast<System.Windows.FrameworkElement>().Where(button => button.Visibility == System.Windows.Visibility.Visible)
+                .Select(button => button.TransformToAncestor(flow).Transform(new System.Windows.Point(button.ActualWidth, 0)).X)];
+        }
+        Check(Ends(400).SequenceEqual([96, 204, 282, 400.0]) && flow.DesiredSize.Height == 30, "what can be added is in one row, at the right");
+        Check(Ends(260).SequenceEqual([74, 182, 260, 260.0]) && flow.DesiredSize.Height == 68, "and in two in a narrow pane");
+        flow.Children[1].Visibility = System.Windows.Visibility.Collapsed;
+        Check(Ends(400).SequenceEqual([204, 282, 400.0]), "one the login has already leaves no gap");
 
         // Folders: a new one, shared; one inside it shared alike; both renamed at once; then
         // deleted together, the login inside going to Recently deleted.

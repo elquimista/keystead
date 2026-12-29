@@ -504,6 +504,23 @@
             <Setter Property="TextAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- A button that adds what it names: a plus before it. -->
+        <Style x:Key="AddButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,4,11,5" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="11" Margin="0,1,7,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="SectionTitle" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="2,18,0,6" />
@@ -1762,10 +1779,10 @@
                                                     <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontSize="16" Margin="0,1,10,0"
                                                                VerticalAlignment="Top" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                                                Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                                                    <StackPanel>
+                                                    <local:WarningLayout>
                                                         <TextBlock x:Name="WarningTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                        <TextBlock x:Name="WarningText" Margin="0,2,0,0" TextWrapping="Wrap" />
-                                                        <WrapPanel Margin="0,8,0,0">
+                                                        <TextBlock x:Name="WarningText" TextWrapping="Wrap" />
+                                                        <WrapPanel>
                                                             <Button Content="Change password" Padding="12,4" Margin="0,0,8,0"
                                                                     Click="ChangePasswordClicked"
                                                                     ToolTip="Edit this login, ready to type or generate a new password" />
@@ -1775,7 +1792,7 @@
                                                             <Button x:Name="IgnoreHealthButton" Content="Ignore" Padding="12,4"
                                                                     Click="IgnoreHealthClicked" />
                                                         </WrapPanel>
-                                                    </StackPanel>
+                                                    </local:WarningLayout>
                                                 </DockPanel>
                                             </Border>
                                             <!-- While you ignore what Password health found: grey, with
@@ -1813,15 +1830,20 @@
                             </DockPanel>
 
                             <!-- The login edited in place, or a new one: the rows above become
-                                 fields where they stand, with Save and Cancel where the copy
-                                 buttons were. Its folder and who has it stay as they are. -->
+                                 fields where they stand, with Save and Cancel where Edit was,
+                                 as on the Mac. Its folder and who has it stay as they are. -->
                             <DockPanel x:Name="EditorPanel" DataContext="{Binding Editor}">
                                 <Grid DockPanel.Dock="Top">
-                                    <Grid Margin="20,16,20,0" MaxWidth="{StaticResource PageWidth}">
+                                    <Grid Margin="20,16,20,0" MaxWidth="{StaticResource PageWidth}" SizeChanged="EditorHeaderSized">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="40" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
                                         <!-- A click chooses its colour and icon, as the Mac's tile does. -->
                                         <Button x:Name="TileButton" Padding="0" MinWidth="0" MinHeight="0" Width="40" Height="40"
                                                 VerticalAlignment="Center" Background="Transparent" BorderThickness="0"
@@ -1846,12 +1868,27 @@
                                             </Grid>
                                         </Button>
                                         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                            <!-- Its box around where the name stood, so nothing moves on Edit. -->
                                             <TextBox x:Name="EditName" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontSize="20" FontWeight="SemiBold" Margin="-11,0,0,0" local:Hint.Text="Name"
+                                                     FontSize="20" FontWeight="SemiBold" MinHeight="34" Height="34"
+                                                     Padding="10,2,6,2" Margin="-11,-4,0,-3" local:Hint.Text="Name"
                                                      AutomationProperties.Name="Name" KeyDown="EditFieldKeyDown" />
                                             <TextBlock Text="{Binding DataContext.SelectedPlace, RelativeSource={RelativeSource AncestorType=Window}}"
                                                        FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <!-- Beside the name, or under it in a narrow pane (`EditorHeaderSized`). -->
+                                        <StackPanel x:Name="EditorButtons" Grid.Column="2" Orientation="Horizontal"
+                                                    VerticalAlignment="Top">
+                                            <Grid>
+                                                <Button x:Name="SaveButton" Content="Save" Width="80" Style="{DynamicResource AccentButtonStyle}"
+                                                        IsEnabled="{Binding CanSave}" Click="SaveClicked" ToolTip="Save (Ctrl+S)"
+                                                        AutomationProperties.Name="Save" />
+                                                <local:ProgressRing x:Name="SavingBar" IsHitTestVisible="False"
+                                                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Button x:Name="CancelEditButton" Content="Cancel" Width="80" Margin="8,0,0,0"
+                                                    Click="CancelEditClicked" />
                                         </StackPanel>
                                         <!-- The tile's colour and icon, under the tile. -->
                                         <Popup x:Name="TilePopup" PlacementTarget="{Binding ElementName=TileButton}" Placement="Bottom"
@@ -1902,18 +1939,9 @@
                                         </Popup>
                                     </Grid>
                                 </Grid>
-                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="20,12,20,0"
-                                            MaxWidth="{StaticResource PageWidth}">
-                                    <Button x:Name="SaveButton" Content="Save" Width="96" Style="{DynamicResource AccentButtonStyle}"
-                                            IsEnabled="{Binding CanSave}" Click="SaveClicked" ToolTip="Save (Ctrl+S)" />
-                                    <Button x:Name="CancelEditButton" Content="Cancel" Width="96" Margin="8,0,0,0"
-                                            Click="CancelEditClicked" />
-                                    <local:ProgressRing x:Name="SavingBar" Margin="12,0,0,0"
-                                                 VerticalAlignment="Center" />
-                                </StackPanel>
-                                <!-- A line under Save once the form scrolls under it, as Windows 11's apps
+                                <!-- A line under the name once the form scrolls under it, as Windows 11's apps
                                      edge a header that stays while the page scrolls. -->
-                                <Border x:Name="EditorEdge" DockPanel.Dock="Top" Margin="0,11,0,0" BorderThickness="0,1,0,0"
+                                <Border x:Name="EditorEdge" DockPanel.Dock="Top" Margin="0,6.5,0,0" BorderThickness="0,1,0,0"
                                         Opacity="0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" />
                                 <ScrollViewer x:Name="EditorScroll" Style="{StaticResource PageScroll}"
                                               ScrollChanged="EditorScrolled">
@@ -2019,8 +2047,9 @@
                                                                          ToolTip="The secret key a site shows when you set up its one-time codes"
                                                                          KeyDown="EditFieldKeyDown" />
                                                         <!-- Or the secret in the site's QR code, read from a screenshot. -->
-                                                        <Button Grid.Column="2" Content="Read QR code…" Padding="11,4,10,5" MinHeight="30"
-                                                                Margin="4,0,4,0" VerticalAlignment="Center" Click="ReadQrCodeClicked"
+                                                        <Button Grid.Column="2" Content="&#xED14;" Style="{StaticResource IconButton}"
+                                                                VerticalAlignment="Center" Click="ReadQrCodeClicked"
+                                                                AutomationProperties.Name="Read QR code"
                                                                 ToolTip="Read the secret from a screenshot or image of the site's QR code" />
                                                     </Grid>
                                                     <TextBlock Text="{Binding OneTimeProblem}" Visibility="{Binding OneTimeProblemVisibility}"
@@ -2029,61 +2058,74 @@
                                                     <ItemsControl x:Name="FieldsList" ItemsSource="{Binding Fields}" Focusable="False"
                                                                   ItemTemplate="{StaticResource EditedFieldTemplate}" />
                                                     <Border Style="{StaticResource EditDivider}" />
+                                                    <!-- What the login can have besides: a field, and each part it
+                                                         hasn't got yet, which opens below ready to type. -->
                                                     <Grid Style="{StaticResource EditRow}">
-                                                        <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
-                                                                Click="AddFieldClicked"
-                                                                ToolTip="A field of its own, such as a PIN or a recovery code, hidden like the password" AutomationProperties.Name="Add field">
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                                           FontSize="12" Margin="0,1,8,0" VerticalAlignment="Center" />
-                                                                <TextBlock Text="Add field" />
-                                                            </StackPanel>
-                                                        </Button>
+                                                        <local:RightFlow Margin="0,7,4,7" VerticalAlignment="Center">
+                                                            <Button Content="Field" Style="{StaticResource AddButton}" Click="AddFieldClicked"
+                                                                    AutomationProperties.Name="Add field"
+                                                                    ToolTip="A field of its own, such as a PIN or a recovery code, hidden like the password" />
+                                                            <Button x:Name="AddDescriptionButton" Content="Description" Style="{StaticResource AddButton}"
+                                                                    Click="AddDescriptionClicked" AutomationProperties.Name="Add description"
+                                                                    ToolTip="What this login is for, shown and searched like the name" />
+                                                            <Button x:Name="AddNotesButton" Content="Notes" Style="{StaticResource AddButton}"
+                                                                    Click="AddNotesClicked" AutomationProperties.Name="Add notes"
+                                                                    ToolTip="Notes, hidden like the password, and not searched" />
+                                                            <Button x:Name="AddRelatedButton" Content="Related login…" Style="{StaticResource AddButton}"
+                                                                    Click="AddRelatedClicked" AutomationProperties.Name="Add related login"
+                                                                    IsEnabled="{Binding CanAddRelated}" />
+                                                        </local:RightFlow>
                                                     </Grid>
                                                 </StackPanel>
                                             </Border>
                                             <TextBlock x:Name="EditFootnote" Text="{Binding Footnote}" Visibility="{Binding FootnoteVisibility}"
                                                        Style="{StaticResource SectionFoot}" />
-    
-                                            <TextBlock Text="Description" Style="{StaticResource SectionTitle}" />
-                                            <TextBox Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
-                                                     TextWrapping="Wrap" MinHeight="56" AutomationProperties.Name="Description"
-                                                     KeyDown="EditLinesKeyDown" />
-                                            <TextBlock Style="{StaticResource SectionFoot}"
-                                                       Text="Shown and searched like the name. Keep secrets in the notes or custom fields." />
-    
-                                            <TextBlock Text="Notes" Style="{StaticResource SectionTitle}" />
-                                            <Border Style="{StaticResource Card}">
-                                                <Grid Style="{StaticResource EditRow}">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="NotesHidden" Text="Hidden" Style="{StaticResource EditLabel}" />
-                                                    <TextBox x:Name="NotesBox" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
-                                                             AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" Margin="-11,8,4,8"
-                                                             AutomationProperties.Name="Notes" KeyDown="EditLinesKeyDown" />
-                                                    <Button x:Name="NotesEye" Grid.Column="1" Style="{StaticResource IconButton}"
-                                                            VerticalAlignment="Top" Margin="0,6,0,0" Click="NotesEyeClicked" />
-                                                </Grid>
-                                            </Border>
-                                            <TextBlock Style="{StaticResource SectionFoot}"
-                                                       Text="Hidden until shown, like the password, and not searched." />
-    
-                                            <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
-                                            <Border Style="{StaticResource Card}">
-                                                <StackPanel>
-                                                    <ItemsControl x:Name="RelatedList" ItemsSource="{Binding Related}" Focusable="False"
-                                                                  ItemTemplate="{StaticResource EditedRelatedTemplate}" />
+
+                                            <StackPanel x:Name="DescriptionPanel">
+                                                <TextBlock Text="Description" Style="{StaticResource SectionTitle}" />
+                                                <TextBox x:Name="DescriptionBox" Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}"
+                                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="56"
+                                                         AutomationProperties.Name="Description" KeyDown="EditLinesKeyDown" />
+                                                <TextBlock Style="{StaticResource SectionFoot}"
+                                                           Text="Shown and searched like the name. Keep secrets in the notes or custom fields." />
+                                            </StackPanel>
+
+                                            <StackPanel x:Name="NotesPanel">
+                                                <TextBlock Text="Notes" Style="{StaticResource SectionTitle}" />
+                                                <Border Style="{StaticResource Card}">
                                                     <Grid Style="{StaticResource EditRow}">
-                                                        <Button x:Name="AddRelatedButton" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                                Margin="0,0,4,0" Content="Add related login…" Click="AddRelatedClicked"
-                                                                IsEnabled="{Binding CanAddRelated}" />
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="NotesHidden" Text="Hidden" Style="{StaticResource EditLabel}" />
+                                                        <TextBox x:Name="NotesBox" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                                                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" Margin="-11,8,4,8"
+                                                                 AutomationProperties.Name="Notes" KeyDown="EditLinesKeyDown" />
+                                                        <Button x:Name="NotesEye" Grid.Column="1" Style="{StaticResource IconButton}"
+                                                                VerticalAlignment="Top" Margin="0,6,0,0" Click="NotesEyeClicked" />
                                                     </Grid>
-                                                </StackPanel>
-                                            </Border>
-                                            <TextBlock x:Name="RelatedFoot" Style="{StaticResource SectionFoot}" />
-    
+                                                </Border>
+                                                <TextBlock Style="{StaticResource SectionFoot}"
+                                                           Text="Hidden until shown, like the password, and not searched." />
+                                            </StackPanel>
+
+                                            <StackPanel x:Name="EditedRelatedPanel">
+                                                <TextBlock Text="Related" Style="{StaticResource SectionTitle}" />
+                                                <Border Style="{StaticResource Card}">
+                                                    <StackPanel>
+                                                        <ItemsControl x:Name="RelatedList" ItemsSource="{Binding Related}" Focusable="False"
+                                                                      ItemTemplate="{StaticResource EditedRelatedTemplate}" />
+                                                        <Grid Style="{StaticResource EditRow}">
+                                                            <Button x:Name="AddAnotherRelatedButton" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                    Margin="0,0,4,0" Content="Add related login…" Click="AddRelatedClicked"
+                                                                    IsEnabled="{Binding CanAddRelated}" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock x:Name="RelatedFoot" Style="{StaticResource SectionFoot}" />
+                                            </StackPanel>
+
                                             <!-- Its folder and who has it, as while viewing. -->
                                             <Border Style="{StaticResource Card}" Margin="0,18,0,0">
                                                 <ItemsControl ItemsSource="{Binding DataContext.Sharing, RelativeSource={RelativeSource AncestorType=Window}}"

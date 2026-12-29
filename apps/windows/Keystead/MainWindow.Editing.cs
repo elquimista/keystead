@@ -91,7 +91,7 @@ public partial class MainWindow
         SignInBox.ToolTip = abilities.SignIn
             ? "How you sign in to this website or service"
             : "Signing in without a password needs your server on 0.27.0 or later";
-        AddRelatedButton.ToolTip = abilities.Related
+        AddRelatedButton.ToolTip = AddAnotherRelatedButton.ToolTip = abilities.Related
             ? "Link another login this one goes with, such as the VoIP account its phone number is on"
             : "Related logins need your server on 0.27.0 or later";
         GenerateButton.ToolTip = $"Make a random {PasswordGenerator.Length}-character password";
@@ -148,6 +148,7 @@ public partial class MainWindow
                 break;
         }
         if (e.PropertyName is nameof(LoginEditor.SignsIn) or nameof(LoginEditor.NotesShown) or nameof(LoginEditor.Saving)
+            or nameof(LoginEditor.DescriptionOpen) or nameof(LoginEditor.NotesOpen)
             or nameof(LoginEditor.FootnoteWarns) or nameof(LoginEditor.CanAddRelated))
         {
             ShowEditorState(editing);
@@ -159,11 +160,19 @@ public partial class MainWindow
     {
         PasswordRow.Visibility = Visible(!editing.SignsIn);
         SignInLoginRow.Visibility = Visible(editing.SignsIn);
+        // A part the login hasn't got takes no room: a button by Field opens it.
+        DescriptionPanel.Visibility = Visible(editing.DescriptionOpen);
+        AddDescriptionButton.Visibility = Visible(!editing.DescriptionOpen);
+        NotesPanel.Visibility = Visible(editing.NotesOpen);
+        AddNotesButton.Visibility = Visible(!editing.NotesOpen);
+        EditedRelatedPanel.Visibility = Visible(editing.Related.Count > 0);
+        AddRelatedButton.Visibility = Visible(editing.Related.Count == 0);
         NotesHidden.Visibility = Visible(!editing.NotesShown);
         NotesBox.Visibility = Visible(editing.NotesShown);
         NotesEye.Content = editing.NotesShown ? "\uED1A" : "\uE890";
         NotesEye.ToolTip = editing.NotesShown ? "Hide the notes" : "Show the notes to change them";
         SavingBar.Visibility = Visible(editing.Saving);
+        SaveButton.Content = editing.Saving ? "" : "Save";
         // Everything waits while it's saved, Cancel too, as on the Mac.
         EditorPanel.IsEnabled = !editing.Saving;
         EditFootnote.SetResourceReference(
@@ -691,6 +700,32 @@ public partial class MainWindow
         }
     }
 
+    private void AddDescriptionClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Editor is { } editing)
+        {
+            editing.DescriptionOpen = true;
+            ReadyToType(DescriptionPanel, DescriptionBox);
+        }
+    }
+
+    private void AddNotesClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Editor is { } editing)
+        {
+            editing.OpenNotes();
+            ReadyToType(NotesPanel, NotesBox);
+        }
+    }
+
+    /// A part just opened: its box has the keyboard, and all of it shows, scrolled to if need be.
+    private void ReadyToType(FrameworkElement part, TextBox box) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            box.Focus();
+            part.BringIntoView();
+        });
+
     private async void AddRelatedClicked(object sender, RoutedEventArgs e)
     {
         if (model.Editor is not { } editing)
@@ -706,10 +741,12 @@ public partial class MainWindow
             // Its label, ready to type what it is to this login.
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
             {
-                if (RelatedList.ItemContainerGenerator.ContainerFromItem(link) is DependencyObject row
+                if (RelatedList.ItemContainerGenerator.ContainerFromItem(link) is FrameworkElement row
                     && Descendant<TextBox>(row) is { } label)
                 {
                     label.Focus();
+                    // The first one's part has only just opened, perhaps out of sight.
+                    row.BringIntoView();
                 }
             });
         }
@@ -779,6 +816,18 @@ public partial class MainWindow
 
     private void EditorScrolled(object sender, ScrollChangedEventArgs e) =>
         EditorEdge.Opacity = EditorScroll.VerticalOffset > 0 ? 1 : 0;
+
+    /// Save and Cancel are beside the name while it still has room to be read there; in a
+    /// narrow pane they go under it.
+    private void EditorHeaderSized(object sender, SizeChangedEventArgs e)
+    {
+        var beside = e.NewSize.Width >= 440;
+        Grid.SetRow(EditorButtons, beside ? 0 : 1);
+        Grid.SetColumn(EditorButtons, beside ? 2 : 0);
+        Grid.SetColumnSpan(EditorButtons, beside ? 1 : 3);
+        // Beside it, level with it: its box reaches above the line it's on.
+        EditorButtons.Margin = beside ? new Thickness(12, -3, 0, 0) : new Thickness(0, 12, 0, 0);
+    }
 
     /// The labels' column, 180 wide on a full page, so custom fields' names fit theirs, and
     /// less in a narrow window, to leave the fields room; the same in every row, so they line up.
@@ -1647,7 +1696,7 @@ public partial class MainWindow
     }
 
     /// Editing for `--snapshot`: options `edit`, `newlogin`, `duplicate`, `filled`, `changed`,
-    /// `signin=<how>`, `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (its list
+    /// `signin=<how>`, `showpassword`, `shownotes`, `adddescription`, `related`, `addrelated=<typed>` (its list
     /// of logins open, searched), `editend`, `tilepicker`,
     /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`, `loginmenu`,
     /// `ask=<delete, archive, move, share or leave>`, `rolemenu` (with `ask=share`).
@@ -1719,7 +1768,11 @@ public partial class MainWindow
             }
             if (options.Contains("shownotes"))
             {
-                editing.NotesShown = true;
+                editing.OpenNotes();
+            }
+            if (options.Contains("adddescription"))
+            {
+                AddDescriptionClicked(AddDescriptionButton, new RoutedEventArgs());
             }
             await Task.Delay(150);
             UpdateLayout();

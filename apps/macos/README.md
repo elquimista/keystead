@@ -165,13 +165,16 @@ account back on a new Mac with a Recovery Kit.
   follows you to each of your Macs (with a 0.24.0 server; an older one keeps it on that
   Mac, and the page says so); a new kind of problem shows again. An ignored login's page
   says what you're ignoring, in grey, with Stop Ignoring.
+- **What a login hasn't got** takes no room while it's edited: beside + Field, + Description,
+  + Notes and + Related Login… are there until it has one, and open that part below, its box
+  the pane's width and as tall as what's typed, with the keyboard in it.
 - **Description:** what a login is for, in a few words, as in Passbolt. It shows in the
   login's details without asking and search finds it, like the name, so secrets belong in
   the notes, which stay hidden. Needs a 0.21.0 server. A Passbolt export can't bring
   descriptions in: its one notes field holds the encrypted Note when there is one, so
   imports keep it in the notes.
 - **Custom fields:** a login can keep fields of its own, such as a PIN or a recovery
-  code (Edit, then Add Field). Each value is hidden like the password: its row has the
+  code (Edit, then + Field). Each value is hidden like the password: its row has the
   same buttons to show it and to copy it, cleared from the clipboard after 30 seconds.
   Search finds a login by its fields' names, never their values. Needs a 0.21.0 server;
   an older app skips logins with them, saying a newer Keystead saved them. A field whose
@@ -242,7 +245,8 @@ account back on a new Mac with a Recovery Kit.
   VoIP account its phone number is on, or the mailbox its recovery email is. While
   editing, Related, under the notes, has a row for each, its label typed on the
   left, as a custom field's name is, the login in a pop-up on the right with Choose
-  Another Login…, and remove; Add Related Login… opens the list of your logins, searched,
+  Another Login…, and remove; + Related Login… for the first, and Add Related Login… in
+  Related for the next, open the list of your logins, searched,
   without those already related; the one chosen gets a row whose label has the keyboard,
   to type what it is at once. That list, and Choose Another Login…'s, search as quick
   search does, letters in order included, the best match first and picked as it's typed:
