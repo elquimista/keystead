@@ -157,6 +157,10 @@ account back on a new Mac with a Recovery Kit.
   a name are told apart: "Same as GitHub (Work)". Logins whose every problem you ignore
   leave the list and its count, for "N Ignored" folded at its end, greyed there with what's
   ignored.
+- **How many logins** a list has shows under its title, as Mail counts a mailbox's messages,
+  or how many a search found: Archived's and Ignored's, folded at a list's end, are counted
+  in their own headings, and a login still being added isn't. Recently Deleted counts its
+  logins too; an empty list says so in the middle instead.
 - **What's wrong with a password** shows at the top of the login's page, wherever it's
   opened, so a long login can't push it out of sight: who may still know it (To Change)
   and what Password Health found, in one card, with each login that has the same password

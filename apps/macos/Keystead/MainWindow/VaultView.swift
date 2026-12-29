@@ -1333,6 +1333,13 @@ private struct EscapeCancelsSearch: NSViewRepresentable {
     }
 }
 
+/// How many a list has, under its title as Mail counts a mailbox's messages, or how many a
+/// search found. Nothing for an empty list, which says so itself.
+private func countText(_ count: Int, one: String, many: String, searching: Bool) -> String {
+    if searching { return count == 0 ? "None found" : "\(count.formatted()) found" }
+    return count == 0 ? "" : count == 1 ? "1 \(one)" : "\(count.formatted()) \(many)"
+}
+
 private struct LoginList: View {
     let model: AppModel
     let section: AppModel.Section
@@ -1458,6 +1465,11 @@ private struct LoginList: View {
             }
         }
         .navigationTitle(title)
+        // Those in the list itself: not a login still being added, nor those folded at its
+        // end, whose heading counts them.
+        .navigationSubtitle(countText(
+            shown.count - (model.newLogin == nil ? 0 : 1), one: "login", many: "logins",
+            searching: !search.trimmed.isEmpty))
         .searchable(text: $search, prompt: "Search logins")
         .toolbar {
             // Always there, so the toolbar keeps one layout in every section; greyed out
@@ -4306,6 +4318,9 @@ private struct DeletedList: View {
         }
         .background(SearchSession(model: model, text: $search))
         .navigationTitle("Recently Deleted")
+        .navigationSubtitle(countText(
+            shown.count, one: "deleted login", many: "deleted logins",
+            searching: !search.trimmed.isEmpty))
         .searchable(text: $search, prompt: "Search deleted logins")
         .toolbar {
             ToolbarItem {
