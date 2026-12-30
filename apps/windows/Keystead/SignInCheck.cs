@@ -898,6 +898,7 @@ internal static class SignInCheck
     private static string Describe(Exception error) => error switch
     {
         CoreException.Failed failed => failed.message,
+        CoreException.NoAnswer none => none.message,
         CoreException.InvalidInput invalid => invalid.message,
         _ => error.Message,
     };

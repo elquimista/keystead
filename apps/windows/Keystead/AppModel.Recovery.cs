@@ -248,7 +248,7 @@ internal sealed partial class AppModel
         {
             Message = error is WindowsHello.Refused { Cancelled: true }
                 ? "Your team's owner approved your new keys. Choose Finish recovering when you're ready for Windows Hello."
-                : $"Your team's owner approved your new keys, but this PC couldn't finish ({Describe(error)}). "
+                : $"Your team's owner approved your new keys, but this PC couldn't finish ({Reason(error)}). "
                     + "Choose Finish recovering to try again.";
             Phase = Phase.WaitingForOwner;
         }
@@ -498,7 +498,7 @@ internal sealed partial class AppModel
         }
         catch (Exception error)
         {
-            Message = $"Couldn't get your devices ({Describe(error)}).";
+            Message = $"Couldn't get your devices ({Reason(error)}).";
         }
     }
 

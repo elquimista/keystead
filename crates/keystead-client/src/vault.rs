@@ -1782,9 +1782,11 @@ impl SyncFetch {
 
 /// What a request sent on another thread came to; one that panicked is a failure.
 fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T, Failure>>) -> Result<T, Failure> {
-    handle
-        .join()
-        .unwrap_or_else(|_| Err(Failure::Transport("a request stopped short".into())))
+    handle.join().unwrap_or_else(|_| {
+        Err(Failure::Transport(
+            "a request to the server stopped short".into(),
+        ))
+    })
 }
 
 /// Something new with what's needed of it, or still the same.

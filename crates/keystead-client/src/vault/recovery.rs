@@ -902,7 +902,7 @@ impl Vault {
                 .flat_map(|h| {
                     h.join().unwrap_or_else(|_| {
                         vec![Err(Failure::Transport(
-                            "a restore request stopped short".into(),
+                            "a request to the server stopped short".into(),
                         ))]
                     })
                 })

@@ -696,7 +696,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
                 lastSynced = DateTime.Now;
                 lastSyncFailed = true;
                 SyncStatus = "Not synced";
-                Message = $"Couldn't sync ({Describe(error)}). Showing the copy on this PC.";
+                Message = $"Couldn't sync ({Reason(error)}). Showing the copy on this PC.";
             }
         }
         finally
@@ -725,7 +725,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         }
         catch (Exception error)
         {
-            notTold = Describe(error);
+            notTold = Reason(error);
         }
         var device = store.Load();
         ForgetLogins();
@@ -759,9 +759,15 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Phase = Phase.Working;
     }
 
-    public static string Describe(Exception error) => error switch
+    /// Why something failed, to say on its own; `Reason` is for the middle of a sentence.
+    public static string Describe(Exception error) =>
+        error is CoreException.NoAnswer none ? Updates.Sentence(none.message) : Reason(error);
+
+    /// Why something failed, to put in a sentence: "Couldn't sync (…)."
+    public static string Reason(Exception error) => error switch
     {
         CoreException.Failed failed => failed.message,
+        CoreException.NoAnswer none => none.message,
         CoreException.InvalidInput invalid => invalid.message,
         CoreException.WrongPassphrase wrong => wrong.message,
         // CLIPBRD_E_CANT_OPEN to CLIPBRD_E_CANT_CLOSE, after every retry: in words.

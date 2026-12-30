@@ -1,8 +1,9 @@
 //! A small blocking client for the server's JSON API.
 
 use std::collections::VecDeque;
+use std::error::Error;
 use std::fmt;
-use std::io::Read;
+use std::io::{self, Read};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -80,7 +81,8 @@ pub(crate) fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
         .clone()
 }
 
-/// Why a request failed: the server refused it, or it never got an answer.
+/// Why a request failed: the server refused it, or it never got an answer, with why in
+/// plain words (see [`no_answer`]).
 #[derive(Debug)]
 pub enum Failure {
     Status { code: u16, body: Value },
@@ -94,12 +96,89 @@ impl fmt::Display for Failure {
                 Some(message) => write!(f, "server answered {code}: {message}"),
                 None => write!(f, "server answered {code}"),
             },
-            Self::Transport(error) => write!(f, "couldn't reach the server: {error}"),
+            Self::Transport(why) => f.write_str(why),
         }
     }
 }
 
-impl std::error::Error for Failure {}
+impl Error for Failure {}
+
+/// Whether `error` comes from a request that got no answer, whatever was said around it.
+pub fn is_no_answer(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(Failure::Transport(_)))
+}
+
+const OFFLINE: &str = "couldn't reach the server; you may be offline";
+const REFUSED: &str = "couldn't reach the server; it may not be running";
+const TOO_SLOW: &str = "the server didn't answer in time";
+const CUT_OFF: &str = "lost the connection to the server";
+
+/// Why a request got no answer, for people to read: no addresses, and none of the network
+/// library's own words. A phrase, as other errors are, to stand alone or in a sentence.
+fn no_answer(error: &ureq::Transport) -> String {
+    let connecting = error.kind() == ureq::ErrorKind::ConnectionFailed;
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(error) = cause.downcast_ref::<io::Error>() {
+            // What an io::Error holds isn't among its sources, only that thing's own are.
+            let held = error.get_ref();
+            if let Some(tls) = held.and_then(|held| held.downcast_ref::<rustls::Error>()) {
+                return not_secure(tls);
+            }
+            if let Some(why) = cut_off(error, connecting) {
+                return why.into();
+            }
+        }
+        source = cause.source();
+    }
+    match error.kind() {
+        ureq::ErrorKind::Dns => OFFLINE.into(),
+        ureq::ErrorKind::Io => CUT_OFF.into(),
+        ureq::ErrorKind::BadStatus | ureq::ErrorKind::BadHeader => {
+            "the server's answer couldn't be read".into()
+        }
+        _ => "couldn't reach the server".into(),
+    }
+}
+
+/// What the network said, if it's one of the usual ways to go without an answer.
+/// `connecting`: before there was a connection to lose.
+fn cut_off(error: &io::Error, connecting: bool) -> Option<&'static str> {
+    use io::ErrorKind::*;
+    match error.kind() {
+        TimedOut | WouldBlock => Some(TOO_SLOW),
+        ConnectionRefused => Some(REFUSED),
+        NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable => Some(OFFLINE),
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof | NotConnected
+            if !connecting =>
+        {
+            Some(CUT_OFF)
+        }
+        _ => None,
+    }
+}
+
+/// Why there's no private connection to the server: its certificate, mostly.
+fn not_secure(error: &rustls::Error) -> String {
+    use rustls::CertificateError::*;
+    const NOT_YET: &str = "its certificate isn't valid yet; check this computer's date and time";
+    let why = match error {
+        rustls::Error::InvalidCertificate(certificate) => match certificate {
+            Expired | ExpiredContext { .. } => "its certificate has expired",
+            NotValidYet | NotValidYetContext { .. } => NOT_YET,
+            Revoked => "its certificate has been revoked",
+            NotValidForName | NotValidForNameContext { .. } => {
+                "its certificate is for another address"
+            }
+            // macOS says these two in its own words, which end with its own number.
+            Other(own) if own.to_string().ends_with(": -67818") => "its certificate has expired",
+            Other(own) if own.to_string().ends_with(": -67819") => NOT_YET,
+            _ => "this computer doesn't trust its certificate",
+        },
+        _ => return "couldn't connect to the server securely".into(),
+    };
+    format!("couldn't connect to the server securely: {why}")
+}
 
 /// What a GET that names what the client has brought: something new, with its tag, or
 /// word that it's still the same (`Client::get_unless`).
@@ -357,8 +436,9 @@ const MAX_ERROR_BODY: u64 = 4 * 1024 * 1024;
 
 /// Decodes a response body. Empty bodies (201, 204) decode as `()`.
 fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Result<T, Failure> {
-    let unexpected =
-        |error: serde_json::Error| Failure::Transport(format!("unexpected response: {error}"));
+    let unexpected = |error: serde_json::Error| {
+        Failure::Transport(format!("the server's answer couldn't be read: {error}"))
+    };
     match result {
         Ok(response) => {
             let capacity = response
@@ -370,7 +450,9 @@ fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Res
                 .into_reader()
                 .take(MAX_RESPONSE + 1)
                 .read_to_end(&mut body)
-                .map_err(|error| Failure::Transport(error.to_string()))?;
+                .map_err(|error| {
+                    Failure::Transport(cut_off(&error, false).unwrap_or(CUT_OFF).into())
+                })?;
             if body.len() as u64 > MAX_RESPONSE {
                 return Err(Failure::Transport(
                     "the server's answer is too big to read".into(),
@@ -398,17 +480,16 @@ fn read<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Res
             };
             Err(Failure::Status { code, body })
         }
-        Err(error) => Err(Failure::Transport(error.to_string())),
+        Err(ureq::Error::Transport(error)) => Err(Failure::Transport(no_answer(&error))),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::{SocketAddr, TcpListener};
-    use std::time::{Duration, Instant};
+    use std::io::Write;
+    use std::net::{SocketAddr, TcpListener, TcpStream};
 
-    use super::{Client, Failure, check_server_address, private_connection, without_ids};
+    use super::*;
 
     #[test]
     fn an_address_that_never_answers_doesnt_hold_up_connecting() {
@@ -435,7 +516,7 @@ mod tests {
         });
         for _ in 0..2 {
             let started = Instant::now();
-            client.get::<serde_json::Value>("/v1/health", &[]).unwrap();
+            client.get::<Value>("/v1/health", &[]).unwrap();
             let took = started.elapsed();
             println!("connected in {} ms", took.as_millis());
             assert!(took < Duration::from_secs(4), "took {took:?}");
@@ -492,22 +573,115 @@ mod tests {
         }
     }
 
+    /// What asking a server on this computer that does `with` each connection says.
+    fn asked(with: impl Fn(TcpStream) + Send + 'static, wait: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || listener.incoming().flatten().for_each(with));
+        said(&server, wait)
+    }
+
+    fn said(server: &str, wait: Duration) -> String {
+        Client::new(server)
+            .get_slowly::<Value>("/v1/health", &[], wait)
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn a_lost_connection_is_said_in_plain_words() {
+        let long = Duration::from_secs(10);
+
+        // Nothing listens there any more.
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let nobody = format!("http://{}", gone.local_addr().unwrap());
+        drop(gone);
+        assert_eq!(said(&nobody, long), REFUSED);
+
+        // Hangs up without a word, once it has the request, and part way through an answer.
+        assert_eq!(asked(drop, long), CUT_OFF);
+        let heard = |stream: &mut TcpStream| {
+            let _ = stream.read(&mut [0; 4096]);
+        };
+        assert_eq!(asked(move |mut stream| heard(&mut stream), long), CUT_OFF);
+        let half = move |mut stream: TcpStream| {
+            heard(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{");
+        };
+        assert_eq!(asked(half, long), CUT_OFF);
+
+        // Never answers.
+        let silent = |stream| std::mem::forget::<TcpStream>(stream);
+        assert_eq!(asked(silent, Duration::from_millis(200)), TOO_SLOW);
+
+        // No such name: `.invalid` never has an address.
+        let lost = Client::looking_up("https://keys.invalid", |_| {
+            Err(io::Error::other("failed to lookup address information"))
+        });
+        let error = lost.get::<Value>("/v1/health", &[]).unwrap_err();
+        assert_eq!(error.to_string(), OFFLINE);
+
+        // An https:// address where something else answers.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("https://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+                heard(&mut stream);
+            }
+        });
+        assert_eq!(
+            said(&server, long),
+            "couldn't connect to the server securely"
+        );
+    }
+
+    #[test]
+    fn a_bad_certificate_is_said_in_plain_words() {
+        use rustls::CertificateError;
+        for (error, why) in [
+            (CertificateError::Expired, "has expired"),
+            (CertificateError::NotValidYet, "date and time"),
+            (CertificateError::Revoked, "revoked"),
+            (CertificateError::NotValidForName, "another address"),
+            (CertificateError::UnknownIssuer, "doesn't trust"),
+        ] {
+            let said = not_secure(&rustls::Error::InvalidCertificate(error));
+            assert!(said.contains(why), "{said}");
+        }
+    }
+
+    #[test]
+    fn no_answer_is_told_from_a_refusal() {
+        let lost = anyhow::Error::from(Failure::Transport(CUT_OFF.into())).context("couldn't save");
+        assert!(is_no_answer(&lost));
+        let refused = Failure::Status {
+            code: 503,
+            body: Value::Null,
+        };
+        assert!(!is_no_answer(&refused.into()));
+        assert!(!is_no_answer(&anyhow::anyhow!("something else")));
+    }
+
     /// Reaches real servers: run with `cargo test -p keystead-client -- --ignored`.
     #[test]
     #[ignore = "needs the internet"]
     fn certificates_are_checked_by_the_operating_system() {
         // A certificate the system trusts: the server answers, whatever it says.
-        let answer = Client::new("https://example.com").get::<serde_json::Value>("/v1/health", &[]);
+        let answer = Client::new("https://example.com").get::<Value>("/v1/health", &[]);
         if let Err(Failure::Transport(error)) = answer {
             panic!("example.com: {error}");
         }
-        for bad in [
-            "https://self-signed.badssl.com",
-            "https://expired.badssl.com",
-            "https://wrong.host.badssl.com",
+        for (bad, reason) in [
+            ("https://self-signed.badssl.com", "doesn't trust"),
+            ("https://expired.badssl.com", "has expired"),
+            ("https://wrong.host.badssl.com", "another address"),
         ] {
-            let answer = Client::new(bad).get::<serde_json::Value>("/", &[]);
-            assert!(matches!(answer, Err(Failure::Transport(_))), "{bad}");
+            let answer = Client::new(bad).get::<Value>("/", &[]);
+            let Err(Failure::Transport(why)) = answer else {
+                panic!("{bad} was accepted");
+            };
+            assert!(why.contains(reason), "{bad}: {why}");
         }
     }
 }

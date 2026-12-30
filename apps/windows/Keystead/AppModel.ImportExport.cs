@@ -53,7 +53,7 @@ internal sealed partial class AppModel
         }
         catch (Exception error)
         {
-            Message = $"Couldn't export the logins ({Describe(error)}).";
+            Message = $"Couldn't export the logins ({Reason(error)}).";
             return null;
         }
     }
@@ -102,7 +102,7 @@ internal sealed partial class AppModel
         {
             if (source == from)
             {
-                Message = $"Couldn't import the logins ({Describe(error)}).";
+                Message = $"Couldn't import the logins ({Reason(error)}).";
             }
             return null;
         }

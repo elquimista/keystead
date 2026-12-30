@@ -8,8 +8,8 @@ import AppKit
 ///   Keystead.app/Contents/MacOS/Keystead -checkConnection
 ///
 /// Each check starts adding a device with a token that doesn't exist, so a server that
-/// answers at all (404, say) means the certificate was accepted; "couldn't reach the
-/// server" means it wasn't. Nothing about this Mac or its account is sent.
+/// answers at all (404, say) means the certificate was accepted; no answer means it
+/// wasn't. Nothing about this Mac or its account is sent.
 enum DebugConnection {
     @MainActor
     static func runIfRequested() async {
@@ -27,8 +27,8 @@ enum DebugConnection {
                     _ = try DeviceJoin.start(line: "\(server) no-such-token --owner 0", deviceName: "check")
                     return "accepted"
                 } catch {
-                    let text = describe(error)
-                    return text.contains("couldn't reach the server") ? "refused (\(text))" : "accepted (\(text))"
+                    if case CoreError.NoAnswer(let why) = error { return "refused (\(why))" }
+                    return "accepted (\(describe(error)))"
                 }
             }.value
             let ok = outcome.hasPrefix(expected)

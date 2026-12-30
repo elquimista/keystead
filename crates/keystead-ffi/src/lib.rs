@@ -35,8 +35,11 @@ uniffi::setup_scaffolding!();
 pub enum CoreError {
     /// The caller passed something malformed.
     InvalidInput { message: String },
-    /// The operation failed: network, server, decryption or storage.
+    /// The operation failed: server, decryption or storage.
     Failed { message: String },
+    /// The server gave no answer, and why in plain words: a phrase, for the app to make a
+    /// sentence of or to put in one.
+    NoAnswer { message: String },
     /// The passphrase doesn't open the file: ask again, as for a wrong password.
     WrongPassphrase { message: String },
 }
@@ -46,6 +49,7 @@ impl fmt::Display for CoreError {
         match self {
             Self::InvalidInput { message }
             | Self::Failed { message }
+            | Self::NoAnswer { message }
             | Self::WrongPassphrase { message } => f.write_str(message),
         }
     }
@@ -55,8 +59,11 @@ impl std::error::Error for CoreError {}
 
 impl From<anyhow::Error> for CoreError {
     fn from(error: anyhow::Error) -> Self {
-        Self::Failed {
-            message: format!("{error:#}"),
+        let message = format!("{error:#}");
+        if keystead_client::http::is_no_answer(&error) {
+            Self::NoAnswer { message }
+        } else {
+            Self::Failed { message }
         }
     }
 }

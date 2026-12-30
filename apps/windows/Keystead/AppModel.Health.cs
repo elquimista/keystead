@@ -147,7 +147,7 @@ internal sealed partial class AppModel
                         healthFailed = health is null;
                         if (!quietly)
                         {
-                            Message = $"Couldn't check the passwords ({Describe(error)}).";
+                            Message = $"Couldn't check the passwords ({Reason(error)}).";
                         }
                         if (IsHealthPage)
                         {

@@ -2420,7 +2420,7 @@ final class AppModel {
             }
             phase = .welcome
             message = "The owner approved your new keys, but this Mac couldn't finish ("
-                + describe(error) + "). Choose Finish Recovering to try again."
+                + reason(error) + "). Choose Finish Recovering to try again."
         }
     }
 
@@ -3340,7 +3340,7 @@ final class AppModel {
             lastSyncFailed = true
             // Locked meanwhile, as to sign in again: the lock screen says why.
             guard phase == .unlocked else { return }
-            message = "Couldn't sync (\(describe(error))). Showing the copy on this Mac."
+            message = "Couldn't sync (\(reason(error))). Showing the copy on this Mac."
             return
         }
         if needsReload {
@@ -5703,7 +5703,7 @@ final class AppModel {
                 notTold = try await Task.detached { try vault.signOut() }.value
             }
         } catch {
-            notTold = describe(error)
+            notTold = reason(error)
         }
         store.forgetAccount()
         forgetAccount(
@@ -6551,10 +6551,18 @@ private struct RecoveryEnded: LocalizedError {
     }
 }
 
+/// Why something failed, to say on its own; `reason` is for the middle of a sentence.
 func describe(_ error: Error) -> String {
+    if case CoreError.NoAnswer(let message) = error { return sentence(message) }
+    return reason(error)
+}
+
+/// Why something failed, to put in a sentence: "Couldn't sync (…)."
+func reason(_ error: Error) -> String {
     if let error = error as? CoreError {
         switch error {
-        case .InvalidInput(let message), .Failed(let message), .WrongPassphrase(let message):
+        case .InvalidInput(let message), .Failed(let message), .NoAnswer(let message),
+            .WrongPassphrase(let message):
             return message
         }
     }
