@@ -2,6 +2,16 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.61.1
+
+Fixes for Macs that unlock with a Keystead password. The server and the Windows app work as in 0.61.0, so updating them is optional.
+
+**Mac app**
+
+- Keystead no longer locks itself after the server restarts, or a day after it last signed in. It signs in again on its own while it's unlocked. Macs that unlock with Touch ID or the Mac password still lock then, rather than macOS asking out of nowhere.
+- A wrong Keystead password shakes the field, even when macOS fails with an error of its own, such as "LAContext.externalizedContext failed". If macOS can't check any password, a message says so.
+- Choosing a Keystead password longer than macOS accepts, 128 characters, says so. Before, it showed "User interaction required".
+
 ## 0.61.0
 
 A folder you move by dragging goes to its new place at once and shows that it's on its way, and when the server can't be reached, the apps say why in plain words. The server works as in 0.60.0, so updating it is optional.
