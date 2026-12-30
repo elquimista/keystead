@@ -11,7 +11,8 @@ account back on a new Mac with a Recovery Kit.
   up a new one with the server's setup code, or recover an account with a Recovery Kit. Then folders and people on the left, logins
   and their details on the right. Double-click a login (or press Return or ⌘C) to copy its
   password; Shift-Return copies its username and Option-Return its one-time code, as in
-  quick search. Each copy says what it copied at the bottom of the window. Each login can be edited (name, URL, username, password and notes; notes
+  quick search. Each copy says what it copied at the bottom of the window, or that the login
+  has none, as one saved without a password, leaving the clipboard as it was. Each login can be edited (name, URL, username, password and notes; notes
   stay hidden until shown, like the password), shared with a person or a group, or
   deleted for everyone who can open it. A login's URL is a link only if it's a web
   address (http or https); anything else shows as text. Its description and notes, which
@@ -371,7 +372,8 @@ account back on a new Mac with a Recovery Kit.
   again. Type, pick with the arrows, and Return copies the password (Shift-Return the
   username, Option-Return the one-time code, Command-Return the field it came up by,
   Shift-Command-Return the URL) and closes it, so the app you were in is
-  still in front to paste into. As MailMate's mailbox search, letters spread out find a
+  still in front to paste into; when the login has none to copy, it stays open with the alert
+  sound. As MailMate's mailbox search, letters spread out find a
   login too: "gacc" finds Google account, below the logins with every word as typed,
   closest first (in the name above the website, username or a field's name, letters
   starting words or running together above scattered ones), the letters matched in bold.
@@ -419,8 +421,8 @@ account back on a new Mac with a Recovery Kit.
   code, ⌘Return that field, ⇧⌘Return its URL, as in quick search, and a right-click has
   them all, every
   field and Open in Keystead. A click on a login copies its password. Each copy closes the
-  panel, as quick search closes, so the app you were in is in front to paste into; opened
-  again, it starts afresh, with nothing typed and its list back at the top, the first login
+  panel, as quick search closes, so the app you were in is in front to paste into (with
+  nothing to copy, the panel stays and says so); opened again, it starts afresh, with nothing typed and its list back at the top, the first login
   picked and in view, and the row of what was just copied says so
   with the seconds until the clipboard clears. Locked, it's laid out as the lock screen,
   your picture, name and server over the same way in: Touch ID or the Mac's password, or the
@@ -612,7 +614,8 @@ at different moments (with `-open`, while it stays open too), and reports whethe
 as tall as it should.
 `-windowsOnly` runs just that part and Settings, `-only <prefix>` just the window's steps
 whose names start with it (`-only rl` for related logins), and `-slowDemo` makes the demo's loads
-as slow as a distant server's. Add `-NSRequiresAquaSystemAppearance YES` for light mode.
+as slow as a distant server's. `-noPassword` leaves the login Bank without a password, and its
+PIN empty, to try copying what isn't there. Add `-NSRequiresAquaSystemAppearance YES` for light mode.
 Without `-demo`, on a Mac where Keystead Dev isn't set up yet,
 `-welcome join|setup|add|recover|recover-help` opens the welcome screen on that page.
 

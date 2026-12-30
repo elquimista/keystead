@@ -465,10 +465,6 @@ struct PanelView: View {
     private func copyPicked(_ modifiers: NSEvent.ModifierFlags) {
         guard let item = picked else { return }
         if modifiers.contains(.command) && modifiers.contains(.shift) {
-            guard !item.url.isEmpty else {
-                NSSound.beep()
-                return
-            }
             copy(.url, of: item)
             return
         }
@@ -489,16 +485,19 @@ struct PanelView: View {
         pointerAtRest = NSEvent.mouseLocation
     }
 
-    /// Closes the panel and copies, as quick search does: the app you were in is in front
-    /// again, ready to paste, as after choosing from a menu.
+    /// Copies, then closes the panel, as quick search does: the app you were in is in front
+    /// again, ready to paste, as after choosing from a menu. When the login has nothing of the
+    /// kind, it stays open with the alert sound, and says so.
     private func copy(_ what: PanelCopy, of item: ItemSummary) {
-        dismiss()
-        switch what {
-        case .password: Task { await model.copyPassword(of: item) }
-        case .username: model.copyUsername(of: item)
-        case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
-        case .field(let name): Task { await model.copyField(name, of: item) }
-        case .url: model.copyURL(of: item)
+        Task {
+            let copied = switch what {
+            case .password: await model.copyPassword(of: item)
+            case .username: model.copyUsername(of: item)
+            case .oneTimeCode: await model.copyOneTimeCode(of: item)
+            case .field(let name): await model.copyField(name, of: item)
+            case .url: model.copyURL(of: item)
+            }
+            if copied { dismiss() } else { NSSound.beep() }
         }
     }
 
@@ -627,7 +626,7 @@ private struct PanelRow: View {
     let item: ItemSummary
     let pick: PanelPick
     let hover: () -> Void
-    /// Closes the panel and copies.
+    /// Copies and closes the panel.
     let copy: (PanelCopy) -> Void
     let open: () -> Void
 

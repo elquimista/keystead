@@ -15,7 +15,7 @@ A copied password:
 
 - **stays on this computer.** On a Mac it never goes to your other devices through Universal Clipboard, and is marked as concealed for clipboard managers. On Windows it's left out of clipboard history (<kbd>Win</kbd><kbd>V</kbd>) and isn't synced to your other devices.
 - **is cleared after 30 seconds**, if it's still on the clipboard. On a Mac, what was there before you copied comes back. Locking Keystead because you stepped away clears it at once.
-- **says so.** A notice at the window's foot names what was copied, and the panels count down the seconds until it clears.
+- **says so.** A notice at the window's foot names what was copied, and the panels count down the seconds until it clears. If a login has nothing of the kind, such as one saved without a password, it says that instead, and the clipboard keeps what it held.
 
 One-time codes and hidden custom fields copy the same way. Usernames, websites and fields that aren't secret copy as they are.
 
@@ -23,7 +23,7 @@ One-time codes and hidden custom fields copy the same way. Usernames, websites a
 
 ## Quick search
 
-Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> on a Mac, or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> on Windows, over any app. Type a few letters, pick with the arrows, and press <kbd>Return</kbd>: the password is copied and quick search closes, so the app you were in is still in front, ready to paste into.
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> on a Mac, or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> on Windows, over any app. Type a few letters, pick with the arrows, and press <kbd>Return</kbd>: the password is copied and quick search closes, so the app you were in is still in front, ready to paste into. With nothing to copy, it stays open, with the alert sound.
 
 - **Before you type**, the logins you copied lately come first, under Recent, so <kbd>Return</kbd> copies the last one again.
 - **Letters spread out find a login too**: "gacc" finds *Google account*. Logins with every word as typed come first, closest first, then scattered letters, then a word that runs on from the site into the account, as people type them: "payoneer007" finds *payo-007* at *login.payoneer.com*.

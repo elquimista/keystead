@@ -187,22 +187,31 @@ final class QuickSearch: NSObject, NSWindowDelegate {
 
     private enum Copy { case password, username, oneTimeCode, field, url }
 
-    /// Copies and closes. `.field` is ⌘Return: the field the login came up by for `query`,
-    /// or nothing, with the alert sound, when it came up some other way. `.url` is ⇧⌘Return,
-    /// with the alert sound for a login without one.
+    /// Copies, then closes; or, when the login has nothing of the kind, stays open with the
+    /// alert sound, as the clipboard still holds what it did. `.field` is ⌘Return: the field
+    /// the login came up by for `query`, or nothing when it came up some other way. `.url` is
+    /// ⇧⌘Return.
     private func copy(_ what: Copy, of item: ItemSummary, query: String) {
-        let field = what == .field ? SearchHighlight(item, query: query).field : nil
-        if (what == .field && field == nil) || (what == .url && item.url.isEmpty) {
-            NSSound.beep()
-            return
-        }
-        close()
-        switch what {
-        case .password: Task { await model.copyPassword(of: item) }
-        case .username: model.copyUsername(of: item)
-        case .oneTimeCode: Task { await model.copyOneTimeCode(of: item) }
-        case .field: if let field { Task { await model.copyField(field, of: item) } }
-        case .url: model.copyURL(of: item)
+        let asked = state
+        Task {
+            let copied = switch what {
+            case .password: await model.copyPassword(of: item)
+            case .username: model.copyUsername(of: item)
+            case .oneTimeCode: await model.copyOneTimeCode(of: item)
+            case .field:
+                if let field = SearchHighlight(item, query: query).field {
+                    await model.copyField(field, of: item)
+                } else {
+                    false
+                }
+            case .url: model.copyURL(of: item)
+            }
+            if !copied {
+                NSSound.beep()
+            } else if state === asked {
+                // Not one opened again while this was being copied.
+                close()
+            }
         }
     }
 }

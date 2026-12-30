@@ -1044,6 +1044,8 @@ final class AppModel {
     }()
     private let clipboard = SecureClipboard(pasteboard: AppModel.pasteboard)
     private var copiedNoticeTask: Task<Void, Never>?
+    /// What `message` says about a login that had nothing to copy, gone once something is.
+    @ObservationIgnored private var nothingCopied: String?
     /// Whether a newer Keystead is out.
     let updates = Updates()
     #if DEBUG
@@ -3574,25 +3576,36 @@ final class AppModel {
 
     func password(of item: ItemSummary) async throws -> String {
         #if DEBUG
-        // The made-up one the demo's login pages show.
-        if isDemo { return "correct-horse-battery" }
+        if isDemo { return Self.demoPassword(of: item) }
         #endif
         return try await perform { try $0.password(itemId: item.id) }
     }
 
     /// Copies a password to this Mac's clipboard only, cleared after 30 seconds. A login that
     /// signs in another way has none: its username, the address or account, is copied
-    /// instead, so Return, a double-click or ⌘C never empties the clipboard.
-    func copyPassword(of item: ItemSummary) async {
-        if item.signsIn {
-            copyUsername(of: item)
-            return
-        }
+    /// instead, so Return, a double-click or ⌘C never empties the clipboard. Returns whether
+    /// anything was copied, as the others here do.
+    @discardableResult
+    func copyPassword(of item: ItemSummary) async -> Bool {
+        if item.signsIn { return copyUsername(of: item) }
+        return await copySecret(item.passwordWord, of: item) { try await self.password(of: item) }
+    }
+
+    /// Copies a secret of a login's to this Mac's clipboard only, cleared after 30 seconds,
+    /// and says so; or if there's none, as a login saved without a password, says that, and
+    /// leaves the clipboard as it was.
+    private func copySecret(
+        _ what: String, of item: ItemSummary, _ secret: () async throws -> String
+    ) async -> Bool {
         do {
-            clipboard.copy(try await password(of: item))
-            noteCopied(item.passwordWord, of: item)
+            let text = try await secret()
+            guard !text.isEmpty else { return noteNone(what, of: item) }
+            clipboard.copy(text)
+            noteCopied(what, of: item)
+            return true
         } catch {
             message = describe(error)
+            return false
         }
     }
 
@@ -3608,17 +3621,10 @@ final class AppModel {
     /// Copies a custom field's value the way passwords are copied: to this Mac's clipboard
     /// only, cleared after 30 seconds. One shown rather than hidden isn't secret, so it's
     /// copied as a username is, and stays.
-    func copyField(_ name: String, of item: ItemSummary) async {
-        if let shown = item.shownField(name) {
-            copy(shown, as: name, of: item)
-            return
-        }
-        do {
-            clipboard.copy(try await fieldValue(name, of: item))
-            noteCopied(name, of: item)
-        } catch {
-            message = describe(error)
-        }
+    @discardableResult
+    func copyField(_ name: String, of item: ItemSummary) async -> Bool {
+        if let shown = item.shownField(name) { return copy(shown, as: name, of: item) }
+        return await copySecret(name, of: item) { try await self.fieldValue(name, of: item) }
     }
 
     /// A login's current one-time code, if it has one-time codes.
@@ -3634,22 +3640,24 @@ final class AppModel {
     }
 
     /// Copies a login's current one-time code the way passwords are copied.
-    func copyOneTimeCode(of item: ItemSummary) async {
-        do {
-            guard let code = try await oneTimeCode(of: item) else {
-                message = "\(item.name) has no one-time codes."
-                return
-            }
-            clipboard.copy(code.code)
-            noteCopied("one-time code", of: item)
-        } catch {
-            message = describe(error)
-        }
+    @discardableResult
+    func copyOneTimeCode(of item: ItemSummary) async -> Bool {
+        await copySecret("one-time code", of: item) { try await self.oneTimeCode(of: item)?.code ?? "" }
+    }
+
+    /// Says that a login has nothing of the kind to copy.
+    private func noteNone(_ what: String, of item: ItemSummary) -> Bool {
+        nothingCopied = "\(item.name) has no \(what)."
+        message = nothingCopied
+        return false
     }
 
     /// Says what was copied, in place of what was copied before: a secret until the
     /// clipboard clears, anything else long enough to read.
     private func noteCopied(_ what: String, of item: ItemSummary, clears: Bool = true) {
+        // What a login had none of, said before this, is over.
+        if let nothingCopied, message == nothingCopied { message = nil }
+        nothingCopied = nil
         copiedWhat = what
         copiedName = item.name
         copiedClears = clears
@@ -3695,30 +3703,28 @@ final class AppModel {
     }
 
     /// Copies a login's username, which isn't secret, to the clipboard as it is.
-    func copyUsername(of item: ItemSummary) {
-        guard !item.username.isEmpty else {
-            message = "\(item.name) has no username."
-            return
-        }
+    @discardableResult
+    func copyUsername(of item: ItemSummary) -> Bool {
         copy(item.username, as: "username", of: item)
     }
 
     /// Copies a login's URL (⇧⌘U, ⇧⌘Return in quick search and the menu bar panel). It isn't
     /// secret, so it stays on the clipboard, as a username does.
-    func copyURL(of item: ItemSummary) {
-        guard !item.url.isEmpty else {
-            message = "\(item.name) has no URL."
-            return
-        }
+    @discardableResult
+    func copyURL(of item: ItemSummary) -> Bool {
         copy(item.url, as: "URL", of: item)
     }
 
     /// Copies something of a login's that isn't secret, like its URL, to the clipboard as it
-    /// is, saying so in place of what was copied before.
-    func copy(_ text: String, as what: String, of item: ItemSummary) {
+    /// is, saying so in place of what was copied before; or says there's none, as of a custom
+    /// field left empty.
+    @discardableResult
+    func copy(_ text: String, as what: String, of item: ItemSummary) -> Bool {
+        guard !text.isEmpty else { return noteNone(what, of: item) }
         Self.pasteboard.clearContents()
         Self.pasteboard.setString(text, forType: .string)
         noteCopied(what, of: item, clears: false)
+        return true
     }
 
     // MARK: - Changing things (each throws, so the sheet that asked can show why)
@@ -3753,7 +3759,7 @@ final class AppModel {
         #if DEBUG
         if isDemo {
             return LoginDetails(
-                password: "correct-horse-battery",
+                password: Self.demoPassword(of: item),
                 notes: "Recovery codes are in the safe.\nThe hardware key is with Mo; ask before using it.",
                 oneTimeCode: item.hasOneTimeCode
                     ? "otpauth://totp/AWS:root?secret=JBSWY3DPEHPK3PXP&issuer=AWS" : "",
@@ -6182,13 +6188,20 @@ extension AppModel {
     static let demoImportFile = URL(fileURLWithPath: "/Users/Shared/passbolt-export.kdbx")
 
     #if DEBUG
+    /// A demo login's password, made up; with `-noPassword`, Bank has none, as a site that
+    /// only sends codes, and its PIN is empty.
+    static func demoPassword(of item: ItemSummary) -> String {
+        item.name == "Bank" && demoLacksPassword ? "" : "correct-horse-battery"
+    }
+    private static let demoLacksPassword = CommandLine.arguments.contains("-noPassword")
+
     /// A demo login's custom field.
     static func demoFieldValue(_ name: String) -> String {
         switch name {
         case "Account ID": "1234-5678-9012"
         // One per line, as sites give them.
         case "2FA backup codes": "4821-0937\n7713-5520\n3096-1184\n6257-8841\n9902-4416\n1538-7709"
-        case "PIN": "4321"
+        case "PIN": demoLacksPassword ? "" : "4321"
         default: "GA-7Q2K-91XZ"
         }
     }
