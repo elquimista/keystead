@@ -8,11 +8,11 @@
 //! cargo run --release -p keystead-client --example sync_bench -- 1000
 //! ```
 //!
-//! Then an app's launch, the vault opened afresh from its profile and synced, with each
-//! request the server got. A second number makes the server answer each request that many
-//! milliseconds late, as a distant one does: `-- 700 60`. Pass `--realistic` to include
-//! nested folders, avatars, format-8 tile icons, batched tile/move writes, and concurrent
-//! `/v1/sync/wait` long-poll fan-out measurement.
+//! Then moving a folder into another, and an app's launch, the vault opened afresh from its
+//! profile and synced, with each request the server got. A second number makes the server
+//! answer each request that many milliseconds late, as a distant one does: `-- 700 60`. Pass
+//! `--realistic` to include nested folders, avatars, format-8 tile icons, batched tile/move
+//! writes, and concurrent `/v1/sync/wait` long-poll fan-out measurement.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ use keystead_client::{
     setup,
 };
 use keystead_core::api::Role;
-use keystead_core::ids::DeviceId;
+use keystead_core::ids::{DeviceId, UserId};
 use keystead_core::items::{CustomField, Details, Overview};
 use keystead_core::keys::{AccountSecret, SoftwareDeviceKey};
 use keystead_server::AppState;
@@ -283,6 +283,7 @@ fn run(root: &Path, count: usize, latency: Duration, realistic: bool) -> anyhow:
         "Alice's edit, which syncs first, took {:?}",
         started.elapsed()
     );
+    folder_moves(&mut alice, bob_identity.user_id, latency)?;
     drop(alice);
     launch(
         &root.join("alice/profile.json"),
@@ -290,6 +291,38 @@ fn run(root: &Path, count: usize, latency: Duration, realistic: bool) -> anyhow:
         alice_signer,
         latency,
     )
+}
+
+/// Moving a folder into another, alone and with three inside it, each shared with someone:
+/// what the apps ask first (`folder_move`), then the move itself, with each request.
+fn folder_moves(vault: &mut Vault, with: UserId, latency: Duration) -> anyhow::Result<()> {
+    println!("moving a folder, the server answering {latency:?} late:");
+    vault.create_folder("Bench target")?;
+    for (name, inside) in [("Bench alone", 0), ("Bench holding", 3)] {
+        vault.create_folder(name)?;
+        vault.share_folder(name, with, Role::View)?;
+        for index in 0..inside {
+            vault.create_folder_inside(name, &format!("Inside {index}"), true)?;
+        }
+        // Past the time an action's first sync counts as fresh, as when you drag one.
+        std::thread::sleep(Duration::from_millis(2100));
+        HEARD.lock().unwrap().clear();
+        let started = Instant::now();
+        vault.folder_move(name, Some("Bench target"))?;
+        let asked = std::mem::take(&mut *HEARD.lock().unwrap()).len();
+        let first = started.elapsed();
+        let started = Instant::now();
+        // As the apps do, which sync before each action.
+        vault.sync()?;
+        vault.move_folder(name, Some("Bench target"))?;
+        let heard = std::mem::take(&mut *HEARD.lock().unwrap());
+        println!(
+            "  {name}, {inside} inside: asked in {first:?}, {asked} requests; moved in {:?}, {} requests",
+            started.elapsed(),
+            heard.len(),
+        );
+    }
+    Ok(())
 }
 
 /// As an app's launch: the vault opened afresh from its profile, listed from this device's

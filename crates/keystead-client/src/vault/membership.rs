@@ -180,8 +180,14 @@ impl Vault {
     /// signed for, this account does, if it manages the folder, naming who the server
     /// lists: the one time its word is taken. Returns false if it's still unsigned.
     pub(super) fn sign_folder_members(&mut self, folder_id: FolderId) -> Result<bool> {
+        Ok(self.signed_folder_members(folder_id)?.is_some())
+    }
+
+    /// As `sign_folder_members`, with the members the server lists, for who needs them too:
+    /// asking again would cost another request for each folder. `None` if it's still unsigned.
+    pub(super) fn signed_folder_members(&mut self, folder_id: FolderId) -> Result<Option<Members>> {
         if !self.membership()? {
-            return Ok(false);
+            return Ok(None);
         }
         let members = self.folder_members_now(folder_id)?;
         let roles = self.signed_roles()?;
@@ -204,7 +210,7 @@ impl Vault {
                     self.save()?;
                 }
             }
-            return Ok(true);
+            return Ok(Some(members));
         }
         let me = self.profile.user_id;
         let users: Vec<UserId> = members.members.iter().map(|m| m.user_id).collect();
@@ -214,7 +220,7 @@ impl Vault {
                 .iter()
                 .any(|&group| self.profile.in_group(group, me, true));
         if self.profile.folder_role(folder_id) != Role::Manage || !in_it {
-            return Ok(false);
+            return Ok(None);
         }
         let key = record.open_key(&self.keys, &self.groups, folder_id)?;
         let mut entry = FolderEntry::first(folder_id, record.generation, &key, users, groups);
@@ -229,12 +235,12 @@ impl Vault {
         match self.call(|client| client.put::<_, ()>(&path, &request))? {
             Ok(()) => {}
             // Another manager did meanwhile; theirs comes with the next look.
-            Err(Failure::Status { code: 409, .. }) => return Ok(false),
+            Err(Failure::Status { code: 409, .. }) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
         self.keep_folder_entry(folder_id, entry);
         self.save()?;
-        Ok(true)
+        Ok(Some(members))
     }
 
     /// The folder's next entry for this account to sign, changed by `change`, or `None`

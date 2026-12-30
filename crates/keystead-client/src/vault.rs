@@ -3832,14 +3832,11 @@ impl Vault {
         // server says has left. Its word only ever takes someone off the list; a name it
         // adds is refused, as the key would go to them.
         let signs = self.membership()?;
-        if signs && !self.sign_folder_members(folder_id)? {
-            bail!(
-                "nobody has signed for this folder's members yet, and this account can't: \
-                 it needs one of its managers"
-            );
-        }
         let mut members: Members = if signs {
-            self.folder_members_now(folder_id)?
+            self.signed_folder_members(folder_id)?.context(
+                "nobody has signed for this folder's members yet, and this account can't: \
+                 it needs one of its managers",
+            )?
         } else {
             let path = format!("/v1/folders/{folder_id}/members");
             self.call(|client| client.get(&path, &[]))??
