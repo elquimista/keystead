@@ -48,7 +48,7 @@ internal static class Spoken
 }
 
 internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string? Folder = null, NavCount? Count = null,
-    int Depth = 0, NavFold? Fold = null, bool IsLevel = false, bool Archived = false)
+    int Depth = 0, NavFold? Fold = null, bool IsLevel = false, bool Archived = false, NavMoving? Moving = null)
 {
     public bool IsHeader => Kind == NavKind.Header;
     /// The Folders heading, with New folder's + beside it.
@@ -65,7 +65,28 @@ internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string
     public string Tip => Folder ?? Title;
 
     public override string ToString() => Spoken.Join(Tip, Count is { Visibility: Visibility.Visible } count ? count.Text : null,
-        Archived ? "archived" : null);
+        Archived ? "archived" : null, Moving is { Shows: true } ? "moving" : null);
+}
+
+/// Whether a folder's row shows a ring: it was moved there, and the server doesn't have it
+/// there yet. Changes in place, so its row stays the same one.
+internal sealed class NavMoving : Observable
+{
+    private bool shows;
+
+    public bool Shows
+    {
+        get => shows;
+        set
+        {
+            if (Set(ref shows, value))
+            {
+                Notify(nameof(Visibility));
+            }
+        }
+    }
+
+    public Visibility Visibility => shows ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// Whether a folder with folders inside it shows them, as Windows 11's navigation view

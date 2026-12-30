@@ -25,6 +25,8 @@ public partial class MainWindow
 
     /// What's moving now, each drawn at a step from 0 to 1.
     private readonly List<(FrameworkElement Element, Action<double> Draw)> foldMoves = [];
+    /// What's done once they're there, or cut short.
+    private readonly List<Action> foldEnds = [];
     /// Which move is under way, so one that was cut short doesn't end the next.
     private int foldRun;
 
@@ -141,7 +143,12 @@ public partial class MainWindow
             chevron.RenderTransform = turn;
             foldMoves.Add((chevron, step => turn.Angle = (opening ? seen - 1 : seen) * 180 * (1 - step)));
         }
+        RunFold();
+    }
 
+    /// Moves everything in `foldMoves` from its first step to its last.
+    private void RunFold()
+    {
         ShowFoldStep(0);
 #if DEBUG
         if (HoldsFoldAt is { } held)
@@ -163,8 +170,10 @@ public partial class MainWindow
     }
 
     /// Moves a row, one of the pane's or one leaving it, from so far below its place to so far;
-    /// drawn only down to an edge, which is measured from its own top, and fading, if asked.
-    private void Slide(FrameworkElement element, double from, double to, (double From, double To)? edge = null, (double From, double To)? fade = null)
+    /// drawn only down to an edge, which is measured from its own top, fading, and from so far
+    /// to its right, if asked.
+    private void Slide(FrameworkElement element, double from, double to, (double From, double To)? edge = null, (double From, double To)? fade = null,
+        double across = 0)
     {
         const double far = 100_000;
         var shift = new TranslateTransform();
@@ -177,6 +186,7 @@ public partial class MainWindow
         foldMoves.Add((element, step =>
         {
             shift.Y = from + (to - from) * step;
+            shift.X = across * (1 - step);
             if (edge is { } seen)
             {
                 clip.Rect = new Rect(-far, -far, 2 * far, Math.Max(far + seen.From + (seen.To - seen.From) * step, 0));
@@ -205,10 +215,15 @@ public partial class MainWindow
             element.ClearValue(RenderTransformProperty);
             element.ClearValue(ClipProperty);
             element.ClearValue(OpacityProperty);
+            element.ClearValue(Panel.ZIndexProperty);
         }
         foldMoves.Clear();
         NavGhosts.Children.Clear();
         BeginAnimation(FoldStepProperty, null);
+        var ends = foldEnds.ToList();
+        foldEnds.Clear();
+        ends.ForEach(end => end());
+        KeepLightOnRow();
     }
 
     /// A row as it was, drawn over the pane where it was. As a row rather than a picture of it:

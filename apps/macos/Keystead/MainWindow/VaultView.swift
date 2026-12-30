@@ -637,8 +637,8 @@ private struct Sidebar: View {
                 get: { model.askedFolderMove != nil }, set: { if !$0 { model.askedFolderMove = nil } }),
             presenting: model.askedFolderMove
         ) { asked in
-            Button("Move") { Task { await model.move(folder: asked.folder, into: asked.parent) } }
-            Button("Cancel", role: .cancel) {}
+            Button("Move") { Task { await model.finish(asked.moving, into: asked.parent) } }
+            Button("Cancel", role: .cancel) { Task { await model.putBack(asked.moving) } }
         } message: { asked in
             Text(asked.consequence)
         }
@@ -781,14 +781,16 @@ private struct FolderRows: View {
     private struct Shown: Identifiable {
         let node: FolderNode
         let depth: Int
-        var id: String { node.id }
+        /// The folder's own ID, which a move or a new name leaves it, so its row slides to its
+        /// new place; a level that's no folder has only its name.
+        let id: String
     }
 
     private var shown: [Shown] {
         var rows: [Shown] = []
         func add(_ nodes: [FolderNode], _ depth: Int) {
             for node in nodes {
-                rows.append(Shown(node: node, depth: depth))
+                rows.append(Shown(node: node, depth: depth, id: model.folderIDs[node.id] ?? node.id))
                 if model.expandedFolders.contains(node.id) { add(node.children, depth + 1) }
             }
         }
@@ -898,12 +900,22 @@ private struct FolderRow: View {
                     }
                     .disabled(!several.allSatisfy(model.manages(folder:)))
                 } else {
-                    menu(for: folder)
+                    // Not one on its way: the server doesn't know it by this name yet.
+                    menu(for: folder).disabled(model.isMoving(folder: folder))
                 }
             }
-            .modifier(DragsFolder(model: model, folder: folder))
             .modifier(TakesDrops(
-                model: model, place: .folder(folder), opens: holdsFolders, triangle: holdsFolders && atTop ? toggle : nil))
+                model: model, place: .folder(folder), drags: (folder, indent), opens: holdsFolders,
+                triangle: holdsFolders && atTop ? toggle : nil))
+            .overlay(alignment: .trailing) {
+                // Moved here, until the server has it here too, as a moved login's row says.
+                if model.showsMoving(folder: folder) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("Moving\u{2026}")
+                        .accessibilityLabel("Moving")
+                }
+            }
     }
 
     @ViewBuilder

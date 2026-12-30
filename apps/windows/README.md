@@ -243,6 +243,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   closed one opens after a moment. When that changes who has them besides you, a drop asks
   first, as Move to folder… does. Logins you can't move don't drag, and folders you can
   only view, and levels, don't take them. The drag carries their IDs, never their names.
+  A folder you manage drags onto another, or onto the Folders heading to go out to the top:
+  it slides there at once, with a ring on its row until the server has it there too, and goes
+  back, saying why, if it can't (`FolderMoving` in `AppModel.Folders.cs`).
   `--check` makes a folder, shares it, makes one inside it, renames both, changes a role,
   has the guest leave, and deletes both.
 - **Several at once**, as on the Mac (`AppModel.Several.cs`, `MainWindow.Several.cs`):
@@ -632,7 +635,8 @@ staple". People (`section=People`) has `person=<name>`, then `invite`, `invited`
 `panel` draws quick search or the notification icon's panel instead of the window, with
 `query=<text>` typed and `copied=<login>` copied first; with `locked`, as they are locked.
 `nested` adds folders inside folders, `expand=<folder>` opens one and `dropon=<folder>` (or
-`none`, or `heading` for the Folders heading) shows a drag over one;
+`none`, or `heading` for the Folders heading) shows a drag over one, and `dragging=<folder>`
+with it the card of the one dragged;
 `movefolder=<folder>|<parent>` drops a folder into another (nothing after the bar: out to
 the top), asking first if anyone else can open it; `archivefolder=<folder>` archives one first, and
 `askarchive=<folder>` asks to; `folders=<name>,<name>` selects several together. `picture`
@@ -675,7 +679,9 @@ and prints each step: `ok`, or `FAILED` (exit code 1).
 `Keystead.exe --demo` (Debug builds) opens the window on those made-up logins, without a
 server or Windows Hello, with a made-up newer version found, to try it by hand. Copying from it puts its made-up passwords on
 the clipboard. What's added or changed there stays until the window closes. It has the notification icon and quick search too,
-with its window's settings, so try them there. `--demo nested` has folders inside folders. `--demo
+with its window's settings, so try them there. `--demo nested` has folders inside folders;
+`--demo slow` too, moving them as slowly as with a distant server, and `--demo failing`, where
+the move then fails. `--demo
 --autolocktest` writes the time since the window was last used to stderr every second and
 locks after 5 seconds of it, as the Mac's `-autoLockTest` does. `--nohello` runs the app as
 on a PC without Windows Hello, so setting up with a throwaway server offers the Keystead

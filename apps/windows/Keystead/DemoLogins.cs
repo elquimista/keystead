@@ -152,6 +152,8 @@ internal sealed class DemoLogins : ILoginSource
 
     /// How long each login takes in a job on several, for snapshots of its progress.
     public static TimeSpan JobDelay { get; set; } = TimeSpan.Zero;
+    /// Moving a folder fails, once it's on its way, as with the connection lost.
+    public static bool FailMoves { get; set; }
     /// Pictures kept on logins' tiles, by login.
     private readonly Dictionary<string, byte[]> tileImages = [];
     /// Made-up site icons, drawn when the demo opens: a disc in each of three colours.
@@ -794,6 +796,13 @@ internal sealed class DemoLogins : ILoginSource
 
     public FolderMove FolderMove(string folder, string? parent)
     {
+        // A sync, and who's in it.
+        Thread.Sleep(JobDelay);
+        return PlanMove(folder, parent);
+    }
+
+    private FolderMove PlanMove(string folder, string? parent)
+    {
         lock (gate)
         {
             bool Inside(string name, string of) => name == of || name.StartsWith(of + " / ", StringComparison.Ordinal);
@@ -819,7 +828,13 @@ internal sealed class DemoLogins : ILoginSource
 
     public FolderRenamed MoveFolder(string folder, string? parent)
     {
-        var name = FolderMove(folder, parent).Name;
+        var name = PlanMove(folder, parent).Name;
+        // Its new key, and one for each folder going with it.
+        Thread.Sleep(3 * JobDelay);
+        if (FailMoves)
+        {
+            throw new CoreException.NoAnswer("lost the connection to the server");
+        }
         // A level becomes a folder of yours first.
         bool level;
         lock (gate)

@@ -52,7 +52,8 @@ internal static class DebugFolders
                         }
                         var (folder, into) = Pick(moves);
                         did.Add($"moved {folder} into {into ?? "the top"}");
-                        await model.MoveFolderAsync(folder!, into);
+                        // As a drop does, moving the rows.
+                        await window.MoveForCheck(folder!, into);
                         break;
                     default:
                         did.Add("locked and unlocked");
@@ -63,11 +64,12 @@ internal static class DebugFolders
                 }
             }
             await Settled(window);
-            for (var wait = 0; wait < 50 && !window.FoldIsOver; wait++)
+            bool Over() => window.FoldIsOver && !window.CardShows && window.LightForCheck is null;
+            for (var wait = 0; wait < 50 && !Over(); wait++)
             {
                 await Task.Delay(20);
             }
-            if ((window.FoldIsOver ? Wrong(model, pane) : "rows still moving, or left out of place") is { } wrong)
+            if ((Over() ? Wrong(model, pane) : "rows still moving, or left out of place") is { } wrong)
             {
                 found++;
                 Console.WriteLine($"step {step}, {string.Join(", ", did)}: {wrong}");

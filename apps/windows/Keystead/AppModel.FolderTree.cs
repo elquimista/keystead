@@ -93,7 +93,7 @@ internal sealed partial class AppModel
                     fold.Expanded = open;
                 }
                 entries.Add(new NavEntry(NavKind.Folder, LastPart(name), "\uE8B7", name, Depth: level, Fold: fold,
-                    IsLevel: !names.Contains(name), Archived: archived));
+                    IsLevel: !names.Contains(name), Archived: archived, Moving: archived ? null : MovingRow(name)));
                 if (fold is not null && open)
                 {
                     Add(name, level + 1);
@@ -311,7 +311,7 @@ internal sealed partial class AppModel
         moving.Count > 0 && entry switch
         {
             { Kind: NavKind.Folder, IsLevel: false, Archived: false, Folder: { } folder } =>
-                folderRoles.TryGetValue(folder, out var role) && role != Role.View
+                !IsMoving(folder) && folderRoles.TryGetValue(folder, out var role) && role != Role.View
                 && moving.Any(item => item.Folder != folder),
             { Kind: NavKind.NoFolder } => moving.Any(item => item.Folder is not null),
             _ => false,
@@ -320,19 +320,21 @@ internal sealed partial class AppModel
     // MARK: Dragging folders
 
     /// Whether a folder's row drags, to move it: one you manage, or a level, which becomes
-    /// yours, as on the Mac; not one in Archive.
+    /// yours, as on the Mac; not one in Archive, nor one on its way or that holds one, until
+    /// the server has it there.
     public bool CanDragFolder(NavEntry entry) =>
-        entry is { Kind: NavKind.Folder, Archived: false, Folder: { } folder } && (entry.IsLevel || ManagesFolder(folder));
+        entry is { Kind: NavKind.Folder, Archived: false, Folder: { } folder } && (entry.IsLevel || ManagesFolder(folder))
+        && !IsMoving(folder) && !foldersMoving.Any(moving => IsInside(moving.ShownAs, folder));
 
     /// Whether a pane entry takes a folder dropped on it: a folder or level to go inside, not
-    /// the folder itself or one inside it, nor the one it's in already, nor one in Archive;
+    /// the folder itself or one inside it, nor the one it's in already, nor one in Archive or
+    /// on its way itself;
     /// or the Folders heading, to go out to the top. A folder there with its name is found
     /// out when it's dropped.
     public bool TakesFolder(NavEntry entry, string folder) => entry switch
     {
         { Kind: NavKind.Folder, Archived: false, Folder: { } parent } =>
-            parent != folder && !parent.StartsWith(folder + FolderSeparator, StringComparison.Ordinal)
-            && ParentFolder(folder) != parent,
+            !IsInside(parent, folder) && ParentFolder(folder) != parent && !IsMoving(parent),
         { HasAdd: true } => ParentFolder(folder) is not null,
         _ => false,
     };
@@ -343,5 +345,8 @@ internal sealed partial class AppModel
         expandedFolders.Clear();
         folds.Clear();
         restoredExpanded = false;
+        // Those on their way get there, or not, on the server; unlocking shows which.
+        foldersMoving = [];
+        movingRows.Clear();
     }
 }

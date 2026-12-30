@@ -144,7 +144,12 @@ public partial class App : Application
                 break;
             case ["--demo"]:
             case ["--demo", "nested"]:
-                DemoLogins.Nested = e.Args.Contains("nested");
+            case ["--demo", "slow"]:
+            case ["--demo", "failing"]:
+                DemoLogins.Nested = e.Args.Length > 1;
+                // As with a distant server; `failing` loses it as a folder moves.
+                DemoLogins.JobDelay = TimeSpan.FromMilliseconds(DemoLogins.Nested && e.Args[1] != "nested" ? 700 : 0);
+                DemoLogins.FailMoves = e.Args.Contains("failing");
                 var demo = new AppModel();
                 var demoWindow = new MainWindow(demo, live: false);
                 demoWindow.Show();
@@ -717,7 +722,8 @@ public partial class App : Application
             model.KitWordsShown = options.Contains("words");
         }
 #if DEBUG
-        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("askarchive=", StringComparison.Ordinal)
+        if (options.Any(option => option.StartsWith("dropon=", StringComparison.Ordinal) || option.StartsWith("dragging=", StringComparison.Ordinal)
+            || option.StartsWith("askarchive=", StringComparison.Ordinal)
             || option.StartsWith("movefolder=", StringComparison.Ordinal)))
         {
             window.ShowDemoFolderTree(options);

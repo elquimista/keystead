@@ -52,6 +52,11 @@ account back on a new Mac with a Recovery Kit.
   the server has it; one the server doesn't take goes back, with a note saying why. The list
   stays where it was. Logins you can't move don't drag, and folders you can only view don't
   take them.
+- **Moving a folder:** drag one you manage onto another, or onto the Folders heading to take it
+  out to the top; the folders inside it that you manage go with it. It slides there at once,
+  with a spinner on its row until the server has it there too (each folder gets a new key, a
+  few requests for each); it asks first when anyone else can open it, and goes back, with a
+  note saying why, if it's not to be.
 - **Editing a login:** in place, as Passwords and Contacts edit: Edit (the pencil, ⌘E or
   the right-click menu) turns the login's rows into fields, in the order they're shown,
   with Cancel (Esc) and Save (Return) beside its name, as Passwords puts Save with the
@@ -616,7 +621,8 @@ at different moments (with `-open`, while it stays open too), and reports whethe
 as tall as it should.
 `-windowsOnly` runs just that part and Settings, `-only <prefix>` just the window's steps
 whose names start with it (`-only rl` for related logins), and `-slowDemo` makes the demo's loads
-as slow as a distant server's. `-noPassword` leaves the login Bank without a password, and its
+as slow as a distant server's, and moving a folder too; with `-failMoves` it then fails, and
+the folder goes back. `-noPassword` leaves the login Bank without a password, and its
 PIN empty, to try copying what isn't there. Add `-NSRequiresAquaSystemAppearance YES` for light mode.
 Without `-demo`, on a Mac where Keystead Dev isn't set up yet,
 `-welcome join|setup|add|recover|recover-help` opens the welcome screen on that page.

@@ -40,7 +40,8 @@ public partial class MainWindow
 
     private void OpenNavMenu(ListViewItem item, PlacementMode placement)
     {
-        if (item.DataContext is not NavEntry entry || model.Editor is not null)
+        // Nor of a folder on its way: the server doesn't know it by this name yet.
+        if (item.DataContext is not NavEntry entry || model.Editor is not null || entry.Folder is { } going && model.IsMoving(going))
         {
             return;
         }

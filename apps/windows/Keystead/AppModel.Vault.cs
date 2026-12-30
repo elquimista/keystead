@@ -300,20 +300,112 @@ internal sealed partial class AppModel
 
     /// Reads the logins and folders again from the local copy in one snapshot, keeping your
     /// place and selection, without contacting the server.
-    private async Task ReloadAsync(bool afterUnlock = false)
+    /// `foldersMoved` follows folders renamed or moved before the pane is made anew, so it
+    /// changes once.
+    private async Task ReloadAsync(bool afterUnlock = false, Action? foldersMoved = null)
     {
         if (source is not { } from)
         {
             return;
         }
-        var prepared = await Task.Run(() =>
+        FolderMoving[] moving;
+        LocalSnapshot snapshot;
+        LoginIndex newIndex;
+        do
         {
-            var snap = from.LocalSnapshot();
-            var byId = new Dictionary<string, ItemSummary>(snap.Items.Length);
+            moving = foldersMoving;
+            (snapshot, newIndex) = await Task.Run(() =>
+            {
+                var snap = from.LocalSnapshot();
+                // Folders on their way stay shown where they're going.
+                foreach (var each in moving.Where(each => each.IsShown))
+                {
+                    snap = snap with { Items = WithNames(snap.Items, each.Names), Folders = WithNames(snap.Folders, each.Names) };
+                }
+                return (snap, LoginIndex.Of(snap.Items));
+            });
+            if (source != from)
+            {
+                return;
+            }
+        }
+        // One set off, or got there, as this was read: it would jump back.
+        while (moving != foldersMoving);
+        var newRoles = new Dictionary<string, Role>(snapshot.Folders.Length);
+        foreach (var folder in snapshot.Folders)
+        {
+            newRoles[folder.Name] = folder.Role;
+        }
+        var kitChangeJustEnded = KitChangeEnded is null && snapshot.KitChangeEnded is not null;
+        using (BatchChanges())
+        {
+#if DEBUG
+            if (!isDemo)
+#endif
+            {
+                Me = snapshot.Identity;
+                KitDevices = snapshot.KitDevices;
+                KitChange = snapshot.KitChange;
+                KitChangeEnded = snapshot.KitChangeEnded;
+                OwnerChange = snapshot.OwnerChangeNotice;
+            }
+            ownerName = snapshot.KnownUsers.FirstOrDefault(user => user.IsOwner)?.Name;
+            ServerTakesAvatars = snapshot.Abilities.Avatars;
+            abilities ??= ServerAbilities.From(snapshot.Abilities);
+            archivedFolders = [.. snapshot.ArchivedFolders];
+            Take(snapshot.Items, newIndex);
+            folderList = snapshot.Folders;
+            folderRoles = newRoles;
+            groups = snapshot.Groups;
+            SetToChange(snapshot.ToChange);
+            peopleCount.Value = IsOwner ? snapshot.KnownUsers.Count(user => !user.Approved && !user.Removed) : 0;
+            if (rowCache.Count > 0)
+            {
+                foreach (var oldId in rowCache.Keys.Where(id => !newIndex.ById.ContainsKey(id)).ToList())
+                {
+                    rowCache.Remove(oldId);
+                }
+            }
+            if (images.Count > 0)
+            {
+                foreach (var oldImageId in images.Keys.Where(id => !newIndex.Images.Contains(id)).ToList())
+                {
+                    images.Remove(oldImageId);
+                }
+            }
+            EditedLoginGone();
+            foldersMoved?.Invoke();
+            BuildSections();
+            Refilter();
+            // The selected login may be the same, its warning not.
+            ShowWarning();
+        }
+        if (kitChangeJustEnded && IsAccountPage)
+        {
+            // The device it was started on may be gone from the list that shows.
+            _ = LoadDevicesAsync();
+        }
+        // On unlock, wait until the window shows and the first sync runs so an unreachable
+        // server never delays unlocking or contends for the vault lock with sync.
+        if (!afterUnlock)
+        {
+            _ = CheckHealthAsync(quietly: !IsHealthPage);
+        }
+        // And whose pictures changed, read locally without contacting the server.
+        _ = LoadPicturesAsync(snapshot.KnownUsers);
+    }
+
+    /// What's worked out from the logins for the lists and searching, off the window's thread.
+    private sealed record LoginIndex(Dictionary<string, ItemSummary> ById, HashSet<string> NonEmptyFolders, HashSet<string> Images,
+        Dictionary<string, List<(ItemSummary Item, string Label)>> Linking, SearchIndex Search)
+    {
+        public static LoginIndex Of(ItemSummary[] logins)
+        {
+            var byId = new Dictionary<string, ItemSummary>(logins.Length);
             var nonEmpty = new HashSet<string>();
             var activeImages = new HashSet<string>();
             var reverseLinks = new Dictionary<string, List<(ItemSummary Item, string Label)>>();
-            foreach (var item in snap.Items)
+            foreach (var item in logins)
             {
                 byId[item.Id] = item;
                 if (item.TileImageId.Length > 0)
@@ -363,80 +455,18 @@ internal sealed partial class AppModel
                         : StringComparer.CurrentCultureIgnoreCase.Compare(a.Item.Name, b.Item.Name);
                 });
             }
-            var roles = new Dictionary<string, Role>(snap.Folders.Length);
-            foreach (var folder in snap.Folders)
-            {
-                roles[folder.Name] = folder.Role;
-            }
-            var builtIndex = new SearchIndex(snap.Items, withArchived: true);
-            return (snap, byId, nonEmpty, activeImages, reverseLinks, roles, builtIndex);
-        });
-        if (source != from)
-        {
-            return;
+            return new(byId, nonEmpty, activeImages, reverseLinks, new SearchIndex(logins, withArchived: true));
         }
-        var (snapshot, newById, newNonEmpty, activeImageIds, newLinking, newRoles, newIndex) = prepared;
-        var kitChangeJustEnded = KitChangeEnded is null && snapshot.KitChangeEnded is not null;
-        using (BatchChanges())
-        {
-#if DEBUG
-            if (!isDemo)
-#endif
-            {
-                Me = snapshot.Identity;
-                KitDevices = snapshot.KitDevices;
-                KitChange = snapshot.KitChange;
-                KitChangeEnded = snapshot.KitChangeEnded;
-                OwnerChange = snapshot.OwnerChangeNotice;
-            }
-            ownerName = snapshot.KnownUsers.FirstOrDefault(user => user.IsOwner)?.Name;
-            ServerTakesAvatars = snapshot.Abilities.Avatars;
-            abilities ??= ServerAbilities.From(snapshot.Abilities);
-            items = snapshot.Items;
-            itemById = newById;
-            nonEmptyFolders = newNonEmpty;
-            linkingById = newLinking;
-            archivedFolders = [.. snapshot.ArchivedFolders];
-            allSearchIndex = newIndex;
-            ItemsRevision++;
-            folderList = snapshot.Folders;
-            folderRoles = newRoles;
-            groups = snapshot.Groups;
-            SetToChange(snapshot.ToChange);
-            peopleCount.Value = IsOwner ? snapshot.KnownUsers.Count(user => !user.Approved && !user.Removed) : 0;
-            if (rowCache.Count > 0)
-            {
-                foreach (var oldId in rowCache.Keys.Where(id => !newById.ContainsKey(id)).ToList())
-                {
-                    rowCache.Remove(oldId);
-                }
-            }
-            if (images.Count > 0)
-            {
-                foreach (var oldImageId in images.Keys.Where(id => !activeImageIds.Contains(id)).ToList())
-                {
-                    images.Remove(oldImageId);
-                }
-            }
-            EditedLoginGone();
-            BuildSections();
-            Refilter();
-            // The selected login may be the same, its warning not.
-            ShowWarning();
-        }
-        if (kitChangeJustEnded && IsAccountPage)
-        {
-            // The device it was started on may be gone from the list that shows.
-            _ = LoadDevicesAsync();
-        }
-        // On unlock, wait until the window shows and the first sync runs so an unreachable
-        // server never delays unlocking or contends for the vault lock with sync.
-        if (!afterUnlock)
-        {
-            _ = CheckHealthAsync(quietly: !IsHealthPage);
-        }
-        // And whose pictures changed, read locally without contacting the server.
-        _ = LoadPicturesAsync(snapshot.KnownUsers);
+    }
+
+    private void Take(ItemSummary[] logins, LoginIndex index)
+    {
+        items = logins;
+        itemById = index.ById;
+        nonEmptyFolders = index.NonEmptyFolders;
+        linkingById = index.Linking;
+        allSearchIndex = index.Search;
+        ItemsRevision++;
     }
 
     private void BuildSections()
@@ -1400,6 +1430,9 @@ internal sealed partial class AppModel
     }
 
     internal void CloseForCheck() => CloseVault();
+
+    /// As after a sync.
+    internal Task ReloadForCheckAsync() => ReloadAsync();
 
     /// Whether the list has a login, for `--synctest`.
     internal bool Lists(string itemId) => itemById.ContainsKey(itemId);

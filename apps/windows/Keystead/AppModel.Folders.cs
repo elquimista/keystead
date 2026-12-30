@@ -115,7 +115,6 @@ internal sealed partial class AppModel
         {
             return null;
         }
-        var shown = ShownFolder;
         try
         {
             var renamed = await Task.Run(() => from.RenameFolder(folder, name.Trim()));
@@ -123,8 +122,8 @@ internal sealed partial class AppModel
             {
                 return null;
             }
-            await ReloadAsync();
-            Follow(folder, shown, renamed, moved: false);
+            await ReloadAsync(foldersMoved: () => Follow(folder, renamed.Name));
+            SayFollowed(folder, renamed, moved: false);
             return null;
         }
         catch (Exception error)
@@ -133,26 +132,32 @@ internal sealed partial class AppModel
         }
     }
 
-    /// After a folder is renamed or moved: the folder shown, if it or one inside it, is shown
-    /// under its new name. Says which ones inside stayed, or couldn't go with it.
-    private void Follow(string folder, string? shown, FolderRenamed renamed, bool moved)
+    /// What a folder, or one inside it, is called once that's called `to`; null for any other.
+    internal static string? Went(string name, string folder, string to) =>
+        IsInside(name, folder) ? to + name[folder.Length..] : null;
+
+    /// As the pane is made anew after a folder is renamed or moved: it and those inside it stay
+    /// open and shown under their new names, as on the Mac, and those it's inside open. Not
+    /// one that stayed, as you don't manage it.
+    private void Follow(string folder, string to)
     {
-        // Those open stay open under their new names, as on the Mac.
-        var opened = expandedFolders.Where(name => name == folder || name.StartsWith(folder + " / ", StringComparison.Ordinal)).ToList();
-        foreach (var name in opened)
+        string Now(string name) => Went(name, folder, to) is { } went
+            && folderList.Any(each => each.Name == went || each.Name.StartsWith(went + FolderSeparator, StringComparison.Ordinal)) ? went : name;
+        var open = expandedFolders.Select(Now).ToList();
+        expandedFolders.Clear();
+        expandedFolders.UnionWith(open);
+        if (section is { Kind: NavKind.Folder, Folder: { } shown })
         {
-            expandedFolders.Remove(name);
-            expandedFolders.Add(renamed.Name + name[folder.Length..]);
+            section = section with { Folder = Now(shown) };
         }
-        if (opened.Count > 0)
-        {
-            SaveExpanded();
-            BuildSections();
-        }
-        if (shown == folder || shown?.StartsWith(folder + " / ", StringComparison.Ordinal) == true)
-        {
-            ShowFolder(renamed.Name + shown[folder.Length..]);
-        }
+        severalFolders = [.. severalFolders.Select(Now)];
+        Reveal(to);
+        SaveExpanded();
+    }
+
+    /// Says which folders inside one renamed or moved stayed, or couldn't go with it.
+    private void SayFollowed(string folder, FolderRenamed renamed, bool moved)
+    {
         var notes = new List<string>();
         if (renamed.Kept.Length > 0)
         {
@@ -225,36 +230,190 @@ internal sealed partial class AppModel
         }
     }
 
+    // MARK: A folder on its way
+
+    /// A folder on its way into another, or out to the top. It's there in the pane from when
+    /// it's dropped, as on the Mac, with a ring until the server has it there too: that takes a
+    /// few requests for each folder going with it, seconds with a distant server and many.
+    /// `Names` has each folder that goes, by the name it had, and the one it gets; empty if it
+    /// isn't shown there yet, as another has its name.
+    internal sealed class FolderMoving(string folder, string? parent, string name, IReadOnlyDictionary<string, string> names)
+    {
+        public string Folder => folder;
+        public string? Parent => parent;
+        public string Name => name;
+        public IReadOnlyDictionary<string, string> Names => names;
+        public bool IsShown => names.Count > 0;
+        /// What it's called in the pane meanwhile.
+        public string ShownAs => IsShown ? name : folder;
+        /// Not while you're asked about it.
+        public bool Asking { get; set; }
+    }
+
+    /// Replaced, never changed, so one read from the local copy knows whether it still holds.
+    private FolderMoving[] foldersMoving = [];
+    private readonly Dictionary<string, NavMoving> movingRows = [];
+
+    private NavMoving MovingRow(string folder)
+    {
+        if (!movingRows.TryGetValue(folder, out var row))
+        {
+            row = movingRows[folder] = new NavMoving();
+        }
+        row.Shows = foldersMoving.Any(moving => moving.ShownAs == folder && !moving.Asking);
+        return row;
+    }
+
+    private static bool IsInside(string name, string folder) =>
+        name == folder || name.StartsWith(folder + FolderSeparator, StringComparison.Ordinal);
+
+    /// Whether a folder, or the one it's inside, is on its way somewhere.
+    public bool IsMoving(string folder) => foldersMoving.Any(moving => IsInside(folder, moving.ShownAs));
+
+    public bool IsOnItsWay(FolderMoving moving) => foldersMoving.Contains(moving);
+
+    private void SetMoving(FolderMoving[] moving)
+    {
+        foldersMoving = moving;
+        foreach (var name in movingRows.Keys.ToList())
+        {
+            MovingRow(name);
+        }
+    }
+
+    /// Asked whether to move it, its ring waits.
+    public void SetAsking(FolderMoving moving, bool asking)
+    {
+        moving.Asking = asking;
+        SetMoving(foldersMoving);
+    }
+
     /// Moves a folder into another, or out to the top, with the folders inside it you
     /// manage, and shows it there: the folders it's inside open, and shown, it stays so.
     /// Returns why it couldn't be moved, or null.
-    public async Task<string?> MoveFolderAsync(string folder, string? parent)
+    public async Task<string?> MoveFolderAsync(string folder, string? parent) =>
+        await StartMovingAsync(folder, parent) is { } moving ? await FinishMovingAsync(moving) : null;
+
+    /// Shows a folder where it's going. Not beside another with its name, where it can't go:
+    /// the server's answer says so. `show` does what changes the pane, given the folder's name
+    /// before and after, for the window to move the rows around it.
+    public async Task<FolderMoving?> StartMovingAsync(string folder, string? parent, Action<string, string, Action>? show = null)
     {
-        if (source is not { } from)
+        var name = parent is null ? LastPart(folder) : parent + FolderSeparator + LastPart(folder);
+        var names = folderList.Any(each => IsInside(each.Name, name))
+            ? []
+            : folderList.Where(each => IsInside(each.Name, folder) && each.Role == Role.Manage)
+                .ToDictionary(each => each.Name, each => name + each.Name[folder.Length..]);
+        var moving = new FolderMoving(folder, parent, name, names);
+        if (!moving.IsShown)
+        {
+            SetMoving([.. foldersMoving, moving]);
+            return moving;
+        }
+        return await RenameShownAsync(names, folder, name, () => [.. foldersMoving, moving], show) ? moving : null;
+    }
+
+    /// Has the server move a folder that's shown where it's going, and says which inside it
+    /// stayed; if it can't, it goes back. Returns why it couldn't, or null.
+    public async Task<string?> FinishMovingAsync(FolderMoving moving, Action<string, string, Action>? show = null)
+    {
+        if (source is not { } from || !foldersMoving.Contains(moving))
         {
             return null;
         }
-        var shown = ShownFolder;
         try
         {
-            var moved = await Task.Run(() => from.MoveFolder(folder, parent));
-            if (source != from)
+            var moved = await Task.Run(() => from.MoveFolder(moving.Folder, moving.Parent));
+            // Locked meanwhile.
+            if (source != from || !foldersMoving.Contains(moving))
             {
                 return null;
             }
-            await ReloadAsync();
-            Follow(folder, shown, moved, moved: true);
-            if (Reveal(moved.Name))
-            {
-                BuildSections();
-            }
+            SetMoving([.. foldersMoving.Where(each => each != moving)]);
+            // Not shown there yet, it's followed there now.
+            await ReloadAsync(foldersMoved: moving.IsShown ? null : () => Follow(moving.Folder, moved.Name));
+            SayFollowed(moving.Folder, moved, moved: true);
             return null;
         }
         catch (Exception error)
         {
+            await PutBackAsync(moving, show);
             return Describe(error);
         }
     }
+
+    /// Shows a folder back where it was: it can't be moved, or you chose not to.
+    public async Task PutBackAsync(FolderMoving moving, Action<string, string, Action>? show = null)
+    {
+        FolderMoving[] Others() => [.. foldersMoving.Where(each => each != moving)];
+        if (!foldersMoving.Contains(moving))
+        {
+            return;
+        }
+        if (!moving.IsShown)
+        {
+            SetMoving(Others());
+            return;
+        }
+        var back = moving.Names.ToDictionary(each => each.Value, each => each.Key);
+        if (await RenameShownAsync(back, moving.Name, moving.Folder, Others, show))
+        {
+            await ReloadAsync();
+        }
+    }
+
+    /// Gives folders other names in the pane and on their logins, `folder` being the one the
+    /// others are inside, without the server or its local copy. False if it locked meanwhile.
+    private async Task<bool> RenameShownAsync(IReadOnlyDictionary<string, string> names, string folder, string to,
+        Func<FolderMoving[]> moving, Action<string, string, Action>? show)
+    {
+        while (source is { } from)
+        {
+            var (revision, renamed) = (ItemsRevision, WithNames(items, names));
+            var index = ReferenceEquals(renamed, items) ? null : await Task.Run(() => LoginIndex.Of(renamed));
+            if (source != from)
+            {
+                return false;
+            }
+            if (ItemsRevision != revision)
+            {
+                // Something changed them meanwhile, such as a sync.
+                continue;
+            }
+            void Change()
+            {
+                using var _ = BatchChanges();
+                foldersMoving = moving();
+                if (index is not null)
+                {
+                    Take(renamed, index);
+                }
+                folderList = WithNames(folderList, names);
+                folderRoles = folderList.ToDictionary(each => each.Name, each => each.Role);
+                Follow(folder, to);
+                BuildSections();
+                Refilter();
+            }
+            if (show is null)
+            {
+                Change();
+            }
+            else
+            {
+                show(folder, to, Change);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static ItemSummary[] WithNames(ItemSummary[] logins, IReadOnlyDictionary<string, string> names) =>
+        logins.Any(login => login.Folder is { } old && names.ContainsKey(old))
+            ? [.. logins.Select(login => login.Folder is { } old && names.TryGetValue(old, out var name) ? login with { Folder = name } : login)]
+            : logins;
+
+    private static FolderSummary[] WithNames(FolderSummary[] folders, IReadOnlyDictionary<string, string> names) =>
+        [.. folders.Select(folder => names.TryGetValue(folder.Name, out var name) ? folder with { Name = name } : folder)];
 
     /// What deleting a folder would delete, fetched fresh; null, saying why, if it can't be.
     public async Task<FolderDeletion?> FolderDeletionAsync(params string[] folders)

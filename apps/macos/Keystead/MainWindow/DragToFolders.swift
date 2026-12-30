@@ -90,26 +90,52 @@ private struct DragPreview: View {
                 Text("\(logins.count) Logins")
             }
         }
-        .lineLimit(1)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .modifier(OnDragCard())
+    }
+}
+
+/// What's dragged, on the card a lifted custom field has, so its name reads over the rows
+/// it passes.
+private struct OnDragCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(LiftedCard(corner: 6, shadow: false))
     }
 }
 
 /// Lets a folder's row in the sidebar be dragged onto another, or onto the Folders heading:
 /// one you can rename, not archived. It goes alone, as a mailbox does in Mail.
-struct DragsFolder: ViewModifier {
+private struct DragsFolder: ViewModifier {
     let model: AppModel
-    let folder: String
+    /// Nil for a row that's no folder, which doesn't drag.
+    let folder: String?
+    /// How far in the row's icon is.
+    let indent: CGFloat
+    @State private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
-        if model.canDrag(folder: folder) {
-            content.draggable(model.startDragging(folder: folder)) {
-                Label(FolderNode.lastPart(of: folder), systemImage: "folder")
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
+        if let folder, model.canDrag(folder: folder) {
+            content
+                // Measured behind the row: measuring the row itself hid its tag from the list,
+                // and clicking the folder no longer selected it.
+                .background {
+                    Color.clear.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+                }
+                .draggable(model.startDragging(folder: folder)) {
+                    // Over its own icon and name at first: a drag's picture starts centred on
+                    // what's dragged, which is the whole row.
+                    Label {
+                        Text(FolderNode.lastPart(of: folder))
+                    } icon: {
+                        Image(systemName: "folder").foregroundStyle(Color.accentColor)
+                    }
+                    .modifier(OnDragCard())
+                    .padding(.leading, max(indent - 8, 0))
+                    .frame(width: max(width, 60), alignment: .leading)
+                }
         } else {
             content
         }
@@ -118,11 +144,13 @@ struct DragsFolder: ViewModifier {
 
 /// Lets a sidebar row take what's dropped on it: logins onto a folder or No Folder, a folder
 /// into a folder or onto the Folders heading, as `AppModel.takes` says. Highlighted while a
-/// drag it takes is over it. A closed folder with folders inside (`opens`) opens after a
-/// moment under one.
+/// drag it takes is over it, and until a folder dropped on it is there. A closed folder with
+/// folders inside (`opens`) opens after a moment under one. A folder's row drags as well.
 struct TakesDrops: ViewModifier {
     let model: AppModel
     let place: AppModel.DropPlace
+    /// The folder that dragging the row moves, and how far in its icon is.
+    var drags: (folder: String, indent: CGFloat)?
     var opens = false
     /// Opens or closes the row's folder, for a click on a top row's triangle, which is on its
     /// background (see `FolderTriangle`).
@@ -131,17 +159,26 @@ struct TakesDrops: ViewModifier {
     @State private var targeted = false
     @State private var opening: Task<Void, Never>?
 
+    /// How far a row goes above and below its content, so that where one stops taking a drop
+    /// the next starts: without it, the highlight went out between any two, for half the way.
+    private static let reach: CGFloat = 6
+
+    private var lit: Bool { targeted || model.folderGoingTo == place }
+
     func body(content: Content) -> some View {
         // The whole row, as a sidebar row takes a drop in Finder and Mail, not only its name
         // and icon; highlighted while a drag is over it, as AppKit's sidebars are.
         content
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(WhiteWhen(on: lit))
+            .padding(.vertical, Self.reach)
             .contentShape(Rectangle())
-            .modifier(WhiteWhen(on: targeted))
+            .modifier(DragsFolder(model: model, folder: drags?.folder, indent: drags?.indent ?? 0))
             .onDrop(
                 of: [.keysteadLogins, .keysteadFolder],
                 delegate: SidebarDrop(
                     model: model, place: place, opens: opens, targeted: $targeted, opening: $opening))
+            .padding(.vertical, -Self.reach)
             .listRowBackground(background)
     }
 }
@@ -149,9 +186,9 @@ struct TakesDrops: ViewModifier {
 extension TakesDrops {
     /// Nil leaves the row its own.
     private var background: AnyView? {
-        guard targeted || triangle != nil else { return nil }
+        guard lit || triangle != nil else { return nil }
         return AnyView(ZStack {
-            if targeted { DropHighlight() }
+            if lit { DropHighlight() }
             if let triangle { FolderTriangle.Catcher(toggle: triangle) }
         })
     }
@@ -169,16 +206,18 @@ struct FoldersHeading: View {
     @State private var targeted = false
     @State private var opening: Task<Void, Never>?
 
+    private var lit: Bool { targeted || model.folderGoingTo == .folders }
+
     var body: some View {
         Text("Folders")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(targeted ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+            .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, -2)
             // As wide as a row's highlight, 6 points beyond the row's content at each end, and
             // centred on the words, as measured in the Mac VM.
             .background {
-                if targeted {
+                if lit {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color.accentColor)
                         .padding(.leading, -6)
@@ -212,14 +251,23 @@ private struct SidebarDrop: DropDelegate {
         model.sidebarDrag.flatMap { model.takes($0, on: place) ? $0 : nil }
     }
 
+    /// The closed folder here that opens under what's dragged, also one that doesn't take it
+    /// itself, as a folder inside may; not the folder dragged.
+    private var closed: String? {
+        guard opens, case .folder(let folder) = place, let drag = model.sidebarDrag, drag.folder != folder,
+            !model.expandedFolders.contains(folder)
+        else { return nil }
+        return folder
+    }
+
     func validateDrop(info: DropInfo) -> Bool {
-        taken != nil
+        taken != nil || closed != nil
     }
 
     func dropEntered(info: DropInfo) {
         targeted = taken != nil
         // A closed folder opens after a moment, as Finder's spring-loaded folders do.
-        guard opens, case .folder(let folder) = place, !model.expandedFolders.contains(folder) else { return }
+        guard let folder = closed else { return }
         opening?.cancel()
         opening = Task {
             try? await Task.sleep(for: .milliseconds(800))
@@ -242,17 +290,12 @@ private struct SidebarDrop: DropDelegate {
         dropExited(info: info)
         guard let drag = taken else { return false }
         let type: UTType = drag.folder == nil ? .keysteadLogins : .keysteadFolder
-        guard let provider = info.itemProviders(for: [type]).first else { return false }
-        // Taken now, so the drag doesn't go back; it moves once its token is read and found
-        // to be this drag's.
-        let model = model
-        let place = place
-        _ = provider.loadDataRepresentation(for: type) { data, _ in
-            guard let token = data.flatMap({ try? JSONDecoder().decode(DropToken.self, from: $0) })?.token
-            else { return }
-            Task { @MainActor in model.drop(token: token, on: place) }
-        }
-        return true
+        // Read from the drag's own pasteboard: SwiftUI's item providers tell the same only a
+        // third of a second later, as measured, with nothing to see in between.
+        guard let data = NSPasteboard(name: .drag).data(forType: .init(type.identifier)),
+            let token = try? JSONDecoder().decode(DropToken.self, from: data).token
+        else { return false }
+        return model.drop(token: token, on: place)
     }
 }
 

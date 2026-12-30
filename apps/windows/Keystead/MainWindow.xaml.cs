@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         DebugMeasure.Mark("its markup is read");
 #endif
         openUnderDrag.Tick += OpenUnderDrag;
+        scrollUnderDrag.Tick += ScrollStep;
         WatchDialogs();
         DataContext = model;
         Title = AppIdentity.Name;
@@ -1331,8 +1332,11 @@ public partial class MainWindow : Window
     }
 
     /// The line over Lock shows while the pane's entries don't all fit.
-    private void SectionListScrolled(object sender, ScrollChangedEventArgs e) =>
+    private void SectionListScrolled(object sender, ScrollChangedEventArgs e)
+    {
         NavFooterLine.Visibility = Visible(e.ExtentHeight > e.ViewportHeight + 0.5);
+        KeepLightOnRow();
+    }
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {

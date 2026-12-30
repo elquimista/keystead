@@ -1003,7 +1003,11 @@ struct CustomFieldRow: View {
 
 /// The card a lifted custom field's row is on: the form's own colour with a faint tint of the
 /// accent colour, an accent edge and a soft shadow, so it's clear which one is moving.
-private struct LiftedCard: View {
+struct LiftedCard: View {
+    var corner: CGFloat = 8
+    /// Not for what's dragged between views, whose picture macOS gives its own.
+    var shadow = true
+
     /// The form's own card: a touch off the window's background, as measured on screen.
     static let formCard = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -1012,11 +1016,11 @@ private struct LiftedCard: View {
     })
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: corner)
         shape.fill(Self.formCard)
             .overlay(shape.fill(Color.accentColor.opacity(0.14)))
             .overlay(shape.strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1))
-            .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+            .shadow(color: .black.opacity(shadow ? 0.25 : 0), radius: 8, y: 3)
     }
 }
 

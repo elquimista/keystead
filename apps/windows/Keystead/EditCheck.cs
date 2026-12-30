@@ -1288,6 +1288,7 @@ internal static class EditCheck
         await CheckClipboardAsync(Check);
         await CheckCopyKeysAsync(Check);
         await CheckFoldingAsync(Check);
+        await CheckFolderDraggingAsync(Check);
         await CheckFieldDraggingAsync(Check);
 
         report(failed ? "Some steps FAILED" : "All steps passed");
@@ -1558,6 +1559,169 @@ internal static class EditCheck
         check(together && model.Sections.Any(entry => entry.Folder == "Production / Acme")
             && model.SeveralFolders is ["Databases", "Finance"] && window.SectionList.SelectedItems.Count == 2,
             "two folders selected together stay so while the rows around them change");
+        window.Close();
+    }
+
+    /// Folders dragged in the navigation pane: which row is lit as the pointer passes over them,
+    /// and the rows sliding to their places after a drop.
+    private static async Task CheckFolderDraggingAsync(Action<bool, string> check)
+    {
+        var nested = DemoLogins.Nested;
+        DemoLogins.Nested = true;
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        DemoLogins.Nested = nested;
+        foreach (var name in new[] { "Alpha", "Alpha / One", "Mike", "Zulu" })
+        {
+            await model.CreateFolderAsync(name, null, shareLikeParent: false);
+        }
+        foreach (var name in new[] { "Alpha", "Production", "Clients" })
+        {
+            model.SetFolderExpanded(name, expanded: false);
+        }
+        model.Section = model.Sections.First(entry => entry.Folder == "Alpha");
+        var window = new MainWindow(model, live: false) { Width = 1200, Height = 1000 };
+        // Its page doesn't slide in, which moves the pane as this measures it.
+        var animations = MainWindow.Animations;
+        MainWindow.Animations = false;
+        window.Show();
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+
+        Dictionary<string, double> Rows() => window.DrawnRows().ToDictionary(row => row.Name, row => row.Top);
+        bool Same(double one, double other) => Math.Abs(one - other) < 0.6;
+        async Task Until(Func<bool> done)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!done() && clock.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+            }
+        }
+
+        var before = Rows();
+        window.LiftFolderForCheck("Alpha");
+        // Down over every row, a little at a time.
+        var seen = new List<string>();
+        var (gaps, wrong) = (0, 0);
+        for (var y = before["Folders"] + 1; y < before["No folder"] + 20; y += 0.5)
+        {
+            var (row, takes, lit) = window.AimForCheck(y);
+            gaps += row is null ? 1 : 0;
+            wrong += takes != (lit is not null) || (lit is not null && lit != row) ? 1 : 0;
+            if (lit is not null && (seen.Count == 0 || seen[^1] != lit))
+            {
+                seen.Add(lit);
+            }
+        }
+        check(gaps == 0 && wrong == 0, "a folder dragged down the pane is always over a row, with no gaps between them");
+        check(string.Join(", ", seen) == "folder Clients, folder Databases, folder Finance, folder Mike, folder Production, folder Zulu",
+            $"each folder that takes it is lit once, in turn: {string.Join(", ", seen)}");
+        window.AimForCheck(before["Production"] + 3);
+        var opens = window.OpensUnderDragForCheck;
+        window.AimForCheck(before["Alpha"] + 10);
+        check(opens && !window.OpensUnderDragForCheck, "a closed folder under it opens after a moment, but not the one dragged");
+        window.AimForCheck(before["Mike"] + 3);
+        check(window.LightForCheck is { } light && light.Top >= before["Mike"] && light.Bottom <= before["Production"] && window.CardShows,
+            "the light is within its row, and the card shows");
+        MainWindow.Animations = animations;
+
+        // Dropped: what's drawn as the rows start on their way, and at its end.
+        window.HoldsFoldAt = 0;
+        await window.DropForCheck("Mike");
+        window.HoldsFoldAt = null;
+        var start = Rows();
+        var (icon, card) = window.IconsForCheck("Mike / Alpha");
+        check(before.Keys.Where(name => name != "Alpha").All(name => Same(start[name], before[name])) && !start.ContainsKey("Alpha")
+            && Same(icon.X, card.X) && Same(icon.Y, card.Y),
+            "let go, the others start from where they were, and the folder from its card");
+        check(model.ShownFolder == "Mike / Alpha" && window.CardShows && window.LightForCheck is { } still && Same(still.Top, before["Mike"] + 1),
+            "it's still the one shown, and its new folder still lit");
+        window.EndFoldForCheck();
+        await Until(() => !window.CardShows);
+        var after = Rows();
+        var high = before["Mike"] - before["Finance"];
+        check(window.FoldIsOver && !window.CardShows && window.LightForCheck is null
+            && Same(after["Mike"], before["Mike"] - high) && Same(after["Mike / Alpha"], before["Mike"]) && Same(after["Zulu"], before["Zulu"]),
+            "then all are in their places, the card gone and nothing lit");
+
+        // Out to the top on its own clock, open this time: the folder inside goes with it.
+        window.FoldForCheck("Mike / Alpha");
+        window.EndFoldForCheck();
+        window.LiftFolderForCheck("Mike / Alpha");
+        window.AimForCheck(after["Folders"] + 10);
+        var heading = window.LightForCheck is not null;
+        await window.DropForCheck(null);
+        await Until(() => window.FoldIsOver && !window.CardShows);
+        var top = Rows();
+        check(heading && window.FoldIsOver && !window.CardShows && window.LightForCheck is null && Same(top["Alpha"], before["Alpha"])
+            && Same(top["Alpha / One"], before["Alpha"] + high) && Same(top["Clients"], before["Clients"] + high),
+            "out to the top by the Folders heading, it stays open and ends in its place");
+
+        // One that can't be moved there goes back.
+        window.LiftFolderForCheck("Zulu");
+        await model.CreateFolderAsync("Mike / Zulu", null, shareLikeParent: false);
+        await window.DropForCheck("Mike");
+        await Until(() => !window.CardShows);
+        check(!window.CardShows && window.LightForCheck is null && Rows().ContainsKey("Zulu") && model.Message is not null,
+            "one that can't go there says so, its card gone and nothing lit");
+
+        // With a slow server: there at once, a ring on its row until the server has it there.
+        model.Message = null;
+        NavEntry Row(string folder) => model.Sections.First(entry => entry.Kind == NavKind.Folder && entry.Folder == folder);
+        bool Rings(string folder) => model.Sections.FirstOrDefault(entry => entry.Folder == folder) is { Moving.Shows: true };
+        model.Section = Row("Alpha");
+        DemoLogins.JobDelay = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            window.LiftFolderForCheck("Alpha");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var dropped = window.DropForCheck("Finance");
+            await Until(() => Rings("Finance / Alpha"));
+            var shown = clock.ElapsedMilliseconds;
+            check(!dropped.IsCompleted && shown < 140 && Rings("Finance / Alpha") && !Rings("Finance / Alpha / One") && model.ShownFolder == "Finance / Alpha"
+                && !model.FolderNames.Contains("Alpha"), $"dropped, a folder is in its new place in {shown} ms, a ring on its row while the server is told");
+            check(!model.CanDragFolder(Row("Finance / Alpha")) && !model.CanDragFolder(Row("Finance / Alpha / One")) && !model.CanDragFolder(Row("Finance"))
+                && !model.TakesFolder(Row("Finance / Alpha"), "Zulu") && model.CanDragFolder(Row("Zulu")) && model.TakesFolder(Row("Finance"), "Zulu"),
+                "meanwhile it, and those holding it, can't be dragged, nor take another; the rest can");
+            await model.ReloadForCheckAsync();
+            check(!dropped.IsCompleted && Rings("Finance / Alpha") && !model.FolderNames.Contains("Alpha"), "a sync meanwhile doesn't put it back");
+            await dropped;
+            check(!Rings("Finance / Alpha") && model.FolderNames.Contains("Finance / Alpha / One") && model.CanDragFolder(Row("Finance / Alpha"))
+                && model.Message is null, "the ring goes once the server has it there");
+
+            // Two at once, and one that fails on its way.
+            DemoLogins.FailMoves = true;
+            window.LiftFolderForCheck("Finance / Alpha");
+            var failing = window.DropForCheck(null);
+            await Until(() => Rings("Alpha"));
+            window.LiftFolderForCheck("Zulu");
+            var second = window.DropForCheck("Finance");
+            await Until(() => Rings("Finance / Zulu"));
+            check(Rings("Alpha") && Rings("Finance / Zulu"), "two on their way at once each show a ring");
+            await Task.WhenAll(failing, second);
+            await Until(() => window.FoldIsOver);
+            check(model.FolderNames.Contains("Finance / Alpha / One") && model.FolderNames.Contains("Zulu") && !model.FolderNames.Contains("Alpha")
+                && !model.FolderNames.Contains("Finance / Zulu") && !Rings("Finance / Alpha") && !Rings("Zulu") && model.ShownFolder == "Finance / Alpha"
+                && model.Message == "Lost the connection to the server.", "ones the server doesn't take go back, saying why");
+            var lost = new CoreException.NoAnswer("couldn't reach the server; you may be offline");
+            check(AppModel.Describe(lost) == "Couldn't reach the server; you may be offline." && AppModel.Reason(lost) == lost.message,
+                "no answer is a sentence on its own, and a phrase inside one");
+            DemoLogins.FailMoves = false;
+
+            // Locked on its way: nothing of it is left.
+            model.Message = null;
+            window.LiftFolderForCheck("Zulu");
+            var locked = window.DropForCheck("Finance");
+            await Until(() => Rings("Finance / Zulu"));
+            model.Lock();
+            await locked;
+            check(!model.Sections.Any() && !model.IsMoving("Finance / Zulu") && model.Message is null, "locking meanwhile leaves nothing of it");
+        }
+        finally
+        {
+            DemoLogins.JobDelay = TimeSpan.Zero;
+            DemoLogins.FailMoves = false;
+        }
         window.Close();
     }
 
