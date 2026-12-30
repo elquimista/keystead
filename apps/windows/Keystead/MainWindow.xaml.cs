@@ -547,6 +547,13 @@ public partial class MainWindow : Window
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         var control = Keyboard.Modifiers == ModifierKeys.Control;
+        if (e.Key == Key.Escape && heldField is not null)
+        {
+            // A custom field being dragged goes back, and that's all Escape does.
+            LetGoOfField(keep: false);
+            e.Handled = true;
+            return;
+        }
         if (model.AddingDevice)
         {
             // The Add a device dialog is in front: Escape cancels it, and nothing behind it acts.

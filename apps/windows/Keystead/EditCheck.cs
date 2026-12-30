@@ -1288,6 +1288,7 @@ internal static class EditCheck
         await CheckClipboardAsync(Check);
         await CheckCopyKeysAsync(Check);
         await CheckFoldingAsync(Check);
+        await CheckFieldDraggingAsync(Check);
 
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
@@ -1557,6 +1558,98 @@ internal static class EditCheck
         check(together && model.Sections.Any(entry => entry.Folder == "Production / Acme")
             && model.SeveralFolders is ["Databases", "Finance"] && window.SectionList.SelectedItems.Count == 2,
             "two folders selected together stay so while the rows around them change");
+        window.Close();
+    }
+
+    /// Custom fields dragged by their handles: the handle's place, the row following the pointer
+    /// on its card while the others make room, and settling, or going back.
+    private static async Task CheckFieldDraggingAsync(Action<bool, string> check)
+    {
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        model.SelectRows([model.Rows.First(row => row.Name == "Office Wi-Fi")]);
+        await model.EditAsync();
+        var editing = model.Editor!;
+        foreach (var name in new[] { "PIN", "Branch", "Code" })
+        {
+            editing.AddField(new EditedField(name, "1", hidden: name != "Branch"));
+        }
+        // Wide enough for the labels' full column.
+        var window = new MainWindow(model, live: false) { Width = 1500, Height = 1000 };
+        window.Show();
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+
+        string Order() => string.Join(", ", editing.Fields.Select(field => field.Name));
+        Dictionary<string, (double Top, double Card, double Line, bool Over)> Rows() =>
+            window.DrawnFields().ToDictionary(row => row.Name, row => (row.Top, row.Card, row.Line, row.Over));
+        static bool Same(double one, double other) => Math.Abs(one - other) < 0.6;
+        async Task<bool> Until(Func<bool> done)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!done() && clock.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+            }
+            return done();
+        }
+        bool AtRest() => window.DrawnFields().Select((row, index) => (row, index)).All(each =>
+            Same(each.row.Top, each.index * 45) && each.row is { Card: 0, Line: 1, Over: false });
+
+        var label = window.WebsiteLabel.TransformToAncestor(window).Transform(default).X;
+        var website = window.WebsiteBox.TransformToAncestor(window).Transform(default).X;
+        var handle = window.FieldPart<System.Windows.Controls.TextBlock>(0, "Handle");
+        var typed = window.FieldPart<System.Windows.Controls.TextBox>(0);
+        check(Same(handle.Left, label) && Same(typed.Left - handle.Left - handle.Width, 8),
+            "a field's handle starts where the labels do, 8 from its name");
+        check(Same(typed.Left + typed.Width + 8, website), "whose box ends 8 before the values, lined up with those above");
+
+        const string before = "Network name, PIN, Branch, Code";
+        check(Order() == before && AtRest(), "four fields, each in its place");
+        window.HoldFieldForCheck("PIN");
+        window.DragFieldForCheck(1);
+        check(AtRest(), "pressing a handle moves nothing");
+        window.DragFieldForCheck(10);
+        var rows = Rows();
+        check(Same(rows["PIN"].Top, 55) && rows["PIN"].Over && Same(rows["Branch"].Top, 90), "dragged, its row follows the pointer over the others");
+        window.DragFieldForCheck(50);
+        rows = Rows();
+        check(Same(rows["PIN"].Top, 95) && rows["Branch"].Top > 46 && Same(rows["Code"].Top, 135) && Order() == before,
+            "past the middle of the next, that one starts for its place, and doesn't jump there");
+        check(await Until(() => Same(Rows()["Branch"].Top, 45) && Rows()["PIN"].Card == 1)
+            && Rows() is var held && held["PIN"].Line == 0 && held["Code"].Line == 0 && held["Branch"] is { Line: 1, Over: false },
+            "it slides there, the dragged row on its card, with no line beside the gap");
+        window.DragFieldForCheck(500);
+        check(Same(Rows()["PIN"].Top, 135) && await Until(() => Same(Rows()["Code"].Top, 90)), "it stops at the last place");
+        window.DragFieldForCheck(-500);
+        check(Same(Rows()["PIN"].Top, 0) && await Until(() => Same(Rows()["Network name"].Top, 45) && Same(Rows()["Code"].Top, 135)),
+            "and at the first, the others going back");
+
+        window.DragFieldForCheck(60);
+        await Until(() => Same(Rows()["Branch"].Top, 45));
+        window.LetGoForCheck(keep: true);
+        rows = Rows();
+        check(Order() == "Network name, Branch, PIN, Code" && rows["PIN"].Top is > 91 and < 106 && rows["PIN"].Over && Same(rows["Branch"].Top, 45),
+            "let go, the order changes, and it settles from where it was");
+        check(await Until(AtRest), "into its place, its card gone");
+
+        window.HoldFieldForCheck("Code");
+        window.DragFieldForCheck(-100);
+        await Until(() => Same(Rows()["Branch"].Top, 90));
+        window.LetGoForCheck(keep: false);
+        check(Order() == "Network name, Branch, PIN, Code" && Rows()["Code"].Top is > 34 and < 60 && await Until(AtRest),
+            "Escape sends one back to where it was, sliding too");
+
+        // Caught again before it has settled, and the login locked away while it's held.
+        window.HoldFieldForCheck("Code");
+        window.DragFieldForCheck(-45);
+        window.LetGoForCheck(keep: true);
+        window.HoldFieldForCheck("Network name");
+        check(AtRest(), "another caught while one settles finds them all in place");
+        window.DragFieldForCheck(60);
+        model.StopEditing();
+        window.DragFieldForCheck(90);
+        window.LetGoForCheck(keep: true);
+        check(model.Editor is null, "one held while editing ends goes with it");
         window.Close();
     }
 

@@ -62,7 +62,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   secret, such as an account number, can be shown instead: while editing, the lock on its
   row opens it, and its value is then on the login's page as the username is, and found
   by search. A field's handle drags it up or down, and Alt+Up or Alt+Down in its name moves
-  it too; the order is saved. A long name ends in … on the login's page, whole in its
+  it too; the order is saved. As on the Mac, the row itself lifts onto a card and follows the
+  pointer while the others slide out of its way, and Escape puts it back
+  (`MainWindow.FieldDragging.cs`). A long name ends in … on the login's page, whole in its
   tooltip. New fields start locked; shown ones need a 0.27.0 server, as related logins
   do, and apps before 0.45.0 keep them without showing them.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
@@ -614,7 +616,7 @@ selected login), `newlogin`, `duplicate` (a copy of the selected login), `filled
 (such as `google`), `showpassword`, `shownotes`, `related`, `addrelated=<typed>` (Add
 related login's list open, searched; with `chosen`, the best match chosen and its row's
 label ready to type), `editend` (scrolled to the
-foot), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, `loginmenu` (the selected login's right-click menu), and
+foot), `dragfield` (three custom fields more, one lifted by its handle), `changepassword` (as the warning bar's Change password opens it), `tilepicker`, `generatemenu`, `passwordname`, `signinlist`, `moremenu`, `loginmenu` (the selected login's right-click menu), and
 `ask=<delete, archive, move, share or leave>` (the dialog that asks first; `rolemenu` with
 `share` opens the first role's menu). `history` opens the selected login's History, with
 `pick=<version>`, `historyreveal` (its secrets shown) or `ask=restore`. Recently deleted

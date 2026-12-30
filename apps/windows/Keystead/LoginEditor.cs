@@ -409,7 +409,7 @@ internal sealed class LoginEditor : Observable
         Fields.Add(field);
     }
 
-    /// Moves a field to another place among them, as its handle drags it or Alt+Up and
+    /// Moves a field to another place among them, where its handle was let go or as Alt+Up and
     /// Alt+Down move it; the order is saved with the login.
     public void MoveField(EditedField field, int to)
     {

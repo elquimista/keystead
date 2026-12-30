@@ -635,54 +635,6 @@ public partial class MainWindow
         });
     }
 
-    /// Its handle, pressed and moved, drags a field up or down among the others.
-    private void FieldHandleMouseMove(object sender, MouseEventArgs e)
-    {
-        if (e.LeftButton == MouseButtonState.Pressed && sender is FrameworkElement { DataContext: EditedField field } handle)
-        {
-            DragDrop.DoDragDrop(handle, new DataObject(typeof(EditedField), field), DragDropEffects.Move);
-        }
-    }
-
-    /// The field being dragged takes the place of the one it's over, the others making room
-    /// as it goes, as the Mac's do.
-    private void FieldDragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = DragDropEffects.None;
-        if (model.Editor is { } editing && e.Data.GetData(typeof(EditedField)) is EditedField dragged
-            && (sender as FrameworkElement)?.DataContext is EditedField over)
-        {
-            e.Effects = DragDropEffects.Move;
-            if (over != dragged)
-            {
-                editing.MoveField(dragged, editing.Fields.IndexOf(over));
-            }
-        }
-        e.Handled = true;
-    }
-
-    private void FieldDropped(object sender, DragEventArgs e) => e.Handled = true;
-
-    /// Alt+Up and Alt+Down in a field's name move the field, its name keeping the keyboard.
-    private void FieldNameKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.System || e.SystemKey is not (Key.Up or Key.Down) || Keyboard.Modifiers != ModifierKeys.Alt
-            || model.Editor is not { } editing || (sender as FrameworkElement)?.DataContext is not EditedField field)
-        {
-            return;
-        }
-        e.Handled = true;
-        editing.MoveField(field, editing.Fields.IndexOf(field) + (e.SystemKey == Key.Up ? -1 : 1));
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (FieldsList.ItemContainerGenerator.ContainerFromItem(field) is DependencyObject row
-                && Descendant<TextBox>(row) is { } name)
-            {
-                name.Focus();
-            }
-        });
-    }
-
     /// Locked, a field is hidden like the password; unlocked, shown on the login's page.
     private void FieldLockClicked(object sender, RoutedEventArgs e)
     {
@@ -829,13 +781,14 @@ public partial class MainWindow
         EditorButtons.Margin = beside ? new Thickness(12, -3, 0, 0) : new Thickness(0, 12, 0, 0);
     }
 
-    /// The labels' column, 180 wide on a full page, so custom fields' names fit theirs, and
-    /// less in a narrow window, to leave the fields room; the same in every row, so they line up.
+    /// The labels' column, 192 wide on a full page, so custom fields' names fit theirs beside
+    /// their handles, and less in a narrow window, to leave the fields room; the same in every
+    /// row, so they line up.
     private void EditorSized(object sender, SizeChangedEventArgs e)
     {
-        var width = Math.Clamp(Math.Round(e.NewSize.Width * 0.29), 120, 180);
+        var width = Math.Clamp(Math.Round(e.NewSize.Width * 0.29), 120, 180) + 12;
         EditorPanel.Resources["EditLabelWidth"] = new GridLength(width);
-        EditorPanel.Resources["EditNameWidth"] = new GridLength(width - 14);
+        EditorPanel.Resources["EditNameWidth"] = new GridLength(width - 22);
         // The menus, 220 wide where there's room: the card's borders, the row's margins and theirs.
         SignInBox.MinWidth = SignInLoginBox.MinWidth = Math.Clamp(e.NewSize.Width - width - 24, 0, 220);
     }
@@ -1700,7 +1653,7 @@ public partial class MainWindow
 
     /// Editing for `--snapshot`: options `edit`, `newlogin`, `duplicate`, `filled`, `changed`,
     /// `signin=<how>`, `showpassword`, `shownotes`, `adddescription`, `related`, `addrelated=<typed>` (its list
-    /// of logins open, searched), `editend`, `tilepicker`,
+    /// of logins open, searched), `editend`, `dragfield` (three fields more, one lifted by its handle), `tilepicker`,
     /// `generatemenu`, `passwordname`, `signinlist`, `clickaway=<login>` (clicked in the list), `moremenu`, `loginmenu`,
     /// `ask=<delete, archive, move, share or leave>`, `rolemenu` (with `ask=share`).
     internal async Task ShowDemoEditingAsync(string[] options)
@@ -1768,6 +1721,16 @@ public partial class MainWindow
             if (options.Contains("showpassword"))
             {
                 PasswordSecret.Shown = true;
+            }
+            if (options.Contains("dragfield"))
+            {
+                foreach (var name in new[] { "PIN", "2FA Recovery Code", "Branch" })
+                {
+                    editing.AddField(new EditedField(name, "4821"));
+                }
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                HoldFieldForCheck("2FA Recovery Code");
+                DragFieldForCheck(-28);
             }
             if (options.Contains("shownotes"))
             {
