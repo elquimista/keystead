@@ -280,6 +280,11 @@ internal sealed class SecretBox : DockPanel
             }
         };
         SetDock(eye, Dock.Right);
+        // The eye comes first here, to be laid out beside the box, but Tab goes to the box first,
+        // as it's read: a value typed after Tab would press the eye with its first space.
+        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Local);
+        hidden.TabIndex = shown.TabIndex = 0;
+        eye.TabIndex = 1;
         Children.Add(eye);
         boxes.Children.Add(hidden);
         boxes.Children.Add(shown);
@@ -458,6 +463,20 @@ internal sealed class SecretBox : DockPanel
         var tip = Shown ? $"Hide {What}" : $"Show {What}";
         eye.ToolTip = eyeInside ? $"{tip} (Alt+F8)" : tip;
         AutomationPropertiesName(eye, tip);
+    }
+
+    /// Its `AutomationProperties.Name` is the boxes' own, which are what screen readers read;
+    /// without one, its placeholder says what goes there, as in WinUI's boxes.
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == System.Windows.Automation.AutomationProperties.NameProperty || e.Property == PlaceholderProperty)
+        {
+            var given = System.Windows.Automation.AutomationProperties.GetName(this);
+            var name = string.IsNullOrEmpty(given) ? Placeholder : given;
+            AutomationPropertiesName(hidden, name);
+            AutomationPropertiesName(shown, name);
+        }
     }
 
     private static void AutomationPropertiesName(DependencyObject target, string name) =>

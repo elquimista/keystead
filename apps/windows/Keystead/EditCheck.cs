@@ -1603,6 +1603,41 @@ internal static class EditCheck
             "a field's handle starts where the labels do, 8 from its name");
         check(Same(typed.Left + typed.Width + 8, website), "whose box ends 8 before the values, lined up with those above");
 
+        // Tab from a hidden field's name, as Windows moves the keyboard.
+        string? Tabbed(FocusNavigationDirection way)
+        {
+            (Keyboard.FocusedElement as FrameworkElement)?.MoveFocus(new TraversalRequest(way));
+            return Keyboard.FocusedElement is FrameworkElement focused ? System.Windows.Automation.AutomationProperties.GetName(focused) is { Length: > 0 } name ? name : focused.GetType().Name : null;
+        }
+        window.FocusFieldNameForCheck(1);
+        string?[] tabs = [Tabbed(FocusNavigationDirection.Next), Tabbed(FocusNavigationDirection.Next), Tabbed(FocusNavigationDirection.Next)];
+        string?[] back = [Tabbed(FocusNavigationDirection.Previous), Tabbed(FocusNavigationDirection.Previous), Tabbed(FocusNavigationDirection.Previous)];
+        check(tabs is ["Field value", "Show the value", _] && back is ["Show the value", "Field value", "Field name"],
+            $"Tab goes from a field's name to its value, then its eye, and Shift+Tab back ({string.Join(", ", tabs)}; {string.Join(", ", back)})");
+
+        // What a screen reader says each hidden box is, on every page and dialog, dots or shown.
+        static IEnumerable<SecretBox> Secrets(DependencyObject parent) =>
+            LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>().SelectMany(child => child is SecretBox box ? [box] : Secrets(child));
+        static string ReadAs(SecretBox box)
+        {
+            string Name() => System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(box.Box).GetName();
+            var dots = Name();
+            box.Shown = true;
+            var plain = Name();
+            box.Shown = false;
+            return dots == plain ? dots : $"{dots} or {plain}";
+        }
+        editing.PasswordName = "API key";
+        // As its dialog says when it opens.
+        window.PortPassphrase.Placeholder = "The passphrase it was exported with";
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var secrets = Secrets(window).ToDictionary(box => box.Name, ReadAs);
+        check(secrets["PasswordSecret"] == "API key" && secrets["OneTimeSecretBox"] == "One-time code secret",
+            "a screen reader names the password's box as its label does, and the one-time code's");
+        check(secrets.Count >= 11 && secrets.All(box => box.Value.Length > 0),
+            $"and every other hidden box{string.Concat(secrets.Where(box => box.Value.Length == 0).Select(box => $", but not {box.Key}"))}");
+        editing.PasswordName = "Password";
+
         const string before = "Network name, PIN, Branch, Code";
         check(Order() == before && AtRest(), "four fields, each in its place");
         window.HoldFieldForCheck("PIN");

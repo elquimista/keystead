@@ -350,6 +350,8 @@ public partial class MainWindow
 
     internal void LetGoForCheck(bool keep) => LetGoOfField(keep);
 
+    internal void FocusFieldNameForCheck(int row) => Descendant<TextBox>(FieldRows()[row])!.Focus();
+
     /// Each field's row as drawn: its name, where, how much of its card and its line show, and
     /// whether it's over the others.
     internal List<(string Name, double Top, double Card, double Line, bool Over)> DrawnFields()

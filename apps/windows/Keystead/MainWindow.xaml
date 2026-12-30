@@ -733,7 +733,7 @@
                                  AutomationProperties.Name="Field name" KeyDown="EditFieldKeyDown"
                                  PreviewKeyDown="FieldNameKeyDown" />
                         <local:SecretBox Grid.Column="2" FromRight="True" Value="{Binding Value}" What="the value"
-                                         Placeholder="Value" KeyDown="EditFieldKeyDown"
+                                         Placeholder="Value" KeyDown="EditFieldKeyDown" AutomationProperties.Name="Field value"
                                          Visibility="{Binding HiddenVisibility}" />
                         <TextBox Grid.Column="2" TextAlignment="Right" VerticalAlignment="Center"
                                  Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" local:Hint.Text="Value"
@@ -2092,6 +2092,7 @@
                                                         </Button>
                                                         <local:SecretBox x:Name="PasswordSecret" Grid.Column="1" FromRight="True"
                                                                          Value="{Binding Password}" What="password" Placeholder="Optional"
+                                                                         AutomationProperties.Name="{Binding PasswordName}"
                                                                          KeyDown="EditFieldKeyDown" />
                                                         <!-- Generate, with a menu of how, as a split button. -->
                                                         <Border Grid.Column="2" Margin="4,0,4,0" CornerRadius="4" BorderThickness="1"
@@ -2133,6 +2134,7 @@
                                                                    ToolTip="The secret key a site shows when you set up its one-time codes" />
                                                         <local:SecretBox x:Name="OneTimeSecretBox" Grid.Column="1" FromRight="True" Value="{Binding OneTimeSecret}"
                                                                          What="the secret" Placeholder="Secret key (optional)"
+                                                                         AutomationProperties.Name="One-time code secret"
                                                                          ToolTip="The secret key a site shows when you set up its one-time codes"
                                                                          KeyDown="EditFieldKeyDown" />
                                                         <!-- Or the secret in the site's QR code, read from a screenshot. -->
