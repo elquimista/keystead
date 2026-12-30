@@ -445,7 +445,11 @@ tag's GitHub release are never replaced; delete one there first to replace it on
   `Keystead-0.2.1-windows-x64-setup.exe` and `Keystead-0.2.1-windows-arm64-setup.exe`, and
   the portable `Keystead-0.2.1-windows-x64.zip` and `Keystead-0.2.1-windows-arm64.zip`, with
   their checksums, to the release, with `updates-windows-x64.json` and
-  `updates-windows-arm64.json`, the signed feeds each processor's Windows app reads.
+  `updates-windows-arm64.json`, the signed feeds each processor's Windows app reads;
+- once both apps are on the release, builds the website from the tagged commit, checks its
+  links and publishes it to Cloudflare Pages, so its version, file names and docs match what
+  the Download buttons get. Not for a pre-release, or once a newer release is out; setup in
+  [`site/README.md`](site/README.md#publishing-on-cloudflare-pages).
 
 Each zip's and installer's build provenance is recorded, so `gh attestation verify Keystead-0.2.1-macos.zip --repo
 elquimista/keystead` shows this workflow built it from the tag.

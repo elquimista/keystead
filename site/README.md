@@ -76,24 +76,45 @@ after taking new ones. Never use a picture of a real account.
 
 ## Publishing on Cloudflare Pages
 
-The site is made for Cloudflare Pages, building from this repository. Setting it up is done
-once, in the Cloudflare dashboard, by whoever owns the account:
+The [release workflow](../.github/workflows/release.yml) publishes the site. Once both apps
+are on a release's GitHub page, its `website` job builds the site from the tagged commit,
+checks its links and uploads `site/dist` with Wrangler, Cloudflare's own tool, to the Pages
+project's production branch. So the site's version, file names and docs always match what
+its Download buttons get from GitHub's latest release, never features that aren't out yet.
+It does nothing for a pre-release, which that page leaves out, or once a newer release is
+the latest, so an older run can't put an older site back. The release doesn't wait for it:
+if it fails, fix what it says, then re-run the job from the release's run in the Actions
+tab.
 
-1. **Workers & Pages › Create › Pages › Connect to Git**, and choose this repository.
-2. Production branch `main`. Framework preset **None**.
-3. Build command `python3 site/build.py`, build output directory `site/dist`, root
-   directory left empty (the build reads the root `Cargo.toml` for the version).
-4. Under **Settings › Build › Build watch paths**, include `site/*` and `Cargo.toml`, so a
-   commit that changes neither doesn't rebuild the site. Cloudflare's build image has
-   Python 3; to pin one, set the environment variable `PYTHON_VERSION`, such as `3.12`.
-5. Leave **Web Analytics** off. The site's `_headers` allows no script from anywhere else,
+Setting it up is done once, by whoever owns the Cloudflare account and the repository:
+
+1. **A Pages project that takes uploads** (Direct Upload): the one already there, or
+   **Workers & Pages › Create › Pages › Upload assets**. Its production branch can be
+   called anything; the job asks Cloudflare which it is.
+2. **An API token** for it, from **My Profile › API Tokens** or the account's own API
+   tokens: a custom token with one permission, **Account › Cloudflare Pages › Edit**, for
+   this account only.
+3. **In GitHub, Settings › Environments › release**, which only version tags may use, add:
+   - the secret `CLOUDFLARE_API_TOKEN`: the token;
+   - the secret `CLOUDFLARE_ACCOUNT_ID`: the 32 letters and digits after
+     `dash.cloudflare.com/` in the dashboard's address;
+   - the variable `CLOUDFLARE_PAGES_PROJECT`: the project's name, as in
+     `<name>.pages.dev`.
+4. Leave **Web Analytics** off. The site's `_headers` allows no script from anywhere else,
    so anything a proxy tried to inject wouldn't run anyway.
 
-It's then at `https://<project>.pages.dev`, rebuilt on every push to `main` that touches the
-site, with a preview for other branches. To add a domain later, use the project's **Custom
-domains**: no page needs changing, as every link is relative. Only `404.html`, which
-Cloudflare serves for any missing address, links from the root, which is where Pages always
-puts a site.
+The site is then at `https://<project>.pages.dev`. To add a domain later, use the project's
+**Custom domains**: no page needs changing, as every link is relative. Only `404.html`,
+which Cloudflare serves for any missing address, links from the root, which is where Pages
+always puts a site.
 
-To publish without connecting the repository, build locally and upload `site/dist` with
-Cloudflare's Wrangler (`npx wrangler pages deploy site/dist`), which needs Node.
+To publish between releases, such as a fix to the docs, build and upload by hand with Node
+installed:
+
+```sh
+python3 site/build.py
+npx wrangler pages deploy site/dist --project-name=<project> --branch=<production branch>
+```
+
+That publishes the docs as they are where you run it; on `main`, they may describe what
+isn't released yet. The next release's job replaces them.

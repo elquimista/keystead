@@ -6,7 +6,8 @@ name: Release
 # release, with the version's notes from CHANGELOG.md. The tag must match the version in all
 # three places the release checklist names, a final release needs its notes, and CI must
 # pass on the tagged commit first. The image doesn't wait for the apps, and the apps don't
-# wait for each other: the macOS runner can queue for a long time.
+# wait for each other: the macOS runner can queue for a long time. Once both apps are on a
+# final release, the website (site/) built from the tag goes to Cloudflare Pages.
 
 on:
   push:
@@ -210,6 +211,82 @@ jobs:
           # As for the Mac app, files already on the release stay as they are.
           gh release upload "$GITHUB_REF_NAME" windows-app/*
           gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
+
+  # Publishes the website, site/, built from the tagged commit, to its Cloudflare Pages
+  # project once both apps are on the release: its pages name this version's files, and its
+  # Download buttons open GitHub's latest release. Not for a pre-release, which that page
+  # skips. Needs two secrets and a variable in the `release` environment: see Publishing in
+  # site/README.md. The release doesn't wait for it; if it fails, fix what it says and re-run
+  # this job.
+  website:
+    needs: [mac-release, windows-release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The Cloudflare token is kept in the `release` environment, which only version tags may
+    # use; only the two steps that talk to Cloudflare see it.
+    environment: release
+    permissions:
+      contents: read
+    env:
+      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+      # Wrangler reports how it's used to Cloudflare unless told not to.
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build it and check its links
+        run: python3 site/build.py
+      - name: Find the project's production branch
+        id: project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=()
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing+=("the CLOUDFLARE_API_TOKEN secret")
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing+=("the CLOUDFLARE_ACCOUNT_ID secret")
+          [ -n "$PROJECT" ] || missing+=("the CLOUDFLARE_PAGES_PROJECT variable")
+          for setting in "${missing[@]}"; do
+            echo "::error::Set $setting in the release environment; see Publishing in site/README.md."
+          done
+          [ ${#missing[@]} -eq 0 ] || exit 1
+          # Only a deployment to that branch goes live; any other is a preview, and a tag
+          # has no branch for Wrangler to go by.
+          if ! answer=$(curl -sS --fail-with-body \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"); then
+            why=$(jq -r '[.errors[]?.message] | join("; ")' <<< "$answer" 2> /dev/null || true)
+            echo "::error::Couldn't look up the Pages project \"$PROJECT\" at Cloudflare${why:+: $why}. Check the secrets and the variable; see Publishing in site/README.md."
+            exit 1
+          fi
+          BRANCH=$(jq -r '.result.production_branch // empty' <<< "$answer")
+          if [ -z "$BRANCH" ]; then
+            echo "::error::Cloudflare didn't say which branch of \"$PROJECT\" is its production branch."
+            exit 1
+          fi
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish it
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ steps.project.outputs.branch }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Checked last, so a newer release, or this job run again later, can't put an
+          # older site back.
+          LATEST=$(gh release view --json tagName --jq .tagName)
+          if [ "$LATEST" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::$LATEST is the latest release now, so its run publishes the site, not this one."
+            exit 0
+          fi
+          # Wrangler is Cloudflare's own tool; a set version, so a release never brings in a
+          # new one unseen.
+          npx --yes wrangler@4.177.0 pages deploy site/dist --project-name="$PROJECT" --branch="$BRANCH"
 
   # Each platform builds natively on its own runner (emulating ARM to compile Rust is very
   # slow), checks the image starts and reports healthy, then pushes it by digest only.
