@@ -83,7 +83,7 @@ Your account isn't in the app: it stays in `%LOCALAPPDATA%\Keystead`. Updating, 
 ## Finding your way around
 
 - **The window** follows Windows 11's own apps: a navigation pane, the list, and the login you pick, with its search in the title bar.
-- **Shortcuts** follow KeePass's: <kbd>Ctrl</kbd><kbd>C</kbd> copies the password, <kbd>Ctrl</kbd><kbd>B</kbd> the username, <kbd>Ctrl</kbd><kbd>T</kbd> the one-time code; <kbd>Ctrl</kbd><kbd>U</kbd> opens the website. <kbd>Enter</kbd> or a double-click copies the password too.
+- **Shortcuts** follow KeePass's: <kbd>Ctrl</kbd><kbd>C</kbd> copies the password, <kbd>Ctrl</kbd><kbd>B</kbd> the username, <kbd>Ctrl</kbd><kbd>T</kbd> the one-time code; <kbd>Ctrl</kbd><kbd>U</kbd> opens the website. <kbd>Enter</kbd> or a double-click copies the password too. <kbd>Ctrl</kbd><kbd>1</kbd> to <kbd>Ctrl</kbd><kbd>8</kbd> go to the navigation pane's pages, from All logins to Groups.
 - **Quick search**, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd>, opens a search box over any app.
 - **The notification area.** Keystead's icon by the clock opens a panel to search and copy without the window. Windows 11 keeps a new icon in the overflow (the **^** by the clock) until you drag it out, or turn it on in **Settings › Personalization › Taskbar › Other system tray icons**.
 - **Closing the window** keeps Keystead running by the clock, so quick search and the panel still work; the first time, a notification says so. Quit from the icon's right-click menu, or turn this off in the account page's General section.

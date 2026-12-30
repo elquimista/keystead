@@ -47,6 +47,6 @@ Every 24 hours, and after the server restarts, a device signs in to the server w
 
 ## Locking by hand
 
-- **Mac:** the lock at the foot of the sidebar, or the menu bar panel.
+- **Mac:** the lock at the foot of the sidebar, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd>, or the menu bar panel.
 - **Windows:** **Lock** beside your name at the foot of the navigation pane, or <kbd>Ctrl</kbd><kbd>L</kbd>.
 - Locking forgets everything decrypted: passwords shown, Back and Forward, and the Recovery Kit if it was open.

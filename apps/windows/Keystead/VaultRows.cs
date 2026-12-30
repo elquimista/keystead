@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Keystead.Core;
 
@@ -61,11 +62,34 @@ internal sealed record NavEntry(NavKind Kind, string Title, string Glyph, string
     /// Folders inside folders step in, as in File Explorer's navigation pane.
     public double IndentWidth => Depth * 16;
     public Visibility FoldVisibility => Fold is null ? Visibility.Collapsed : Visibility.Visible;
-    /// A folder's whole name, "Production / Staging", in its tooltip.
-    public string Tip => Folder ?? Title;
+    /// A folder's whole name, "Production / Staging", in its tooltip; a page's, with its keys.
+    public string Tip => PageKeys.Of(Kind) is { } keys ? $"{Title} ({keys})" : Folder ?? Title;
 
-    public override string ToString() => Spoken.Join(Tip, Count is { Visibility: Visibility.Visible } count ? count.Text : null,
+    public override string ToString() => Spoken.Join(Folder ?? Title, Count is { Visibility: Visibility.Visible } count ? count.Text : null,
         Archived ? "archived" : null, Moving is { Shows: true } ? "moving" : null);
+}
+
+/// The keys that go to the pane's pages, numbered in its order as the Mac's ⌘1 to ⌘8 are:
+/// Ctrl+1 for All logins to Ctrl+8 for Groups. Folders, which come and go, have none.
+internal static class PageKeys
+{
+    private static readonly NavKind[] pages =
+    [
+        NavKind.AllLogins, NavKind.SharedWithMe, NavKind.ToChange, NavKind.RecentlyDeleted,
+        NavKind.Archive, NavKind.Health, NavKind.People, NavKind.Groups,
+    ];
+
+    /// The page a key goes to, on the number row or the number pad.
+    public static NavKind? Asked(Key key, ModifierKeys modifiers)
+    {
+        var index = key is >= Key.D1 and <= Key.D8 ? key - Key.D1
+            : key is >= Key.NumPad1 and <= Key.NumPad8 ? key - Key.NumPad1
+            : -1;
+        return modifiers == ModifierKeys.Control && index >= 0 ? pages[index] : null;
+    }
+
+    /// "Ctrl+1", or null for a place without.
+    public static string? Of(NavKind page) => Array.IndexOf(pages, page) is >= 0 and var index ? $"Ctrl+{index + 1}" : null;
 }
 
 /// Whether a folder's row shows a ring: it was moved there, and the server doesn't have it

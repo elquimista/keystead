@@ -70,7 +70,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
   the password, Ctrl+B the username, Ctrl+T the one-time code, Ctrl+U opens the
   website and Ctrl+Shift+U copies its address, as KeePass's Copy URL. Ctrl+F searches, F5
-  syncs and Ctrl+L locks.
+  syncs, Ctrl+D duplicates and Ctrl+L locks. Ctrl+1 to Ctrl+8 go to the pane's pages in
+  order, from All logins to Groups, as the Mac's ⌘1 to ⌘8 (`PageKeys` in `VaultRows.cs`),
+  and their tooltips say so.
 - **The keys that copy** are the same in the window, quick search and the notification-area
   panel (`CopyKeys` in `QuickList.cs`): those above, and Enter for the password, Shift+Enter the
   username, Alt+Enter the one-time code, Ctrl+Enter the field a search found the login by and

@@ -643,6 +643,14 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // Ctrl+1 to Ctrl+8: the pane's pages, as the Mac's ⌘1 to ⌘8. While editing too: it asks
+        // first, as a click there does.
+        if (PageKeys.Asked(e.Key, Keyboard.Modifiers) is { } page)
+        {
+            GoToPage(page);
+            e.Handled = true;
+            return;
+        }
         if (model.Editor is not null)
         {
             // Editing: Ctrl+S saves, Escape cancels, as the editor's buttons say; the rest
@@ -674,6 +682,16 @@ public partial class MainWindow : Window
         if (control && e.Key == Key.E && model.ShowsLogins)
         {
             _ = model.EditAsync();
+            e.Handled = true;
+            return;
+        }
+        // Once, however long it's held: the copy opens after a moment.
+        if (control && e.Key == Key.D && model.ShowsLogins)
+        {
+            if (!e.IsRepeat)
+            {
+                model.Duplicate();
+            }
             e.Handled = true;
             return;
         }
@@ -1361,6 +1379,23 @@ public partial class MainWindow : Window
         // Ctrl- and Shift-clicked folders go together; any other row goes alone.
         model.ShowPlaces([.. SectionList.SelectedItems.OfType<NavEntry>()], clicked);
         Update();
+    }
+
+    /// Goes to a page as a click on its row does: the keyboard goes there too, unless a login
+    /// being edited has changes to ask about first.
+    private void GoToPage(NavKind page)
+    {
+        if (model.Sections.FirstOrDefault(entry => entry.Kind == page) is not { } place)
+        {
+            return;
+        }
+        model.ShowPlaces([place], place);
+        if (Equals(model.Section, place) && model.LeavingAsked is null)
+        {
+            SectionList.ScrollIntoView(place);
+            SectionList.UpdateLayout();
+            (SectionList.ItemContainerGenerator.ContainerFromItem(place) as ListViewItem)?.Focus();
+        }
     }
 
     /// A heading isn't a place: pressing it goes nowhere, but the Folders heading's + works.

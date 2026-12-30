@@ -67,11 +67,12 @@ On Windows, closing the window keeps Keystead running by the clock, so the panel
 | Search | <kbd>⌘</kbd><kbd>F</kbd> | <kbd>Ctrl</kbd><kbd>F</kbd> |
 | New login | <kbd>⌘</kbd><kbd>N</kbd> | <kbd>Ctrl</kbd><kbd>N</kbd> |
 | Edit | <kbd>⌘</kbd><kbd>E</kbd> | <kbd>Ctrl</kbd><kbd>E</kbd> |
+| Duplicate | <kbd>⌘</kbd><kbd>D</kbd> | <kbd>Ctrl</kbd><kbd>D</kbd> |
 | Save, while editing | <kbd>Return</kbd> | <kbd>Ctrl</kbd><kbd>S</kbd> or <kbd>Enter</kbd> |
 | History | <kbd>⌘</kbd><kbd>Y</kbd> | <kbd>Ctrl</kbd><kbd>H</kbd> |
 | Back and Forward | <kbd>⌘</kbd><kbd>[</kbd> <kbd>⌘</kbd><kbd>]</kbd> | <kbd>Alt</kbd><kbd>←</kbd> <kbd>Alt</kbd><kbd>→</kbd> |
 | Sync now | <kbd>⌘</kbd><kbd>R</kbd> | <kbd>F5</kbd> |
-| Lock | — | <kbd>Ctrl</kbd><kbd>L</kbd> |
-| Go to All Logins … Groups | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>8</kbd> | — |
+| Lock | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>L</kbd> | <kbd>Ctrl</kbd><kbd>L</kbd> |
+| Go to All Logins … Groups | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>8</kbd> | <kbd>Ctrl</kbd><kbd>1</kbd> … <kbd>Ctrl</kbd><kbd>8</kbd> |
 
 On Windows the shortcuts follow KeePass's, which Windows users of password managers know, and copy the same things in the window, quick search and the panel. <kbd>Enter</kbd>'s work in the window's list and its search.

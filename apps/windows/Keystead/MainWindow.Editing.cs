@@ -812,7 +812,7 @@ public partial class MainWindow
             menu.Items.Add(entry);
             return entry;
         }
-        Add("Duplicate", MenuIcons.Duplicate, DuplicateClicked);
+        Add("Duplicate", MenuIcons.Duplicate, DuplicateClicked, gesture: "Ctrl+D");
         Add("History…", MenuIcons.History, HistoryClicked, AppModel.CanSeeHistory(item), gesture: "Ctrl+H");
         menu.Items.Add(new Separator());
         Add("Move to folder…", MenuIcons.Move, MoveClicked, AppModel.CanMove(item));

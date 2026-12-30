@@ -669,6 +669,16 @@ internal static class EditCheck
         Check(model.Sections.Where(entry => entry.Kind != NavKind.Folder).Select(entry => entry.Title).SequenceEqual(
             ["All logins", "Shared with me", "To change", "Recently deleted", "Archive", "Password health", "Folders", "No folder",
                 "Team", "People", "Groups"]), "the pane's rows are the Mac's, in its order");
+        string[] pageTips = [.. model.Sections.Where(entry => entry.Tip.EndsWith(')')).Select(entry => entry.Tip)];
+        Check(pageTips.SequenceEqual(["All logins (Ctrl+1)", "Shared with me (Ctrl+2)", "To change (Ctrl+3)", "Recently deleted (Ctrl+4)",
+                "Archive (Ctrl+5)", "Password health (Ctrl+6)", "People (Ctrl+7)", "Groups (Ctrl+8)"])
+            && model.Sections.First(entry => entry.Kind == NavKind.AllLogins).ToString() == "All logins",
+            "its pages say their keys in their tooltips, and not as their names");
+        Check(Enumerable.Range(0, 8).All(index => PageKeys.Asked(Key.D1 + index, ModifierKeys.Control) is { } page
+                && PageKeys.Asked(Key.NumPad1 + index, ModifierKeys.Control) == page && PageKeys.Of(page) == $"Ctrl+{index + 1}")
+            && PageKeys.Asked(Key.D9, ModifierKeys.Control) is null && PageKeys.Asked(Key.D0, ModifierKeys.Control) is null
+            && PageKeys.Asked(Key.D1, ModifierKeys.None) is null && PageKeys.Asked(Key.D1, ModifierKeys.Control | ModifierKeys.Alt) is null,
+            "which go there, from the number pad too, and not when typing a number");
         Check(await model.CreateFolderAsync("Clients", null, shareLikeParent: false) is null && model.ShownFolder == "Clients"
             && model.ManagesFolder("Clients"), "New folder makes one of yours, and shows it");
         var folderTargets = (await model.FolderSharingAsync("Clients"))!.Targets;
