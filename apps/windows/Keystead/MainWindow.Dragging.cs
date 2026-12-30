@@ -339,9 +339,10 @@ public partial class MainWindow
     private void OpenUnderDrag(object? sender, EventArgs e)
     {
         openUnderDrag.Stop();
-        if (openingUnderDrag is { } folder)
+        if (openingUnderDrag is { } folder
+            && model.Sections.FirstOrDefault(entry => entry.Kind == NavKind.Folder && entry.Folder == folder) is { } entry)
         {
-            model.SetFolderExpanded(folder, expanded: true);
+            Fold(entry, open: true);
         }
         openingUnderDrag = null;
     }
@@ -379,8 +380,9 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    /// Opens or closes a folder, or Archive over the archived folders.
-    private void Fold(NavEntry entry, bool open)
+    /// Opens or closes a folder, or Archive over the archived folders (MainWindow.Folding.cs
+    /// moves the rows).
+    private void Fold(NavEntry entry, bool open) => MoveRows(entry, () =>
     {
         if (entry.Kind == NavKind.Archive)
         {
@@ -390,7 +392,7 @@ public partial class MainWindow
         {
             model.SetFolderExpanded(folder, open);
         }
-    }
+    });
 
     /// Right opens the folder selected, Left closes it, or on one that's closed or has none
     /// inside, goes to the folder it's inside, as tree views do.

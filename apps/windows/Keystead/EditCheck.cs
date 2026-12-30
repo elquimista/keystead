@@ -1287,6 +1287,7 @@ internal static class EditCheck
 
         await CheckClipboardAsync(Check);
         await CheckCopyKeysAsync(Check);
+        await CheckFoldingAsync(Check);
 
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
@@ -1430,6 +1431,132 @@ internal static class EditCheck
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await model.ShowDemoAsync();
         check(scrolledAway && Picked() == last && await InViewAsync(), "and once unlocked");
+        window.Close();
+    }
+
+    /// Folders opening and closing in the navigation pane: at every step the rows are drawn
+    /// without a jump or one over another, and when it's over they're all in their places.
+    private static async Task CheckFoldingAsync(Action<bool, string> check)
+    {
+        var nested = DemoLogins.Nested;
+        DemoLogins.Nested = true;
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        DemoLogins.Nested = nested;
+        for (var index = 1; index <= 30; index++)
+        {
+            await model.CreateFolderAsync($"Projects / {index:00}", null, shareLikeParent: false);
+        }
+        foreach (var name in new[] { "Production", "Projects", "Clients" })
+        {
+            model.SetFolderExpanded(name, expanded: false);
+        }
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.AllLogins);
+        var window = new MainWindow(model, live: false) { Width = 1200, Height = 900 };
+        window.Show();
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+
+        Dictionary<string, (double Top, double Shown, double Opacity)> Rows() =>
+            window.DrawnRows().ToDictionary(row => row.Name, row => (row.Top, row.Shown, row.Opacity));
+        // Folds with the motion held at a step, and what's drawn there.
+        Dictionary<string, (double Top, double Shown, double Opacity)> At(string folder, double step)
+        {
+            window.HoldsFoldAt = step;
+            window.FoldForCheck(folder);
+            window.HoldsFoldAt = null;
+            return Rows();
+        }
+        bool Same(double one, double other) => Math.Abs(one - other) < 0.6;
+        // No row drawn over the next: each shows at most down to where the next begins.
+        bool Apart(Dictionary<string, (double Top, double Shown, double Opacity)> rows) =>
+            rows.Values.Where(row => row.Shown > 0.5).OrderBy(row => row.Top).ToList() is var drawn
+            && drawn.Zip(drawn.Skip(1)).All(pair => pair.First.Top + pair.First.Shown <= pair.Second.Top + 0.6);
+
+        var shut = Rows();
+        var opening = At("Production", 0);
+        check(shut.All(row => Same(opening[row.Key].Top, row.Value.Top)) && opening["Production / Staging"].Shown < 0.5,
+            "a folder opening starts with every row where it was and its own not showing yet");
+        window.FoldForCheck("Production");
+        window.EndFoldForCheck();
+        var half = At("Production", 0.5);
+        var high = shut["Projects"].Top - shut["Production"].Top;
+        check(Same(half["Projects"].Top, shut["Projects"].Top + high / 2) && Same(half["Production / Staging"].Shown, high / 2)
+            && half["Production / Staging"].Opacity == 0.5 && Apart(half),
+            "half way, the rows below are half a row down and it half shows, none over another");
+        // Closed again from there, before it was open.
+        var back = At("Production", 0);
+        check(shut.Keys.All(name => Same(back[name].Top, half[name].Top))
+            && window.LeavingRows() is [var leaving] && leaving.Name == "Production / Staging" && Same(leaving.Top, half["Production / Staging"].Top) && Same(leaving.Shown, high / 2)
+            && leaving.Opacity == 0.5,
+            "closed half way, it goes back from where it is");
+        window.EndFoldForCheck();
+        check(window.FoldIsOver && shut.All(row => Rows()[row.Key] == row.Value), "and ends as it was before");
+        var stays = window.SectionList.ItemContainerGenerator.ContainerFromIndex(10);
+        window.FoldForCheck("Production");
+        window.EndFoldForCheck();
+        window.FoldForCheck("Production");
+        window.EndFoldForCheck();
+        check(stays is not null && ReferenceEquals(stays, window.SectionList.ItemContainerGenerator.ContainerFromIndex(10)),
+            "the folder's own row stays the same one, so the pointer's highlight and its tooltip do too");
+
+        window.FoldForCheck("Production");
+        window.EndFoldForCheck();
+        var wide = Rows();
+        var closing = At("Production", 0);
+        check(closing.All(row => Same(wide[row.Key].Top, row.Value.Top))
+            && window.LeavingRows() is [var whole] && Same(whole.Top, wide["Production / Staging"].Top) && Same(whole.Shown, high) && whole.Opacity == 1,
+            "a folder closing starts with every row where it was, its own too");
+        window.EndFoldForCheck();
+        var nearly = At("Production", 1);
+        check(nearly.All(row => Same(wide[row.Key].Top, row.Value.Top)) && Apart(nearly), "and opening ends with every row in its place");
+        window.EndFoldForCheck();
+
+        // One with more inside than the pane has room for: those below leave by its foot.
+        window.FoldForCheck("Production");
+        window.EndFoldForCheck();
+        var foot = Rows()["No folder"];
+        var many = At("Projects", 0);
+        check(window.LeavingRows() is [{ Name: "No folder" } pushed, ..] && Same(pushed.Top, foot.Top) && many["Projects / 01"].Shown < 0.5,
+            "opening one that fills the pane starts with those below it still where they were");
+        window.EndFoldForCheck();
+        var full = Rows();
+        var middle = At("Projects", 0.5);
+        var left = window.LeavingRows();
+        check(left.Count > 5 && Same(left[0].Top, full["Projects / 01"].Top) && Apart(middle)
+            && left.All(row => row.Top + row.Shown <= middle["No folder"].Top + 0.6 || row.Shown < 0.5),
+            "and closing it half way has them on the way back up");
+        window.EndFoldForCheck();
+        check(window.FoldIsOver && Same(Rows()["No folder"].Top, foot.Top), "and ends with them where they were");
+
+        // On its own clock, or at once with Windows' animation effects off.
+        window.FoldForCheck("Production");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!window.FoldIsOver && clock.ElapsedMilliseconds < 3000)
+        {
+            await Task.Delay(20);
+        }
+        check(window.FoldIsOver && wide.All(row => Rows()[row.Key] == row.Value),
+            $"left alone, it's over in {clock.ElapsedMilliseconds} ms{(SystemParameters.ClientAreaAnimation ? "" : ", animation effects being off")}");
+
+        var animations = MainWindow.Animations;
+        MainWindow.Animations = false;
+        window.FoldForCheck("Production");
+        var still = window.FoldIsOver && !Rows().ContainsKey("Production / Staging");
+        window.FoldForCheck("Production");
+        check(still && window.FoldIsOver && wide.All(row => Rows()[row.Key] == row.Value), "with animations off, folders open and close at once");
+        MainWindow.Animations = animations;
+
+        // Rows change above and below two folders selected together, as after a sync.
+        window.SectionList.SelectedItems.Clear();
+        foreach (var name in new[] { "Databases", "Finance" })
+        {
+            window.SectionList.SelectedItems.Add(model.Sections.First(entry => entry.Folder == name));
+        }
+        var together = model.SeveralFolders.Count == 2;
+        await model.MoveFolderAsync("Clients / Acme", "Production");
+        check(together && model.Sections.Any(entry => entry.Folder == "Production / Acme")
+            && model.SeveralFolders is ["Databases", "Finance"] && window.SectionList.SelectedItems.Count == 2,
+            "two folders selected together stay so while the rows around them change");
         window.Close();
     }
 

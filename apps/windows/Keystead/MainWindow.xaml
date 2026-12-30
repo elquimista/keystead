@@ -1467,72 +1467,77 @@
                      11's navigation view draws one over its footer. -->
                 <Border x:Name="NavFooterLine" DockPanel.Dock="Bottom" Height="1" Margin="8,4,8,0" SnapsToDevicePixels="True"
                         Background="{DynamicResource DividerStrokeColorDefaultBrush}" Visibility="Collapsed" />
-                <ListView x:Name="SectionList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Sections}"
-                         ScrollViewer.ScrollChanged="SectionListScrolled" AutomationProperties.Name="Places"
-                         KeyboardNavigation.TabIndex="0"
-                         SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
-                         SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
-                         PreviewMouseMove="NavDragMoved" PreviewMouseLeftButtonUp="NavDragReleased"
-                         VirtualizingPanel.IsVirtualizing="True"
-                         VirtualizingPanel.VirtualizationMode="Recycling"
-                         Background="Transparent" BorderThickness="0"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <DockPanel Visibility="{Binding EntryVisibility}">
-                                    <!-- How many need something done, as Mail counts unread
-                                         messages: To change's and Password health's. -->
-                                    <Border DockPanel.Dock="Right"
-                                            Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
-                                        <Grid>
-                                            <TextBlock Text="{Binding Count.Text}" FontSize="12" Margin="8,0,2,0"
-                                                       VerticalAlignment="Center"
-                                                       Visibility="{Binding Count.Visibility, FallbackValue=Collapsed}"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            <!-- A folder with folders inside: its chevron, as Windows 11's
-                                                 navigation view opens an item with others under it. -->
-                                            <Button Style="{StaticResource IconButton}" Width="24" Height="24" Margin="4,0,-6,0"
-                                                    Visibility="{Binding FoldVisibility}" Click="FoldClicked"
-                                                    ToolTip="{Binding Fold.Name}" AutomationProperties.Name="{Binding Fold.Name}">
-                                                <TextBlock Text="{Binding Fold.Glyph}" FontSize="10"
-                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                    <!-- Folders inside folders step in; not with the pane collapsed to icons. -->
-                                    <Border Width="{Binding IndentWidth}"
-                                            Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource NavGlyph}" />
-                                    <TextBlock Text="{Binding Title}" Style="{StaticResource NavLabel}" />
-                                </DockPanel>
-                                <Grid Visibility="{Binding HeaderVisibility}">
-                                    <!-- The heading's words, and the Folders heading's + (New folder,
-                                         Ctrl+Shift+N too), centred on one line: a pixel lower than its
-                                         box would sit, as measured, so the +'s ink centres on the
-                                         words'. Not with the pane folded to icons, where a folder's
-                                         menu has New folder. -->
-                                    <DockPanel Height="16" Margin="0,10,0,2"
-                                               Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
-                                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24"
-                                                Margin="0,-3,-6,-5" FontSize="12" VerticalAlignment="Center"
-                                                Content="&#xE710;" Click="NewFolderHeaderClicked"
-                                                ToolTip="New folder (Ctrl+Shift+N)" AutomationProperties.Name="New folder"
-                                                Visibility="{Binding AddVisibility}" />
-                                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Grid>
+                    <ListView x:Name="SectionList" FocusVisualStyle="{x:Null}" ItemsSource="{Binding Sections}"
+                             ScrollViewer.ScrollChanged="SectionListScrolled" AutomationProperties.Name="Places"
+                             KeyboardNavigation.TabIndex="0"
+                             SelectionChanged="SectionChanged" ItemContainerStyle="{StaticResource NavItem}"
+                             SelectionMode="Extended" PreviewKeyDown="SectionListKeyDown"
+                             PreviewMouseMove="NavDragMoved" PreviewMouseLeftButtonUp="NavDragReleased"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             Background="Transparent" BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <DockPanel Visibility="{Binding EntryVisibility}">
+                                        <!-- How many need something done, as Mail counts unread
+                                             messages: To change's and Password health's. -->
+                                        <Border DockPanel.Dock="Right"
+                                                Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
+                                            <Grid>
+                                                <TextBlock Text="{Binding Count.Text}" FontSize="12" Margin="8,0,2,0"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding Count.Visibility, FallbackValue=Collapsed}"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <!-- A folder with folders inside: its chevron, as Windows 11's
+                                                     navigation view opens an item with others under it. -->
+                                                <Button Style="{StaticResource IconButton}" Width="24" Height="24" Margin="4,0,-6,0"
+                                                        Visibility="{Binding FoldVisibility}" Click="FoldClicked"
+                                                        ToolTip="{Binding Fold.Name}" AutomationProperties.Name="{Binding Fold.Name}">
+                                                    <TextBlock Text="{Binding Fold.Glyph}" FontSize="10"
+                                                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                        <!-- Folders inside folders step in; not with the pane collapsed to icons. -->
+                                        <Border Width="{Binding IndentWidth}"
+                                                Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource NavGlyph}" />
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource NavLabel}" />
                                     </DockPanel>
-                                    <!-- Collapsed to icons: a line in place of the heading. -->
-                                    <Border Width="16" Margin="0,9,0,8" BorderThickness="0,1,0,0"
-                                            HorizontalAlignment="Left"
-                                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                                            Visibility="{Binding DataContext.NavDividerVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <Grid Visibility="{Binding HeaderVisibility}">
+                                        <!-- The heading's words, and the Folders heading's + (New folder,
+                                             Ctrl+Shift+N too), centred on one line: a pixel lower than its
+                                             box would sit, as measured, so the +'s ink centres on the
+                                             words'. Not with the pane folded to icons, where a folder's
+                                             menu has New folder. -->
+                                        <DockPanel Height="16" Margin="0,10,0,2"
+                                                   Visibility="{Binding DataContext.NavLabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24"
+                                                    Margin="0,-3,-6,-5" FontSize="12" VerticalAlignment="Center"
+                                                    Content="&#xE710;" Click="NewFolderHeaderClicked"
+                                                    ToolTip="New folder (Ctrl+Shift+N)" AutomationProperties.Name="New folder"
+                                                    Visibility="{Binding AddVisibility}" />
+                                            <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </DockPanel>
+                                        <!-- Collapsed to icons: a line in place of the heading. -->
+                                        <Border Width="16" Margin="0,9,0,8" BorderThickness="0,1,0,0"
+                                                HorizontalAlignment="Left"
+                                                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                                                Visibility="{Binding DataContext.NavDividerVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    </Grid>
                                 </Grid>
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <!-- The rows a folder closing takes away, or one opening pushes out, while they go
+                         (MainWindow.Folding.cs). -->
+                    <Canvas x:Name="NavGhosts" ClipToBounds="True" IsHitTestVisible="False" />
+                </Grid>
             </DockPanel>
 
             <!-- The layer: the list and the login, or the account page. -->

@@ -1329,7 +1329,7 @@ public partial class MainWindow : Window
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (showingPlace)
+        if (showingPlace || model.ChangingSections)
         {
             return;
         }

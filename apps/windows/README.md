@@ -212,7 +212,9 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   in it and its groups with their roles, which its managers change or take away; anyone
   can leave. Folders inside folders show as a tree (`AppModel.FolderTree.cs`), each inside
   the one it's in, with a chevron to open it, as Windows 11's navigation view has; a
-  double-click opens and closes one too, and Right and Left the one selected. They start closed, and those you open stay
+  double-click opens and closes one too, and Right and Left the one selected. The rows below
+  slide as they do there (`MainWindow.Folding.cs`), the folder's own fading in as they're
+  uncovered, or out as they're covered. They start closed, and those you open stay
   open after locking and restarting, kept in `settings.json` by folder ID, never by name.
   Showing a folder, such as one just made inside another, opens those it's inside. A level
   that's no folder of its own, as older imports left above the folders they made, shows
@@ -654,8 +656,8 @@ close, and Mica, need a screen capture.
 
 `Keystead.exe --demo --shufflefolders <seed>` (Debug builds, on the PC's desktop) opens,
 closes and moves folders and locks and unlocks at random for 40 seconds, and prints any row of
-the navigation pane that shows another folder than it should or has its icon at another
-depth's indent, as the Mac's `-shuffleFolders` does.
+the navigation pane that shows another folder than it should, has its icon at another
+depth's indent or is left out of place by the motion, as the Mac's `-shuffleFolders` does.
 
 `Keystead.exe --editcheck` (Debug builds) goes through To change and Password health
 (Keep it, Ignore, Stop ignoring, and Change password taking a login off), then adds,

@@ -8,11 +8,11 @@ namespace Keystead;
 
 /// Debug builds only: with `--demo --shufflefolders <seed>`, opens, closes and moves folders,
 /// locks and unlocks at random for about 40 seconds, as the Mac's `-shuffleFolders` does, and
-/// prints each time a row of the navigation pane shows another folder than it should, or has
-/// its icon at another depth's indent.
+/// prints each time a row of the navigation pane shows another folder than it should, has its
+/// icon at another depth's indent, or is left out of place by the motion.
 internal static class DebugFolders
 {
-    public static async Task RunAsync(AppModel model, Window window, ListView pane, int seed)
+    public static async Task RunAsync(AppModel model, MainWindow window, ListView pane, int seed)
     {
         await model.ShowDemoAsync();
         foreach (var name in new[] { "Work", "Work / Clients", "Work / Clients / Birch", "Work / Ops", "Lab", "Lab / Servers", "Lab / Servers / Edge", "Zed" })
@@ -37,7 +37,8 @@ internal static class DebugFolders
                     case < 4 when shown.Where(entry => entry.Fold is not null).ToList() is { Count: > 0 } folds:
                         var fold = Pick(folds);
                         did.Add($"{(fold.Fold!.Expanded ? "closed" : "opened")} {fold.Folder}");
-                        model.SetFolderExpanded(fold.Folder!, !fold.Fold.Expanded);
+                        // As its chevron does, moving the rows.
+                        window.FoldForCheck(fold.Folder!);
                         break;
                     case < 8:
                         var moves = shown.Where(model.CanDragFolder).SelectMany(from => model.Sections
@@ -62,7 +63,11 @@ internal static class DebugFolders
                 }
             }
             await Settled(window);
-            if (Wrong(model, pane) is { } wrong)
+            for (var wait = 0; wait < 50 && !window.FoldIsOver; wait++)
+            {
+                await Task.Delay(20);
+            }
+            if ((window.FoldIsOver ? Wrong(model, pane) : "rows still moving, or left out of place") is { } wrong)
             {
                 found++;
                 Console.WriteLine($"step {step}, {string.Join(", ", did)}: {wrong}");

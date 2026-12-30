@@ -482,14 +482,7 @@ internal sealed partial class AppModel
         entries.Add(new(NavKind.Groups, "Groups", "\uE902"));
 
         var place = section;
-        if (!entries.SequenceEqual(Sections))
-        {
-            Sections.Clear();
-            foreach (var entry in entries)
-            {
-                Sections.Add(entry);
-            }
-        }
+        ShowSections(entries);
         // Several folders stay selected together while two or more are still shown.
         var stillShown = severalFolders.Where(name => entries.Any(entry => entry is { Kind: NavKind.Folder, IsLevel: false } && entry.Folder == name)).ToList();
         if (stillShown.Count != severalFolders.Count)
@@ -507,6 +500,37 @@ internal sealed partial class AppModel
         Notify(nameof(Section));
         Notify(nameof(IsAccountPage));
     }
+
+    /// Changes only the rows between those that stay at either end: a folder opening adds its
+    /// own, and the rest keep the pointer's highlight and their tooltip as they move.
+    private void ShowSections(List<NavEntry> entries)
+    {
+        ChangingSections = true;
+        var fewer = Math.Min(entries.Count, Sections.Count);
+        var before = 0;
+        while (before < fewer && entries[before] == Sections[before])
+        {
+            before++;
+        }
+        var after = 0;
+        while (after < fewer - before && entries[^(after + 1)] == Sections[^(after + 1)])
+        {
+            after++;
+        }
+        while (Sections.Count > before + after)
+        {
+            Sections.RemoveAt(Sections.Count - after - 1);
+        }
+        for (var index = before; index < entries.Count - after; index++)
+        {
+            Sections.Insert(index, entries[index]);
+        }
+        ChangingSections = false;
+    }
+
+    /// While rows come and go, which the pane's list tells as its selection changing: nobody
+    /// picked another place, and the one shown is selected again once they're all there.
+    public bool ChangingSections { get; private set; }
 
     /// Shows the logins in the current place that match the search, keeping the selected
     /// one if it's still there, else selecting the first.
