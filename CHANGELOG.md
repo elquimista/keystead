@@ -2,6 +2,26 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.60.0
+
+The Windows app's copy shortcuts work the same everywhere, going between folders keeps your selected login, and folders and custom fields now move smoothly. Neither app says "Copied" any more when there was nothing to copy. The server works as in 0.59.0, so updating it is optional.
+
+**Mac and Windows apps**
+
+- Copying from a login that has no password, or from an empty custom field, used to empty the clipboard and say it was copied. The app now says there's nothing to copy. Quick search and the menu bar or notification area panel stay open when that happens, and close once something is copied.
+
+**Windows app**
+
+- The copy shortcuts are the same in the main window, quick search and the notification area panel: Ctrl+C or Enter copies the password, Ctrl+B or Shift+Enter the username, Ctrl+T or Alt+Enter the one-time code, Ctrl+Shift+U or Ctrl+Shift+Enter the website, and Ctrl+Enter the field a search found the login by. Quick search and the panel used to ignore the Ctrl ones, and Shift+Enter in the main list copied the password.
+- Ctrl+C right after Ctrl+F copies the login's password, not the words in the search box, and Ctrl+L locks from the panel too.
+- Going to another folder and back keeps the login you had selected. Before, each folder's first login took its place.
+- Pressing Escape in a list no longer selects its first row. In the auto-lock setting, that used to choose the shortest time.
+- Folders in the sidebar slide open and closed. If "Animation effects" is off in Windows' settings, they open at once.
+- While you edit a login, a custom field dragged by its handle lifts up and follows the pointer, and the others slide out of its way. Escape puts it back. The handle now lines up with the labels above it.
+- Tab goes to a hidden password, one-time code or custom field before its eye button. Before, typing a value with a space in it straight after Tab could show the value on screen.
+- The boxes for hidden values have names that screen readers can read out.
+- The list of folders you choose from when moving a login is spaced like the sidebar.
+
 ## 0.59.0
 
 Search finds logins from every page, People and Groups included, and the Mac's Archive can be searched. The Windows app's login page is laid out like the Mac's, and editing a login takes less room in both apps. The server works as in 0.58.0, so updating it is optional.
