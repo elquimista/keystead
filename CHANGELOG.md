@@ -2,6 +2,25 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.61.0
+
+A folder you move by dragging goes to its new place at once and shows that it's on its way, and when the server can't be reached, the apps say why in plain words. The server works as in 0.60.0, so updating it is optional.
+
+**Mac and Windows apps**
+
+- A folder dragged into another, or out to the top, moves there as soon as you let go, with a spinner beside it until the server has moved it too. Before, nothing showed that the move was under way. If it can't be moved, or you cancel, it goes back, and a note says why if something went wrong.
+- Moving a folder takes less time: about a quarter less for one folder, and 30% less for one with three folders inside.
+- The folder you drag is shown on a card with its icon and name, and the highlight no longer goes out between one row and the next.
+- When there's no answer from the server, the message says what happened: the connection was lost, you may be offline, the server may not be running, it didn't answer in time, or what's wrong with its certificate. Before, it showed the server's full address and technical details. The `keystead` command says the same.
+
+**Mac app**
+
+- Folders you had open stay open after you rename or move them and open Keystead again.
+
+**Windows app**
+
+- While you drag a folder or a login, the sidebar scrolls when you come near its top or bottom.
+
 ## 0.60.0
 
 The Windows app's copy shortcuts work the same everywhere, going between folders keeps your selected login, and folders and custom fields now move smoothly. Neither app says "Copied" any more when there was nothing to copy. The server works as in 0.59.0, so updating it is optional.
