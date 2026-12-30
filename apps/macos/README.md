@@ -530,6 +530,9 @@ account back on a new Mac with a Recovery Kit.
   hours after it last did, after the server forgot the session, as in a restart, or every
   15 minutes with a server before 0.14.0), Keystead locks instead of macOS asking for Touch
   ID or the password out of the blue, and says why on the lock screen. Unlocking signs in.
+  With a Keystead password it signs in by itself and stays unlocked: the secret that opens
+  the sign-in key is kept in memory until Keystead locks (macOS forgets one it was given
+  after about five minutes, so it's handed over again for each sign-in).
 - **Sign out:** People › You, Settings › Account or Vault › Sign Out, after a confirmation
   and Touch ID or the Mac password, whether Keystead is locked or not. The
   server forgets this Mac, and the account's files and keys here are deleted; coming back

@@ -123,30 +123,57 @@ struct SecureEnclaveSigningKey {
 /// Hands the signing key to the Rust client, which signs in with it. The format matches
 /// the `ecdsa-p256-sha256` device key scheme in docs/format.md.
 final class SecureEnclaveSigner: DeviceSigner, @unchecked Sendable {
+    /// What lets the key sign.
+    private enum Access {
+        /// Nothing: a key used only for its public half.
+        case none
+        /// The approval the key was restored with.
+        case approval(LAContext)
+        /// The random secret that opens a key made with one. macOS forgets a secret about
+        /// five minutes after it's handed over, so it's kept here, as long as Keystead is
+        /// unlocked, and handed over again for each signature.
+        case secret(SymmetricKey)
+    }
+
     private var key: SecureEnclaveSigningKey
-    /// The approval the key was restored with; none for a key used only for its public half.
-    private var context: LAContext?
+    private var access: Access
     private let state = NSLock()
     private var neededApproval = false
 
-    init(key: SecureEnclaveSigningKey, context: LAContext? = nil) {
+    /// A key used only for its public half.
+    init(key: SecureEnclaveSigningKey) {
         self.key = key
-        self.context = context
+        access = .none
+    }
+
+    /// A key restored with an approval just given, `context`.
+    init(key: SecureEnclaveSigningKey, context: LAContext) {
+        self.key = key
+        access = .approval(context)
+    }
+
+    /// A key that `secret` opens: it signs without asking, for as long as this is kept.
+    init(key: SecureEnclaveSigningKey, secret: SymmetricKey) {
+        self.key = key
+        access = .secret(secret)
     }
 
     /// From now on, a signature that needs Touch ID or the Mac password again fails at once
     /// instead of macOS asking out of the blue (see `neededYou`). macOS checks this on every
-    /// use of the key.
+    /// use of the key. A key with a secret never asks.
     func stopAsking() {
-        state.withLock { context }?.interactionNotAllowed = true
+        if case .approval(let context) = state.withLock({ access }) {
+            context.interactionNotAllowed = true
+        }
     }
 
-    /// Takes an approval just given with Touch ID or the Mac password, in place of the one
-    /// from unlocking, which stopped signing minutes after it (see `stopAsking`).
-    func approveAgain(key: SecureEnclaveSigningKey, context: LAContext) {
+    /// Takes the key as an approval just given opens it, in place of the approval from
+    /// unlocking, which stopped signing minutes after it (see `stopAsking`).
+    func approveAgain(as approved: SecureEnclaveSigner) {
+        let (key, access) = approved.state.withLock { (approved.key, approved.access) }
         state.withLock {
             self.key = key
-            self.context = context
+            self.access = access
             neededApproval = false
         }
     }
@@ -161,8 +188,15 @@ final class SecureEnclaveSigner: DeviceSigner, @unchecked Sendable {
     }
 
     func sign(message: Data) throws -> Data {
+        let (key, access) = state.withLock { (self.key, self.access) }
         do {
-            return try state.withLock { key }.privateKey.signature(for: message).rawRepresentation
+            guard case .secret(let secret) = access else {
+                return try key.privateKey.signature(for: message).rawRepresentation
+            }
+            return try DeviceAuthentication.open(secret: secret) { context in
+                try SecureEnclaveSigningKey.restore(from: key.dataRepresentation, context: context)
+                    .privateKey.signature(for: message).rawRepresentation
+            }
         } catch let error as LAError where error.code == .notInteractive {
             state.withLock { neededApproval = true }
             throw CoreError.Failed(message: "this Mac's key needs Touch ID or your Mac password")
@@ -218,6 +252,18 @@ enum DeviceAuthentication {
             note(error, "Checking a password failed again")
             throw AppError("macOS couldn't check your \(appName) password. Try again, and if it still "
                 + "can't, restart this Mac.")
+        }
+    }
+
+    /// What `open` gets from a key made with `secret`, using a fresh context that holds it;
+    /// with another one if macOS loses the first (see `open(password:)`).
+    static func open<T>(secret: SymmetricKey, _ open: (LAContext) throws -> T) throws -> T {
+        let credential = secret.withUnsafeBytes { Data($0) }
+        do {
+            return try open(context(credential: credential))
+        } catch where isFromMacOS(error) {
+            note(error, "Using the sign-in key failed, trying again")
+            return try open(context(credential: credential))
         }
     }
 

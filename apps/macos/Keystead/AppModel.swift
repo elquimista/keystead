@@ -2584,9 +2584,7 @@ final class AppModel {
             passwordSecret: passwordSecret,
             touchIDSigningSecret: try touchIDKey.map(wrapSigning),
             passwordSigningSecret: try wrapSigning(passwordKey))
-        let signer = SecureEnclaveSigner(
-            key: signingKey, context: DeviceAuthentication.context(credential: credential))
-        return (device, signingKey, signer)
+        return (device, signingKey, SecureEnclaveSigner(key: signingKey, secret: signingSecret))
     }
 
     // MARK: - Locking
@@ -2716,11 +2714,19 @@ final class AppModel {
         /// waits.
         let newSecret: SymmetricKey?
 
-        /// What the sign-in key signs with: its secret, if it has one, so signing in never
-        /// asks; else the approval, which asks again once it has run out.
-        var signingContext: LAContext {
-            signingSecret.map { DeviceAuthentication.context(credential: $0.withUnsafeBytes { Data($0) }) }
-                ?? context
+        /// This Mac's sign-in key, from its handle, as this approval opens it: with its
+        /// secret, if it has one, so signing in never asks; else with the approval, which
+        /// runs out minutes later.
+        func signer(_ handle: Data) throws -> SecureEnclaveSigner {
+            guard let signingSecret else {
+                return SecureEnclaveSigner(
+                    key: try SecureEnclaveSigningKey.restore(from: handle, context: context), context: context)
+            }
+            let credential = signingSecret.withUnsafeBytes { Data($0) }
+            return SecureEnclaveSigner(
+                key: try SecureEnclaveSigningKey.restore(
+                    from: handle, context: DeviceAuthentication.context(credential: credential)),
+                secret: signingSecret)
         }
     }
 
@@ -2884,8 +2890,7 @@ final class AppModel {
             }
             unlock.passwordSigningSecret = try wrap(unlock.passwordKey)
             unlock.touchIDSigningSecret = try unlock.touchIDKey.map(wrap)
-            let newSigner = SecureEnclaveSigner(
-                key: key, context: DeviceAuthentication.context(credential: credential))
+            let newSigner = SecureEnclaveSigner(key: key, secret: secret)
             try await perform { try $0.replaceDeviceKey(signer: newSigner) }
             device.signingKey = key.dataRepresentation
             device.passwordUnlock = unlock
@@ -2909,8 +2914,7 @@ final class AppModel {
         let secret = SymmetricKey(size: .bits256)
         let credential = secret.withUnsafeBytes { Data($0) }
         let key = try SecureEnclaveSigningKey.create(credential: credential)
-        let newSigner = SecureEnclaveSigner(
-            key: key, context: DeviceAuthentication.context(credential: credential))
+        let newSigner = SecureEnclaveSigner(key: key, secret: secret)
         do {
             try await perform { try $0.replaceDeviceKey(signer: newSigner) }
         } catch let error where describe(error).contains("older than Keystead 0.22.0") {
@@ -2946,10 +2950,7 @@ final class AppModel {
     /// Opens this Mac's vault with an approval just given. Doesn't touch the network.
     private func openVault(with approval: Approval) async throws -> (Vault, SecureEnclaveSigner) {
         let device = try store.load()
-        let context = approval.signingContext
-        let signer = SecureEnclaveSigner(
-            key: try SecureEnclaveSigningKey.restore(from: device.signingKey, context: context),
-            context: context)
+        let signer = try approval.signer(device.signingKey)
         let secretBytes = approval.secret.withUnsafeBytes { Data($0) }
         let profilePath = store.profileURL.path
         let vault = try await Task.detached {
@@ -3047,7 +3048,8 @@ final class AppModel {
     /// Signing in to the server again needs this Mac's key, and its approval from unlocking
     /// lasts only minutes: this comes 24 hours after the last sign-in, when the server has
     /// forgotten the session (after a restart, say), or every 15 minutes with a server too
-    /// old to renew sessions. Unlocking signs in again.
+    /// old to renew sessions. Unlocking signs in again. Not with a Keystead password, once
+    /// the key has a secret of its own: it then signs without asking while unlocked.
     private func lockToSignInAgain(_ vault: Vault) async {
         let renews = (try? await Task.detached { try vault.serverRenewsSessions() }.value) ?? true
         guard self.vault === vault else { return }
@@ -5801,15 +5803,12 @@ final class AppModel {
         }
         #endif
         let approval = try await approve(reason: "sign out of this Mac")
-        let context = approval.signingContext
         var notTold: String?
         do {
             if vault != nil, let signer {
                 // The approval from unlocking has stopped signing; this one tells the server.
                 let device = try store.load()
-                signer.approveAgain(
-                    key: try SecureEnclaveSigningKey.restore(from: device.signingKey, context: context),
-                    context: context)
+                signer.approveAgain(as: try approval.signer(device.signingKey))
                 notTold = try await perform { try $0.signOut() }
             } else {
                 let (vault, _) = try await openVault(with: approval)

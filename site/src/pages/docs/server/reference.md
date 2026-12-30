@@ -80,7 +80,7 @@ Over a limit, nginx answers `429`. Request bodies are limited to 2 MB, by nginx 
 
 - A device signs in by signing a challenge with its own key, and gets a session of 15 minutes, which it renews without its key for up to 24 hours. A device has at most eight sessions and four waiting challenges at a time.
 - Apps on 0.31.0 and later keep one request open while unlocked, answered within 55 seconds, and sync as soon as the server says something changed; at least every 15 minutes otherwise.
-- A restart forgets sessions, so each device signs in with its key again; a Mac locks and asks to be unlocked rather than macOS asking out of the blue.
+- A restart forgets sessions, so each device signs in with its key again; a Mac locks and asks to be unlocked rather than macOS asking out of the blue, unless it unlocks with a Keystead password.
 
 ## Resources
 

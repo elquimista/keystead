@@ -43,7 +43,7 @@ Locking because you stepped away also clears the clipboard if it still holds a p
 
 ## Signing in again
 
-Every 24 hours, and after the server restarts, a device signs in to the server with its key again. Rather than macOS asking for Touch ID out of the blue, the Mac app locks and says why; unlocking signs in.
+Every 24 hours, and after the server restarts, a device signs in to the server with its key again. Rather than macOS asking for Touch ID out of the blue, the Mac app locks and says why; unlocking signs in. With a Keystead password, it signs in by itself and stays unlocked.
 
 ## Locking by hand
 
