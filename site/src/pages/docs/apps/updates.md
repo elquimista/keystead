@@ -52,7 +52,7 @@ Versions before 0.52.0 can tell you about a new release, but not install it. Ins
 | You have | Do this once |
 | --- | --- |
 | Mac, 0.51.x | Keystead tells you about the new version and opens its page: download `Keystead-{{version}}-macos.zip` and install it as [the first time](/docs/apps/mac/#installing). |
-| Mac, 0.50.0 or earlier | It doesn't see releases after the Mac download was renamed in 0.51.0, so it won't tell you: download the zip from the [latest release]({{github}}/releases/latest) yourself. |
+| Mac, 0.50.0 or earlier | It doesn't see releases after the Mac download was renamed in 0.51.0, so it won't tell you: download [`Keystead-{{version}}-macos.zip`]({{download}}/Keystead-{{version}}-macos.zip) yourself. |
 | Windows, 0.51.x or earlier | Download the new installer or zip and open it, as [the first time](/docs/apps/windows/#installing). Your account stays. |
 
 Each new version you download by hand asks once to be let through: **Open Anyway** on a Mac, **Run anyway** on Windows.

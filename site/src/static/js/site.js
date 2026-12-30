@@ -267,6 +267,22 @@
   }
   if (platform) selectPlatform(platform);
 
+  // ------------------------------------------------------------------ Downloads
+
+  // The Windows button gets the x64 installer, unless the browser says this PC has an ARM
+  // processor (Edge and Chrome can; others don't say, and the page lists the ARM64 one).
+  var armButtons = document.querySelectorAll("[data-arm64]");
+  if (armButtons.length && isWindows && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(["architecture"]).then(function (ua) {
+      if (ua.architecture !== "arm") return;
+      armButtons.forEach(function (button) {
+        button.href = button.getAttribute("data-arm64");
+        var arch = button.querySelector(".arch");
+        if (arch) arch.textContent = "ARM64";
+      });
+    }, function () {});
+  }
+
   // ------------------------------------------------------------------ On this page
 
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc a"));

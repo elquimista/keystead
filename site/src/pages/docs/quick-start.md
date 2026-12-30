@@ -45,7 +45,7 @@ This trial runs on your computer only, so nobody else can join it. When you're r
 
    Yours will differ. Whoever uses the code first becomes the team's owner, so on a real server, [claim it right away](/docs/server/setup-code/).
 
-3. **Install the app.** Download it from the [latest release]({{github}}/releases/latest). It isn't signed by Apple or Microsoft yet, so the first time it opens you'll confirm it once: see [Mac](/docs/apps/mac/) or [Windows](/docs/apps/windows/) for the exact steps.
+3. **Install the app.** Download it from the [download page](/download/). It isn't signed by Apple or Microsoft yet, so the first time it opens you'll confirm it once: see [Mac](/docs/apps/mac/) or [Windows](/docs/apps/windows/) for the exact steps.
 
 4. **Set up a new team.** Open Keystead and choose **Set up a new team**. Enter:
 

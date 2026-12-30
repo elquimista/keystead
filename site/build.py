@@ -104,7 +104,8 @@ def inline(text):
     # Links: [text](url). The text is formatted too.
     def link(m):
         label, url = m.group(1), m.group(2).strip()
-        external = url.startswith(("http://", "https://"))
+        # Marked as opening another site, except a release's file, which just downloads.
+        external = url.startswith(("http://", "https://")) and "/releases/download/" not in url
         attrs = f'href="{html.escape(url)}"'
         if external:
             attrs += ' class="ext"'
@@ -589,6 +590,8 @@ def render_page(page, ordered, layout, partials):
     body = page.body
     for name, text in partials.items():
         body = body.replace("{{" + name + "}}", text)
+    # {{download}}: where this release's files are, such as {{download}}/Keystead-<version>-macos.zip.
+    body = body.replace("{{download}}", f"{GITHUB}/releases/download/v{VERSION}")
     body = body.replace("{{version}}", VERSION).replace("{{github}}", GITHUB)
     body = body.replace("{{minor}}", ".".join(VERSION.split(".")[:2]))
     is_doc = page.key.startswith("docs/")

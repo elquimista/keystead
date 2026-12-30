@@ -49,7 +49,8 @@ pass through as HTML until a blank line. Besides that:
   and come out relative, so the site works at any address. The link check fails the build
   if a page or an anchor doesn't exist.
 - `{{version}}` is the release in the root `Cargo.toml`, `{{minor}}` its first two numbers,
-  and `{{github}}` the repository's address.
+  `{{github}}` the repository's address, and `{{download}}` where that release's files are,
+  for links that download one, such as `{{download}}/Keystead-{{version}}-macos.zip`.
 - `!shot name | alt text | caption` shows a screenshot, `src/static/img/shots/<name>-light.png`
   and `-dark.png`, the one for the theme in use. Pictures are drawn at twice their size on
   screen (shown at half their pixels).
@@ -79,10 +80,10 @@ after taking new ones. Never use a picture of a real account.
 The [release workflow](../.github/workflows/release.yml) publishes the site. Once both apps
 are on a release's GitHub page, its `website` job builds the site from the tagged commit,
 checks its links and uploads `site/dist` with Wrangler, Cloudflare's own tool, to the Pages
-project's production branch. So the site's version, file names and docs always match what
-its Download buttons get from GitHub's latest release, never features that aren't out yet.
-It does nothing for a pre-release, which that page leaves out, or once a newer release is
-the latest, so an older run can't put an older site back. The release doesn't wait for it:
+project's production branch. Its Download buttons and links fetch that release's files
+directly, so they work from then on, and its docs describe what's out, never what isn't yet.
+It does nothing for a pre-release, which GitHub's latest release leaves out, or once a newer
+release is the latest, so an older run can't put an older site back. The release doesn't wait for it:
 if it fails, fix what it says, then re-run the job from the release's run in the Actions
 tab.
 
@@ -117,4 +118,5 @@ npx wrangler pages deploy site/dist --project-name=<project> --branch=<productio
 ```
 
 That publishes the docs as they are where you run it; on `main`, they may describe what
-isn't released yet. The next release's job replaces them.
+isn't released yet. Once the root `Cargo.toml` has the next version, its Download links
+fail until that release has its files. The next release's job replaces them.

@@ -470,6 +470,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 3rem 0; }
 .platform ul li { margin: 4px 0; }
 .platform code { font-size: 0.86em; color: var(--text); background: var(--surface-2); padding: 0.12em 0.36em; border-radius: 5px; border: 1px solid var(--line); word-break: break-word; }
 .platform .actions { margin-top: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+.platform ul a code { color: var(--accent); transition: border-color 0.2s, color 0.2s; }
+.platform ul a:hover code { color: var(--accent-hover); border-color: currentColor; }
+.platform code.short { white-space: nowrap; }
+.btn .arch { margin-left: -2px; font-size: 12px; font-weight: 600; opacity: 0.78; }
 
 .honest {
   display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: start;

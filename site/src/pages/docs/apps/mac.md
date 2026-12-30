@@ -13,7 +13,7 @@ A native Mac app, with a main window and a menu bar icon. It runs on Macs with A
 ## Installing
 
 ::: steps
-1. **Download** `Keystead-{{version}}-macos.zip` from the [latest release]({{github}}/releases/latest).
+1. **Download** [`Keystead-{{version}}-macos.zip`]({{download}}/Keystead-{{version}}-macos.zip).
 2. **Open the zip**, which unpacks Keystead, and **move Keystead to Applications**.
 3. **Open Keystead.** The first time, macOS says it can't check the app for malware and won't open it. Choose **Done**.
 4. **Open Anyway.** In **System Settings › Privacy & Security**, scroll to Security and choose **Open Anyway** next to Keystead. Confirm when macOS asks, with your password or Touch ID. Keystead opens.

@@ -213,9 +213,9 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
 
   # Publishes the website, site/, built from the tagged commit, to its Cloudflare Pages
-  # project once both apps are on the release: its pages name this version's files, and its
-  # Download buttons open GitHub's latest release. Not for a pre-release, which that page
-  # skips. Needs two secrets and a variable in the `release` environment: see Publishing in
+  # project once both apps are on the release, as its Download buttons and links fetch this
+  # version's files from it. Not for a pre-release, which GitHub's latest release leaves
+  # out. Needs two secrets and a variable in the `release` environment: see Publishing in
   # site/README.md. The release doesn't wait for it; if it fails, fix what it says and re-run
   # this job.
   website:

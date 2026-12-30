@@ -18,12 +18,12 @@ class: page-plain
         <h3><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect x="4.5" y="5" width="15" height="10.5" rx="1.6"/><path d="M2.5 18.5h19"/></svg>Mac</h3>
         <p class="req">macOS 14 or later · Apple silicon or Intel</p>
         <ul>
-          <li><code>Keystead-{{version}}-macos.zip</code></li>
+          <li><a href="{{download}}/Keystead-{{version}}-macos.zip"><code>Keystead-{{version}}-macos.zip</code></a></li>
           <li>Open it, move Keystead to Applications.</li>
           <li>Not notarized yet: the first time, choose <strong>Open Anyway</strong> in System Settings › Privacy &amp; Security.</li>
         </ul>
         <div class="actions">
-          <a class="btn btn-primary btn-small" href="{{github}}/releases/latest">Latest release</a>
+          <a class="btn btn-primary btn-small" href="{{download}}/Keystead-{{version}}-macos.zip"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></svg>Download for Mac</a>
           <a class="btn btn-secondary btn-small" href="/docs/apps/mac/">Install guide</a>
         </div>
       </div>
@@ -31,12 +31,12 @@ class: page-plain
         <h3><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg>Windows</h3>
         <p class="req">Windows 10 version 2004 or later, or Windows 11 · x64 or ARM64</p>
         <ul>
-          <li>Installer: <code>Keystead-{{version}}-windows-x64-setup.exe</code> or <code>-arm64-setup.exe</code></li>
-          <li>Portable: <code>Keystead-{{version}}-windows-x64.zip</code> or <code>-arm64.zip</code></li>
+          <li>Installer: <a href="{{download}}/Keystead-{{version}}-windows-x64-setup.exe"><code>Keystead-{{version}}-windows-x64-setup.exe</code></a>, or <a href="{{download}}/Keystead-{{version}}-windows-arm64-setup.exe"><code class="short">-arm64-setup.exe</code></a> if Settings › System › About lists an ARM processor, such as a Snapdragon</li>
+          <li>Portable: <a href="{{download}}/Keystead-{{version}}-windows-x64.zip"><code>Keystead-{{version}}-windows-x64.zip</code></a> or <a href="{{download}}/Keystead-{{version}}-windows-arm64.zip"><code class="short">-arm64.zip</code></a></li>
           <li>Not signed yet: the first time, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
         </ul>
         <div class="actions">
-          <a class="btn btn-primary btn-small" href="{{github}}/releases/latest">Latest release</a>
+          <a class="btn btn-primary btn-small" href="{{download}}/Keystead-{{version}}-windows-x64-setup.exe" data-arm64="{{download}}/Keystead-{{version}}-windows-arm64-setup.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></svg>Download for Windows <span class="arch">x64</span></a>
           <a class="btn btn-secondary btn-small" href="/docs/apps/windows/">Install guide</a>
         </div>
       </div>

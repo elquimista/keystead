@@ -16,15 +16,15 @@ Each release has the app for **x64** PCs and for PCs with an **ARM64** processor
 
 | Download | What it is |
 | --- | --- |
-| `Keystead-{{version}}-windows-x64-setup.exe`<br>`Keystead-{{version}}-windows-arm64-setup.exe` | **The installer.** Installs Keystead for you alone, without an administrator, to `%LOCALAPPDATA%\Programs\Keystead`, with a shortcut in the Start menu and an entry in **Settings › Apps** to uninstall it. |
-| `Keystead-{{version}}-windows-x64.zip`<br>`Keystead-{{version}}-windows-arm64.zip` | **Portable.** One file, `Keystead.exe`. Drag it out of the zip to a folder of its own, open it there, and pin it to Start or the taskbar if you like. |
+| [`Keystead-{{version}}-windows-x64-setup.exe`]({{download}}/Keystead-{{version}}-windows-x64-setup.exe)<br>[`Keystead-{{version}}-windows-arm64-setup.exe`]({{download}}/Keystead-{{version}}-windows-arm64-setup.exe) | **The installer.** Installs Keystead for you alone, without an administrator, to `%LOCALAPPDATA%\Programs\Keystead`, with a shortcut in the Start menu and an entry in **Settings › Apps** to uninstall it. |
+| [`Keystead-{{version}}-windows-x64.zip`]({{download}}/Keystead-{{version}}-windows-x64.zip)<br>[`Keystead-{{version}}-windows-arm64.zip`]({{download}}/Keystead-{{version}}-windows-arm64.zip) | **Portable.** One file, `Keystead.exe`. Drag it out of the zip to a folder of its own, open it there, and pin it to Start or the taskbar if you like. |
 
 Either way .NET is inside, so nothing else needs installing. The installed app starts a little faster: the portable exe unpacks its libraries to `%TEMP%` the first time it starts.
 
 ## Installing
 
 ::: steps
-1. **Download** the installer or zip for your PC from the [latest release]({{github}}/releases/latest).
+1. **Download** the installer or zip for your PC, from [Which download](#which-download).
 2. **Open it.** Windows says it protected your PC, because the app isn't signed yet.
 3. **Choose More info, then Run anyway.** Windows asks once for each new version you download.
 4. With the installer, follow its pages; Keystead is then in the Start menu.
