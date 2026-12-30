@@ -808,6 +808,7 @@ internal sealed partial class AppModel
         }
         AfterEditing(() =>
         {
+            NoteSelectionLeft();
             // On its own, rather than among several.
             Several = [];
             if (!ShowsLogins || !rows.Any(row => row.Id == id))
@@ -842,6 +843,7 @@ internal sealed partial class AppModel
         }
         AfterEditing(() =>
         {
+            NoteSelectionLeft();
             Several = [];
             if (Reveal(folder))
             {

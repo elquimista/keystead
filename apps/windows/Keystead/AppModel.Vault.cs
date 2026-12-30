@@ -66,6 +66,7 @@ internal sealed partial class AppModel
             // Going to another place alone.
             using (BatchChanges())
             {
+                NoteSelectionLeft();
                 nonePicked = false;
                 ForgetSeveralFolders();
                 Set(ref section, value);
@@ -211,6 +212,7 @@ internal sealed partial class AppModel
                 nonePicked = false;
                 PickedFound = null;
             }
+            pickedFirst = false;
             // The details first, so the window shows the new login with them.
             selected = value;
             ShowDetails();
@@ -532,8 +534,16 @@ internal sealed partial class AppModel
         (int Tier, int Score, int Rank) Place(ItemSummary item) =>
             places is null ? default : places.TryGetValue(item.Id, out var place) ? place : (4, 0, 0);
         var editing = editor?.Item.Id;
-        var keep = editing ?? selectAfterReload ?? selected?.Id;
+        var asked = editing ?? selectAfterReload;
         selectAfterReload = null;
+        // In another place than before, or one whose logins have only now come.
+        var place = PlaceKey();
+        var arrived = place != listedPlace || (selected is null && several.Count == 0 && !nonePicked && words.Length == 0);
+        if (place != listedPlace)
+        {
+            NoteSelectionLeft();
+        }
+        listedPlace = place;
         var severalIds = several.Select(row => row.Id).ToHashSet();
         // On Password health, logins whose every problem you ignore go at the end, in their
         // folded group, as the Mac keeps them.
@@ -595,6 +605,31 @@ internal sealed partial class AppModel
         ListAbout = ListIsEmpty ? "" : about;
         // Several selected stay selected, those still listed, unless a login is edited.
         var still = editing is null && severalIds.Count > 1 ? newRows.Where(row => severalIds.Contains(row.Id)).ToList() : [];
+        LoginRow? Listed(string? id) => id is null ? null : newRows.FirstOrDefault(row => row.Id == id);
+        // Arriving in a place, the login you had stays selected if it's listed there; otherwise
+        // what that place last had selected comes back, as on the Mac. Not among a search's
+        // results, and always on going back from one, or on unlocking.
+        if (arrived && editing is null && place is not null && Listed(asked) is null
+            && !(switchingForSearch && kind == NavKind.AllLogins)
+            && (switchingForSearch || returningToPlace || pickedFirst || (still.Count == 0 && Listed(selected?.Id) is null))
+            && keptSelections.TryGetValue(place, out var last))
+        {
+            var back = newRows.Where(row => last.Logins.Contains(row.Id)).ToList();
+            var none = last.Logins.Count == 0 && words.Length == 0;
+            if (back.Count > 0 || none)
+            {
+                keptSelections.Remove(place);
+                nonePicked = none;
+                ShowSeveral(back);
+                pickedFirst = last.First;
+                return;
+            }
+        }
+        // The list has its own from here on, noted when it's left.
+        if (place is not null && newRows.Count > 0 && words.Length == 0)
+        {
+            keptSelections.Remove(place);
+        }
         if (still.Count > 1)
         {
             ShowSeveral(still);
@@ -604,8 +639,11 @@ internal sealed partial class AppModel
         {
             Several = [];
         }
-        Selected = newRows.FirstOrDefault(row => row.Id == (still.FirstOrDefault()?.Id ?? keep))
-            ?? (nonePicked && ShowsLogins ? null : newRows.FirstOrDefault());
+        var wasFirst = pickedFirst && asked is null;
+        var kept = Listed(still.FirstOrDefault()?.Id ?? asked ?? selected?.Id);
+        Selected = kept ?? (nonePicked && ShowsLogins ? null : newRows.FirstOrDefault());
+        // Otherwise the first, until you pick one.
+        pickedFirst = kept is null || wasFirst;
     }
 
     /// Rows by login, kept while the login stays the same: a sync or a search then keeps the
@@ -929,8 +967,11 @@ internal sealed partial class AppModel
     public Task<string?> CopyAsync(DetailRow row) => CopyAsync(row.Kind, row.FieldName);
 
     /// Copies from the selected login; what went wrong, if something did.
-    public async Task<string?> CopyAsync(DetailKind kind, string? field = null) =>
-        selected is { } login ? await CopyAsync(login.Item, kind, field) : null;
+    public async Task<string?> CopyAsync(DetailKind kind, string? field = null)
+    {
+        KeepSelected();
+        return selected is { } login ? await CopyAsync(login.Item, kind, field) : null;
+    }
 
     /// Copies from any login, as quick search and the notification-area panel do: the
     /// selected one's are copied the same way. Returns what went wrong, if something did, also
@@ -1084,6 +1125,7 @@ internal sealed partial class AppModel
         keepsDeleted = null;
         selectAfterReload = null;
         nonePicked = false;
+        listedPlace = null;
         ForgetVisits();
         clipboard.ClearNow();
         ForgetCopied();

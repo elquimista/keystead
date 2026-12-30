@@ -79,6 +79,12 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   under it search their own lists, whose logins All logins leaves out, the Archive with the
   logins of every folder under it; when nothing there matches, Search all logins looks for
   the same there.
+- **Switching between places** in the pane, as on the Mac (`AppModel.Several.cs`): the login
+  you have stays selected if the new list has it; otherwise the one you last had there comes
+  back, or several, or none, and is scrolled into view. A list you haven't picked in shows
+  its first login, which gives way on going on or back until you use it: click it or its
+  page, or copy from it. What each place had is kept by ID while Keystead is locked, and
+  forgotten on signing out or quitting.
 - **Syncing** on its own, as the Mac does, as soon as something you can see changes (a
   login shared with you, someone's change to one), with a server on 0.31.0 or later: while
   unlocked, the PC waits on the server, one request at a time answered within a minute,

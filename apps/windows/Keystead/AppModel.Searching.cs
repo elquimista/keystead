@@ -9,8 +9,8 @@ namespace Keystead;
 internal sealed partial class AppModel
 {
     /// Where a search that went to All logins was started: the place, or the folders selected
-    /// together, and the login that was selected there.
-    private sealed record SearchStart(NavEntry Place, IReadOnlyList<string> Folders, string? Login);
+    /// together. What was selected there is noted as in any place left (`NoteSelectionLeft`).
+    private sealed record SearchStart(NavEntry Place, IReadOnlyList<string> Folders);
 
     private SearchStart? searchStart;
     /// The place is changing for a search, to All logins or back, not picked in the pane.
@@ -72,7 +72,7 @@ internal sealed partial class AppModel
         }
         using var _ = BatchChanges();
         // Your account isn't a place to go back to: its page has no search box.
-        searchStart = IsAccountPage ? null : new SearchStart(from, severalFolders, ShowsLogins ? selected?.Id : null);
+        searchStart = IsAccountPage ? null : new SearchStart(from, severalFolders);
         if (!ShowsLogins)
         {
             // The first login found, not the one last shown elsewhere.
@@ -97,7 +97,6 @@ internal sealed partial class AppModel
             return;
         }
         using var _ = BatchChanges();
-        selectAfterReload = start.Login;
         switchingForSearch = true;
         List<NavEntry> folders = [.. Sections.Where(entry => entry is { Kind: NavKind.Folder, IsLevel: false, Folder: { } name }
             && start.Folders.Contains(name))];

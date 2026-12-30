@@ -527,6 +527,15 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             return;
         }
         KeepPlace();
+        // Unlocking goes back to that place alone, with nothing searched for: what's selected
+        // is what it had, a login a search found in All logins too.
+        ForgetSearchStart();
+        ForgetSeveralFolders();
+        if (listedPlace is not null)
+        {
+            listedPlace = PlaceKey();
+        }
+        NoteSelectionLeft();
         CloseVault();
         Message = null;
         // Your picture may have changed since.
@@ -534,12 +543,14 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         Phase = Phase.Locked;
     }
 
-    /// Where you were when Keystead locked, by folder ID and login ID, never a name, so
-    /// unlocking brings you back there, as the Mac keeps your place.
-    private (NavKind Kind, string? FolderId, string? LoginId)? keptPlace;
+    /// Where you were when Keystead locked, by folder ID, never a name, so unlocking brings you
+    /// back there, as the Mac keeps your place. The login selected there comes back as in any
+    /// place returned to (`keptSelections`).
+    private (NavKind Kind, string? FolderId)? keptPlace;
+    private bool returningToPlace;
 
     private void KeepPlace() => keptPlace = section is { IsHeader: false } place
-        ? (place.Kind, place.Folder is { } name ? folderList.FirstOrDefault(folder => folder.Name == name)?.Id : null, selected?.Id)
+        ? (place.Kind, place.Folder is { } name ? folderList.FirstOrDefault(folder => folder.Name == name)?.Id : null)
         : null;
 
     private void ReturnToPlace()
@@ -549,7 +560,8 @@ internal sealed partial class AppModel : INotifyPropertyChanged
             return;
         }
         keptPlace = null;
-        selectAfterReload = kept.LoginId;
+        // What it had, whatever All logins, listed first, has selected.
+        returningToPlace = true;
         if (kept.Kind == NavKind.Folder)
         {
             if (folderList.FirstOrDefault(folder => folder.Id == kept.FolderId)?.Name is { } name)
@@ -561,11 +573,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         {
             Section = entry;
         }
-        // Back in the same place, the login picked again.
-        if (selectAfterReload is not null)
-        {
-            Refilter();
-        }
+        returningToPlace = false;
     }
 
     private void CloseVault()
@@ -728,6 +736,7 @@ internal sealed partial class AppModel : INotifyPropertyChanged
         DeleteSignInKey(device.SignInKey);
         await DeleteUnlockKeysAsync(device);
         store.ForgetAccount();
+        ForgetSelections();
         Me = null;
         Message = notTold is null
             ? null

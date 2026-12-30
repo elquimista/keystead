@@ -202,11 +202,45 @@ public partial class MainWindow
         }
     }
 
+    /// The place whose logins the list last showed.
+    private (NavKind? Kind, string? Folder, IReadOnlyList<string> Folders) placeListed = (null, null, []);
+
+    /// Another place's logins: the one selected there in view, however far down, or the top of
+    /// the list with none.
+    private void ShowArrival()
+    {
+        if (!model.ShowsLogins || !LoginList.IsVisible)
+        {
+            return;
+        }
+        var place = (model.Section?.Kind, model.Section?.Folder, model.SeveralFolders);
+        if (place.Kind == placeListed.Kind && place.Folder == placeListed.Folder && place.SeveralFolders.SequenceEqual(placeListed.Folders))
+        {
+            return;
+        }
+        placeListed = place;
+        if ((model.HasSeveral ? model.Several[0] : model.Selected ?? model.ListRows.FirstOrDefault()) is { } row)
+        {
+            LoginList.ScrollIntoView(row);
+        }
+    }
+
+    /// The keyboard came to a login's row, or to its page: it's being used, so it's no longer
+    /// only the list's first. The list itself gets it when its rows are replaced.
+    private void LoginTaken(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus is not ListView)
+        {
+            model.KeepSelected();
+        }
+    }
+
     /// The pane shown with several selected, and the list's selection.
     private void ShowSeveral()
     {
         ShowListSelection(LoginList, model.HasSeveral ? [.. model.Several] : model.Selected is { } one ? [one]
             : model.PickedFound is { } found ? [found] : []);
+        ShowArrival();
         var several = model.HasSeveral && model.ShowsLogins;
         SeveralPanel.Visibility = Visible(several);
         if (!several)

@@ -234,6 +234,7 @@ internal sealed partial class AppModel
             }
             using (BatchChanges())
             {
+                NoteSelectionLeft();
                 severalFolders = [.. folders.Select(entry => entry.Folder!)];
                 nonePicked = false;
                 if (!folders.Contains(section!))
@@ -249,6 +250,10 @@ internal sealed partial class AppModel
             return;
         }
         var alone = severalFolders.Count > 0 && Equals(section, clicked);
+        if (severalFolders.Count > 0 && editor is null)
+        {
+            NoteSelectionLeft();
+        }
         ForgetSeveralFolders();
         Section = clicked;
         // The same place, now on its own: listed again for it alone.

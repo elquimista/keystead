@@ -90,9 +90,64 @@ internal sealed partial class AppModel
         Selected = null;
     }
 
+    /// What a place's list had selected when it was left: a login or several, or none if you
+    /// let them go. `First` when it was only shown for being the list's first.
+    private sealed record KeptSelection(IReadOnlyList<string> Logins, bool First);
+
+    /// By place, to bring back on returning to it, as on the Mac. IDs only, never a name, so
+    /// they're kept while locked; gone on signing out.
+    private readonly Dictionary<string, KeptSelection> keptSelections = [];
+    /// The place whose logins the list shows, until what it has selected is noted on leaving.
+    private string? listedPlace;
+    /// The login selected is only the list's first, shown as nothing else was: it gives way to
+    /// what the next place last had selected, as a login you picked doesn't.
+    private bool pickedFirst;
+
+    /// The login shown is being used, its row or page clicked or its password copied: from now
+    /// on it's one you picked.
+    public void KeepSelected() => pickedFirst = false;
+
+    /// A key for the place shown: a folder's ID, or several's; null where no logins are listed.
+    private string? PlaceKey()
+    {
+        if (section is not { } place || !ShowsLogins)
+        {
+            return null;
+        }
+        if (place.Kind != NavKind.Folder)
+        {
+            return place.Kind.ToString();
+        }
+        IReadOnlyList<string> names = severalFolders.Count > 1 ? severalFolders : [place.Folder ?? ""];
+        var ids = folderList.Where(folder => names.Contains(folder.Name)).Select(folder => folder.Id).Order(StringComparer.Ordinal).ToList();
+        return ids.Count > 0 ? string.Join(' ', ids) : null;
+    }
+
+    /// Notes what the list being left has selected: before anything about the place changes.
+    private void NoteSelectionLeft()
+    {
+        // All logins, gone through by a search started elsewhere, keeps what it had before.
+        var passing = section is { Kind: NavKind.AllLogins } && (switchingForSearch || searchStart is not null);
+        // A new login being added leaves what was selected before it.
+        var one = selected?.Id == LoginEditor.NewLoginId ? selectedBeforeNew : selected?.Id;
+        if (listedPlace is { } place && !passing && (several.Count > 1 || one is not null || nonePicked))
+        {
+            keptSelections[place] = new KeptSelection(
+                several.Count > 1 ? [.. several.Select(row => row.Id)] : one is not null ? [one] : [], pickedFirst);
+        }
+        listedPlace = null;
+    }
+
+    private void ForgetSelections()
+    {
+        keptSelections.Clear();
+        listedPlace = null;
+    }
+
     private void ShowSeveral(IReadOnlyList<LoginRow> picked)
     {
         using var _ = BatchChanges();
+        pickedFirst = false;
         if (picked.Count < 2)
         {
             Several = [];

@@ -420,6 +420,8 @@ internal static class EditCheck
         static async Task Settled() => await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Settled();
         model.Section = model.Sections.First(entry => entry.Kind == NavKind.Folder && entry.Folder == "Finance");
+        Check(model.Selected?.Name == "Office router", $"Finance shows the login it last had, Office router ({model.Selected?.Name})");
+        model.Selected = Row("Bank of Example");
         await Settled();
         model.Selected = Row("Office router");
         await Settled();
@@ -1171,6 +1173,8 @@ internal static class EditCheck
             "unlocking brings you back to the folder and login you were on");
         DemoLogins.Nested = false;
 
+        await CheckKeptSelectionAsync(Check);
+
         // Duplicate: a copy with everything GitHub has, one-time code and all, in its folder,
         // added only on Save; another named on from it; one with a picture keeps it; and one
         // shared with you, which you can only view, copied as yours alone.
@@ -1284,6 +1288,147 @@ internal static class EditCheck
 
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
+    }
+
+    /// Going from one place to another: the login you have stays selected if it's listed there;
+    /// otherwise the one that place last had comes back, as on the Mac.
+    private static async Task CheckKeptSelectionAsync(Action<bool, string> check)
+    {
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        NavEntry Folder(string name) => model.Sections.First(entry => entry is { Kind: NavKind.Folder } && entry.Folder == name);
+        void Go(string folder) => model.Section = Folder(folder);
+        void GoTo(NavKind kind) => model.Section = model.Sections.First(entry => entry.Kind == kind);
+        void Pick(params string[] names) => model.SelectRows([.. model.Rows.Where(row => names.Contains(row.Name))]);
+        string Picked() => model.HasSeveral ? string.Join(", ", model.Several.Select(row => row.Name)) : model.Selected?.Name ?? "none";
+
+        GoTo(NavKind.AllLogins);
+        Pick("GitHub");
+        Go("Finance");
+        var finance = Picked();
+        GoTo(NavKind.AllLogins);
+        check(finance == "Bank of Example" && Picked() == "GitHub",
+            "All logins brings back GitHub after Finance, which shows its first login on its own");
+        Go("Finance");
+        Pick("Payroll");
+        Go("Production");
+        Pick("Cloudflare");
+        Go("Finance");
+        var payroll = Picked();
+        Go("Production");
+        check(payroll == "Payroll" && Picked() == "Cloudflare", "each folder brings back the login it last had");
+        // Which goes for one brought back too.
+        GoTo(NavKind.AllLogins);
+        check(Picked() == "Cloudflare", "a login picked in a folder stays selected in All logins, which has it too");
+        Go("Finance");
+        GoTo(NavKind.AllLogins);
+        Pick("Bank of Example");
+        Go("Finance");
+        check(Picked() == "Bank of Example", "and one picked in All logins in its folder, instead of the folder's last");
+
+        // A folder's first login, once it's used, is one you picked.
+        Go("Databases");
+        model.KeepSelected();
+        GoTo(NavKind.AllLogins);
+        check(Picked() == "Postgres primary", "a folder's first login, once clicked, stays selected in All logins");
+
+        // None, and several.
+        Go("Finance");
+        model.Deselect();
+        Go("Databases");
+        Go("Finance");
+        check(Picked() == "none", "a folder left with none selected still has none");
+        Go("Production");
+        Pick("AWS root", "GitHub");
+        Go("Finance");
+        Go("Production");
+        check(Picked() == "AWS root, GitHub", "several selected come back too");
+        model.ShowPlaces([Folder("Databases"), Folder("Finance")], Folder("Finance"));
+        Pick("Redis");
+        Go("Production");
+        model.ShowPlaces([Folder("Databases"), Folder("Finance")], Folder("Finance"));
+        check(Picked() == "Redis" && model.SeveralFolders.Count == 2, "two folders shown together bring back theirs");
+
+        // Pages without logins, a reload, a login followed, a new one dropped, a search.
+        Go("Production");
+        Pick("Cloudflare");
+        GoTo(NavKind.People);
+        Go("Finance");
+        model.RefilterForMeasure();
+        Go("Production");
+        check(Picked() == "Cloudflare", "also after People, and as the list reloads");
+        model.ShowLogin("8");
+        var followed = Picked();
+        Go("Production");
+        check(followed == "Payroll" && Picked() == "Cloudflare", "a login followed to another folder leaves this one's as it was");
+        model.NewLogin();
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Go("Finance");
+        Go("Production");
+        check(model.Editor is null && Picked() == "Cloudflare", "a new login, left unchanged, too");
+        model.Search = "payroll";
+        var found = Picked();
+        model.Search = "";
+        check(found == "Payroll" && Picked() == "Cloudflare", "a search started in a folder goes back to its login");
+        GoTo(NavKind.AllLogins);
+        Pick("GitHub");
+        GoTo(NavKind.NoFolder);
+        model.Search = "payroll";
+        model.Search = "";
+        GoTo(NavKind.AllLogins);
+        check(Picked() == "GitHub", "and All logins doesn't take the one it found");
+
+        // Locking: the place you were in has what it had, and the others theirs.
+        GoTo(NavKind.AllLogins);
+        Pick("Bank of Example");
+        Go("Finance");
+        Pick("Payroll");
+        model.Lock();
+        await model.ShowDemoAsync();
+        check(model.Section?.Folder == "Finance" && Picked() == "Payroll", "unlocking brings back the folder's login, not All logins' one in it");
+        Go("Production");
+        check(Picked() == "Cloudflare", "and the other folders theirs");
+        model.Search = "payroll";
+        model.Lock();
+        await model.ShowDemoAsync();
+        check(model.Section?.Kind == NavKind.AllLogins && Picked() == "Payroll", "locked while searching, the login found is shown");
+        Go("Production");
+        Pick("AWS root", "GitHub");
+        model.Lock();
+        await model.ShowDemoAsync();
+        check(model.Section?.Folder == "Production" && Picked() == "AWS root, GitHub", "several selected come back after unlocking");
+
+        // In the window, too short for All logins: the login brought back is in view, also once
+        // unlocked.
+        var window = new MainWindow(model, live: false) { Width = 1200, Height = 460 };
+        window.Show();
+        async Task<bool> InViewAsync()
+        {
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var list = window.LoginList;
+            return model.Selected is { } shown && list.SelectedItem == shown
+                && list.ItemContainerGenerator.ContainerFromItem(shown) is FrameworkElement { ActualHeight: > 0 } row
+                && row.TranslatePoint(new Point(0, 0), list).Y is >= 0 and var top && top + row.ActualHeight <= list.ActualHeight;
+        }
+        GoTo(NavKind.AllLogins);
+        Pick(model.Rows[0].Name);
+        window.LoginList.ScrollIntoView(model.Rows[0]);
+        var firstInView = await InViewAsync();
+        model.SelectRows([model.Rows[^1]]);
+        var lastOutOfView = !await InViewAsync();
+        var last = Picked();
+        GoTo(NavKind.NoFolder);
+        var elsewhereInView = await InViewAsync();
+        GoTo(NavKind.AllLogins);
+        check(firstInView && lastOutOfView && elsewhereInView && Picked() == last && await InViewAsync(),
+            $"the window shows {last}, the last of all logins, on coming back to it");
+        window.LoginList.ScrollIntoView(model.Rows[0]);
+        var scrolledAway = !await InViewAsync();
+        model.Lock();
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await model.ShowDemoAsync();
+        check(scrolledAway && Picked() == last && await InViewAsync(), "and once unlocked");
+        window.Close();
     }
 
     /// Copying and clearing while another app has the clipboard open, which once closed Keystead.
