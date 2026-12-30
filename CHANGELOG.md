@@ -2,6 +2,15 @@
 
 What each release changes, newest first. The release workflow puts a version's section at the top of its GitHub release, above the install notes. GitHub shows line breaks there as they are, so each paragraph and item is one line. Releases before 0.16.0 have their notes on the [releases page](https://github.com/elquimista/keystead/releases).
 
+## 0.62.0
+
+New keyboard shortcuts in the Windows app. The server and the Mac app work as in 0.61.1, so updating them is optional.
+
+**Windows app**
+
+- Ctrl+D duplicates the selected login, as ⌘D does on a Mac. The right-click and More menus show it.
+- Ctrl+1 to Ctrl+8 go to the pages in the navigation pane, from All logins to Groups, as ⌘1 to ⌘8 do on a Mac. Point at a page to see its shortcut. While you're editing a login with unsaved changes, it asks first, as a click on the page does.
+
 ## 0.61.1
 
 Fixes for Macs that unlock with a Keystead password. The server and the Windows app work as in 0.61.0, so updating them is optional.
