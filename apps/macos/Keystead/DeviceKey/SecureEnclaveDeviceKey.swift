@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import LocalAuthentication
+import OSLog
 import Security
 
 enum DeviceKeyError: Error {
@@ -60,6 +61,11 @@ struct SecureEnclaveDeviceKey {
     /// A key only a Keystead password opens: Apple's application password, which the
     /// Secure Enclave itself checks. Neither Touch ID nor the Mac password opens it.
     static func create(password: String) throws -> SecureEnclaveDeviceKey {
+        guard DeviceAuthentication.canBePassword(password) else {
+            throw AppError("That password is too long for macOS to check. Use up to "
+                + "\(DeviceAuthentication.longestPassword) characters; accented ones and emoji count "
+                + "as more than one.")
+        }
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
             compactRepresentable: false, accessControl: accessControl(.applicationPassword),
             authenticationContext: DeviceAuthentication.context(password: password))
@@ -179,10 +185,84 @@ enum DeviceAuthentication {
         return context
     }
 
+    /// The longest application password macOS takes, in bytes: a longer one is ignored, and
+    /// using a key then fails as if none had been given.
+    static let longestPassword = 128
+
+    /// Whether a key can have been made with `password`.
+    static func canBePassword(_ password: String) -> Bool {
+        (1...longestPassword).contains(password.utf8.count)
+    }
+
+    /// What `open` gets from a key made with a Keystead password, using a context that holds
+    /// `password`; nil if that isn't the key's password.
+    ///
+    /// macOS can lose the context on its way to the Secure Enclave, with an error of its own
+    /// ("LAContext.externalizedContext failed") that says nothing about the password. So any
+    /// failure but a wrong password is tried once more with a fresh context, and if it stays,
+    /// this Mac is asked how it turns down a password known to be wrong.
+    static func open<T>(password: String, _ open: (LAContext) throws -> T) throws -> T? {
+        guard canBePassword(password) else { return nil }
+        do {
+            return try open(context(password: password))
+        } catch where isWrongPassword(error) {
+            return nil
+        } catch where isFromMacOS(error) {
+            note(error, "Checking a password failed, trying again")
+        }
+        do {
+            return try open(context(password: password))
+        } catch where isWrongPassword(error) || isAnswerToWrongPassword(error) {
+            return nil
+        } catch where isFromMacOS(error) {
+            note(error, "Checking a password failed again")
+            throw AppError("macOS couldn't check your \(appName) password. Try again, and if it still "
+                + "can't, restart this Mac.")
+        }
+    }
+
     /// Whether `error` is the Secure Enclave turning down a Keystead password.
-    static func isWrongPassword(_ error: Error) -> Bool {
+    private static func isWrongPassword(_ error: Error) -> Bool {
         let error = error as NSError
         return error.domain == "CryptoTokenKit" && (error.code == -3 || error.code == -5)
+    }
+
+    /// Whether `error` comes from macOS using a key, rather than from what the key opens.
+    private static func isFromMacOS(_ error: Error) -> Bool {
+        ["CryptoTokenKit", LAErrorDomain].contains((error as NSError).domain)
+    }
+
+    /// Whether this Mac gives the same `error` for a password known to be wrong: that of a
+    /// key made for this and then forgotten, which its right password does open.
+    private static func isAnswerToWrongPassword(_ error: Error) -> Bool {
+        guard isFromMacOS(error), let key = try? SecureEnclaveDeviceKey.create(password: "right") else {
+            return false
+        }
+        let peer = P256.KeyAgreement.PrivateKey().publicKey
+        let use = { (password: String) in
+            _ = try SecureEnclaveDeviceKey.restore(
+                from: key.dataRepresentation, context: context(password: password)
+            ).privateKey.sharedSecretFromKeyAgreement(with: peer)
+        }
+        do {
+            try use("right")
+        } catch {
+            return false
+        }
+        do {
+            try use("wrong")
+            return false
+        } catch let answer {
+            let (answer, error) = (answer as NSError, error as NSError)
+            return answer.domain == error.domain && answer.code == error.code
+        }
+    }
+
+    /// Notes which error macOS gave in the system log. It holds nothing secret.
+    private static func note(_ error: Error, _ what: String) {
+        let error = error as NSError
+        Logger(subsystem: "io.github.elquimista.Keystead", category: "unlock")
+            .error("\(what, privacy: .public): \(error.domain, privacy: .public) \(error.code)")
     }
 
     /// Whether Touch ID can be asked for now. Not over most remote connections, or with a

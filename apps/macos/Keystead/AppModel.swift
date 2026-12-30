@@ -2776,16 +2776,13 @@ final class AppModel {
         }
         /// What the Keystead password opens; nil if `typed` isn't it.
         func open(password typed: String) throws -> Approval? {
-            do {
-                let key = try SecureEnclaveDeviceKey.restore(
-                    from: unlock.passwordKey, context: DeviceAuthentication.context(password: typed))
+            try DeviceAuthentication.open(password: typed) { context in
+                let key = try SecureEnclaveDeviceKey.restore(from: unlock.passwordKey, context: context)
                 // Without a secret of its own, the sign-in key asks for Touch ID or the Mac
                 // password when signing in afresh.
                 return try open(
                     key, unlock.passwordSecret, unlock.passwordSigningSecret, LAContext(),
                     new: unlock.newPasswordSecret)
-            } catch where DeviceAuthentication.isWrongPassword(error) {
-                return nil
             }
         }
         if let password {
