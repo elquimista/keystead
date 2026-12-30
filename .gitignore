@@ -32,8 +32,9 @@ xcuserdata/
 # macOS
 .DS_Store
 
-# Website: what site/build.py makes
+# Website: what site/build.py makes, and Wrangler's own files when publishing by hand
 site/dist/
+.wrangler/
 
 # Claude Code: local settings and the desktop app's preview config
 .claude/

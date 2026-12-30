@@ -37,7 +37,7 @@ Self-hosted team password manager: Rust core, server and CLI, plus native deskto
   (`.github/workflows/release.yml`), signed with the owner's Apple Development certificate
   from repository secrets, not notarized, and the Windows app as x64 and ARM64 installers and
   zips (`.github/workflows/windows.yml`), not signed; once both apps are attached, it
-  publishes the website (`site/`) built from the tag to Cloudflare Pages (`site/README.md`).
+  publishes the website (`site/`) built from the tag to a Cloudflare Worker (`site/README.md`).
   Each app's update feed is signed with the release key (`UPDATE_SIGNING_KEY` in the same
   environment, private half in the owner's login keychain; see Signing updates in
   README.md), which the apps check before installing anything.

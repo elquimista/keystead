@@ -17,6 +17,7 @@ python3 site/build.py --external # also check that external links answer (slow)
 | Path | What it is |
 | --- | --- |
 | `build.py` | The build: pages into the layout, Markdown into HTML, the docs' sidebar (`NAV`), the search index, and the link check |
+| `wrangler.toml` | Where and how it's published (see [Publishing](#publishing-on-cloudflare)) |
 | `src/layout.html` | Every page's frame: the header, the mobile menu, the footer and the search dialog |
 | `src/pages/` | The pages. `index.html` and `download.html` are HTML; `docs/**/*.md` are Markdown |
 | `src/partials/` | Snippets pages include as `{{name}}`; `mark-hero.svg` is the home page's animated mark |
@@ -75,46 +76,47 @@ Every screenshot is of an app's demo mode, with made-up data. `tools/copy_shots.
 each was taken and copies them in under the site's names; run it with the snapshot folders
 after taking new ones. Never use a picture of a real account.
 
-## Publishing on Cloudflare Pages
+## Publishing on Cloudflare
 
-The [release workflow](../.github/workflows/release.yml) publishes the site. Once both apps
-are on a release's GitHub page, its `website` job builds the site from the tagged commit,
-checks its links and uploads `site/dist` with Wrangler, Cloudflare's own tool, to the Pages
-project's production branch. Its Download buttons and links fetch that release's files
-directly, so they work from then on, and its docs describe what's out, never what isn't yet.
-It does nothing for a pre-release, which GitHub's latest release leaves out, or once a newer
-release is the latest, so an older run can't put an older site back. The release doesn't wait for it:
-if it fails, fix what it says, then re-run the job from the release's run in the Actions
-tab.
+A Cloudflare Worker named `keystead` serves the site: only the files in `site/dist`, with no
+code of its own. [`wrangler.toml`](wrangler.toml) says which Worker and how.
+
+The [release workflow](../.github/workflows/release.yml) publishes it. Once both apps are on a
+release's GitHub page, its `website` job builds the site from the tagged commit, checks its
+links and uploads `site/dist` to the Worker with Wrangler, Cloudflare's own tool. Its Download
+buttons and links fetch that release's files directly, so they work from then on, and its docs
+describe what's out, never what isn't yet. It does nothing for a pre-release, which GitHub's
+latest release leaves out, or once a newer release is the latest, so an older run can't put an
+older site back. The release doesn't wait for it: if it fails, fix what it says, then re-run
+the job from the release's run in the Actions tab.
 
 Setting it up is done once, by whoever owns the Cloudflare account and the repository:
 
-1. **A Pages project that takes uploads** (Direct Upload): the one already there, or
-   **Workers & Pages › Create › Pages › Upload assets**. Its production branch can be
-   called anything; the job asks Cloudflare which it is.
+1. **The Worker**, under **Workers & Pages** in Cloudflare's dashboard. The job publishes only
+   to one that's there already, so a wrong account or name stops it rather than making a
+   second site. Its address ends in `workers.dev`; Cloudflare lists Pages projects, whose
+   addresses end in `pages.dev`, in the same place, but the job doesn't publish to those.
 2. **An API token** for it, from **My Profile › API Tokens** or the account's own API
-   tokens: a custom token with one permission, **Account › Cloudflare Pages › Edit**, for
-   this account only.
+   tokens: a custom token with one permission, **Account › Workers Scripts › Edit**, for
+   the account the Worker is in only.
 3. **In GitHub, Settings › Environments › release**, which only version tags may use, add:
    - the secret `CLOUDFLARE_API_TOKEN`: the token;
    - the secret `CLOUDFLARE_ACCOUNT_ID`: the 32 letters and digits after
-     `dash.cloudflare.com/` in the dashboard's address;
-   - the variable `CLOUDFLARE_PAGES_PROJECT`: the project's name, as in
-     `<name>.pages.dev`.
+     `dash.cloudflare.com/` in the dashboard's address while the Worker is open.
 4. Leave **Web Analytics** off. The site's `_headers` allows no script from anywhere else,
    so anything a proxy tried to inject wouldn't run anyway.
 
-The site is then at `https://<project>.pages.dev`. To add a domain later, use the project's
-**Custom domains**: no page needs changing, as every link is relative. Only `404.html`,
-which Cloudflare serves for any missing address, links from the root, which is where Pages
-always puts a site.
+The site is then at the Worker's address. To add a domain later, use the Worker's **Settings ›
+Domains & Routes**: no page needs changing, as every link is relative, and publishing leaves
+the domain alone. Only `404.html`, which Cloudflare serves for any missing address, links from
+the root, which is where the Worker serves the site.
 
-To publish between releases, such as a fix to the docs, build and upload by hand with Node
-installed:
+To publish between releases, such as a fix to the docs, build and publish by hand with Node
+installed; Wrangler asks you to sign in to Cloudflare the first time:
 
 ```sh
 python3 site/build.py
-npx wrangler pages deploy site/dist --project-name=<project> --branch=<production branch>
+npx wrangler deploy --config site/wrangler.toml
 ```
 
 That publishes the docs as they are where you run it; on `main`, they may describe what

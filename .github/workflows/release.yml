@@ -7,7 +7,7 @@ name: Release
 # three places the release checklist names, a final release needs its notes, and CI must
 # pass on the tagged commit first. The image doesn't wait for the apps, and the apps don't
 # wait for each other: the macOS runner can queue for a long time. Once both apps are on a
-# final release, the website (site/) built from the tag goes to Cloudflare Pages.
+# final release, the website (site/) built from the tag goes to Cloudflare.
 
 on:
   push:
@@ -212,10 +212,10 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" windows-app/*
           gh release view "$GITHUB_REF_NAME" --json url,assets --jq '.url, .assets[].name'
 
-  # Publishes the website, site/, built from the tagged commit, to its Cloudflare Pages
-  # project once both apps are on the release, as its Download buttons and links fetch this
-  # version's files from it. Not for a pre-release, which GitHub's latest release leaves
-  # out. Needs two secrets and a variable in the `release` environment: see Publishing in
+  # Publishes the website, site/, built from the tagged commit, to the Cloudflare Worker that
+  # serves it (site/wrangler.toml) once both apps are on the release, as its Download buttons
+  # and links fetch this version's files from it. Not for a pre-release, which GitHub's latest
+  # release leaves out. Needs two secrets in the `release` environment: see Publishing in
   # site/README.md. The release doesn't wait for it; if it fails, fix what it says and re-run
   # this job.
   website:
@@ -229,42 +229,34 @@ jobs:
     permissions:
       contents: read
     env:
-      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
       # Wrangler reports how it's used to Cloudflare unless told not to.
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build it and check its links
         run: python3 site/build.py
-      - name: Find the project's production branch
-        id: project
+      - name: Find the Worker that serves it
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           missing=()
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing+=("the CLOUDFLARE_API_TOKEN secret")
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing+=("the CLOUDFLARE_ACCOUNT_ID secret")
-          [ -n "$PROJECT" ] || missing+=("the CLOUDFLARE_PAGES_PROJECT variable")
-          for setting in "${missing[@]}"; do
-            echo "::error::Set $setting in the release environment; see Publishing in site/README.md."
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing+=(CLOUDFLARE_API_TOKEN)
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing+=(CLOUDFLARE_ACCOUNT_ID)
+          for secret in "${missing[@]}"; do
+            echo "::error::Set the $secret secret in the release environment; see Publishing in site/README.md."
           done
           [ ${#missing[@]} -eq 0 ] || exit 1
-          # Only a deployment to that branch goes live; any other is a preview, and a tag
-          # has no branch for Wrangler to go by.
+          # Publishing to a Worker the account doesn't have would make a new one, at another
+          # address, and look as if it had worked.
+          WORKER=$(python3 -c 'import tomllib; print(tomllib.load(open("site/wrangler.toml", "rb"))["name"])')
           if ! answer=$(curl -sS --fail-with-body \
               -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"); then
-            why=$(jq -r '[.errors[]?.message] | join("; ")' <<< "$answer" 2> /dev/null || true)
-            echo "::error::Couldn't look up the Pages project \"$PROJECT\" at Cloudflare${why:+: $why}. Check the secrets and the variable; see Publishing in site/README.md."
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers/$WORKER"); then
+            why=$(jq -r '[.errors[]?.message | rtrimstr(".")] | join("; ")' <<< "$answer" 2> /dev/null || true)
+            echo "::error::Couldn't find the Worker \"$WORKER\" at Cloudflare${why:+: $why}. Check that both secrets are for the account it's in, and that the token may edit Workers; see Publishing in site/README.md."
             exit 1
           fi
-          BRANCH=$(jq -r '.result.production_branch // empty' <<< "$answer")
-          if [ -z "$BRANCH" ]; then
-            echo "::error::Cloudflare didn't say which branch of \"$PROJECT\" is its production branch."
-            exit 1
-          fi
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -273,7 +265,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          BRANCH: ${{ steps.project.outputs.branch }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -286,7 +277,7 @@ jobs:
           fi
           # Wrangler is Cloudflare's own tool; a set version, so a release never brings in a
           # new one unseen.
-          npx --yes wrangler@4.177.0 pages deploy site/dist --project-name="$PROJECT" --branch="$BRANCH"
+          npx --yes wrangler@4.177.0 deploy --config site/wrangler.toml
 
   # Each platform builds natively on its own runner (emulating ARM to compile Rust is very
   # slow), checks the image starts and reports healthy, then pushes it by digest only.

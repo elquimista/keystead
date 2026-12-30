@@ -1,0 +1,15 @@
+# Where the website is published: the Cloudflare Worker that serves site/dist, with no code of
+# its own. The release workflow publishes with this, and so can you: see Publishing in README.md.
+
+# The Worker's name in Cloudflare. Another name would make a new Worker, at another address.
+name = "keystead"
+compatibility_date = "2026-12-17"
+
+# Keeps its address on workers.dev. A domain of its own is added in Cloudflare's dashboard, and
+# publishing leaves it alone as long as there are no routes here.
+workers_dev = true
+
+[assets]
+directory = "./dist"
+# 404.html for any missing address; without this, an empty page.
+not_found_handling = "404-page"

@@ -687,7 +687,7 @@ def build():
         text = render_page(page, ordered, layout, partials)
         # 404.html is served for any missing address, at any depth, so its links can't be
         # relative: it alone assumes the site is at the root of its domain, as it always is
-        # on Cloudflare Pages.
+        # at Cloudflare.
         if page.key != "404":
             text = relative_links(text, page.url)
         page.out.parent.mkdir(parents=True, exist_ok=True)

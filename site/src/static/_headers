@@ -1,4 +1,4 @@
-# Cloudflare Pages sends these with every file. The site loads nothing from anywhere else,
+# Cloudflare sends these with every file. The site loads nothing from anywhere else,
 # runs no inline script or style, and needs no cookies.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
