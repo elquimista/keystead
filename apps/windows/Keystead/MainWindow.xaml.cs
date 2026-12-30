@@ -265,16 +265,29 @@ public partial class MainWindow : Window
             : deleted == 1 ? "Search 1 deleted login" : $"Search {deleted:N0} deleted logins";
     }
 
-    /// What was just done, floating over the window's foot while it lasts.
+    /// The notice shown, as the model counts them.
+    private int noticeShown;
+
+    /// What was just done, floating over the window's foot while it lasts. Each rises in, so
+    /// copying the same again shows that it did.
     private void ShowNotice()
     {
         var shown = model.Phase == Phase.Unlocked && model.Notice.Length > 0;
-        if (shown && NoticeToast.Visibility != Visibility.Visible && Animates)
+        if (shown && model.NoticeCount != noticeShown && Animates)
         {
             RiseIn(NoticeToast, 12);
         }
+        noticeShown = model.NoticeCount;
         NoticeToast.Visibility = Visible(shown);
         NoticeText.Text = model.Notice;
+        var (glyph, brush) = model.NoticeKind switch
+        {
+            NoticeKind.Refusal => ("\uE7BA", "SystemFillColorCautionBrush"),
+            NoticeKind.Busy => ("\uE8C8", "TextFillColorSecondaryBrush"),
+            _ => ("\uE930", "SystemFillColorSuccessBrush"),
+        };
+        NoticeGlyph.Text = glyph;
+        NoticeGlyph.SetResourceReference(ForegroundProperty, brush);
     }
 
     private async void SyncNowClicked(object sender, RoutedEventArgs e)
@@ -529,9 +542,8 @@ public partial class MainWindow : Window
         }
     }
 
-    /// The window's shortcuts. Copying and opening follow KeePass's, which Windows users of
-    /// password managers know: Ctrl+C the password, Ctrl+B the username, Ctrl+T the
-    /// one-time code, Ctrl+U opens the website and Ctrl+Shift+U copies its address.
+    /// The window's shortcuts. `CopyKeys` has the ones that copy, KeePass's as Ctrl+U is, which
+    /// opens the website.
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         var control = Keyboard.Modifiers == ModifierKeys.Control;
@@ -679,6 +691,7 @@ public partial class MainWindow : Window
             }
             SearchBox.Focus();
             SearchBox.SelectAll();
+            searchSelectedToTypeOver = SearchBox.SelectionLength > 0;
             e.Handled = true;
         }
         else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
@@ -686,38 +699,42 @@ public partial class MainWindow : Window
             _ = model.SyncAsync();
             e.Handled = true;
         }
-        else if (e.Key == Key.U && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)
-            && model.ShowsLogins && model.Selected is not null)
+        else if (control && e.Key == Key.U && model.ShowsLogins)
         {
-            _ = model.CopyAsync(DetailKind.Website);
+            model.OpenWebsite();
             e.Handled = true;
         }
-        else if (control && model.ShowsLogins && model.Selected is not null)
+        // Enter's copy from the list and the search only (`EnterCopies`): elsewhere it presses
+        // the button that has the keyboard.
+        else if (model.ShowsLogins && !CopyKeys.IsEnter(e) && CopyKeys.Asked(e) is { } what
+            && !(CopyKeys.CopiesText(e) && !(SearchBox.IsKeyboardFocused && searchSelectedToTypeOver && model.Selected is not null)))
         {
-            // Text selected in a box copies as text does.
-            if (e.Key == Key.C && Keyboard.FocusedElement is TextBox { SelectionLength: > 0 })
-            {
-                return;
-            }
-            e.Handled = true;
-            switch (e.Key)
-            {
-                case Key.C:
-                    _ = model.CopyPasswordAsync();
-                    break;
-                case Key.B:
-                    _ = model.CopyAsync(DetailKind.Username);
-                    break;
-                case Key.T:
-                    _ = model.CopyAsync(DetailKind.OneTimeCode);
-                    break;
-                case Key.U:
-                    model.OpenWebsite();
-                    break;
-                default:
-                    e.Handled = false;
-                    break;
-            }
+            Copy(what, e);
+        }
+    }
+
+    /// Ctrl+F selected what was searched for, to type over it: Ctrl+C copies the login found,
+    /// not those letters, until you select some yourself.
+    private bool searchSelectedToTypeOver;
+
+    private void SearchSelectionChanged(object sender, RoutedEventArgs e) => searchSelectedToTypeOver = false;
+
+    /// Copies once, however long the keys are held.
+    private void Copy(QuickCopy what, KeyEventArgs e)
+    {
+        e.Handled = true;
+        if (!e.IsRepeat)
+        {
+            _ = model.CopyAsync(what);
+        }
+    }
+
+    /// Enter in the list or the search, with Shift, Alt or Ctrl as in quick search.
+    private void EnterCopies(KeyEventArgs e)
+    {
+        if (CopyKeys.IsEnter(e) && CopyKeys.Asked(e) is { } what)
+        {
+            Copy(what, e);
         }
     }
 
@@ -1387,8 +1404,12 @@ public partial class MainWindow : Window
     /// letters and Enter copy one, or opens the first person or group found with no login.
     private void SearchKeyDown(object sender, KeyEventArgs e)
     {
-        switch (e.Key)
+        switch (CopyKeys.IsEnter(e) ? Key.Enter : e.Key)
         {
+            case Key.A when Keyboard.Modifiers == ModifierKeys.Control:
+                // Selected by you, even if it was already.
+                searchSelectedToTypeOver = false;
+                break;
             case Key.Escape when SearchBox.Text.Length > 0:
                 model.Search = "";
                 if (model.IsDeletedPage)
@@ -1407,12 +1428,12 @@ public partial class MainWindow : Window
                 if (model.OpenFirstFound())
                 {
                     ShowTeamSelection();
+                    e.Handled = true;
                 }
                 else
                 {
-                    _ = model.CopyPasswordAsync();
+                    EnterCopies(e);
                 }
-                e.Handled = true;
                 break;
         }
     }
@@ -1450,18 +1471,15 @@ public partial class MainWindow : Window
 
     private void LoginListKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (CopyKeys.IsEnter(e) && model.PickedFound is { } found)
         {
-            if (model.PickedFound is { } found)
-            {
-                model.OpenFound(found);
-                ShowTeamSelection();
-            }
-            else
-            {
-                _ = model.CopyPasswordAsync();
-            }
+            model.OpenFound(found);
+            ShowTeamSelection();
             e.Handled = true;
+        }
+        else
+        {
+            EnterCopies(e);
         }
     }
 

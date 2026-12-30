@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Shell;
 
 namespace Keystead;
@@ -24,6 +25,7 @@ public partial class MainWindow
 
     private void StartTitleBar()
     {
+        SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(NoMenuForAlt);
         TitleText.Text = AppIdentity.Name;
         ApplyTitleBar();
         SystemParameters.StaticPropertyChanged += (_, e) =>
@@ -37,6 +39,17 @@ public partial class MainWindow
         DpiChanged += (_, _) => FitFrame();
         Activated += (_, _) => TitleText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
         Deactivated += (_, _) => TitleText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
+    }
+
+    /// Alt or F10 on its own opens a window's menu bar, whose next key is a menu's. There's none
+    /// here to see it opened: the shortcut after it, as Ctrl+C, would be lost. Alt+Space still
+    /// opens the window's own menu.
+    private static nint NoMenuForAlt(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        const int SystemCommand = 0x0112;
+        const int KeyMenu = 0xF100;
+        handled |= message == SystemCommand && (wParam & 0xFFF0) == KeyMenu && lParam == 0;
+        return 0;
     }
 
     private void ApplyTitleBar()

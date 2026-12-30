@@ -47,11 +47,11 @@ On Windows, closing the window keeps Keystead running by the clock, so the panel
 | | Mac | Windows |
 | --- | --- | --- |
 | Open quick search | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> |
-| Copy the password | <kbd>Return</kbd> | <kbd>Enter</kbd> |
-| Copy the username | <kbd>⇧</kbd><kbd>Return</kbd> | <kbd>Shift</kbd><kbd>Enter</kbd> |
-| Copy the one-time code | <kbd>⌥</kbd><kbd>Return</kbd> | <kbd>Alt</kbd><kbd>Enter</kbd> |
+| Copy the password | <kbd>Return</kbd> | <kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>C</kbd> |
+| Copy the username | <kbd>⇧</kbd><kbd>Return</kbd> | <kbd>Shift</kbd><kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>B</kbd> |
+| Copy the one-time code | <kbd>⌥</kbd><kbd>Return</kbd> | <kbd>Alt</kbd><kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>T</kbd> |
 | Copy the field it was found by | <kbd>⌘</kbd><kbd>Return</kbd> | <kbd>Ctrl</kbd><kbd>Enter</kbd> |
-| Copy the website | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Return</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd> |
+| Copy the website | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Return</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd> or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>U</kbd> |
 | Close | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ### In the main window
@@ -59,9 +59,10 @@ On Windows, closing the window keeps Keystead running by the clock, so the panel
 | | Mac | Windows |
 | --- | --- | --- |
 | Copy the password | <kbd>⌘</kbd><kbd>C</kbd> or <kbd>Return</kbd> | <kbd>Ctrl</kbd><kbd>C</kbd> or <kbd>Enter</kbd> |
-| Copy the username | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | <kbd>Ctrl</kbd><kbd>B</kbd> |
-| Copy the one-time code | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> | <kbd>Ctrl</kbd><kbd>T</kbd> |
-| Copy the website's address | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>U</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>U</kbd> |
+| Copy the username | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | <kbd>Ctrl</kbd><kbd>B</kbd> or <kbd>Shift</kbd><kbd>Enter</kbd> |
+| Copy the one-time code | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> | <kbd>Ctrl</kbd><kbd>T</kbd> or <kbd>Alt</kbd><kbd>Enter</kbd> |
+| Copy the website's address | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>U</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>U</kbd> or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd> |
+| Copy the field a search found it by | — | <kbd>Ctrl</kbd><kbd>Enter</kbd> |
 | Open the website | — | <kbd>Ctrl</kbd><kbd>U</kbd> |
 | Search | <kbd>⌘</kbd><kbd>F</kbd> | <kbd>Ctrl</kbd><kbd>F</kbd> |
 | New login | <kbd>⌘</kbd><kbd>N</kbd> | <kbd>Ctrl</kbd><kbd>N</kbd> |
@@ -73,4 +74,4 @@ On Windows, closing the window keeps Keystead running by the clock, so the panel
 | Lock | — | <kbd>Ctrl</kbd><kbd>L</kbd> |
 | Go to All Logins … Groups | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>8</kbd> | — |
 
-On Windows the shortcuts follow KeePass's, which Windows users of password managers know.
+On Windows the shortcuts follow KeePass's, which Windows users of password managers know, and copy the same things in the window, quick search and the panel. <kbd>Enter</kbd>'s work in the window's list and its search.

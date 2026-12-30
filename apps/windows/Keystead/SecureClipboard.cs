@@ -35,8 +35,11 @@ internal sealed partial class SecureClipboard
     private HwndSource? owner;
     /// Our last copy was a secret, not cleared yet.
     private bool holdsSecret;
-    /// Counts copies, so one still waiting for the clipboard gives way to a newer one, and to
-    /// locking.
+    /// Counts the copies asked for, in turn. One gives way to any asked for after it, and to
+    /// locking: decrypting a password can take longer than a username asked for next, and
+    /// would land on top of it.
+    private int asked;
+    /// The turn of the newest one that got as far as the clipboard.
     private int latest;
 
     public SecureClipboard()
@@ -47,14 +50,23 @@ internal sealed partial class SecureClipboard
     /// Copies a secret. Returns null once it's on the clipboard, or what to say if another app
     /// kept the clipboard: nothing was copied then. Empty if it gave way to a newer copy, or
     /// Keystead locked meanwhile: there's nothing to say.
-    public Task<string?> CopyAsync(string secret) => PutAsync(secret, isSecret: true);
+    /// `turn` is its `TakeTurn`, for one asked for earlier; else its turn is now.
+    public Task<string?> CopyAsync(string secret, int? turn = null) => PutAsync(secret, isSecret: true, turn);
 
     /// Copies something that isn't secret, like a username, as it is; returns as `CopyAsync`.
-    public Task<string?> CopyPlainAsync(string text) => PutAsync(text, isSecret: false);
+    public Task<string?> CopyPlainAsync(string text, int? turn = null) => PutAsync(text, isSecret: false, turn);
 
-    private async Task<string?> PutAsync(string text, bool isSecret)
+    /// The turn of a copy whose text is still to come, as a password to decrypt.
+    public int TakeTurn() => ++asked;
+
+    private async Task<string?> PutAsync(string text, bool isSecret, int? turn)
     {
-        var copy = ++latest;
+        var copy = turn ?? TakeTurn();
+        if (copy < latest)
+        {
+            return "";
+        }
+        latest = copy;
         var waited = Stopwatch.StartNew();
         while (!TryPut(text, isSecret))
         {
@@ -82,14 +94,14 @@ internal sealed partial class SecureClipboard
     /// when locking. If another app has it open, it's cleared as soon as that one is done.
     public void ClearNow()
     {
-        latest++;
+        latest = TakeTurn();
         Clear();
     }
 
     /// As `ClearNow`, on quitting, which ends the timer: waits for another app here.
     public void ClearBeforeQuitting()
     {
-        latest++;
+        latest = TakeTurn();
         timer.Stop();
         var waited = Stopwatch.StartNew();
         while (!TryClear() && waited.Elapsed < Patience)

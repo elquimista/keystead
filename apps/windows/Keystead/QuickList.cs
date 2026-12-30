@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using Keystead.Core;
 
 namespace Keystead;
@@ -15,6 +16,35 @@ internal enum QuickCopy
     Field,
     /// Ctrl+Shift+Enter: its website's address, as the Mac's ⇧⌘Return copies its URL.
     Website,
+}
+
+/// The keys that copy, the same ones in the main window, quick search and the notification-area
+/// panel. Enter's are the Mac app's; the others KeePass's, which Windows users of password
+/// managers know.
+internal static class CopyKeys
+{
+    public static QuickCopy? Asked(KeyEventArgs e) =>
+        Asked(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
+
+    internal static QuickCopy? Asked(Key key, ModifierKeys modifiers) => (key, modifiers) switch
+    {
+        (Key.C, ModifierKeys.Control) => QuickCopy.Password,
+        (Key.B, ModifierKeys.Control) => QuickCopy.Username,
+        (Key.T, ModifierKeys.Control) => QuickCopy.OneTimeCode,
+        (Key.U, ModifierKeys.Control | ModifierKeys.Shift) => QuickCopy.Website,
+        (Key.Enter, ModifierKeys.None) => QuickCopy.Password,
+        (Key.Enter, ModifierKeys.Shift) => QuickCopy.Username,
+        (Key.Enter, ModifierKeys.Alt) => QuickCopy.OneTimeCode,
+        (Key.Enter, ModifierKeys.Control) => QuickCopy.Field,
+        (Key.Enter, ModifierKeys.Control | ModifierKeys.Shift) => QuickCopy.Website,
+        _ => null,
+    };
+
+    public static bool IsEnter(KeyEventArgs e) => (e.Key == Key.System ? e.SystemKey : e.Key) == Key.Enter;
+
+    /// Ctrl+C with text selected in the box with the keyboard: it copies the text, as in any app.
+    public static bool CopiesText(KeyEventArgs e) =>
+        e.Key == Key.C && Keyboard.FocusedElement is TextBox { SelectionLength: > 0 };
 }
 
 /// One login in quick search or the panel: its tile, its name and the line under it with the

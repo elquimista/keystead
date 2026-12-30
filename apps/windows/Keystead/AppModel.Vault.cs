@@ -275,13 +275,19 @@ internal sealed partial class AppModel
         private set => Set(ref archivedNote, value);
     }
 
-    /// What was just done, as copying, floating over the window's foot while it lasts.
+    /// What was just done, as copying, floating over the window's foot while it lasts; or why
+    /// a shortcut had nothing to copy.
     private string notice = "";
     public string Notice
     {
         get => notice;
         private set => Set(ref notice, value);
     }
+
+    public NoticeKind NoticeKind { get; private set; }
+
+    /// Counts what was noted, so the same again, as a password copied twice, shows again.
+    public int NoticeCount { get; private set; }
 
     private string syncStatus = "";
     public string SyncStatus
@@ -966,25 +972,64 @@ internal sealed partial class AppModel
 
     public Task<string?> CopyAsync(DetailRow row) => CopyAsync(row.Kind, row.FieldName);
 
+    /// Copies what a shortcut asks for, of the selected login (see `CopyKeys`). Ctrl+Enter's
+    /// is the field the search found it by.
+    public Task<string?> CopyAsync(QuickCopy what)
+    {
+        if (what != QuickCopy.Field || selected is not { } login)
+        {
+            return CopyAsync(QuickCopies.Kind(what));
+        }
+        return new SearchHighlight(login.Item, Search).Field is { } field
+            ? CopyAsync(DetailKind.Field, field)
+            : Task.FromResult<string?>(Refused("Ctrl+Enter copies the field a search found a login by."));
+    }
+
     /// Copies from the selected login; what went wrong, if something did.
     public async Task<string?> CopyAsync(DetailKind kind, string? field = null)
     {
         KeepSelected();
-        return selected is { } login ? await CopyAsync(login.Item, kind, field) : null;
+        return selected is { } login ? await CopyAsync(login.Item, kind, field)
+            : Refused(HasSeveral ? "Several logins are selected. Select one to copy from it." : "Select a login to copy from it.");
     }
 
     /// Copies from any login, as quick search and the notification-area panel do: the
-    /// selected one's are copied the same way. Returns what went wrong, if something did, also
-    /// shown in the window.
+    /// selected one's are copied the same way. Returns why nothing was copied, if so, also
+    /// shown in the window; empty if a newer copy went ahead of it, or Keystead locked.
     public async Task<string?> CopyAsync(ItemSummary item, DetailKind kind, string? field = null)
     {
         if (source is not { } from)
         {
-            return null;
+            return "";
         }
-        string? Problem(string text)
+        var turn = clipboard.TakeTurn();
+        copyAsked = turn;
+        var copying = CopyAsync(item, kind, field, from, turn);
+        // A password can have to wait, as while a change is being saved: it's not there to paste
+        // yet, so the window doesn't leave the last copy's notice up meanwhile.
+        if (await Task.WhenAny(copying, Task.Delay(TimeSpan.FromMilliseconds(300))) != copying
+            && copyAsked == turn && source == from)
         {
-            Message = text;
+            Note($"Copying from {item.Name}…", NoticeKind.Busy, lasting: null);
+        }
+        return await copying;
+    }
+
+    /// The turn of the last copy asked for.
+    private int copyAsked;
+    /// What the window's message says about a copy that failed, gone once one succeeds.
+    private string? copyProblem;
+
+    private async Task<string?> CopyAsync(ItemSummary item, DetailKind kind, string? field, ILoginSource from, int turn)
+    {
+        // In place of the last copy's notice, which would say this one had worked.
+        string Problem(string text)
+        {
+            if (copyAsked == turn)
+            {
+                Notice = "";
+            }
+            copyProblem = Message = text;
             return text;
         }
         // Copies it, then says so; or returns what kept it from being copied.
@@ -995,10 +1040,19 @@ internal sealed partial class AppModel
                 // Keystead locked while it was being decrypted.
                 return "";
             }
-            if (await (secret ? clipboard.CopyAsync(text) : clipboard.CopyPlainAsync(text)) is { } problem)
+            if (text.Length == 0)
             {
-                return Problem(problem);
+                return Refused($"{item.Name} has no {what}.");
             }
+            if (await (secret ? clipboard.CopyAsync(text, turn) : clipboard.CopyPlainAsync(text, turn)) is { } problem)
+            {
+                return problem.Length == 0 ? "" : Problem(problem);
+            }
+            if (copyProblem is not null && Message == copyProblem)
+            {
+                Message = null;
+            }
+            copyProblem = null;
             Noted($"Copied {the}{what} for {item.Name}.", secret);
             Copied(item, what, secret);
             return null;
@@ -1009,19 +1063,15 @@ internal sealed partial class AppModel
             {
                 case DetailKind.Password when item.SignIn.Length > 0:
                 case DetailKind.Username:
-                    return item.Username.Length == 0
-                        ? Problem($"{item.Name} has no username.")
-                        : await PutAsync(item.Username, "username", secret: false);
+                    return await PutAsync(item.Username, "username", secret: false);
                 case DetailKind.Password:
                     return await PutAsync(await Task.Run(() => from.Password(item.Id)), PasswordWord(item), secret: true);
                 case DetailKind.OneTimeCode:
                     return await Task.Run(() => from.OneTimeCode(item.Id)) is { } code
                         ? await PutAsync(code.Code, "one-time code", secret: true)
-                        : Problem($"{item.Name} has no one-time codes.");
+                        : Refused($"{item.Name} has no one-time codes.");
                 case DetailKind.Website:
-                    return item.Url.Length == 0
-                        ? Problem($"{item.Name} has no website.")
-                        : await PutAsync(item.Url, "website", secret: false);
+                    return await PutAsync(item.Url, "website", secret: false);
                 case DetailKind.Field when field is not null && item.ShownField(field) is { } shown:
                     // Not secret: it stays, as a username does.
                     return await PutAsync(shown, field, secret: false, the: "");
@@ -1032,8 +1082,16 @@ internal sealed partial class AppModel
         }
         catch (Exception error)
         {
-            return Problem(Describe(error));
+            return source == from ? Problem(Describe(error)) : "";
         }
+    }
+
+    /// Says that a shortcut or a button had nothing to copy, where what's copied is said, so
+    /// the last copy's notice doesn't stay and look like this one's.
+    private string Refused(string text)
+    {
+        Note($"{text} Nothing was copied.", NoticeKind.Refusal, TimeSpan.FromSeconds(5));
+        return text;
     }
 
     /// Opens the selected login's website in the default browser.
@@ -1043,9 +1101,14 @@ internal sealed partial class AppModel
         {
             return;
         }
+        if (item.Url.Length == 0)
+        {
+            Note($"{item.Name} has no website.", NoticeKind.Refusal, TimeSpan.FromSeconds(5));
+            return;
+        }
         if (WebsiteUri(item.Url) is not { } uri)
         {
-            Message = item.Url.Length == 0 ? $"{item.Name} has no website." : $"“{item.Url}” isn't a web address.";
+            Message = $"“{item.Url}” isn't a web address.";
             return;
         }
         try
@@ -1087,10 +1150,23 @@ internal sealed partial class AppModel
 
     private void Noted(string text, bool secret)
     {
-        Notice = secret ? $"{text} It clears in 30 seconds." : text;
+        Note(secret ? $"{text} It clears in 30 seconds." : text, NoticeKind.Done,
+            secret ? SecureClipboard.ClearAfter : TimeSpan.FromSeconds(5));
+    }
+
+    /// Shows a notice for as long as it says, or until the next one.
+    private void Note(string text, NoticeKind kind, TimeSpan? lasting)
+    {
         noticeTimer.Stop();
-        noticeTimer.Interval = secret ? SecureClipboard.ClearAfter : TimeSpan.FromSeconds(5);
-        noticeTimer.Start();
+        NoticeKind = kind;
+        NoticeCount++;
+        notice = text;
+        Notify(nameof(Notice));
+        if (lasting is { } time)
+        {
+            noticeTimer.Interval = time;
+            noticeTimer.Start();
+        }
     }
 
     // MARK: Opening and closing

@@ -2,6 +2,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Keystead.Core;
 
@@ -1285,6 +1286,7 @@ internal static class EditCheck
             "Use Windows Hello only goes back to Windows Hello alone");
 
         await CheckClipboardAsync(Check);
+        await CheckCopyKeysAsync(Check);
 
         report(failed ? "Some steps FAILED" : "All steps passed");
         return !failed;
@@ -1504,6 +1506,126 @@ internal static class EditCheck
         {
             SecureClipboard.Patience = usual;
         }
+    }
+
+    /// The keys that copy, what's said when there's nothing to copy, and copies asked for one
+    /// after another.
+    private static async Task CheckCopyKeysAsync(Action<bool, string> check)
+    {
+        const ModifierKeys control = ModifierKeys.Control, shift = ModifierKeys.Shift, alt = ModifierKeys.Alt;
+        QuickCopy?[] asked =
+        [
+            CopyKeys.Asked(Key.C, control), CopyKeys.Asked(Key.Enter, ModifierKeys.None),
+            CopyKeys.Asked(Key.B, control), CopyKeys.Asked(Key.Enter, shift),
+            CopyKeys.Asked(Key.T, control), CopyKeys.Asked(Key.Enter, alt),
+            CopyKeys.Asked(Key.U, control | shift), CopyKeys.Asked(Key.Enter, control | shift),
+            CopyKeys.Asked(Key.Enter, control),
+        ];
+        check(asked.SequenceEqual(new QuickCopy?[] { QuickCopy.Password, QuickCopy.Password, QuickCopy.Username, QuickCopy.Username,
+                QuickCopy.OneTimeCode, QuickCopy.OneTimeCode, QuickCopy.Website, QuickCopy.Website, QuickCopy.Field })
+            && CopyKeys.Asked(Key.C, ModifierKeys.None) is null && CopyKeys.Asked(Key.U, control) is null && CopyKeys.Asked(Key.C, control | shift) is null,
+            "the same keys copy the same things in the window, quick search and the panel");
+
+        var model = new AppModel();
+        await model.ShowDemoAsync();
+        void Pick(params string[] names) => model.SelectRows([.. model.Rows.Where(row => names.Contains(row.Name))]);
+        model.Section = model.Sections.First(entry => entry.Kind == NavKind.AllLogins);
+        Pick("GitHub");
+        async Task<string> CopiedAsync(QuickCopy what)
+        {
+            Clipboard.SetText("before");
+            await model.CopyAsync(what);
+            return Clipboard.GetText();
+        }
+        var password = await CopiedAsync(QuickCopy.Password);
+        check(password is not ("before" or "") && model.Notice == "Copied the password for GitHub. It clears in 30 seconds."
+            && await CopiedAsync(QuickCopy.Username) == model.Selected!.Item.Username && await CopiedAsync(QuickCopy.Website) == model.Selected.Item.Url
+            && await CopiedAsync(QuickCopy.OneTimeCode) is { Length: 6 } && model.Notice.StartsWith("Copied the one-time code for GitHub.", StringComparison.Ordinal),
+            "each copies its own of the selected login, and says which");
+        var noted = model.NoticeCount;
+        await model.CopyAsync(QuickCopy.Username);
+        await model.CopyAsync(QuickCopy.Username);
+        check(model.NoticeCount == noted + 2 && model.NoticeKind == NoticeKind.Done, "the same copied twice is said twice");
+
+        // Nothing to copy: said in place of the last copy's notice, which would look like this one's.
+        Pick("Cloudflare");
+        await model.CopyAsync(QuickCopy.Username);
+        var kept = await CopiedAsync(QuickCopy.OneTimeCode);
+        check(kept == "before" && model.Notice == "Cloudflare has no one-time codes. Nothing was copied." && model.NoticeKind == NoticeKind.Refusal
+            && string.IsNullOrEmpty(model.Message), "a login without a one-time code says so where a copy is said, and not in a message that stays");
+        Pick("Conference room iPad");
+        kept = await CopiedAsync(QuickCopy.Username);
+        check(kept == "before" && model.Notice == "Conference room iPad has no username. Nothing was copied.", "so does one without a username");
+        kept = await CopiedAsync(QuickCopy.Website);
+        check(kept == "before" && model.Notice == "Conference room iPad has no website. Nothing was copied.", "or a website");
+        model.NewLogin();
+        await Settle();
+        model.Editor!.Name = "Door";
+        await model.SaveAsync();
+        kept = await CopiedAsync(QuickCopy.Password);
+        check(model.Selected?.Name == "Door" && kept == "before" && model.Notice == "Door has no password. Nothing was copied.",
+            "one saved without a password doesn't empty the clipboard, and says so");
+        Pick("GitHub", "Cloudflare");
+        kept = await CopiedAsync(QuickCopy.Password);
+        check(kept == "before" && model.Notice == "Several logins are selected. Select one to copy from it. Nothing was copied.", "with several selected, it says to select one");
+        model.Deselect();
+        kept = await CopiedAsync(QuickCopy.Password);
+        check(kept == "before" && model.Notice == "Select a login to copy from it. Nothing was copied.", "and with none, a login");
+
+        // The field a search found it by.
+        model.Search = "bank pin";
+        kept = await CopiedAsync(QuickCopy.Field);
+        check(model.Selected?.Name == "Bank of Example" && kept == "4096" && model.Notice.StartsWith("Copied PIN for", StringComparison.Ordinal),
+            $"Ctrl+Enter copies the field a search found the login by ({model.Notice})");
+        model.Search = "";
+        Pick("GitHub");
+        check(await CopiedAsync(QuickCopy.Field) == "before" && model.NoticeKind == NoticeKind.Refusal, "or says it didn't come up by one");
+
+        // One after another: the last one asked for is what's there to paste.
+        try
+        {
+            DemoLogins.PasswordTakes = TimeSpan.FromMilliseconds(700);
+            Clipboard.SetText("before");
+            var slow = model.CopyAsync(QuickCopy.Password);
+            check(await model.CopyAsync(QuickCopy.Username) is null && await slow == "" && Clipboard.GetText() == model.Selected!.Item.Username
+                && model.Notice == "Copied the username for GitHub.", "a username copied while a password is still coming isn't replaced by it");
+            Clipboard.SetText("before");
+            slow = model.CopyAsync(QuickCopy.Password);
+            await Task.Delay(500);
+            var busy = (model.Notice, model.NoticeKind, Clipboard.GetText());
+            check(await slow is null && busy == ("Copying from GitHub…", NoticeKind.Busy, "before") && Clipboard.GetText() == password
+                && model.NoticeKind == NoticeKind.Done, "a password that takes a moment says it's coming, then that it's there");
+            Clipboard.SetText("before");
+            slow = model.CopyAsync(QuickCopy.Password);
+            await Task.Delay(400);
+            model.Lock();
+            check(await slow == "" && Clipboard.GetText() == "before" && model.Notice.Length == 0, "and doesn't come once Keystead is locked");
+        }
+        finally
+        {
+            DemoLogins.PasswordTakes = TimeSpan.Zero;
+        }
+
+        // A failure's message goes once a copy works.
+        await model.ShowDemoAsync();
+        Pick("GitHub");
+        var usual = SecureClipboard.Patience;
+        try
+        {
+            SecureClipboard.Patience = TimeSpan.FromMilliseconds(100);
+            await model.CopyAsync(QuickCopy.Username);
+            var held = HoldClipboardAsync(500);
+            var said = await model.CopyAsync(QuickCopy.Password);
+            var failed = said?.Length > 0 && model.Message == said && model.Notice.Length == 0;
+            await held;
+            await model.CopyAsync(QuickCopy.Password);
+            check(failed && model.Message is null && model.NoticeKind == NoticeKind.Done, "a copy that failed takes the last one's notice away, and one that works its message");
+        }
+        finally
+        {
+            SecureClipboard.Patience = usual;
+        }
+        model.ClearClipboardBeforeQuitting();
     }
 
     /// Has the clipboard open for so long, on a thread of its own, as another app would. Returns

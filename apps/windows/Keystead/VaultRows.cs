@@ -113,6 +113,15 @@ internal sealed class NavCount : Observable
     public Visibility Visibility => value > 0 ? Visibility.Visible : Visibility.Collapsed;
 }
 
+/// What the window's notice says: something done, as copying; that it's still being done; or
+/// why nothing was.
+internal enum NoticeKind
+{
+    Done,
+    Busy,
+    Refusal,
+}
+
 /// Password health's Ignored heading: a row of the list, before the logins whose every
 /// problem you ignore, that folds them away.
 internal sealed class IgnoredFold(int count)
@@ -377,6 +386,7 @@ internal sealed class DetailRow(DetailKind kind, string label, string text, bool
         DetailKind.Password => "Copy password (Ctrl+C)",
         DetailKind.Username => "Copy username (Ctrl+B)",
         DetailKind.OneTimeCode => "Copy one-time code (Ctrl+T)",
+        DetailKind.Website => "Copy website (Ctrl+Shift+U)",
         _ => $"Copy {Label.ToLowerInvariant()}",
     };
 

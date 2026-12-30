@@ -11,7 +11,8 @@ namespace Keystead;
 /// Quick search, as the Mac's: a box the shortcut opens over any app, a third of the way
 /// down the screen with the pointer. Type to find a login; Enter copies its password and
 /// closes the box, so the app you were in is in front again, ready to paste. Shift+Enter
-/// copies the username, Alt+Enter the one-time code, Ctrl+Enter the field it came up by.
+/// copies the username, Alt+Enter the one-time code, Ctrl+Enter the field it came up by; the
+/// main window's Ctrl+C, Ctrl+B, Ctrl+T and Ctrl+Shift+U work here too (`CopyKeys`).
 /// Clicking elsewhere closes it.
 internal partial class QuickSearchWindow : Window
 {
@@ -228,24 +229,19 @@ internal partial class QuickSearchWindow : Window
             case Key.Escape:
                 Dismiss(giveBack: true);
                 break;
-            case Key.Enter:
+            case Key.Enter when model.Phase == Phase.Locked:
                 e.Handled = true;
-                if (model.Phase == Phase.Locked)
-                {
-                    await LockUnlock.UnlockAsync();
-                    return;
-                }
-                if (list.PickedRow is { } row)
-                {
-                    var modifiers = Keyboard.Modifiers;
-                    await CopyAsync(row, modifiers == (ModifierKeys.Control | ModifierKeys.Shift) ? QuickCopy.Website
-                        : modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
-                        : modifiers.HasFlag(ModifierKeys.Shift) ? QuickCopy.Username
-                        : modifiers.HasFlag(ModifierKeys.Alt) ? QuickCopy.OneTimeCode
-                        : QuickCopy.Password);
-                }
+                await LockUnlock.UnlockAsync();
                 return;
             default:
+                if (model.Phase == Phase.Unlocked && CopyKeys.Asked(e) is { } what && !CopyKeys.CopiesText(e))
+                {
+                    e.Handled = true;
+                    if (!e.IsRepeat && list.PickedRow is { } row)
+                    {
+                        await CopyAsync(row, what);
+                    }
+                }
                 return;
         }
         e.Handled = true;
@@ -260,7 +256,8 @@ internal partial class QuickSearchWindow : Window
     }
 
 
-    /// Closes and copies, as the Mac's does: the app you were in is in front again.
+    /// Copies and closes, as the Mac's does: the app you were in is in front again, with what
+    /// was copied there to paste. If nothing was, it stays, with the alert sound.
     private async Task CopyAsync(QuickRow row, QuickCopy what)
     {
         if (QuickCopies.Refused(row, what))
@@ -268,11 +265,15 @@ internal partial class QuickSearchWindow : Window
             SystemSounds.Beep.Play();
             return;
         }
-        Dismiss(giveBack: true);
-        if (await QuickCopies.CopyAsync(model, row, what) is { Length: > 0 })
+        switch (await QuickCopies.CopyAsync(model, row, what))
         {
-            // Nothing to paste: the window says why, but it may not be showing.
-            SystemSounds.Beep.Play();
+            case null when IsVisible:
+                Dismiss(giveBack: true);
+                break;
+            case { Length: > 0 }:
+                // The window says why, but it may not be showing.
+                SystemSounds.Beep.Play();
+                break;
         }
     }
 }
@@ -293,12 +294,14 @@ internal static class QuickCopies
     };
 
     public static Task<string?> CopyAsync(AppModel model, QuickRow row, QuickCopy what, string? field = null) =>
-        model.CopyAsync(row.Item, what switch
-        {
-            QuickCopy.Username => DetailKind.Username,
-            QuickCopy.OneTimeCode => DetailKind.OneTimeCode,
-            QuickCopy.Field => DetailKind.Field,
-            QuickCopy.Website => DetailKind.Website,
-            _ => DetailKind.Password,
-        }, what == QuickCopy.Field ? field ?? row.Found.Field : null);
+        model.CopyAsync(row.Item, Kind(what), what == QuickCopy.Field ? field ?? row.Found.Field : null);
+
+    public static DetailKind Kind(QuickCopy what) => what switch
+    {
+        QuickCopy.Username => DetailKind.Username,
+        QuickCopy.OneTimeCode => DetailKind.OneTimeCode,
+        QuickCopy.Field => DetailKind.Field,
+        QuickCopy.Website => DetailKind.Website,
+        _ => DetailKind.Password,
+    };
 }

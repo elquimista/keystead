@@ -1025,7 +1025,7 @@
                     <Grid Margin="0,0,40,0">
                     <TextBox WindowChrome.IsHitTestVisibleInChrome="True" x:Name="SearchBox" Padding="10,5,6,6" local:SearchGlyph.Shown="True"
                              Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
-                             TextChanged="SearchChanged" PreviewKeyDown="SearchKeyDown"
+                             TextChanged="SearchChanged" SelectionChanged="SearchSelectionChanged" PreviewKeyDown="SearchKeyDown"
                              AutomationProperties.Name="Search" />
                     <TextBlock x:Name="SearchHint" Text="Search" IsHitTestVisible="False"
                                Margin="12,0,0,0" VerticalAlignment="Center"
@@ -2828,8 +2828,8 @@
 
         <!-- Why something failed, or what to know about it. -->
         <!-- What was just done, as copying, floating over the window's foot as the Mac's notice
-             does, and gone after a few seconds, or with the clipboard after 30; the pointer
-             goes through it to what's under. -->
+             does, and gone after a few seconds, or with the clipboard after 30; or why there was
+             nothing to copy. The pointer goes through it to what's under. -->
         <Border x:Name="NoticeToast" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                 Margin="24,0,24,18" MaxWidth="560" Padding="12,8,16,8" CornerRadius="8" BorderThickness="1"
                 IsHitTestVisible="False" Visibility="Collapsed"
@@ -2839,9 +2839,8 @@
                 <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.16" />
             </Border.Effect>
             <DockPanel>
-                <TextBlock Text="&#xE930;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                           Margin="0,0,10,0" VerticalAlignment="Center"
-                           Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                <TextBlock x:Name="NoticeGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                           Margin="0,0,10,0" VerticalAlignment="Center" />
                 <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" />
             </DockPanel>
         </Border>

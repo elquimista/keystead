@@ -946,7 +946,14 @@ internal sealed class DemoLogins : ILoginSource
         }
     }
 
-    public string Password(string itemId) => Details(itemId).Password;
+    /// How long a password takes, as when it waits for a change being saved; for `--editcheck`.
+    internal static TimeSpan PasswordTakes { get; set; }
+
+    public string Password(string itemId)
+    {
+        Thread.Sleep(PasswordTakes);
+        return Details(itemId).Password;
+    }
 
     public LoginDetails Details(string itemId)
     {

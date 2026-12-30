@@ -67,9 +67,17 @@ scroll under a line over Lock, as in Windows 11's navigation view.
   do, and apps before 0.45.0 keep them without showing them.
 - Shortcuts follow KeePass's, which Windows users of password managers know: Ctrl+C copies
   the password, Ctrl+B the username, Ctrl+T the one-time code, Ctrl+U opens the
-  website and Ctrl+Shift+U copies its address, as KeePass's Copy URL; Enter or a
-  double-click copies the password too. Ctrl+F searches, F5 syncs and
-  Ctrl+L locks.
+  website and Ctrl+Shift+U copies its address, as KeePass's Copy URL. Ctrl+F searches, F5
+  syncs and Ctrl+L locks.
+- **The keys that copy** are the same in the window, quick search and the notification-area
+  panel (`CopyKeys` in `QuickList.cs`): those above, and Enter for the password, Shift+Enter the
+  username, Alt+Enter the one-time code, Ctrl+Enter the field a search found the login by and
+  Ctrl+Shift+Enter the website, as the Mac's Return does; in the window, Enter's work in the
+  list and the search. Text you select in a box copies as text; what Ctrl+F selects there, to
+  type over, doesn't. The last copy asked for is what's on the clipboard, even if a password
+  asked for before it takes longer to decrypt. The notice at the window's foot says each copy,
+  the same one twice too, that one is still coming, or why nothing was copied: the login has no
+  such value, or several are selected.
 - **Searching**, as on the Mac (`AppModel.Searching.cs`): a search looks in All logins,
   wherever it's started, and clearing it (Escape) goes back there, to the login that was
   selected. Started in People or Groups, it finds those too, above the logins: people by name

@@ -13,7 +13,7 @@ namespace Keystead;
 /// without opening the window. You head it; before anything is typed, the logins you copied
 /// lately come first, then the rest. The arrows or the pointer pick a login, which shows
 /// buttons to copy its username, password or one-time code, and the field it came up by;
-/// Enter, Shift+Enter, Alt+Enter and Ctrl+Enter copy them as in quick search, a click copies
+/// the keys that copy are quick search's and the main window's (`CopyKeys`), a click copies
 /// its password, and a right-click has them all, every field and Open in Keystead. Each copy
 /// closes it, so the app you were in is in front again; opened again, it starts afresh, and
 /// the row of what was just copied says so, with the seconds until the clipboard clears.
@@ -240,24 +240,23 @@ internal partial class PanelWindow : Window
                     Close(giveBack: true);
                 }
                 break;
-            case Key.Enter:
+            case Key.L when model.Phase == Phase.Unlocked && Keyboard.Modifiers == ModifierKeys.Control:
+                // As the Lock button says.
+                model.Lock();
+                break;
+            case Key.Enter when model.Phase == Phase.Locked:
                 e.Handled = true;
-                if (model.Phase == Phase.Locked)
-                {
-                    await LockUnlock.UnlockAsync();
-                    return;
-                }
-                if (list.PickedRow is { } row)
-                {
-                    var modifiers = Keyboard.Modifiers;
-                    await CopyAsync(row, modifiers == (ModifierKeys.Control | ModifierKeys.Shift) ? QuickCopy.Website
-                        : modifiers.HasFlag(ModifierKeys.Control) ? QuickCopy.Field
-                        : modifiers.HasFlag(ModifierKeys.Shift) ? QuickCopy.Username
-                        : modifiers.HasFlag(ModifierKeys.Alt) ? QuickCopy.OneTimeCode
-                        : QuickCopy.Password);
-                }
+                await LockUnlock.UnlockAsync();
                 return;
             default:
+                if (model.Phase == Phase.Unlocked && CopyKeys.Asked(e) is { } what && !CopyKeys.CopiesText(e))
+                {
+                    e.Handled = true;
+                    if (!e.IsRepeat && list.PickedRow is { } row)
+                    {
+                        await CopyAsync(row, what);
+                    }
+                }
                 return;
         }
         e.Handled = true;
@@ -356,7 +355,7 @@ internal partial class PanelWindow : Window
         });
     }
 
-    /// Closes and copies, as quick search does: the app you were in is in front again.
+    /// Copies and closes, as quick search does: the app you were in is in front again.
     private async Task CopyAsync(QuickRow row, QuickCopy what, string? field = null)
     {
         if (field is null && QuickCopies.Refused(row, what))
@@ -364,11 +363,15 @@ internal partial class PanelWindow : Window
             SystemSounds.Beep.Play();
             return;
         }
-        Close(giveBack: true);
-        if (await QuickCopies.CopyAsync(model, row, what, field) is { Length: > 0 })
+        switch (await QuickCopies.CopyAsync(model, row, what, field))
         {
-            // Nothing to paste: the window says why, but it may not be showing.
-            SystemSounds.Beep.Play();
+            case null when IsVisible:
+                Close(giveBack: true);
+                break;
+            case { Length: > 0 }:
+                // The window says why, but it may not be showing.
+                SystemSounds.Beep.Play();
+                break;
         }
     }
 
