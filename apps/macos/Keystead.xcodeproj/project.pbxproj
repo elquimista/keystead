@@ -6,10 +6,36 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		4B5E00000000000000000602 /* Rust core */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 4B5E00000000000000000803 /* Build configuration list for PBXAggregateTarget "Rust core" */;
+			buildPhases = (
+				4B5E00000000000000000701 /* Build Rust core */,
+			);
+			dependencies = (
+			);
+			name = "Rust core";
+			packageProductDependencies = (
+			);
+			productName = "Rust core";
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		4B5E00000000000000000101 /* KeysteadCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B5E00000000000000000102 /* KeysteadCore.xcframework */; };
 		4B5E00000000000000000103 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 4B5E00000000000000000A02 /* Sparkle */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4B5E00000000000000000603 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4B5E00000000000000000901 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4B5E00000000000000000602;
+			remoteInfo = "Rust core";
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		4B5E00000000000000000001 /* Keystead.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Keystead.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -79,7 +105,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4B5E00000000000000000802 /* Build configuration list for PBXNativeTarget "Keystead" */;
 			buildPhases = (
-				4B5E00000000000000000701 /* Build Rust core */,
 				4B5E00000000000000000702 /* Sources */,
 				4B5E00000000000000000401 /* Frameworks */,
 				4B5E00000000000000000703 /* Resources */,
@@ -88,6 +113,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				4B5E00000000000000000604 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				4B5E00000000000000000301 /* Keystead */,
@@ -113,6 +139,9 @@
 					4B5E00000000000000000601 = {
 						CreatedOnToolsVersion = 26.3;
 					};
+					4B5E00000000000000000602 = {
+						CreatedOnToolsVersion = 26.3;
+					};
 				};
 			};
 			buildConfigurationList = 4B5E00000000000000000801 /* Build configuration list for PBXProject "Keystead" */;
@@ -133,6 +162,7 @@
 			projectRoot = "";
 			targets = (
 				4B5E00000000000000000601 /* Keystead */,
+				4B5E00000000000000000602 /* Rust core */,
 			);
 		};
 /* End PBXProject section */
@@ -162,6 +192,8 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(SRCROOT)/Frameworks/KeysteadCore.xcframework",
+				"$(SRCROOT)/Keystead/Generated/keystead_ffi.swift",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -197,6 +229,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4B5E00000000000000000604 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4B5E00000000000000000602 /* Rust core */;
+			targetProxy = 4B5E00000000000000000603 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		4B5E00000000000000000811 /* Debug */ = {
@@ -234,6 +274,24 @@
 			};
 			name = Release;
 		};
+		4B5E00000000000000000831 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		4B5E00000000000000000832 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -251,6 +309,15 @@
 			buildConfigurations = (
 				4B5E00000000000000000821 /* Debug */,
 				4B5E00000000000000000822 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4B5E00000000000000000803 /* Build configuration list for PBXAggregateTarget "Rust core" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B5E00000000000000000831 /* Debug */,
+				4B5E00000000000000000832 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

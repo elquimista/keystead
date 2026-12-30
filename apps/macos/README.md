@@ -573,7 +573,9 @@ account back on a new Mac with a Recovery Kit.
 Requirements: Xcode 16 or later, and Rust with both Mac targets
 (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
 
-Build the Rust core once after cloning. Xcode then rebuilds it as part of every build:
+Build the Rust core once after cloning. Xcode then rebuilds it as part of every build, in a
+target of its own ("Rust core") that the app's waits for, so the app always gets the core as
+it is now:
 
 ```sh
 scripts/build-core.sh
