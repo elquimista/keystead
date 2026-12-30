@@ -565,9 +565,11 @@ no runner with that label is online, the job waits for one, for up to 24 hours. 
 are always built on GitHub's runner.
 
 The Mac needs Xcode and Rust (rustup's or Homebrew's `rustup`; the job finds either, on the
-PATH or not). Use the Xcode the app should be released with: GitHub's `macos-15` runner
-builds with 16.4 unless told otherwise, and on macOS 26 an app built with Xcode 26 takes on
-that system's new look. The job's log says which it used. To add the Mac, open **Settings**
+PATH or not). The app is built with the same Xcode there as on GitHub's runner, 26.3, as that
+decides whether it takes on macOS 26's new look: `XCODE` in the
+[macOS workflow](.github/workflows/macos.yml) says which. Install it in `/Applications`, under
+any name. A Mac with only another Xcode 26 builds with that and warns; one without any stops
+the job. The job's log says which it used. To add the Mac, open **Settings**
 › **Actions** › **Runners** › **New self-hosted runner** and follow the steps there, with
 `--labels keystead-mac --ephemeral` after `./config.sh …`: it then takes one job and is
 removed.

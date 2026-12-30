@@ -46,6 +46,9 @@ jobs:
         working-directory: apps/macos
     env:
       APP: build/DerivedData/Build/Products/Release/Keystead.app
+      # What the app is built with, wherever it's built: it decides how the app looks on
+      # macOS 26 and later. GitHub's runner would take 16.4 by itself.
+      XCODE: "26.3"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Not for a release: the app that's signed and published is built from the tagged
@@ -53,6 +56,32 @@ jobs:
       # one's own, whose ~/.cargo it would clean up.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: ${{ !inputs.publish && runner.environment == 'github-hosted' }}
+      # GitHub's Macs have several, and a Mac of one's own perhaps just one, under any name. One
+      # that has only another Xcode 26 builds with that, so its own update of Xcode doesn't
+      # stop a release.
+      - name: Choose the Xcode to build with
+        run: |
+          version() {
+            [ -f "$1/../Info.plist" ] && /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$1/../Info.plist"
+          }
+          own=$(xcode-select -p || true)
+          chosen=
+          for folder in "$own" /Applications/Xcode*.app/Contents/Developer; do
+            if [ "$(version "$folder")" = "$XCODE" ]; then
+              chosen=$folder
+              break
+            fi
+          done
+          if [ -z "$chosen" ]; then
+            has=$(version "$own" || true)
+            if [ "${has%%.*}" != "${XCODE%%.*}" ]; then
+              echo "::error::This Mac has no Xcode $XCODE to build the app with (it uses ${has:-none}); install it in /Applications."
+              exit 1
+            fi
+            echo "::warning::This Mac has no Xcode $XCODE, so the app is built with its Xcode $has."
+            chosen=$own
+          fi
+          echo "DEVELOPER_DIR=$chosen" >> "$GITHUB_ENV"
       # A Mac of one's own may not have it on the runner's PATH: rustup's installer leaves
       # that to the shell's profile, and Homebrew puts only rustup there, without rustc and
       # cargo.
